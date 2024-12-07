@@ -1,11 +1,11 @@
 def action1(ship):
-    """Nuclear missile - main weapon."""
+    """Action1"""
     return False
 
 def action2(ship):
-    """Point-defense laser."""
+    """Action2"""
     return False
 
 def action3(ship):
-    """Not used by Earthling."""
+    """Action3"""
     return False
