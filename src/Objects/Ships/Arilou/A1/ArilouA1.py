@@ -1,7 +1,7 @@
 from src.Objects.Ships.ability import Ability
 import pygame
 import math
-import src.const as Const
+import src.const as const
 
 class ArilouA1(Ability):
     LASER_RANGE = 400
@@ -22,15 +22,15 @@ class ArilouA1(Ability):
         dy = self.opponent.position[1] - self.position[1]
 
         # Handle arena wrapping
-        if abs(dx) > Const.ARENA_SIZE / 2:
-            dx = dx - Const.ARENA_SIZE if dx > 0 else dx + Const.ARENA_SIZE
-        if abs(dy) > Const.ARENA_SIZE / 2:
-            dy = dy - Const.ARENA_SIZE if dy > 0 else dy + Const.ARENA_SIZE
+        if abs(dx) > const.ARENA_SIZE / 2:
+            dx = dx - const.ARENA_SIZE if dx > 0 else dx + const.ARENA_SIZE
+        if abs(dy) > const.ARENA_SIZE / 2:
+            dy = dy - const.ARENA_SIZE if dy > 0 else dy + const.ARENA_SIZE
 
         # Calculate angle and quantize to nearest SHIP_DIRECTION
         angle = math.atan2(dy, dx)
-        direction = round(angle / (2 * math.pi) * Const.SHIP_DIRECTIONS) % Const.SHIP_DIRECTIONS
-        angle = direction * (2 * math.pi / Const.SHIP_DIRECTIONS)
+        direction = round(angle / (2 * math.pi) * const.SHIP_DIRECTIONS) % const.SHIP_DIRECTIONS
+        angle = direction * (2 * math.pi / const.SHIP_DIRECTIONS)
 
         # Calculate end position
         self.end_position[0] = (self.position[0] + math.cos(angle) * self.LASER_RANGE)
@@ -56,19 +56,19 @@ class ArilouA1(Ability):
         # Draw laser at all potential wrap-around positions
         for dx in [-1, 0, 1]:
             for dy in [-1, 0, 1]:
-                start_x = screen_start_x + dx * Const.ARENA_SIZE * scale_factor
-                start_y = screen_start_y + dy * Const.ARENA_SIZE * scale_factor
-                end_x = screen_end_x + dx * Const.ARENA_SIZE * scale_factor
-                end_y = screen_end_y + dy * Const.ARENA_SIZE * scale_factor
+                start_x = screen_start_x + dx * const.ARENA_SIZE * scale_factor
+                start_y = screen_start_y + dy * const.ARENA_SIZE * scale_factor
+                end_x = screen_end_x + dx * const.ARENA_SIZE * scale_factor
+                end_y = screen_end_y + dy * const.ARENA_SIZE * scale_factor
 
-                if (0 <= start_x <= Const.ARENA_SIZE and
-                    0 <= start_y <= Const.ARENA_SIZE) or \
-                   (0 <= end_x <= Const.ARENA_SIZE and
-                    0 <= end_y <= Const.ARENA_SIZE):
+                if (0 <= start_x <= const.ARENA_SIZE and
+                    0 <= start_y <= const.ARENA_SIZE) or \
+                   (0 <= end_x <= const.ARENA_SIZE and
+                    0 <= end_y <= const.ARENA_SIZE):
                     pygame.draw.line(
                         screen,
                         self.LASER_COLOR,
-                        (Const.SCREEN_LEFT + start_x, start_y),
-                        (Const.SCREEN_LEFT + end_x, end_y),
+                        (const.SCREEN_LEFT + start_x, start_y),
+                        (const.SCREEN_LEFT + end_x, end_y),
                         max(1,int(self.LASER_WIDTH * scale_factor))
                     )
