@@ -26,7 +26,7 @@ a = Analysis(
     runtime_hooks=[],
     # Pygame can optionally use NumPy, but StarAI does not use those APIs. Do
     # not let unrelated packages in the development environment inflate builds.
-    excludes=["numpy"],
+    excludes=["numpy", "torch", "torchvision", "torchaudio"],
     noarchive=False,
     optimize=0,
 )
