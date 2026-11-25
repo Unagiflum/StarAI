@@ -1,0 +1,91 @@
+"""Mycon regeneration: saving the battery for it, and regenerating with no
+opponent in view."""
+
+from dataclasses import replace
+import unittest
+
+from src.training.baseline import deployment_screen as screen
+from src.training.baseline.strategies import SPECIAL_RULES, idle
+from tests.test_baseline_strategy import _rule_context, _seen
+
+
+def _mycon(*, crew, battery, distance=6000.0, enemy=True):
+    context = _rule_context(
+        "Mycon",
+        enemy=_seen(0.0, distance) if enemy else None,
+        battery=battery,
+        battery_fraction=battery / 40.0,
+        max_battery=40.0,
+    )
+    context.view.me.crew = crew
+    context.view.me.max_crew = 20.0
+    return context
+
+
+class SaveToRegenerateTests(unittest.TestCase):
+    def run_rule(self, name, **kwargs):
+        context = _mycon(**kwargs)
+        SPECIAL_RULES[name](context)
+        return context.plan
+
+    def test_regenerates_with_a_full_battery_and_holds_the_plasmoid(self):
+        for name in ("mycon_save_regenerate", "mycon_save_regenerate_8", "mycon_save_regenerate_out_of_reach"):
+            plan = self.run_rule(name, crew=16.0, battery=40.0)
+            self.assertTrue(plan.a2, name)
+            self.assertFalse(plan.a1, name)
+
+    def test_holds_fire_while_the_battery_fills(self):
+        plan = self.run_rule("mycon_save_regenerate", crew=16.0, battery=25.0)
+        self.assertFalse(plan.a1)
+        self.assertIsNone(plan.a2)
+
+    def test_fires_freely_with_less_crew_lost(self):
+        self.assertIsNone(self.run_rule("mycon_save_regenerate", crew=17.0, battery=25.0).a1)
+        self.assertIsNone(self.run_rule("mycon_save_regenerate_8", crew=13.0, battery=25.0).a1)
+        self.assertFalse(self.run_rule("mycon_save_regenerate_8", crew=12.0, battery=25.0).a1)
+
+    def test_the_reach_variant_still_fires_within_reach(self):
+        name = "mycon_save_regenerate_out_of_reach"
+        self.assertIsNone(self.run_rule(name, crew=10.0, battery=25.0, distance=1000.0).a1)
+        self.assertFalse(self.run_rule(name, crew=10.0, battery=25.0, distance=6000.0).a1)
+
+    def test_a_full_regeneration_must_fit(self):
+        self.assertIsNone(self.run_rule("mycon_save_regenerate", crew=17.0, battery=40.0).a2)
+
+
+class IdleRegenerationTests(unittest.TestCase):
+    def test_with_no_opponent_any_crew_lost_is_regenerated(self):
+        context = _mycon(crew=19.0, battery=40.0, enemy=False)
+        idle(context)
+        self.assertTrue(context.plan.a2)
+
+    def test_not_at_full_crew_or_without_the_battery(self):
+        for crew, battery in ((20.0, 40.0), (10.0, 39.0)):
+            context = _mycon(crew=crew, battery=battery, enemy=False)
+            idle(context)
+            self.assertIsNone(context.plan.a2)
+
+    def test_other_ships_do_nothing_idle(self):
+        context = _rule_context("Spathi", enemy=None)
+        idle(context)
+        self.assertIsNone(context.plan.a2)
+        self.assertIsNone(context.plan.a1)
+
+
+class ScreenCandidateTests(unittest.TestCase):
+    def test_the_mycon_is_offered_the_saving_rules(self):
+        group = screen.candidates("Mycon", "Spathi")
+        for name, special in screen.SPECIAL_CHALLENGERS["mycon_regenerate"].items():
+            entry, change = group[name]
+            self.assertIn(special, entry.specials)
+            self.assertNotIn("mycon_regenerate", entry.specials)
+            self.assertEqual(change, {"specials": entry.specials})
+
+    def test_no_saving_rule_once_one_is_flown(self):
+        current = replace(screen.candidates("Mycon", "Spathi")["save_regenerate"][0])
+        group = screen.candidates("Mycon", "Spathi", current)
+        self.assertNotIn("save_regenerate_8", group)
+
+
+if __name__ == "__main__":
+    unittest.main()

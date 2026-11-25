@@ -24,7 +24,12 @@ SPECIALS = {
     "KzerZa": ("Mycon", ("kzer_za_fighters", "kzer_za_fighters_always"), (), None),
     "Mmrnmrhm": ("Mycon", ("mmrnmrhm_attack",), ("face_opponent",), "mmrnmrhm_forms"),
     "Melnorme": ("Mycon", ("melnorme_charge",), ("melnorme_aim",), None),
-    "Mycon": ("Spathi", ("mycon_regenerate",), ("gravity_whip_when_slow", "mycon_plasmoid"), None),
+    "Mycon": (
+        "Spathi",
+        ("mycon_regenerate", "mycon_save_regenerate", "mycon_save_regenerate_8", "mycon_save_regenerate_out_of_reach"),
+        ("gravity_whip_when_slow", "mycon_plasmoid"),
+        None,
+    ),
     "Orz": ("Chmmr", ("orz_chmmr_dash", "orz_marines", "orz_marines_uncounted"), ("orz_turret",), None),
     "Pkunk": ("Mycon", ("pkunk_insult", "pkunk_pass"), ("pkunk_gun",), None),
     "Shofixti": ("Mycon", ("shofixti_glory",), (), None),

@@ -9,7 +9,7 @@ from typing import Any, Sequence
 from src.training.baseline.behaviours import ShipBehaviour
 from src.training.baseline.engine import BaselineContext, BaselineMemory
 from src.training.baseline.observation_view import ObservationView
-from src.training.baseline.strategies import may_evade, shared, strategy_for
+from src.training.baseline.strategies import idle, may_evade, shared, strategy_for
 from src.training.contracts import TrainingAction, action_for_index
 
 
@@ -64,6 +64,8 @@ class BaselineController:
             self._strategy(context)
             context.keep_moving()
             context.hold_thrust_while_confused()
+        else:
+            idle(context)
         self.memory.end_decision(view)
         return context.plan.action_index()
 

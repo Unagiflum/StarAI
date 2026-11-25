@@ -2509,6 +2509,33 @@ def _mycon_regenerate(ctx: BaselineContext) -> None:
         ctx.a2(True)
 
 
+def _mycon_save_to_regenerate(
+    ctx: BaselineContext, hold_deficit: float, fire_in_reach: bool = False
+) -> None:
+    """Special: save the battery for regeneration instead of firing.
+
+    With a full regeneration's worth of crew lost and the battery for it,
+    regenerate, and hold the plasmoid that frame: fired in the same frame,
+    it goes first and leaves too little battery. With ``hold_deficit`` crew
+    or more lost, hold fire while the battery fills; with
+    ``fire_in_reach``, only while the opponent is beyond the plasmoid's
+    reach."""
+
+    deficit = ctx.me.max_crew - ctx.me.crew
+    if deficit >= ctx.spec.hp_gain and ctx.me.battery >= ctx.spec.a2_cost:
+        ctx.a1(False)
+        ctx.a2(True)
+    elif deficit >= hold_deficit and not (fire_in_reach and ctx.in_range(1)):
+        ctx.a1(False)
+
+
+def _mycon_idle_regenerate(ctx: BaselineContext) -> None:
+    """With no opponent in view, regenerate any crew lost, battery allowing."""
+
+    if ctx.me.crew < ctx.me.max_crew and ctx.me.battery >= ctx.spec.a2_cost:
+        ctx.a2(True)
+
+
 def _gravity_whip_when_slow(ctx: BaselineContext) -> None:
     """Late special: below top speed, whip round the planet if free to."""
 
@@ -2830,6 +2857,9 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "mmrnmrhm_attack": _mmrnmrhm_attack,
     "mycon_plasmoid": _mycon_plasmoid,
     "mycon_regenerate": _mycon_regenerate,
+    "mycon_save_regenerate": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0),
+    "mycon_save_regenerate_8": lambda ctx: _mycon_save_to_regenerate(ctx, 8.0),
+    "mycon_save_regenerate_out_of_reach": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0, fire_in_reach=True),
     "orz_chmmr_dash": _orz_chmmr_dash,
     "orz_marines_uncounted": lambda ctx: _orz_marines(ctx, count_returning=False),
     "orz_marines": _orz_marines,
@@ -2855,6 +2885,25 @@ FORM_SWITCHES: dict[str, StrategyFunction] = {
     "androsynth_blazer": _androsynth_blazer,
     "mmrnmrhm_forms": _mmrnmrhm_forms,
 }
+
+
+# Specials that also act with no opponent in view (between opponents, or
+# while it is cloaked), and the rule each runs then.
+IDLE_RULES: dict[str, StrategyFunction] = {
+    "mycon_regenerate": _mycon_idle_regenerate,
+    "mycon_save_regenerate": _mycon_idle_regenerate,
+    "mycon_save_regenerate_8": _mycon_idle_regenerate,
+    "mycon_save_regenerate_out_of_reach": _mycon_idle_regenerate,
+}
+
+
+def idle(ctx: BaselineContext) -> None:
+    """With no opponent in view, run the entry's specials that act then."""
+
+    for name in ctx.behaviour.specials:
+        rule = IDLE_RULES.get(name)
+        if rule is not None:
+            rule(ctx)
 
 
 def shared(ctx: BaselineContext) -> None:
