@@ -1666,6 +1666,39 @@ To reproduce the survey:
 python -m src.training.baseline.deployment_survey --csv deployment_survey.csv --report deployment_survey_summary.csv
 ```
 
+#### Deployment re-screening rounds (2026-11-24)
+
+The screens run `deployment_screen` through
+`work/measurements/deployment_batch.py`, one seed block per screen
+(block K starts at seed 100000 + 1000 K). Results are in
+`StarAI-measurements/phase6/results/deployment_screens/`. A screen takes
+about a minute: its fights stop at the deployment's end.
+
+**Batch 1** (blocks 0–13) covered the four overrides the survey flagged
+and the ten slowest Kzer-Za pairings. Its generic challengers were the
+defaults, no band, a band 0.7 or 1.3 times as far, closing in, no
+recharge and no satellite band.
+
+| Ship vs opponent | Result | Notes |
+|---|---|---|
+| Orz vs Spathi | **Promoted: no band** | Confirmation, 700 deployments: +0.495 harm [+0.390, +0.600], 1.451 to 1.947, P90 6.38 s (incumbent 7.21 s). Ahead where the Spathi starts weak, tied where it starts strong. The 1.3× band also qualified on selection. |
+| Kzer-Za vs Chenjesu | Kept, for review | Its defaults (no band) were ahead in three cells, +0.709 [+0.381, +1.036], at the incumbent's own 12.21 s P90. The rule needs the challenger to meet 10 s. |
+| Kzer-Za vs Kohr-Ah | Kept, for review | The defaults were ahead in all four cells, +0.244 [+0.147, +0.341], but at 12.04 s against the incumbent's 9.71 s. |
+| Utwig vs Androsynth | Kept, for review | The defaults were ahead in two cells, +0.192 [+0.087, +0.297]. Every setting missed the pace limit (incumbent 16.12 s, defaults 23.62 s). |
+| Ilwrath, Yehat, Arilou, Mycon vs Kzer-Za | Kept | No challenger met the pace limit with a gain. Ilwrath and Yehat stay near zero in the hard cells, at P90 31–44 s. |
+| Kzer-Za vs Androsynth, Druuge, Thraddash, Mmrnmrhm, Kzer-Za, Chmmr | Kept | Kzer-Za has no band or recharge, so closing in was the only generic challenger. It lost harm everywhere. |
+
+Batch 1 showed that ships without a band had almost nothing to try. The
+screen now adds, where they apply:
+
+- a band at 50–90% of weapon 1's range;
+- twice the aim tolerance;
+- weapon 1 without its battery reserve;
+- running from threats.
+
+A setting that flies exactly like one already listed is dropped. The
+defaults and "no band" were the same setting twice in batch 1.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,

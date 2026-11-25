@@ -534,8 +534,11 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 name: {"band": Band(700.0, 1100.0)}
                 # The mirror's dropped after the user notes (marines
                 # heading home no longer count).
-                for name in ("KzerZa", "Shofixti", "Spathi")
+                for name in ("KzerZa", "Shofixti")
             },
+            # Deployment screen (block 1): no band against the Spathi,
+            # +0.495 harm per deployment [+0.390, +0.600], P90 6.4 s.
+            "Spathi": {"band": None},
             # Against these it counts marines heading home after all: per
             # opponent the counting rule dealt clearly more (seeds 100-119).
             "Arilou": {"band": Band(700.0, 1100.0), "specials": ("orz_marines",)},

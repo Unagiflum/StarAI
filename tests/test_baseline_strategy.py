@@ -2735,7 +2735,7 @@ class ChmmrMatchupMoreTests(unittest.TestCase):
         self.assertEqual(ship_behaviour("Orz", "Mycon").specials, ("orz_marines_uncounted",))
         for opponent in ("Arilou", "Ilwrath"):
             self.assertEqual(ship_behaviour("Orz", opponent).specials, ("orz_marines",))
-        self.assertEqual(ship_behaviour("Orz", "Arilou").band, ship_behaviour("Orz", "Spathi").band)
+        self.assertEqual(ship_behaviour("Orz", "Arilou").band, ship_behaviour("Orz", "KzerZa").band)
         table = self._orz_marines_context((home,))
         strategy_module.SPECIAL_RULES["orz_marines_uncounted"](table)
         self.assertTrue(table.plan.a2)
@@ -3441,7 +3441,8 @@ class OrzTurretTests(unittest.TestCase):
 
     def test_turret_aims_on_the_approach_except_at_shots_it_must_dodge(self):
         ahead = _seen(45.0, 3000.0)
-        approach = self._context(ahead)
+        # The Mycon meets the Orz's base band (it flies none against the Spathi).
+        approach = self._context(ahead, enemy_name="Mycon")
         STRATEGIES["Orz"](approach)
         self.assertEqual(approach.plan.turn, TURN_RIGHT)
         self.assertTrue(approach.plan.a2)
