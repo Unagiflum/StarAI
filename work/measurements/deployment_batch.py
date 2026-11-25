@@ -3,7 +3,8 @@ python -m work.measurements.deployment_batch --out DIR --first-block K SHIP:OPPO
 
 Each pairing gets the next seed block (``deployment_screen.block_seeds``).
 A pairing whose report already exists in DIR is skipped, so a batch can be
-rerun after an interruption. Pairings in one batch must be independent: a
+rerun after an interruption. ``--names`` limits the challengers to those
+named (the incumbent always flies). Pairings in one batch must be independent: a
 batch never holds both a pairing and its reverse, because the reverse is
 the reciprocal recheck of a promotion.
 """
@@ -23,6 +24,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-block", type=int, required=True)
     parser.add_argument("--workers", type=int, default=20)
+    parser.add_argument("--names", nargs="+", default=None)
     args = parser.parse_args()
     request_current_process_below_normal_priority()
     # SHIP:OPPONENT screens; SHIP:OPPONENT:NAME only confirms NAME.
@@ -47,7 +49,11 @@ def main():
                 print(json.dumps({"pair": f"{ship}:{opponent}", "block": block, "confirm": job[2],
                                   "decision": report["confirmation"][job[2]]["decision"]}), flush=True)
                 continue
-            report = screen.screen(ship, opponent, block, args.out, args.workers)
+            names = None
+            if args.names:
+                offered = screen.candidates(ship, opponent)
+                names = [screen.INCUMBENT, *(name for name in args.names if name in offered)]
+            report = screen.screen(ship, opponent, block, args.out, args.workers, names)
             print(json.dumps({"pair": f"{ship}:{opponent}", "block": block,
                               "result": report["result"], "selected": report["selected"]}), flush=True)
         except Exception:

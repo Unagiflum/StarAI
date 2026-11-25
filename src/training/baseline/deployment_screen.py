@@ -51,6 +51,16 @@ assert SELECTION_SEEDS * deployment.MAX_SEED_FACTOR <= CONFIRMATION_OFFSET
 assert CONFIRMATION_OFFSET + CONFIRMATION_SEEDS * deployment.MAX_SEED_FACTOR <= BLOCK_SIZE
 
 
+# Specials with alternatives to screen: special -> {challenger: special}.
+SPECIAL_CHALLENGERS = {
+    "mycon_regenerate": {
+        "save_regenerate": "mycon_save_regenerate",
+        "save_regenerate_8": "mycon_save_regenerate_8",
+        "save_regenerate_out_of_reach": "mycon_save_regenerate_out_of_reach",
+    },
+}
+
+
 def block_seeds(block: int) -> tuple[int, int]:
     start = BLOCK_BASE + BLOCK_SIZE * int(block)
     return start, start + CONFIRMATION_OFFSET
@@ -117,6 +127,10 @@ def candidates(ship: str, opponent: str, current: ShipBehaviour | None = None) -
         add("dodge_unseen", dodge_unseen=True)
     if current.recharge_battery is not None:
         add("no_recharge", recharge_battery=None, recharge_resume=None)
+    for special, alternatives in SPECIAL_CHALLENGERS.items():
+        if special in current.specials:
+            for name, other in alternatives.items():
+                add(name, specials=tuple(other if s == special else s for s in current.specials))
     if opponent == "Chmmr" and current.satellite_band is not None:
         add("no_satellite_band", satellite_band=None)
     return group
