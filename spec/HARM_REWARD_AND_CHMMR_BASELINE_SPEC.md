@@ -1699,6 +1699,26 @@ screen now adds, where they apply:
 A setting that flies exactly like one already listed is dropped. The
 defaults and "no band" were the same setting twice in batch 1.
 
+**Batch 2** (blocks 14–31) rechecked the Spathi against the promoted Orz
+and reran the ten batch-1 Kzer-Za pairings with the wider challengers. It
+also screened eight more Kzer-Za pairings. All 18 kept their rules.
+
+- **Spathi vs Orz:** nothing beat the current rule. Its P90 is 18.38 s
+  against the band-less Orz, and every challenger was slower or dealt
+  less.
+- **Kzer-Za as the screened ship:** closing in and a band at weapon range
+  shortened the quiet spells but lost harm everywhere. Against the Chmmr,
+  harm fell from 1.738 to 0.318 and 0.026. Twice the aim tolerance and
+  running from threats changed little. Against the Androsynth and Druuge
+  the P90 stays at 42–45 s. These are fast ships the Kzer-Za cannot catch,
+  and no setting in the schema changes that.
+- **Against the Kzer-Za:** the Ilwrath and Yehat stay near zero in the
+  hard cells, with P90 above 40 s under every setting. The Melnorme
+  without a band gained +0.199 [+0.072, +0.326] but at a 46.6 s P90.
+- **Noise:** the P90 of one setting moves by several seconds between seed
+  blocks. Kzer-Za vs Utwig was 11.8 s in the survey and 7.5 s here, so a
+  pace verdict near 10 s from one block is weak.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
