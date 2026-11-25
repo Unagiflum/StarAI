@@ -125,11 +125,12 @@ class MovedShipTests(unittest.TestCase):
         moved = run_match(ArenaMatch("Yehat", "Chmmr", 1), frames=240)
         self.assertNotEqual(dataclasses.replace(earlier, variant="default"), moved)
 
-    def test_the_yehat_closes_to_its_guns_except_against_the_shofixti(self):
+    def test_the_yehat_closes_to_its_guns_and_shields_against_the_shofixti(self):
         band = ship_behaviour("Yehat", "Orz").band
         self.assertEqual((band.near, band.far, band.back_off), (100.0, 700.0, True))
+        self.assertIsNone(ship_behaviour("Yehat", "Melnorme").band)
         shofixti = ship_behaviour("Yehat", "Shofixti")
-        self.assertIsNone(shofixti.band)
+        self.assertEqual(shofixti.band, band)
         self.assertEqual(shofixti.specials, ("shield_glory",))
 
     def test_the_zoq_fot_pik_closes_to_its_gun_except_against_the_orz(self):
@@ -266,7 +267,7 @@ class PerOpponentOverrideTests(unittest.TestCase):
         self.assertIsNone(utwig.band)
 
     def test_ships_without_a_band_hold_one_at_their_reach_against_some(self):
-        self.assertIsNone(ship_behaviour("Mycon", "Spathi").band)
+        self.assertIsNone(ship_behaviour("Mycon", "Androsynth").band)
         mycon = ship_behaviour("Mycon", "Shofixti").band
         self.assertEqual((mycon.near, mycon.far, mycon.back_off), (2882.88, 4118.4, False))
         druuge = ship_behaviour("Druuge", "Vux").band
