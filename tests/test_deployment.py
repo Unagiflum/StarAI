@@ -58,70 +58,95 @@ class AttackKindTests(unittest.TestCase):
         }
         self.assertEqual({name: deployment.attack_kind(o) for name, o in kinds.items()}, expected)
 
-    def test_homing_reach_needs_speed_and_remaining_life(self):
-        target = ship(position=(600.0, 100.0))
-        missile = obj("SpathiA2", tracking=True, velocity=(0.0, 32.0), speed=32, expiration=30)
-        # 500 apart, radii 2 + 10: 488 to close; 32 x 12 = 384 is short.
-        self.assertFalse(deployment.within_reach(missile, target))
-        missile.position = (300.0, 100.0)
-        self.assertTrue(deployment.within_reach(missile, target))
-        missile.expiration_timer = 5
-        self.assertFalse(deployment.within_reach(missile, target))
-        # Reach is wrapped.
-        missile.position = (const.ARENA_SIZE - 100.0, 100.0)
-        missile.expiration_timer = 30
-        target.position = (100.0, 100.0)
-        self.assertTrue(deployment.within_reach(missile, target))
 
-
-class ThreatTests(unittest.TestCase):
+class LaunchJudgementTests(unittest.TestCase):
     def world(self, *objects):
         return SimpleNamespace(objects=list(objects))
 
-    def test_aimed_shot_on_course_threatens_hull_or_live_satellite(self):
-        me, enemy = ship(), ship("Chmmr", position=(2000.0, 2000.0))
-        satellite = obj("ChmmrSatellite", "special_object", damage=0, position=(500.0, 500.0),
-                        parent=enemy, current_hp=10)
-        shot = obj("OrzA1", position=(500.0, 200.0), velocity=(0.0, 30.0), parent=me)
-        self.assertTrue(deployment.threatens(self.world(shot, satellite), me, enemy))
+    def test_aimed_shot_counts_from_launch_to_predicted_contact(self):
+        me, enemy = ship(), ship(position=(600.0, 100.0))
+        shot = obj("SpathiA1", position=(100.0, 100.0), velocity=(50.0, 0.0), expiration=20, parent=me)
+        # Reach 2 + 10: the shot touches once past 588, in its tenth frame.
+        self.assertEqual(deployment.attack_frames(shot, me, enemy, self.world()), 10)
+        shot.expiration_timer = 9
+        self.assertIsNone(deployment.attack_frames(shot, me, enemy, self.world()))
+        # The opponent's launch-time course decides: crossing into the
+        # line counts, leaving it does not.
+        shot.expiration_timer = 20
+        enemy.position, enemy.velocity = (600.0, 400.0), (0.0, -30.0)
+        self.assertIsNotNone(deployment.attack_frames(shot, me, enemy, self.world()))
+        enemy.velocity = (0.0, 30.0)
+        self.assertIsNone(deployment.attack_frames(shot, me, enemy, self.world()))
+
+    def test_a_shot_that_never_expires_is_judged_over_one_pass(self):
+        me = ship("Chenjesu")
+        crystal = obj("ChenjesuA1", position=(100.0, 100.0), velocity=(64.0, 0.0),
+                      expiration=math.inf, life_time=100, speed=64, parent=me)
+        self.assertEqual(deployment.flight_frames(crystal), 62)
+        ahead = ship(position=(3000.0, 100.0))
+        self.assertIsNotNone(deployment.attack_frames(crystal, me, ahead, self.world()))
+        # Reachable only by wrapping around: not on course.
+        behind = ship(position=(4600.0, 100.0))
+        self.assertIsNone(deployment.attack_frames(crystal, me, behind, self.world()))
+
+    def test_satellites_are_judged_on_their_orbits(self):
+        me = ship("Orz")
+        chmmr = ship("Chmmr", position=(2000.0, 2000.0))
+        satellite = obj("ChmmrSatellite", "special_object", damage=0, position=(2000.0, 1744.0),
+                        parent=chmmr, current_hp=10, size=(10, 10), orbit_phase=0,
+                        orbit_direction=1, orbit_period=40, orbit_distance=256)
+        # Aimed where the satellite will be in ten frames, not where it is.
+        shot = obj("OrzA1", position=(2256.0, 2500.0), velocity=(0.0, -50.0), expiration=20, parent=me)
+        frames = deployment.attack_frames(shot, me, chmmr, self.world(satellite))
+        self.assertIsNotNone(frames)
+        self.assertLessEqual(abs(frames - 10), 1)
         satellite.current_hp = 0
-        self.assertFalse(deployment.threatens(self.world(shot, satellite), me, enemy))
+        self.assertIsNone(deployment.attack_frames(shot, me, chmmr, self.world(satellite)))
 
-    def test_fighters_threaten_only_when_attacking_in_laser_range(self):
-        me, enemy = ship("KzerZa"), ship(position=(400.0, 100.0))
-        fighter = obj("KzerZaA2", "special_object", damage=0, tracking=True, parent=me,
-                      position=(250.0, 100.0), mode="attacking", RETURNING="returning",
-                      laser_range=176)
-        self.assertTrue(deployment.threatens(self.world(fighter), me, enemy))
-        fighter.mode = "returning"
-        self.assertFalse(deployment.threatens(self.world(fighter), me, enemy))
-        fighter.mode = "attacking"
-        fighter.position = (100.0, 100.0)
-        self.assertFalse(deployment.threatens(self.world(fighter), me, enemy))
+    def homing(self, heading_velocity, turn_wait):
+        return obj("SpathiA2", tracking=True, damage=2, position=(1000.0, 1000.0),
+                   velocity=heading_velocity, speed=32, expiration=30, turn_wait=turn_wait)
 
-    def test_marines_threaten_aboard_or_outbound_on_course(self):
-        me, enemy = ship("Orz"), ship(position=(300.0, 100.0))
-        marine = obj("OrzA3", "special_object", damage=0, parent=me, position=(100.0, 100.0),
-                     velocity=(30.0, 0.0), is_boarded=False, is_returning=False, boarded_ship=None,
-                     expiration=math.inf)
-        self.assertTrue(deployment.threatens(self.world(marine), me, enemy))
-        marine.is_returning = True
-        self.assertFalse(deployment.threatens(self.world(marine), me, enemy))
-        marine.is_boarded, marine.boarded_ship = True, enemy
-        self.assertTrue(deployment.threatens(self.world(marine), me, enemy))
+    def test_homing_launch_off_angle_needs_a_nearer_opponent(self):
+        me = ship()
+        ahead = ship(position=(1000.0, 100.0))  # 900 ahead.
+        behind = ship(position=(1000.0, 1900.0))  # 900 behind.
+        near_behind = ship(position=(1000.0, 1300.0))  # 300 behind.
+        missile = self.homing((0.0, -32.0), turn_wait=1)
+        self.assertIsNotNone(deployment.attack_frames(missile, me, ahead, self.world()))
+        self.assertIsNone(deployment.attack_frames(missile, me, behind, self.world()))
+        self.assertIsNotNone(deployment.attack_frames(missile, me, near_behind, self.world()))
+
+    def test_homing_reach_depends_on_turn_rate_and_tracking(self):
+        me = ship()
+        beside = ship(position=(1400.0, 1000.0))  # 400 to the side.
+        quick = self.homing((0.0, -32.0), turn_wait=1)
+        slow = self.homing((0.0, -32.0), turn_wait=5)
+        self.assertGreater(deployment.turn_rate(quick), deployment.turn_rate(slow))
+        self.assertIsNotNone(deployment.attack_frames(quick, me, beside, self.world()))
+        self.assertIsNone(deployment.attack_frames(slow, me, beside, self.world()))
+        beside.trackable = False  # A cloaked Ilwrath: the missile flies straight.
+        self.assertIsNone(deployment.attack_frames(quick, me, beside, self.world()))
+
+    def test_marines_and_fighters_count_for_a_few_seconds(self):
+        me, enemy = ship("Orz"), ship(position=(7000.0, 7000.0))
+        marine = obj("OrzA3", "special_object", damage=0, parent=me, expiration=math.inf)
+        fighter = obj("KzerZaA2", "special_object", damage=0, tracking=True, parent=me)
+        for unit in (marine, fighter):
+            self.assertEqual(deployment.attack_frames(unit, me, enemy, self.world()),
+                             deployment.LAUNCH_CREDIT_FRAMES)
 
     def test_blazer_rams_on_course(self):
         me = ship("Androsynth", position=(100.0, 100.0), velocity=(40.0, 0.0), is_blazer=True)
         enemy = ship(position=(400.0, 100.0))
-        self.assertTrue(deployment.threatens(self.world(), me, enemy))
+        self.assertTrue(deployment.rams(self.world(), me, enemy))
         me.is_blazer = False
-        self.assertFalse(deployment.threatens(self.world(), me, enemy))
+        self.assertFalse(deployment.rams(self.world(), me, enemy))
 
-    def test_lasers_and_other_ships_objects_do_not_threaten(self):
+    def test_lasers_and_area_weapons_are_not_judged_at_launch(self):
         me, enemy = ship(), ship(position=(300.0, 100.0))
-        laser = obj("ChmmrA1", "laser", parent=me, position=(290.0, 100.0))
-        theirs = obj("SpathiA1", parent=enemy, position=(290.0, 100.0))
-        self.assertFalse(deployment.threatens(self.world(laser, theirs), me, enemy))
+        for weapon in (obj("ChmmrA1", "laser", parent=me), obj("SyreenA2", "area", damage=8, parent=me)):
+            self.assertIsNone(deployment.attack_frames(weapon, me, enemy, self.world()))
 
 
 class ObserverTests(unittest.TestCase):
@@ -147,6 +172,36 @@ class ObserverTests(unittest.TestCase):
         enemy.take_damage(2, source=me)  # A ram counts too.
         observer.on_step(sim)
         self.assertEqual(observer.pace.pressure, 2)
+
+    def test_a_launch_counts_until_predicted_contact_even_if_dodged(self):
+        me, enemy = ship(), ship(position=(600.0, 100.0))
+        sim = self.sim(me, enemy)
+        observer = deployment.Deployment()
+        observer.on_step(sim)
+        theirs = obj("SpathiA1", position=(500.0, 100.0), velocity=(-50.0, 0.0), parent=enemy)
+        sim.world.objects.append(theirs)
+        observer.on_step(sim)
+        self.assertEqual(observer.attempts, 0)
+        shot = obj("SpathiA1", position=(100.0, 100.0), velocity=(50.0, 0.0), expiration=20, parent=me)
+        sim.world.objects.append(shot)
+        observer.on_step(sim)  # Step 2: launched, contact predicted in 10.
+        sim.world.objects.remove(shot)  # The opponent teleports; the shot is gone.
+        for _ in range(18):
+            observer.on_step(sim)
+        self.assertEqual(observer.attempts, 1)
+        self.assertEqual(observer.pace.pressure, 11)
+        self.assertEqual(observer.pace.longest, 20 - 12)
+
+    def test_a_launch_while_the_opponent_is_away_earns_nothing(self):
+        me, enemy = ship(), ship(position=(600.0, 100.0))
+        sim = self.sim(me, enemy)
+        sim.training_ship_absent = lambda player: player == 2
+        observer = deployment.Deployment()
+        observer.on_step(sim)
+        sim.world.objects.append(obj("SpathiA1", position=(100.0, 100.0), velocity=(50.0, 0.0),
+                                     expiration=20, parent=me))
+        observer.on_step(sim)
+        self.assertEqual((observer.attempts, observer.pace.active), (0, 0))
 
     def test_quiet_clock_pauses_while_a_side_is_out_of_play(self):
         me, enemy = ship(), ship(position=(5000.0, 5000.0))
