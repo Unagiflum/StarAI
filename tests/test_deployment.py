@@ -412,5 +412,38 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual({len(cells[c]) for c in ("SW", "WS", "WW")}, {4})
 
 
+class ChaseProbeTests(unittest.TestCase):
+    def sim(self, me, enemy):
+        return SimpleNamespace(player1=me, player2=enemy,
+                               training_event_ledger=SimpleNamespace(events=[]),
+                               training_ship_absent=lambda player: False)
+
+    def test_a_steady_parallel_run_is_one_run(self):
+        from src.training.baseline import chase_probe
+        from src.training.baseline.ship_specs import ship_spec
+
+        speed = ship_spec("Spathi").max_thrust
+        me = ship(position=(1000.0, 1000.0), velocity=(speed, 0.0))
+        enemy = ship(position=(2000.0, 1000.0), velocity=(speed, 0.0))
+        probe = chase_probe.Probe()
+        sim = self.sim(me, enemy)
+        for _ in range(chase_probe.PARALLEL_MIN_FRAMES + 10):
+            probe.on_step(sim)
+        enemy.velocity = (0.0, speed)  # It turns away: the run ends.
+        probe.on_step(sim)
+        self.assertEqual((probe.parallel_runs, probe.parallel_frames),
+                         (1, chase_probe.PARALLEL_MIN_FRAMES + 10))
+        # Flying straight at the opponent the whole time.
+        self.assertGreater(probe.chasing_frames, 0)
+
+    def test_probe_counts_are_consistent_in_a_real_fight(self):
+        from src.training.baseline import chase_probe
+
+        result = chase_probe.probe(arena.ArenaMatch("Spathi", "Utwig", 0))
+        self.assertLessEqual(result.chasing_straight_hits, result.straight_hits)
+        self.assertLessEqual(result.chasing_straight_frames, result.active_frames)
+        self.assertLessEqual(result.parallel_frames, result.active_frames)
+
+
 if __name__ == "__main__":
     unittest.main()
