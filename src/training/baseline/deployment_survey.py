@@ -143,7 +143,7 @@ def fly(jobs, path: Path, workers: int, done: set):
 
 SUMMARY_FIELDS = (
     "ship", "opponent", "override", "harm", "SS", "SW", "WS", "WW",
-    "p90_gap_s", "over_10s", "no_threat", "alive_at_cap", "seconds", "kills",
+    "p90_gap_s", "over_pace", "no_threat", "alive_at_cap", "seconds", "kills",
     "legacy_harm", "replacement_share", "deployments", "rebirths", "lingering",
     "defaults_harm", "defaults_p90_gap_s", "defaults_outcome", "defaults_cells",
     "defaults_pooled", "legacy_lead", "flags",
@@ -212,7 +212,7 @@ def summary_rows(rows):
             "harm": round(summary.harm, 4),
             **{c: round(summary.cell_harm.get(c, math.nan), 4) for c in deployment.CELL_ORDER},
             "p90_gap_s": round(summary.p90_gap_seconds, 2),
-            "over_10s": round(summary.over_limit, 3), "no_threat": round(summary.no_threat, 3),
+            "over_pace": round(summary.over_limit, 3), "no_threat": round(summary.no_threat, 3),
             "alive_at_cap": round(summary.alive_at_cap, 3), "seconds": round(summary.seconds, 2),
             "kills": round(summary.kills, 3), "legacy_harm": round(summary.legacy_harm, 4),
             "replacement_share": (

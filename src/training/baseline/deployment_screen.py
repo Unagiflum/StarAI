@@ -16,6 +16,12 @@ only if it is promoted on both.
 
 Block K uses seeds from ``100000 + 1000 K``: selection from the start,
 confirmation from 200 on, so no two screens share a seed.
+
+``pair_settle`` screens from a setting other than the table's
+(``current``), against an opponent flying a setting of its own
+(``opponent_entry``). In a mirror (``mirror``) the opponent flies the same
+setting as the ship, since the table gives a ship one rule against its own
+kind.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ from pathlib import Path
 import src.const as const
 from src.training.baseline import arena, deployment
 from src.training.baseline import deployment_survey as survey
-from src.training.baseline.behaviours import FIRE_AIMED, Band, ship_behaviour
+from src.training.baseline.behaviours import BAND_INSIDE_CHASE, FIRE_AIMED, Band, ShipBehaviour, ship_behaviour
 from src.training.baseline.ship_specs import weapon_spec
 from src.training.windows_qos import request_current_process_below_normal_priority
 
@@ -55,16 +61,18 @@ def _scaled(band: Band, factor: float) -> Band:
     return replace(band, near=band.near * factor, far=far)
 
 
-def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]]:
+def candidates(ship: str, opponent: str, current: ShipBehaviour | None = None) -> dict[str, tuple[object, dict | None]]:
     """name -> (entry flown, change to the rule against this opponent).
 
     The change is the dict of fields to set in the ship's override against
     the opponent; None for the incumbent, and ``{}`` for the defaults,
-    which drop the override.
+    which drop the override. Challengers are changes to ``current``, by
+    default the table's rule against the opponent.
     """
 
     base = ship_behaviour(ship)
-    current = replace(ship_behaviour(ship, opponent), opponents={})
+    if current is None:
+        current = replace(ship_behaviour(ship, opponent), opponents={})
     group: dict[str, tuple[object, dict | None]] = {INCUMBENT: (None, None)}
 
     def add(name, **changes):
@@ -74,7 +82,7 @@ def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]
             group[name] = (entry, changes)
 
     defaults = replace(base, opponents={})
-    if opponent in (base.opponents or {}) and defaults != current:
+    if defaults != current:
         group[DEFAULTS] = (defaults, {})
     reach = weapon_spec(ship, 1).range
     band = current.band
@@ -84,6 +92,12 @@ def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]
         add("farther", band=_scaled(band, 1.3))
         if band.near > 0:
             add("close_in", band=Band(0.0, band.near))
+        if band.inside != BAND_INSIDE_CHASE:
+            add("chase_inside", band=replace(band, inside=BAND_INSIDE_CHASE))
+        if band.back_off:
+            add("predictive", band=replace(band, approach_speed=60.0, run_offset=180.0, back_off=False))
+        else:
+            add("back_off", band=replace(band, approach_speed=math.inf, run_offset=110.0, back_off=True))
     else:
         if base.band is not None:
             add("base_band", band=base.band)
@@ -104,7 +118,7 @@ def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]
     return group
 
 
-def _jobs(ship, opponent, group, names, first, seeds, counts=None):
+def _jobs(ship, opponent, group, names, first, seeds, counts=None, opponent_entry=None, mirror=False):
     conditions = {code: cell for cell, code in arena.CELL_CODES.items()}
     jobs = []
     for name in names:
@@ -115,11 +129,12 @@ def _jobs(ship, opponent, group, names, first, seeds, counts=None):
             plan = [(conditions[code], range(first + seeds, first + count)) for code, count in counts.items()]
         for (mine, theirs), seed_range in plan:
             for seed in seed_range:
-                jobs.append((arena.ArenaMatch(ship, opponent, seed, name, mine, theirs, entry), False))
+                theirs_entry = entry if mirror else opponent_entry
+                jobs.append((arena.ArenaMatch(ship, opponent, seed, name, mine, theirs, entry, theirs_entry), False))
     return jobs
 
 
-def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done):
+def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done, opponent_entry=None, mirror=False):
     """Base seeds, then the short cells' extra seeds; return rows by name.
     A phase's seeds run from ``first`` to ``first + seeds`` times
     ``MAX_SEED_FACTOR``, inside its part of the block."""
@@ -129,11 +144,11 @@ def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done):
     def phase_rows():
         return [r for r in survey.read_rows(path) if r.variant in names and first <= r.seed < first + span]
 
-    survey.fly(_jobs(ship, opponent, group, names, first, seeds), path, workers, done)
+    survey.fly(_jobs(ship, opponent, group, names, first, seeds, None, opponent_entry, mirror), path, workers, done)
     rows = phase_rows()
     base = [r for r in rows if r.seed < first + seeds]
     counts = deployment.cell_seed_counts(base, seeds)
-    survey.fly(_jobs(ship, opponent, group, names, first, seeds, counts), path, workers, done)
+    survey.fly(_jobs(ship, opponent, group, names, first, seeds, counts, opponent_entry, mirror), path, workers, done)
     rows = phase_rows()
     limit = {code: first + count for code, count in counts.items()}
     by_name = {name: [] for name in names}
@@ -148,7 +163,7 @@ def describe(summary: deployment.Summary) -> dict:
         "harm": round(summary.harm, 4),
         "cells": {c: round(v, 4) for c, v in summary.cell_harm.items()},
         "p90_gap_s": round(summary.p90_gap_seconds, 2),
-        "over_10s": round(summary.over_limit, 3),
+        "over_pace": round(summary.over_limit, 3),
         "no_threat": round(summary.no_threat, 3),
         "alive_at_cap": round(summary.alive_at_cap, 3),
         "seconds": round(summary.seconds, 2),
@@ -183,18 +198,22 @@ def _print(title, table):
         if "decision" in r:
             extra = f"  {r['decision']:8} {r['outcome']:6} +{','.join(r['ahead']) or '-'} -{','.join(r['behind']) or '-'}  {r['pooled']}"
         print(f"  {name:18} H {r['harm']:.4f}  [{cells}]  P90 {r['p90_gap_s']:5.2f}s  "
-              f"over10 {r['over_10s']:.2f}  n {r['deployments']}{extra}", flush=True)
+              f"over {r['over_pace']:.2f}  n {r['deployments']}{extra}", flush=True)
 
 
-def screen(ship, opponent, block, out_dir: Path, workers=20, names=None):
-    group = candidates(ship, opponent)
+def screen(ship, opponent, block, out_dir: Path, workers=20, names=None, *,
+           current: ShipBehaviour | None = None, opponent_entry: ShipBehaviour | None = None, mirror=False):
+    group = candidates(ship, opponent, current)
+    if current is not None:
+        group[INCUMBENT] = (current, None)
     names = list(names or group)
+    phase = {"opponent_entry": opponent_entry, "mirror": mirror}
     select_first, confirm_first = block_seeds(block)
     stem = out_dir / f"{ship}_vs_{opponent}_b{block}"
     path = stem.with_suffix(".csv")
     done = {survey.row_key(r) for r in survey.read_rows(path)}
     selection = judge(fly_phase(ship, opponent, group, names, select_first, SELECTION_SEEDS,
-                                path, workers, done))
+                                path, workers, done, **phase))
     _print(f"Selection {ship} vs {opponent}, seeds {select_first}+", selection)
     eligible = [n for n, r in selection.items() if r.get("decision") == "promote"]
     review = [n for n, r in selection.items() if r.get("decision") == "review"]
@@ -210,7 +229,7 @@ def screen(ship, opponent, block, out_dir: Path, workers=20, names=None):
     }
     if chosen is not None:
         confirmation = judge(fly_phase(ship, opponent, group, [INCUMBENT, chosen], confirm_first,
-                                       CONFIRMATION_SEEDS, path, workers, done))
+                                       CONFIRMATION_SEEDS, path, workers, done, **phase))
         _print(f"Confirmation {ship} vs {opponent}, seeds {confirm_first}+", confirmation)
         report["confirmation"] = confirmation
         decision = confirmation[chosen]["decision"]
@@ -239,6 +258,21 @@ def confirm_only(ship, opponent, block, name, out_dir: Path, workers=20):
               "change": _change_text(group[name][1]), "confirmation": table}
     stem.with_suffix(".json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+def fly_profile(ship, opponent, entry, opponent_entry, block, out_dir: Path, workers=20, tag="profile"):
+    """Fly ``entry`` against ``opponent_entry`` on block K's confirmation
+    seeds; return the summary. Pair settling flies every pair of settings
+    in a cycle on the same block to choose between them."""
+
+    _, confirm_first = block_seeds(block)
+    group = {INCUMBENT: (entry, None)}
+    stem = out_dir / f"{ship}_vs_{opponent}_b{block}_{tag}"
+    path = stem.with_suffix(".csv")
+    done = {survey.row_key(r) for r in survey.read_rows(path)}
+    rows = fly_phase(ship, opponent, group, [INCUMBENT], confirm_first, CONFIRMATION_SEEDS, path, workers, done,
+                     opponent_entry=opponent_entry)[INCUMBENT]
+    return describe(deployment.summarise(rows))
 
 
 def _change_text(change):

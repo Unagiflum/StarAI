@@ -1950,6 +1950,53 @@ Kept, with a challenger that did not win:
 
 The other 119 new pairings kept their incumbents.
 
+**Pace rule relaxed, and pair settling (user decisions, 2026-11-25).**
+
+- **Pace limit 15 s** (was 10 s), still the P90 of each deployment's
+  longest quiet spell. The screen's column is now `over_pace`.
+- **"No slower" allowance.** A challenger that misses the limit can
+  still be judged on harm, but only if the incumbent misses it too and
+  the challenger's P90 is no more than 1 s slower. Otherwise it is
+  kept. "Tied" promotes only a challenger that meets the limit an
+  incumbent misses.
+- **No limpet-start screen.** Vux limpets are the only debuff that
+  outlives the ship that applied it. They count as harm dealt for that
+  reason. Orz marines die with their Orz. Strong and weak starts cover
+  the rest.
+- **Rules per pairing, settled one pairing at a time.** A ship's rule
+  against one opponent touches only the fights between the two, so each
+  of the 300 pairings and 25 mirrors can be settled on its own
+  (`pair_settle`):
+  - The two sides take turns: a `deployment_screen` of one side, flown
+    against the other side's current setting (`ArenaMatch.opponent_entry`).
+  - A promoted challenger becomes that side's setting for the rest of
+    the pairing, and the next screen starts from it.
+  - The pairing is settled when both sides keep in a row.
+  - **Mirrors** fly every challenger on both sides. A mirror rule
+    changes both, which is what went wrong with the Arilou above.
+  - **Cap.** Each side gets at most 4 screens. If a pair of settings
+    recurs (a cycle), or a side reaches the cap, every pair visited (in
+    the cycle, or all of them) is flown on the same 100 fresh seeds per
+    cell. The quickest pace wins, taken as the slower side's P90; ties
+    go to the most harm dealt by both sides.
+  - Each pairing gets a report (`*_pair.json`) listing its settings as
+    fields that differ from the table. Promotion into `behaviours.py` is
+    by hand.
+- **New challengers for a band:** chase inside the near edge, and the
+  other approach style. A back-off band gets the predictive one (60
+  px/s, run 180°); any other band gets back-off (full speed, run 110°,
+  back off). A screen started from a setting other than the table's also
+  offers the table's own rule as "defaults".
+
+Flying both sides' table rules as explicit entries is neutral. It
+matches the default flight on all 625 ordered pairings (SS and WW,
+480 frames), and `test_baseline_arena` checks one.
+
+Pair settling runs in this order:
+1. pairings with known gains or open review items;
+2. the 25 mirrors, slowest survey P90 first;
+3. the other pairings, by the slower side's survey P90.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,

@@ -135,6 +135,15 @@ class ArenaFightTests(unittest.TestCase):
 
         self.assertEqual(replace(same, variant="default"), default)
         self.assertNotEqual(replace(close, variant="default"), default)
+        # The opponent's rule against the ship, given as an entry, flies
+        # as its own does.
+        theirs = replace(ship_behaviour("Mycon", "Spathi"), opponents={})
+        both = run_match(ArenaMatch("Spathi", "Mycon", 2, "same", entry=table, opponent_entry=theirs), frames=240)
+        self.assertEqual(replace(both, variant="default"), default)
+        held = run_match(
+            ArenaMatch("Spathi", "Mycon", 2, opponent_entry=replace(theirs, band=Band(0.0, 300.0))), frames=240
+        )
+        self.assertNotEqual(held, default)
         # λ is the ship's own, whatever the entry.
         self.assertEqual(close.harm_taken_weight, table.harm_taken_weight)
 
