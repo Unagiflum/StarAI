@@ -1444,6 +1444,109 @@ python -m work.measurements.return_screen Utwig Spathi --first 10000 --seeds 20 
 python -m work.measurements.return_screen Utwig Spathi --first 11000 --seeds 100 --variants default former_band no_band --csv utwig_last_check.csv
 ```
 
+#### Deployment measurement for every matchup (2026-11-24)
+
+Most of the 25 ships' rules were chosen under the respawn score, and only
+Orz vs Chmmr and Spathi vs Utwig have been screened per deployment. Before
+re-evaluating every ship, the deployment measurement was generalised from
+the pilot's two matchups to every ship and opponent
+(`src/training/baseline/deployment.py`). The pilot and `return_screen` now
+use it.
+
+**Credible attack, by weapon kind.** A frame of an active deployment is
+under pressure when one of these holds for the starting hull.
+
+| Kind | Ships | Pressure |
+|---|---|---|
+| Any weapon that connects | All | The step credits it with Phase 5 damage or kill harm, including satellite damage, limpets, crew pulled by the Syreen song and ram damage. |
+| Defended hit | All | A hit from it reaches the opponent, and a shield (Utwig, Yehat) or the Arilou teleport takes it to nothing. |
+| Aimed shots | Most A1 guns, Chenjesu crystal and shards, Kohr-Ah blades and gas, Thraddash napalm, Ilwrath flame, Druuge cannon | A damaging, non-homing projectile is on course to touch the hull or a live Chmmr satellite within 12 frames of its remaining flight (wrapped relative motion, both collision radii). |
+| Homing launches | Spathi rear missile, Earthling nuke, Mycon plasmoid, Androsynth bubbles, Mmrnmrhm Y-wing missiles, Vux limpets | It could reach the hull or a live satellite within 12 frames at its speed and in its remaining life. A launch out of reach earns nothing. |
+| Lasers | Chmmr, Arilou, Vux, Mmrnmrhm X-form, Slylandro, Chmmr satellites, Kzer-Za fighters | Only by connecting or being defended: a laser strikes in the frame it fires. |
+| Area weapons | Syreen song, Umgah cone, Zoq-Fot-Pik tongue, Shofixti glory device | Only by connecting or being defended, for the same reason. |
+| Boarding | Orz marines | A marine is aboard the opponent, or outbound and on course to touch it. |
+| Fighters | Kzer-Za | A fighter is attacking, not returning, and within its laser range of the opponent. |
+| Ramming | Androsynth blazer | The blazer is on course to touch the hull or a live satellite within 12 frames. |
+| Not an attack | Chenjesu Dogi, Melnorme confusion, Chmmr tractor, Earthling point defence, Slylandro asteroid harvest | These cause no Phase 5 harm to the opponent. |
+
+The quiet clock pauses while either side is out of play: dead, awaiting a
+rebirth, entering, or in the forced wait for the next opponent.
+
+**Pkunk rebirth.** The measurement flies with real rebirth on both sides
+(`run_match(rebirth=True)`, `BattleSimulation.enable_training_rebirth`).
+Each roll comes from its own stream keyed by battle, side, deployment and
+attempt (`ArenaSimulation._attempt_rebirth`), so every setting flown on a
+seed and cell meets the same rolls. Before the first Pkunk death the battle
+is unchanged. The respawn screens keep rebirth off. With it on, the respawn
+score reported alongside differs from the earlier passes for Pkunk
+matchups only.
+
+**Checks.** On Orz vs Chmmr and Spathi vs Utwig, three seeds in all four
+cells, the general measurement gave the same harm as the pilot in all 24
+fights, and the same pressure in all but two Spathi fights. In those two,
+the rear missile's reach rule added frames. No weapon of a lost hull stayed
+in the world (`lingering` is 0), so the death frame still closes the
+deployment. A shadowed `take_damage` must keep its `source` parameter:
+the battle passes the damage source only to handlers that name it, and
+an early version of the observer lost attribution this way. The
+neutrality test caught it.
+
+**Measurement decisions, awaiting approval.**
+
+- **(a) Each cell separately.** The pooled mean let the cells where the
+  opponent starts weak decide: Orz vs Chmmr had 1.473 harm in SW against
+  0.005 in SS. Now each cell is compared on its own, paired by seed. A
+  challenger is better when it is clearly ahead in at least one cell and
+  clearly behind in none (95% interval excluding zero, gap over 5% of the
+  larger mean). Ahead in one cell and behind in another is *mixed* and
+  goes to review, not promotion. The pooled mean gives each cell the same
+  weight whatever its seed count, and is reported with its interval. The
+  P90 quiet spell weights each cell equally too, so extra seeds in one
+  cell cannot move it.
+- **(b) Near-zero harm.** In a cell where both settings deal under 0.05
+  harm per deployment (`NEAR_ZERO_HARM`, about 8% of a full kill of the
+  cheapest ship), pressure frames per deployment decide that cell. A
+  setting that passes the pace limit only by dying early is then behind
+  in that cell, so it cannot displace an incumbent that survives and
+  attacks, even one that misses the pace limit.
+- **(c) More seeds where deployments are short.** After the base seeds,
+  each cell of a pairing flies `floor(1,200 / mean deployment frames)`
+  times the base seeds, from 1 to 8 times (`seeds_for_cell`). The mean is
+  taken over every setting flown in that pairing, so all settings fly the
+  same seeds. The extra fights stop when the deployment ends, so they cost
+  about one deployment each and carry no respawn score.
+
+Promotion (`deployment.decide`) keeps the pilot's pace rules on top of
+these. A challenger must meet the 10 s P90 limit. Against an incumbent
+that meets it, the challenger must be better. Against one that misses it,
+being behind in no cell is enough.
+
+**Survey.** `src/training/baseline/deployment_survey.py` flies every
+ship's current rule against every opponent, 625 pairings. Where the ship
+holds a per-opponent override (148 pairings), it also flies the ship's
+defaults without that override. Base seeds are 12000–12004 in all four
+cells, at full length, with both scores, followed by the short-cell
+seeds. It flags each pairing:
+
+- `pace`: P90 over 10 s;
+- `hard_zero`: under 0.05 harm in both cells where the opponent starts
+  strong;
+- `fast_death`: under 0.05 harm in a hard cell whose deployments average
+  under 10 s, where the pace limit cannot bite;
+- `replacements`: respawn harm at least twice the deployment harm;
+- `defaults_better`: the defaults beat the override per deployment, with
+  `_respawn_choice` added when the override is not behind on the respawn
+  score, as with the Orz base band;
+- `defaults_mixed`: the defaults are mixed against the override.
+
+Tests: `tests/test_deployment.py`, with no builds. They cover the
+classification of every weapon kind, the reach and intercept rules,
+defended hits and rams, the paused clock, keyed and repeatable rebirth
+rolls that leave the battle stream alone, a rebirth inside one deployment,
+an early stop that changes nothing, an observer that keeps the arena
+result, the cell-weighted P90 and mean, the near-zero rule, mixed
+outcomes, the seed plan and the survey's CSV round trip.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,

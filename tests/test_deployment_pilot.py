@@ -40,7 +40,7 @@ class DeploymentPilotTests(unittest.TestCase):
         sim = SimpleNamespace(player1=orz, player2=chmmr, world=SimpleNamespace(objects=[]),
                               training_event_ledger=SimpleNamespace(events=events), entry=None,
                               training_episode_deaths=(), training_episode_kills=())
-        observer = pilot.Deployment(facing_shield=False)
+        observer = pilot.Deployment()
         observer.on_step(sim)
         shot = SimpleNamespace(parent=orz)
         events.extend([
@@ -62,7 +62,7 @@ class DeploymentPilotTests(unittest.TestCase):
 
     def test_pilot_observation_preserves_the_original_arena_result(self):
         match = arena.ArenaMatch("Spathi", "Utwig", seed=0)
-        observer = pilot.Deployment(facing_shield=True)
+        observer = pilot.Deployment()
         result = arena.run_match(match, frames=240, on_step=observer.on_step)
         self.assertEqual(result, arena.run_match(match, frames=240))
         self.assertEqual(observer.frames, 240)
@@ -84,9 +84,3 @@ class DeploymentPilotTests(unittest.TestCase):
         self.assertTrue(pilot.eligible_challenger(slow, rows(2.0, 0)))
         self.assertFalse(pilot.eligible_challenger(slow, rows(0.1, 0)))
         self.assertEqual(pilot.p90_gap(rows(0.0, 0)[:9] + slow[-1:]), 0)
-
-    def test_training_replacements_cannot_be_scored_as_rebirths(self):
-        with self.assertRaises(ValueError):
-            pilot.measure(arena.ArenaMatch("Pkunk", "Utwig", seed=0))
-        with self.assertRaises(ValueError):
-            pilot.measure(arena.ArenaMatch("Orz", "Pkunk", seed=0))
