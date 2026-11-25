@@ -2136,6 +2136,47 @@ The Mycon screens these five challengers against every opponent (blocks
 resumes. The regeneration challengers stay in every Mycon pairing's
 challenger set (`deployment_screen.SPECIAL_CHALLENGERS`).
 
+**Mycon regeneration screen results.** Change in deployment harm from the
+current rule (selection seeds, 20 per cell), with each challenger's
+outcome over 25 opponents:
+
+| Challenger | Better | Tied | Mixed | Worse |
+|---|---:|---:|---:|---:|
+| `save_regenerate` | 0 | 4 | 0 | 21 |
+| `save_regenerate_8` | 0 | 4 | 1 | 20 |
+| `save_regenerate_out_of_reach` | 7 | 11 | 0 | 7 |
+| `retreat_regenerate` | 4 | 3 | 0 | 18 |
+| `retreat_regenerate_firing` | 6 | 3 | 2 | 14 |
+
+Holding fire costs most when the Mycon starts weak: with 15 crew to win
+back, it holds fire nearly throughout and deals almost nothing in the
+weak-Mycon cells. No challenger is worth a base change, so the base keeps
+`mycon_regenerate` (with the idle rule).
+
+Promoted on the confirmation seeds:
+
+| Opponent | Setting | Pooled [95%] | Cells ahead | P90 |
+|---|---|---|---|---|
+| Thraddash | `retreat_regenerate` | +0.701 [+0.602, +0.801] | all four | 20.8 s to 20.8 s |
+| Yehat | `retreat_regenerate_firing` | +0.745 [+0.617, +0.873] | all four | 7.4 s to 8.3 s |
+| Druuge | `retreat_regenerate_firing` | +0.280 [+0.204, +0.355] | all four | 38.2 s to 34.4 s |
+| Kohr-Ah | `retreat_regenerate_firing` | +0.013 [+0.005, +0.021] | all four | 15.5 s to 21.0 s |
+| Ilwrath | `save_regenerate_out_of_reach` | +0.155 [+0.089, +0.220] | WS, WW | 57.2 s to 57.2 s |
+| Mycon mirror | `save_regenerate_out_of_reach` | +0.078 [+0.013, +0.142] | WS, WW | 26.4 s to 26.5 s |
+
+Not promoted:
+- **Spathi:** `retreat_regenerate_firing` was tied on confirmation
+  (+0.268 [+0.055, +0.482], ahead in no single cell); kept.
+- **Utwig:** `save_regenerate_out_of_reach` was tied (+0.016); kept.
+- **Mmrnmrhm:** `retreat_regenerate_firing` was mixed (ahead in WW,
+  behind in SS); review.
+- **Syreen:** `retreat_regenerate_firing` was mixed on selection; review.
+
+Pair settling offers these challengers again in every Mycon pairing.
+Holding fire to win back crew from a weak start looks too greedy. A
+trigger on a crew level rather than on crew lost may serve the weak
+cells better; it is not yet tried.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
