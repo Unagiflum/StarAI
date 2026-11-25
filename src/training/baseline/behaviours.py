@@ -298,8 +298,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             ),
             # Against the Thraddash, pass 3. Against the Syreen, deployment
             # screen (block 90): +1.388 harm per deployment [+1.273,
-            # +1.503], P90 8.0 s against 17.0 s.
-            **dict.fromkeys(("Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
+            # +1.503], P90 8.0 s against 17.0 s. In the mirror, deployment
+            # screen (block 221): +0.045 [+0.025, +0.064], P90 6.7 s
+            # against 20.2 s.
+            **dict.fromkeys(("Arilou", "Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
             # Recheck after the user notes: against the Zoq-Fot-Pik, which no
             # longer lunges, a back-off band at 0.7-1 of the laser's reach.
             "ZoqFotPik": {"band": Band(280.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -570,10 +572,14 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         specials=("pkunk_insult",),
         band=Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
         weapons=(WeaponUse(FIRE_AIMED, tolerance=45.0), None),
-        # Per opponent (the pass 2 sweep): farther or nearer.
+        # Per opponent (the pass 2 sweep): farther or nearer. Farther against
+        # the Slylandro and Kohr-Ah by deployment screen (blocks 226, 265):
+        # +0.191 harm per deployment [+0.141, +0.241] and +0.031 [+0.021,
+        # +0.040], ahead in all four cells, both within the pace limit.
         opponents={
             **dict.fromkeys(
-                ("Androsynth", "Spathi"), {"band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True)}
+                ("Androsynth", "KohrAh", "Slylandro", "Spathi"),
+                {"band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             ),
             "Syreen": {"band": Band(105.0, 245.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             # Confused by the Melnorme, it thrusts only with the spinning
@@ -760,6 +766,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Earthling": {"band": Band(700.0, 1200.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             # Farther again after the tolerance check.
             "KzerZa": {"band": Band(1183.0, 2028.0, approach_speed=60.0)},
+            # Deployment screen (block 261): farther. Harm stays near zero
+            # (0.019 to 0.026 per deployment); it led on pressure in all
+            # four cells, P90 5.75 s against 7.25 s.
+            "Utwig": {"band": Band(910.0, 1560.0, approach_speed=60.0)},
         },
     ),
     # The Umgah against 11 opponents (user note, 2026-11-24): its hop runs
@@ -836,7 +846,17 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Shofixti": {"specials": ("shield_glory",), "band": None},
             # Pass 2: predictive, off or farther.
             "Ilwrath": {"band": Band(100.0, 700.0, approach_speed=60.0)},
-            **dict.fromkeys(("Melnorme", "Slylandro"), {"band": None}),
+            "Melnorme": {"band": None},
+            # Deployment screen (block 247): the guns fire within 60
+            # degrees, +0.383 harm per deployment [+0.220, +0.546], P90
+            # 9.46 s against 10.33 s.
+            "Slylandro": {
+                "band": None,
+                "weapons": (
+                    WeaponUse(FIRE_AIMED, tolerance=60.0),
+                    WeaponUse(FIRE_DEFEND, threat_seconds=0.2, on_crew_loss=True),
+                ),
+            },
             **dict.fromkeys(
                 ("Supox", "Vux"),
                 {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -886,6 +906,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 ),
                 "recharge_battery": None,
             },
+            # Deployment screens (blocks 266, 270): harm stays near zero
+            # against both; each led on pressure frames within the pace
+            # limit. No recharging against the Yehat; against the
+            # Shofixti, close in to 100.
+            "Yehat": {"recharge_battery": None, "recharge_resume": None},
+            "Shofixti": {"band": Band(0.0, 100.0)},
         },
     ),
 }
