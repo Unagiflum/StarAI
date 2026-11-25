@@ -2078,6 +2078,64 @@ settling. Both new fields default to off, so the table flies as before.
 Pair settling restarts with these challengers on the same queue, from
 block 5000, into `pair_settle2/`.
 
+It settled 12 pairings before it was stopped for the Mycon (below). The
+Mycon vs Spathi pairing it had started was moved to
+`pair_settle2/superseded_mycon/`.
+
+**Mycon regeneration (2026-11-25).** In play, a Mycon with a full
+battery and crew below full never regenerated, even after its opponent
+was destroyed. There were three causes:
+
+- The controller runs no strategy with no opponent in view, so
+  regeneration never ran then.
+- The rule regenerated only with more than a full regeneration's worth
+  (4) of crew lost.
+- The plasmoid fires whenever it can. When it fires in the same frame as
+  regeneration, the game takes it first, leaving 20 of the 40 battery
+  that regeneration costs. A probe of 200 fights (seeds 0–1, 4 cells,
+  every opponent) found 0.0–0.2 regenerations a fight and a mean battery
+  of about 10.
+
+Changes:
+
+- **Idle rule.** With no opponent in view, any lost crew is regenerated,
+  battery allowing (`strategies.IDLE_RULES`, run by the controller).
+- **Saving rules** (screen challengers). These hold fire while the
+  battery fills, then regenerate and hold that frame's plasmoid:
+  - `save_regenerate`: holds fire once 4 crew are lost;
+  - `save_regenerate_8`: holds fire once 8 crew are lost;
+  - `save_regenerate_out_of_reach`: holds fire once 4 crew are lost, but
+    still fires within the plasmoid's reach.
+
+  On the same probe, `save_regenerate` regenerated 2–6 times a fight but
+  fired a third as often.
+- **Retreat rules** (screen challengers, at the user's suggestion). The
+  Mycon is a long-strategy ship: it can regenerate slowly while holding
+  off attacks with the gravity whip, so the opponent must press the
+  attack and track it down. While a full regeneration fits, the Mycon:
+  - keeps out of the opponent's reach as the recharge retreat does;
+  - otherwise makes for the planet to whip round it;
+  - holds fire (`retreat_regenerate`) or fires only within reach
+    (`retreat_regenerate_firing`);
+  - regenerates once the battery is full.
+- **A long window for the Mycon.** Deployment harm counts only harm dealt
+  before the cap, so regeneration pays only if it buys time to deal
+  more. Before this change, the Mycon was still alive at the 1,200-frame
+  cap in up to 80% of deployments against weaker opponents, and its P90
+  missed 15 s against many. Its window is now:
+  - deployments capped at 2,400 frames (`deployment.DEPLOYMENT_FRAMES`);
+  - a 30 s pace limit (`deployment.PACE_LIMITS`);
+  - its regenerations count as pressure (`REGENERATING_SHIPS`), since
+    they make the opponent press the attack.
+
+  Other ships' measurements, including theirs against the Mycon, are
+  unchanged.
+
+The Mycon screens these five challengers against every opponent (blocks
+9000–9024, `deployment_screens/mycon_regen/`) before pair settling
+resumes. The regeneration challengers stay in every Mycon pairing's
+challenger set (`deployment_screen.SPECIAL_CHALLENGERS`).
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
