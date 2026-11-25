@@ -1777,19 +1777,73 @@ out.
   Chmmr against the Thraddash and Druuge. Many challengers flew exactly
   like the incumbent, so the setting never comes into play there.
 
-**Gains blocked by the pace rule.** In these, selection found a
-challenger clearly ahead on harm and no slower than the incumbent. The
-approved rule kept the incumbent because the challenger still misses
-10 s. Whether a challenger no slower than an incumbent that misses the
-limit may be promoted is the user's decision. The three largest are
-being confirmed on fresh seeds as evidence, without promotion.
+**Batch 4** (blocks 92–155) had three parts:
 
-| Ship vs opponent | Challenger | Selection gain [95% CI] | P90, incumbent to challenger |
-|---|---|---|---|
-| Kzer-Za vs Chenjesu | Defaults (no band) | +0.709 [+0.381, +1.036] | 12.21 s to 12.21 s |
-| Melnorme vs Zoq-Fot-Pik | No band | +0.489 [+0.172, +0.805] | 28.83 s to 21.33 s |
-| Zoq-Fot-Pik vs Vux | No recharge | +0.189 [+0.103, +0.275] | 28.50 s to 25.62 s |
-| Thraddash vs Androsynth | No band | +0.049 [+0.010, +0.089] | 50.00 s to 50.00 s |
+- the reciprocal recheck of the Syreen against the promoted Arilou;
+- confirmations of the three largest gains the pace rule blocked in
+  batches 1–3;
+- the next 60 Tier C pairings.
+
+It promoted nothing.
+
+- **Syreen vs Arilou: kept, for review.** On selection the 1.3× band
+  was ahead, +0.958, at a 7.92 s P90. On 1,500 confirmation deployments
+  it was mixed:
+  - ahead where the Syreen starts weak (SW, WW);
+  - behind where both start strong (SS, 1.725 to 1.503).
+
+  Pooled it gained +1.083 [+0.992, +1.174], at a P90 of 7.75 s against
+  the incumbent's 7.58 s. Under the approved rule a mixed result goes to
+  review.
+- **Yehat vs Shofixti: kept, for review.** The base band (100–700) was
+  mixed on selection:
+  - pooled +0.479 [+0.309, +0.649];
+  - ahead in SS and SW, behind in WS (0.121 to 0.050);
+  - P90 6.33 s against the incumbent's 21.75 s.
+
+  It is being confirmed in batch 5.
+- **59 kept.** Only 3 of these 60 incumbents meet the pace limit, so
+  nearly every gain fell to the pace rule (table below). One of the three
+  is the Orz against the Melnorme. There no band gained +0.241, but its
+  P90 of 11.79 s missed the limit that the incumbent (9.42 s) meets.
+  Keeping the incumbent there is right under any rule.
+
+**Gains blocked by the pace rule.** In these, selection found a
+challenger clearly ahead on harm. The approved rule kept the incumbent
+because the challenger still misses 10 s. Whether to promote a challenger
+that is no slower than an incumbent missing the limit is the user's
+decision.
+
+Confirmations fly 100 fresh seeds per cell and promote nothing. Every
+confirmation so far has held:
+
+- **Melnorme vs Zoq-Fot-Pik:** the pace gain also held (35.38 s to
+  21.04 s).
+- **Kzer-Za vs Chenjesu:** the defaults' P90 came out 0.45 s slower than
+  the incumbent's.
+- **Zoq-Fot-Pik vs Vux:** the challenger's P90 came out 1.88 s slower.
+
+| Ship vs opponent | Challenger | Selection gain [95% CI] | Selection P90, incumbent to challenger | Confirmation |
+|---|---|---|---|---|
+| Utwig vs Spathi | No band | +3.902 [+3.712, +4.091] | 19.17 s to 11.38 s | batch 5 |
+| Kzer-Za vs Chenjesu | Defaults (no band) | +0.709 [+0.381, +1.036] | 12.21 s to 12.21 s | +0.563 [+0.408, +0.718], all four cells ahead; 12.17 s to 12.62 s |
+| Melnorme vs Zoq-Fot-Pik | No band | +0.489 [+0.172, +0.805] | 28.83 s to 21.33 s | +0.362 [+0.231, +0.493], ahead SS and WS; 35.38 s to 21.04 s |
+| Utwig vs Arilou | No band | +0.398 [+0.019, +0.777] | 22.58 s to 18.25 s | batch 5 |
+| Spathi vs Spathi | No band | +0.279 [+0.114, +0.443] | 22.83 s to 17.08 s | batch 5 |
+| Druuge vs Chenjesu | Defaults | +0.243 [+0.116, +0.370] | 24.50 s to 23.58 s | batch 5 |
+| Thraddash vs Vux | No band | +0.210 [+0.117, +0.303] | 26.50 s to 22.00 s | batch 5 |
+| Zoq-Fot-Pik vs Vux | No recharge | +0.189 [+0.103, +0.275] | 28.50 s to 25.62 s | +0.129 [+0.095, +0.163], all four cells ahead; 33.33 s to 35.21 s |
+| Thraddash vs Syreen | No band | +0.111 [+0.059, +0.164] | 24.38 s to 16.21 s | batch 5 |
+| Thraddash vs Androsynth | No band | +0.049 [+0.010, +0.089] | 50.00 s to 50.00 s | not flown |
+
+Two larger gains came with a slower P90, so even the relaxed rule above
+would not admit them. They are being confirmed so the user can weigh
+them:
+
+| Ship vs opponent | Challenger | Selection gain [95% CI] | Selection P90, incumbent to challenger | Confirmation |
+|---|---|---|---|---|
+| Mycon vs Spathi | Band at 50–90% of reach | +1.236 [+1.009, +1.464] | 17.42 s to 20.58 s | batch 5 |
+| Thraddash vs Syreen | 1.3× farther band | +1.172 [+1.046, +1.297] | 24.38 s to 27.00 s | batch 5 |
 
 `deployment_screen --confirm NAME` (and `SHIP:OPPONENT:NAME` in a
 batch) flies only that confirmation.
