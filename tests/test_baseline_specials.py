@@ -26,7 +26,14 @@ SPECIALS = {
     "Melnorme": ("Mycon", ("melnorme_charge",), ("melnorme_aim",), None),
     "Mycon": (
         "Spathi",
-        ("mycon_regenerate", "mycon_save_regenerate", "mycon_save_regenerate_8", "mycon_save_regenerate_out_of_reach"),
+        (
+            "mycon_regenerate",
+            "mycon_save_regenerate",
+            "mycon_save_regenerate_8",
+            "mycon_save_regenerate_out_of_reach",
+            "mycon_retreat_regenerate",
+            "mycon_retreat_regenerate_firing",
+        ),
         ("gravity_whip_when_slow", "mycon_plasmoid"),
         None,
     ),

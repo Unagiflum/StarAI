@@ -73,10 +73,29 @@ from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
 PACE_LIMIT = 15 * const.FPS
+# Ships flown to a long strategy: a longer deployment cap and pace limit.
+# The Mycon breaks off to regenerate and makes the opponent press it.
+DEPLOYMENT_FRAMES = {"Mycon": 2 * arena.DEFAULT_FRAMES}
+PACE_LIMITS = {"Mycon": 30 * const.FPS}
+# Ships whose own regeneration counts as pressure: it makes the opponent
+# press the attack.
+REGENERATING_SHIPS = frozenset({"Mycon"})
 # How much slower than an incumbent that misses the pace limit a
 # challenger that misses it too may be and still count as no slower.
 NO_SLOWER_ALLOWANCE = 1 * const.FPS
 PACE_QUANTILE = 0.9
+
+
+def pace_limit(ship: str) -> int:
+    """The longest quiet spell the ship's P90 may reach."""
+
+    return PACE_LIMITS.get(ship, PACE_LIMIT)
+
+
+def deployment_frames(ship: str) -> int:
+    """The frame cap of the ship's deployments."""
+
+    return DEPLOYMENT_FRAMES.get(ship, arena.DEFAULT_FRAMES)
 # A marine or fighter launch counts this long; afterwards only its harm.
 LAUNCH_CREDIT_SECONDS = 3
 LAUNCH_CREDIT_FRAMES = LAUNCH_CREDIT_SECONDS * const.FPS
@@ -376,7 +395,13 @@ class Deployment:
             if self.can_fight:
                 self._judge_launches(simulation, step)
             attempting = step <= self.pressure_until
-            self.pace.step(self.can_fight, dealt or self.defended or self.ram or attempting)
+            ship = self.before.self_ship
+            regenerated = (
+                simulation.player1 is ship
+                and getattr(ship, "name", None) in REGENERATING_SHIPS
+                and ship.current_hp > self.before.self_crew
+            )
+            self.pace.step(self.can_fight, dealt or self.defended or self.ram or attempting or regenerated)
             self.frames = step
             if 2 in simulation.training_episode_deaths and 1 in simulation.training_episode_kills:
                 self.kills += 1
@@ -438,7 +463,9 @@ def measure(match, full=True):
 
     deployment = Deployment()
     stop = None if full else (lambda: deployment.lost)
-    legacy = arena.run_match(match, on_step=deployment.on_step, rebirth=True, stop=stop)
+    legacy = arena.run_match(
+        match, frames=deployment_frames(match.ship), on_step=deployment.on_step, rebirth=True, stop=stop
+    )
     totals = deployment.harm.totals
     full_fight = full or not deployment.lost
     return DeploymentResult(
@@ -610,7 +637,8 @@ def compare(base, other) -> Verdict:
 def decide(incumbent, challenger) -> str:
     """``promote``, ``keep`` or ``review`` for a challenger on one seed block.
 
-    Pace first. Against an incumbent that meets the pace limit, the
+    Pace first, against the ship's ``pace_limit``. Against an incumbent
+    that meets it, the
     challenger must meet it too. Against one that misses it, a challenger
     that also misses it must be no slower (within ``NO_SLOWER_ALLOWANCE``).
     Then harm: the challenger must be clearly ahead in a cell and behind in
@@ -621,8 +649,9 @@ def decide(incumbent, challenger) -> str:
 
     verdict = compare(incumbent, challenger)
     incumbent_gap, challenger_gap = p90_gap(incumbent), p90_gap(challenger)
-    incumbent_meets = incumbent_gap <= PACE_LIMIT
-    challenger_meets = challenger_gap <= PACE_LIMIT
+    limit = pace_limit(next(iter(challenger)).ship) if challenger else PACE_LIMIT
+    incumbent_meets = incumbent_gap <= limit
+    challenger_meets = challenger_gap <= limit
     if not challenger_meets and (incumbent_meets or challenger_gap > incumbent_gap + NO_SLOWER_ALLOWANCE):
         return "keep"
     if verdict.outcome == "mixed":
@@ -648,9 +677,11 @@ def cell_seed_counts(rows: Iterable, base_seeds: int) -> dict[str, int]:
     pairing, so all settings fly the same extra seeds."""
 
     frames = defaultdict(list)
+    cap = arena.DEFAULT_FRAMES
     for row in rows:
         frames[row.cell].append(row.frames)
-    return {cell: seeds_for_cell(statistics.fmean(values), base_seeds) for cell, values in frames.items()}
+        cap = deployment_frames(row.ship)
+    return {cell: seeds_for_cell(statistics.fmean(values), base_seeds, cap) for cell, values in frames.items()}
 
 
 @dataclass(frozen=True)
@@ -682,7 +713,7 @@ def summarise(rows: Sequence) -> Summary:
         cell_pressure={c: statistics.fmean(r.pressure_frames for r in g) for c, g in cells.items()},
         cell_seconds={c: statistics.fmean(r.frames for r in g) / const.FPS for c, g in cells.items()},
         p90_gap_seconds=p90_gap(rows) / const.FPS,
-        over_limit=cell_share(rows, lambda r: r.longest_gap > PACE_LIMIT),
+        over_limit=cell_share(rows, lambda r: r.longest_gap > pace_limit(r.ship)),
         no_threat=cell_share(rows, lambda r: r.pressure_frames == 0),
         alive_at_cap=cell_share(rows, lambda r: r.survived_cap),
         seconds=cell_mean(rows, lambda r: r.frames) / const.FPS,
