@@ -1808,42 +1808,93 @@ It promoted nothing.
   P90 of 11.79 s missed the limit that the incumbent (9.42 s) meets.
   Keeping the incumbent there is right under any rule.
 
+**Batch 5** (blocks 156–270) had two parts: confirmations of the
+pace-blocked gains (156–164) and the last 106 Tier C pairings
+(165–270). Of those 106 incumbents, 33 meet the pace limit. It promoted
+seven settings. Each challenger was better on confirmation, met the pace
+limit and was behind in no cell:
+
+| Ship vs opponent | Promoted | Confirmation, deployments | Gain [95% CI] | P90, incumbent to challenger |
+|---|---|---|---|---|
+| Yehat vs Slylandro | Guns within 60° | 500 | +0.383 [+0.220, +0.546], 4.988 to 5.371; ahead SS and WW | 10.33 s to 9.46 s |
+| Pkunk vs Slylandro | 1.3× farther band (195–455) | 1,200 | +0.191 [+0.141, +0.241], 1.272 to 1.462; all cells | 6.71 s to 5.42 s |
+| Arilou vs Arilou | No band | 2,600 | +0.045 [+0.025, +0.064]; ahead SW | 20.17 s to 6.67 s |
+| Pkunk vs Kohr-Ah | 1.3× farther band (195–455) | 2,000 | +0.031 [+0.021, +0.040], 0.036 to 0.067; all cells | 5.67 s to 5.25 s |
+| Thraddash vs Utwig | 1.3× farther band (910–1560) | 1,300 | +0.007 [−0.002, +0.016], 0.019 to 0.026; all cells on pressure | 7.25 s to 5.75 s |
+| Zoq-Fot-Pik vs Yehat | No recharging | 3,200 | +0.001 [−0.000, +0.001], 0.018 both; SS and SW on pressure | 4.54 s to 4.71 s |
+| Zoq-Fot-Pik vs Shofixti | Close in to 100 | 3,200 | +0.001 [+0.000, +0.001], 0.002 to 0.003; all cells on pressure | 3.00 s to 4.88 s |
+
+The last three pairings deal near-zero harm either way. Their cells were
+decided by pressure frames per deployment (decision b). The Thraddash
+against the Utwig also lives three times as long (22.2 s, was 7.3 s).
+The reverses and the Arilou mirror are rechecked in batch 6.
+
+Kept:
+
+- **Yehat vs Shofixti: kept, for review.** The base band's confirmation,
+  1,200 deployments, was mixed:
+  - pooled +0.506 [+0.426, +0.587];
+  - ahead in SS and SW;
+  - behind in WS (0.139 to 0.052) and WW (0.631 to 0.381);
+  - P90 6.33 s against the incumbent's 16.62 s.
+
+  It trades the Yehat's harm when it starts weak for more when it
+  starts strong.
+- **Zoq-Fot-Pik vs Ilwrath: kept.** On selection, weapon 1 without its
+  battery reserve was better within pace. On 800 confirmation
+  deployments it was mixed: +0.494 [+0.366, +0.622], behind in WS, with
+  a P90 of 10.21 s.
+- **Utwig vs Orz: kept.** No band gained +1.232 on selection but slowed
+  the P90 from 9.62 s to 22.79 s. Keeping the incumbent, which meets the
+  pace limit, is right under any rule.
+- **Syreen vs Orz (farther) and Chmmr vs Utwig (60° aim): kept.** Both
+  were better on selection; on confirmation one was worse and the other
+  mixed.
+- **Four "review" results that are not worth a decision:**
+  - Chmmr vs Zoq-Fot-Pik;
+  - Yehat vs Ilwrath;
+  - Shofixti vs Kohr-Ah;
+  - Zoq-Fot-Pik vs Kohr-Ah.
+
+  Each was mixed on selection, with a pooled loss or a gain under 0.03.
+- **The other 91 Tier C pairings: kept.**
+
 **Gains blocked by the pace rule.** In these, selection found a
 challenger clearly ahead on harm. The approved rule kept the incumbent
 because the challenger still misses 10 s. Whether to promote a challenger
 that is no slower than an incumbent missing the limit is the user's
 decision.
 
-Confirmations fly 100 fresh seeds per cell and promote nothing. Every
-confirmation so far has held:
-
-- **Melnorme vs Zoq-Fot-Pik:** the pace gain also held (35.38 s to
-  21.04 s).
-- **Kzer-Za vs Chenjesu:** the defaults' P90 came out 0.45 s slower than
-  the incumbent's.
-- **Zoq-Fot-Pik vs Vux:** the challenger's P90 came out 1.88 s slower.
+Confirmations fly 100 fresh seeds per cell and promote nothing. Eight of
+nine held. The Utwig against the Arilou did not: its no-band
+confirmation was mixed, +0.026 [−0.157, +0.210], and slower.
 
 | Ship vs opponent | Challenger | Selection gain [95% CI] | Selection P90, incumbent to challenger | Confirmation |
 |---|---|---|---|---|
-| Utwig vs Spathi | No band | +3.902 [+3.712, +4.091] | 19.17 s to 11.38 s | batch 5 |
+| Utwig vs Spathi | No band | +3.902 [+3.712, +4.091] | 19.17 s to 11.38 s | +3.760 [+3.659, +3.861], all four cells ahead; 20.29 s to 12.21 s |
 | Kzer-Za vs Chenjesu | Defaults (no band) | +0.709 [+0.381, +1.036] | 12.21 s to 12.21 s | +0.563 [+0.408, +0.718], all four cells ahead; 12.17 s to 12.62 s |
 | Melnorme vs Zoq-Fot-Pik | No band | +0.489 [+0.172, +0.805] | 28.83 s to 21.33 s | +0.362 [+0.231, +0.493], ahead SS and WS; 35.38 s to 21.04 s |
-| Utwig vs Arilou | No band | +0.398 [+0.019, +0.777] | 22.58 s to 18.25 s | batch 5 |
-| Spathi vs Spathi | No band | +0.279 [+0.114, +0.443] | 22.83 s to 17.08 s | batch 5 |
-| Druuge vs Chenjesu | Defaults | +0.243 [+0.116, +0.370] | 24.50 s to 23.58 s | batch 5 |
-| Thraddash vs Vux | No band | +0.210 [+0.117, +0.303] | 26.50 s to 22.00 s | batch 5 |
+| Utwig vs Arilou | No band | +0.398 [+0.019, +0.777] | 22.58 s to 18.25 s | Did not hold: mixed, +0.026 [−0.157, +0.210]; 18.04 s to 21.21 s |
+| Spathi vs Spathi | No band | +0.279 [+0.114, +0.443] | 22.83 s to 17.08 s | +0.299 [+0.228, +0.371], all four cells ahead; 22.92 s to 21.38 s |
+| Druuge vs Chenjesu | Defaults | +0.243 [+0.116, +0.370] | 24.50 s to 23.58 s | +0.243 [+0.169, +0.318], all four cells ahead; 26.92 s to 22.67 s |
+| Thraddash vs Vux | No band | +0.210 [+0.117, +0.303] | 26.50 s to 22.00 s | +0.127 [+0.090, +0.164], all four cells ahead; 23.46 s to 19.38 s |
 | Zoq-Fot-Pik vs Vux | No recharge | +0.189 [+0.103, +0.275] | 28.50 s to 25.62 s | +0.129 [+0.095, +0.163], all four cells ahead; 33.33 s to 35.21 s |
-| Thraddash vs Syreen | No band | +0.111 [+0.059, +0.164] | 24.38 s to 16.21 s | batch 5 |
+| Thraddash vs Syreen | No band | +0.111 [+0.059, +0.164] | 24.38 s to 16.21 s | +0.125 [+0.098, +0.152], all four cells ahead; 23.04 s to 16.12 s |
 | Thraddash vs Androsynth | No band | +0.049 [+0.010, +0.089] | 50.00 s to 50.00 s | not flown |
+| Supox vs Mmrnmrhm | 0.7× nearer band | +0.439 [+0.027, +0.851] | 18.04 s to 10.29 s | batch 7 |
+| Spathi vs Slylandro | 1.3× farther band | +0.255 [+0.049, +0.462] | 13.71 s to 12.67 s | batch 7 |
+| Androsynth vs Shofixti | 1.3× farther band | +0.176 [+0.050, +0.303] | 14.38 s to 12.75 s | batch 7 |
 
-Two larger gains came with a slower P90, so even the relaxed rule above
-would not admit them. They are being confirmed so the user can weigh
-them:
+These larger gains came with a slower P90, so even the relaxed rule
+above would not admit them. The two largest were confirmed so the user
+can weigh them:
 
 | Ship vs opponent | Challenger | Selection gain [95% CI] | Selection P90, incumbent to challenger | Confirmation |
 |---|---|---|---|---|
-| Mycon vs Spathi | Band at 50–90% of reach | +1.236 [+1.009, +1.464] | 17.42 s to 20.58 s | batch 5 |
-| Thraddash vs Syreen | 1.3× farther band | +1.172 [+1.046, +1.297] | 24.38 s to 27.00 s | batch 5 |
+| Mycon vs Spathi | Band at 50–90% of reach | +1.236 [+1.009, +1.464] | 17.42 s to 20.58 s | +1.091 [+0.953, +1.228], all four cells ahead; 18.83 s to 20.92 s |
+| Thraddash vs Syreen | 1.3× farther band | +1.172 [+1.046, +1.297] | 24.38 s to 27.00 s | +1.150 [+1.062, +1.237], all four cells ahead; 25.38 s to 26.75 s |
+| Spathi vs Thraddash | No band | +0.915 [+0.712, +1.119] | 12.67 s to 26.04 s | not flown |
+| Shofixti vs Thraddash | No band | +0.546 [+0.464, +0.627] | 14.58 s to 39.21 s | not flown |
 
 `deployment_screen --confirm NAME` (and `SHIP:OPPONENT:NAME` in a
 batch) flies only that confirmation.
