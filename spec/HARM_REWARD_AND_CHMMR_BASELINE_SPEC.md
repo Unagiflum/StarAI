@@ -1719,6 +1719,47 @@ also screened eight more Kzer-Za pairings. All 18 kept their rules.
   blocks. Kzer-Za vs Utwig was 11.8 s in the survey and 7.5 s here, so a
   pace verdict near 10 s from one block is weak.
 
+**Failure modes from play, measured.** The user saw two things in play:
+ships chasing on a straight line without dodging straight shots, and
+ships of similar speed chasing each other round the wrapped arena.
+`chase_probe` measured both from fight geometry over every pairing, at
+seeds 13000–13001 in all four cells (5,000 fights at `a3c3428`).
+
+- **Straight chase under fire.** A ship counts as chasing straight after
+  a second of flying within 45° of the opponent's bearing, at half its top
+  speed or more, turning no more than 22.5°. Ships spent 10.8% of active
+  frames this way, but took 14.3% of their straight-shot hits then
+  (4,784 of 33,520): 1.3 times their share of time. Closing on a shooter
+  raises the closing speed, so some excess is geometry. Some ships stand
+  out:
+
+  | Ship | Share of time chasing straight | Share of straight-shot hits taken then | Ratio |
+  |---|---:|---:|---:|
+  | Zoq-Fot-Pik | 6.1% | 17.0% | 2.8 |
+  | Androsynth | 4.7% | 12.1% | 2.6 |
+  | Spathi | 4.2% | 9.5% | 2.3 |
+  | Slylandro | 12.5% | 27.9% | 2.2 |
+  | Thraddash | 8.9% | 16.8% | 1.9 |
+  | Arilou, Earthling, Vux | 6.0%, 7.3%, 5.8% | 2.0%, 3.5%, 3.7% | 0.3–0.6 |
+
+  The Androsynth's excess includes the blazer's deliberate ram. Rule 1
+  runs before the strategy every frame, so a straight chaser that is hit
+  either had dodging gated off or saw the shot too late. The 5-frame
+  perception delay hides a fresh enemy shot, which matters most at
+  close range. Which applies is still open.
+- **Parallel chase.** A run counts when both ships fly within about 18°
+  of the same direction, at half top speed or more, with speeds within
+  15%, 600 or more apart and with the gap steady to within 20%, for at
+  least 5 s. Such runs took 1.7% of active frames overall, but cluster
+  by matchup: Chmmr–Orz 45.7% of active frames (the Orz satellite
+  standoff), Androsynth–Earthling 27.7%, Kohr-Ah–Kzer-Za 16.1%,
+  Druuge–Supox 13.5%, Druuge–Thraddash 12.2%, the Spathi mirror 10.9%.
+
+Both need new behaviour rather than per-opponent settings. Options
+include dodging gates for chasers, or an intercept course on the
+opponent's heading when a chase runs parallel. These are left for the
+user to decide.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
