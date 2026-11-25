@@ -1566,6 +1566,106 @@ an early stop that changes nothing, an observer that keeps the arena
 result, the cell-weighted P90 and mean, the near-zero rule, mixed
 outcomes, the seed plan and the survey's CSV round trip.
 
+#### Deployment survey results (2026-11-24)
+
+The survey flew every ship's current rule against all 25 opponents at
+`86039cc`. Each pairing used seeds 12000–12004 in all four cells, plus the
+ship's defaults where it holds an override. That came to 15,460
+full-length fights and 32,180 short-cell fights, stopped at the
+deployment's end. It took about 70 minutes with 20 workers, at 3.7
+full-length fights per second.
+
+Of 625 pairings, 536 carry at least one flag:
+
+| Flag | Pairings |
+|---|---:|
+| `pace`: P90 quiet spell over 10 s | 354 |
+| `replacements`: respawn harm at least twice the deployment harm | 323 |
+| `fast_death`: near-zero harm in a hard cell lasting under 10 s | 114 |
+| `hard_zero`: near-zero harm in both hard cells | 72 |
+| `defaults_better_respawn_choice`: the defaults beat the override per deployment | 10 |
+| `defaults_mixed` | 4 |
+
+The median pairing dealt 0.79 harm per deployment, lasted 24 s and had an
+11.5 s P90 quiet spell. More than half of the current rules miss the
+pace limit, as Spathi's and Utwig's did before their rounds.
+`replacements` fires whenever deployments are much shorter than the 50 s
+fight. It therefore marks short-lived ships more than respawn-chosen
+settings, and it does not rank the plan below.
+
+| Ship | Harm per deployment | Hard-cell harm (SS, WS) | Median P90 quiet spell | Pairings over 10 s | Near-zero hard cells | No credible attack | Median deployment |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Androsynth | 0.77 | 0.87, 0.31 | 14.5 s | 15 | 2 | 2% | 32.0 s |
+| Arilou | 0.92 | 0.69, 0.40 | 25.5 s | 20 | 3 | 24% | 20.5 s |
+| Chenjesu | 1.81 | 2.03, 0.85 | 10.6 s | 14 | 0 | 4% | 31.6 s |
+| Chmmr | 1.95 | 2.68, 0.94 | 14.8 s | 19 | 2 | 17% | 32.3 s |
+| Druuge | 1.12 | 0.99, 0.68 | 26.8 s | 24 | 2 | 15% | 43.6 s |
+| Earthling | 0.60 | 0.33, 0.17 | 12.6 s | 14 | 6 | 12% | 18.8 s |
+| Ilwrath | 0.30 | 0.31, 0.05 | 19.0 s | 18 | 10 | 40% | 15.7 s |
+| KohrAh | 3.01 | 2.75, 1.72 | 7.1 s | 5 | 0 | 0% | 41.7 s |
+| KzerZa | 1.95 | 2.03, 1.25 | 11.8 s | 16 | 1 | 1% | 36.5 s |
+| Melnorme | 1.19 | 0.96, 0.41 | 17.7 s | 23 | 0 | 18% | 25.3 s |
+| Mmrnmrhm | 0.88 | 0.59, 0.27 | 9.9 s | 12 | 1 | 5% | 25.3 s |
+| Mycon | 0.88 | 0.81, 0.42 | 13.4 s | 15 | 2 | 9% | 22.6 s |
+| Orz | 1.38 | 1.43, 0.47 | 7.2 s | 8 | 1 | 0% | 22.3 s |
+| Pkunk | 0.93 | 0.54, 0.37 | 6.5 s | 5 | 2 | 15% | 18.7 s |
+| Shofixti | 0.37 | 0.34, 0.24 | 8.3 s | 10 | 5 | 32% | 6.0 s |
+| Slylandro | 0.69 | 0.49, 0.10 | 6.1 s | 7 | 3 | 18% | 11.1 s |
+| Spathi | 0.73 | 0.53, 0.27 | 13.5 s | 19 | 3 | 11% | 33.4 s |
+| Supox | 1.09 | 1.10, 0.38 | 6.9 s | 3 | 1 | 7% | 14.8 s |
+| Syreen | 0.93 | 1.04, 0.33 | 7.8 s | 9 | 2 | 21% | 14.0 s |
+| Thraddash | 0.76 | 0.54, 0.39 | 9.0 s | 11 | 8 | 15% | 33.2 s |
+| Umgah | 0.19 | 0.17, 0.05 | 13.9 s | 18 | 9 | 54% | 11.4 s |
+| Utwig | 1.77 | 1.73, 0.77 | 12.1 s | 20 | 0 | 11% | 33.5 s |
+| Vux | 0.51 | 0.59, 0.28 | 21.4 s | 22 | 1 | 15% | 20.0 s |
+| Yehat | 1.96 | 2.12, 1.12 | 17.7 s | 17 | 2 | 12% | 34.9 s |
+| ZoqFotPik | 0.45 | 0.53, 0.19 | 8.5 s | 10 | 6 | 31% | 9.3 s |
+
+Lasers and area weapons count only when they connect. The Arilou, Umgah,
+Ilwrath, Shofixti and Zoq-Fot-Pik therefore show the most deployments
+with no credible attack.
+
+**Overrides against the defaults.** With five seeds per cell the
+per-cell intervals are wide. Four overrides lost to the ship's defaults
+on the pooled harm with an interval clear of zero:
+
+| Ship vs opponent | Override | Defaults | Pooled gain of the defaults [95% CI] |
+|---|---:|---:|---|
+| Kzer-Za vs Chenjesu | 1.533 | 2.676 | +1.142 [+0.557, +1.727] |
+| Orz vs Spathi | 1.264 | 1.962 | +0.699 [+0.235, +1.162] |
+| Kzer-Za vs Kohr-Ah | 0.075 | 0.337 | +0.263 [+0.120, +0.405] |
+| Utwig vs Androsynth | 0.156 | 0.387 | +0.230 [+0.116, +0.345] |
+
+In none of the four was the override ahead on the respawn score.
+Opponents have changed since these overrides were chosen. Androsynth
+vs Chmmr and vs Kohr-Ah, and Ilwrath and Orz vs Pkunk, came out mixed.
+
+**Lingering objects.** Ten Chmmr deployments, nine of them against the
+Shofixti, left one object of the lost hull in the world. A replay showed
+a satellite laser in its final frame, gone on the next, so no harm goes
+unscored.
+
+**Re-screening plan, ranked.** Each screen runs
+`deployment_screen` on its own seed block. Selection is on 20 seeds in
+all four cells, with the incumbent, the defaults and the generic
+challengers: no band, nearer or farther band, closing in, no recharge, no
+satellite band. Confirmation is on 100 fresh seeds. Every phase adds
+the short-cell seeds. A promotion becomes a per-opponent override, and
+the reverse pairing is then rechecked, up to three rounds.
+
+1. The four overrides above.
+2. The 31 Kzer-Za pairings that miss the pace limit, slowest first. The
+   fighters' removal with their carrier changed these matchups since they
+   were tuned.
+3. The remaining pace failures, slowest first, and the pairings with
+   near-zero harm in both hard cells.
+
+To reproduce the survey:
+
+```text
+python -m src.training.baseline.deployment_survey --csv deployment_survey.csv --report deployment_survey_summary.csv
+```
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
