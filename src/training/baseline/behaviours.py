@@ -525,12 +525,28 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             **dict.fromkeys(
                 ("Chmmr", "Melnorme", "Orz", "Shofixti"), {"band": Band(2882.88, 4118.4, approach_speed=60.0)}
             ),
-            "Yehat": {"band": Band(2882.88, 4118.4, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            # Regeneration screen (2026-11-25, blocks 9000-9024, confirmed):
+            # against the Yehat, break off to regenerate, firing within
+            # reach, +0.745 [+0.617, +0.873] and ahead in all four cells.
+            "Yehat": {
+                "band": Band(2882.88, 4118.4, approach_speed=math.inf, run_offset=110.0, back_off=True),
+                "specials": ("mycon_retreat_regenerate_firing",),
+            },
             # Against the Spathi, by the user's choice over pace (2026-11-25):
             # a band at 0.5-0.9 of the plasmoid's reach, +1.091 [+0.953,
             # +1.228] and ahead in all four cells (block 163), though the P90
             # slows from 18.8 s to 20.9 s.
             "Spathi": {"band": Band(2059.2, 3706.56)},
+            # Regeneration screen, confirmed: break off to regenerate against
+            # the Thraddash (holding fire, +0.701 [+0.602, +0.801]), the
+            # Druuge and Kohr-Ah (firing within reach, +0.280 [+0.204,
+            # +0.355] and +0.013 [+0.005, +0.021], ahead in all four cells),
+            # and save for it, firing within reach, against the Ilwrath and
+            # in the mirror (+0.155 [+0.089, +0.220] and +0.078 [+0.013,
+            # +0.142], ahead in the weak-Mycon cells).
+            "Thraddash": {"specials": ("mycon_retreat_regenerate",)},
+            **dict.fromkeys(("Druuge", "KohrAh"), {"specials": ("mycon_retreat_regenerate_firing",)}),
+            **dict.fromkeys(("Ilwrath", "Mycon"), {"specials": ("mycon_save_regenerate_out_of_reach",)}),
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: marines
