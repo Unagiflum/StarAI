@@ -205,6 +205,18 @@ class ObserverTests(unittest.TestCase):
         observer.on_step(sim)
         self.assertEqual((observer.attempts, observer.pace.active), (0, 0))
 
+    def test_mycon_regeneration_is_pressure(self):
+        for name, expected in (("Mycon", 1), ("Spathi", 0)):
+            me, enemy = ship(name), ship(position=(5000.0, 5000.0))
+            sim = self.sim(me, enemy)
+            observer = deployment.Deployment()
+            observer.on_step(sim)
+            observer.on_step(sim)
+            me.current_hp += 4
+            observer.on_step(sim)
+            observer.on_step(sim)
+            self.assertEqual(observer.pace.pressure, expected, name)
+
     def test_quiet_clock_pauses_while_a_side_is_out_of_play(self):
         me, enemy = ship(), ship(position=(5000.0, 5000.0))
         sim = self.sim(me, enemy)
@@ -317,6 +329,22 @@ class StatisticsTests(unittest.TestCase):
         # Tied promotes only a challenger that meets the limit.
         self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit + 50)), "keep")
         self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit)), "promote")
+
+    def test_the_mycon_has_a_longer_window(self):
+        self.assertEqual(deployment.pace_limit("Spathi"), deployment.PACE_LIMIT)
+        self.assertGreater(deployment.pace_limit("Mycon"), deployment.PACE_LIMIT)
+        self.assertEqual(deployment.deployment_frames("Spathi"), arena.DEFAULT_FRAMES)
+        self.assertGreater(deployment.deployment_frames("Mycon"), arena.DEFAULT_FRAMES)
+        # A gap over the usual limit but within the Mycon's still meets it.
+        gap = deployment.PACE_LIMIT + 100
+        self.assertLess(gap, deployment.pace_limit("Mycon"))
+        for name, expected in (("Mycon", "promote"), ("Spathi", "keep")):
+            incumbent = [row("SS", s, harm=1.0 + 0.01 * (s % 3), ship_name=name) for s in range(10)]
+            challenger = [row("SS", s, harm=2.0 + 0.01 * (s % 3), gap=gap, ship_name=name) for s in range(10)]
+            self.assertEqual(deployment.decide(incumbent, challenger), expected, name)
+        # Short-cell seeds scale to the Mycon's cap.
+        cap = deployment.deployment_frames("Mycon")
+        self.assertEqual(deployment.cell_seed_counts([row("SS", 0, frames=cap, ship_name="Mycon")], 5), {"SS": 5})
 
     def test_short_cells_fly_more_seeds(self):
         self.assertEqual(deployment.seeds_for_cell(1200, 5), 5)

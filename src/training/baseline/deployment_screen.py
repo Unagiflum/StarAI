@@ -57,6 +57,8 @@ SPECIAL_CHALLENGERS = {
         "save_regenerate": "mycon_save_regenerate",
         "save_regenerate_8": "mycon_save_regenerate_8",
         "save_regenerate_out_of_reach": "mycon_save_regenerate_out_of_reach",
+        "retreat_regenerate": "mycon_retreat_regenerate",
+        "retreat_regenerate_firing": "mycon_retreat_regenerate_firing",
     },
 }
 
@@ -241,8 +243,8 @@ def screen(ship, opponent, block, out_dir: Path, workers=20, names=None, *,
         "selection_first_seed": select_first, "confirmation_first_seed": confirm_first,
         "changes": {n: _change_text(c) for n, (_, c) in group.items()},
         "selection": selection, "selected": chosen, "review": review,
-        "incumbent_misses_pace": selection[INCUMBENT]["p90_gap_s"] * const.FPS > deployment.PACE_LIMIT,
-        "all_miss_pace": all(r["p90_gap_s"] * const.FPS > deployment.PACE_LIMIT for r in selection.values()),
+        "incumbent_misses_pace": selection[INCUMBENT]["p90_gap_s"] * const.FPS > deployment.pace_limit(ship),
+        "all_miss_pace": all(r["p90_gap_s"] * const.FPS > deployment.pace_limit(ship) for r in selection.values()),
         "result": "keep",
     }
     if chosen is not None:

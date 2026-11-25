@@ -19,6 +19,8 @@ from src.training.baseline.engine import (
     ILWRATH_FLAME_REACH,
     PERPENDICULAR_AWAY_OFFSET,
     ORZ_TURRET_STEP,
+    RECHARGE_REACH_MARGIN,
+    RECHARGE_RELEASE_MARGIN,
     SATELLITE_HIT_RADIUS,
     TURN_LEFT,
     TURN_NONE,
@@ -2529,6 +2531,39 @@ def _mycon_save_to_regenerate(
         ctx.a1(False)
 
 
+def _mycon_retreat_to_regenerate(ctx: BaselineContext, fire_in_reach: bool = False) -> None:
+    """Special: break off to regenerate.
+
+    While a full regeneration's worth of crew is lost: keep out of the
+    opponent's reach as the recharge retreat does and, when not running,
+    make for the planet to whip round it; hold fire (with
+    ``fire_in_reach``, only while the opponent is beyond the plasmoid's
+    reach), and regenerate once the battery is full. Back to the band once
+    a full regeneration no longer fits."""
+
+    if ctx.me.max_crew - ctx.me.crew < ctx.spec.hp_gain:
+        ctx.memory.values["regenerate_running"] = False
+        return
+    if ctx.me.battery >= ctx.spec.a2_cost:
+        ctx.a1(False)
+        ctx.a2(True)
+    elif not (fire_in_reach and ctx.in_range(1)):
+        ctx.a1(False)
+    if ctx.enemy is None:
+        return
+    ctx.movement_taken = True
+    near = ctx.enemy_reach() + TYPICAL_HULL_RADIUS + RECHARGE_REACH_MARGIN
+    running = ctx.keep_standoff(
+        "regenerate",
+        near,
+        math.inf,
+        release=near + RECHARGE_RELEASE_MARGIN,
+        run_offset=ctx.behaviour.recharge_run_offset,
+    )
+    if not running:
+        ctx.gravity_whip()
+
+
 def _mycon_idle_regenerate(ctx: BaselineContext) -> None:
     """With no opponent in view, regenerate any crew lost, battery allowing."""
 
@@ -2860,6 +2895,8 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "mycon_save_regenerate": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0),
     "mycon_save_regenerate_8": lambda ctx: _mycon_save_to_regenerate(ctx, 8.0),
     "mycon_save_regenerate_out_of_reach": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0, fire_in_reach=True),
+    "mycon_retreat_regenerate": _mycon_retreat_to_regenerate,
+    "mycon_retreat_regenerate_firing": lambda ctx: _mycon_retreat_to_regenerate(ctx, fire_in_reach=True),
     "orz_chmmr_dash": _orz_chmmr_dash,
     "orz_marines_uncounted": lambda ctx: _orz_marines(ctx, count_returning=False),
     "orz_marines": _orz_marines,
@@ -2894,6 +2931,8 @@ IDLE_RULES: dict[str, StrategyFunction] = {
     "mycon_save_regenerate": _mycon_idle_regenerate,
     "mycon_save_regenerate_8": _mycon_idle_regenerate,
     "mycon_save_regenerate_out_of_reach": _mycon_idle_regenerate,
+    "mycon_retreat_regenerate": _mycon_idle_regenerate,
+    "mycon_retreat_regenerate_firing": _mycon_idle_regenerate,
 }
 
 

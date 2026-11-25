@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-block", type=int, required=True)
     parser.add_argument("--workers", type=int, default=20)
-    parser.add_argument("--names", nargs="+", default=None)
+    parser.add_argument("--names", default=None, help="comma-separated challengers")
     args = parser.parse_args()
     request_current_process_below_normal_priority()
     # SHIP:OPPONENT screens; SHIP:OPPONENT:NAME only confirms NAME.
@@ -52,7 +52,7 @@ def main():
             names = None
             if args.names:
                 offered = screen.candidates(ship, opponent)
-                names = [screen.INCUMBENT, *(name for name in args.names if name in offered)]
+                names = [screen.INCUMBENT, *(name for name in args.names.split(",") if name in offered)]
             report = screen.screen(ship, opponent, block, args.out, args.workers, names)
             print(json.dumps({"pair": f"{ship}:{opponent}", "block": block,
                               "result": report["result"], "selected": report["selected"]}), flush=True)

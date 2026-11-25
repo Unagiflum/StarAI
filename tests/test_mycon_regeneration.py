@@ -53,6 +53,38 @@ class SaveToRegenerateTests(unittest.TestCase):
         self.assertIsNone(self.run_rule("mycon_save_regenerate", crew=17.0, battery=40.0).a2)
 
 
+class RetreatToRegenerateTests(unittest.TestCase):
+    def run_rule(self, name="mycon_retreat_regenerate", **kwargs):
+        context = _mycon(**kwargs)
+        SPECIAL_RULES[name](context)
+        return context
+
+    def test_breaks_off_holding_fire_while_a_regeneration_fits(self):
+        context = self.run_rule(crew=16.0, battery=25.0)
+        self.assertTrue(context.movement_taken)
+        self.assertFalse(context.plan.a1)
+        self.assertIsNone(context.plan.a2)
+        context = self.run_rule(crew=16.0, battery=40.0)
+        self.assertTrue(context.plan.a2)
+        self.assertFalse(context.plan.a1)
+
+    def test_back_to_the_fight_once_none_fits(self):
+        context = self.run_rule(crew=17.0, battery=25.0)
+        self.assertFalse(context.movement_taken)
+        self.assertIsNone(context.plan.a1)
+
+    def test_runs_from_an_opponent_closing_within_its_reach(self):
+        context = _mycon(crew=10.0, battery=10.0, distance=600.0)
+        context.view.enemy = replace(context.view.enemy, closing_speed=20.0)
+        SPECIAL_RULES["mycon_retreat_regenerate"](context)
+        self.assertTrue(context.memory.values.get("regenerate_running"))
+
+    def test_the_firing_variant_still_fires_within_reach(self):
+        context = self.run_rule("mycon_retreat_regenerate_firing", crew=10.0, battery=25.0, distance=1000.0)
+        self.assertTrue(context.movement_taken)
+        self.assertIsNone(context.plan.a1)
+
+
 class IdleRegenerationTests(unittest.TestCase):
     def test_with_no_opponent_any_crew_lost_is_regenerated(self):
         context = _mycon(crew=19.0, battery=40.0, enemy=False)
