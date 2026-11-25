@@ -1899,6 +1899,57 @@ can weigh them:
 `deployment_screen --confirm NAME` (and `SHIP:OPPONENT:NAME` in a
 batch) flies only that confirmation.
 
+**Batch 6** (blocks 271–411) had two parts:
+- rechecks of batch 5's reverses and of the Arilou mirror (271–277);
+- 134 pairings the survey flagged (on pace or with near-zero harm) that
+  no earlier round had screened (278–411).
+
+It promoted six settings and reverted one:
+
+| Ship vs opponent | Promoted | Confirmation gain [95% CI] | P90, incumbent to challenger |
+|---|---|---|---|
+| Spathi vs Yehat | Band at 50–90% of the rear missile's reach (540–972) | +0.617 [+0.566, +0.668], 0.090 to 0.707; all cells | 29.21 s to 7.83 s |
+| Thraddash vs Umgah | Band at 50–90% of the gun's reach (810–1458) | +0.480 [+0.396, +0.564], 1.182 to 1.662; ahead SS, WS, WW | 9.88 s to 7.79 s |
+| Spathi vs Umgah | Close in to 756, base pace | +0.468 [+0.400, +0.535], 0.728 to 1.196; all cells | 12.08 s to 8.75 s |
+| Earthling vs Yehat | 1.3× farther band (1300–2808) | +0.008 [−0.003, +0.019], 0.046 to 0.054; ahead WS, WW | 8.54 s to 9.08 s |
+| Shofixti vs Chenjesu | No recharging | +0.006 [−0.001, +0.013], 0.245 to 0.251; ahead SS, WS | 9.46 s to 7.46 s |
+| Zoq-Fot-Pik vs Chmmr | 1.3× farther band (130–1123) | +0.004 [+0.001, +0.008], 0.034 to 0.039; ahead SW | 8.42 s to 8.04 s |
+
+**The Arilou mirror goes back to the base band.** Batch 5 dropped the
+band (block 221), but that screen flew the challenger against an Arilou
+still holding the band. A mirror rule changes both sides. Flown both
+ways, two band-less Arilou dealt 0.006 harm per deployment at a 50 s
+P90. The recheck (block 277) found the base band ahead in all four
+cells, +1.144 [+1.134, +1.154], at a 6.79 s P90. Every later mirror
+screen flies the challenger on both sides (pair settling, below).
+
+The five other reverses (Slylandro vs Pkunk and vs Yehat, Utwig vs
+Thraddash, Kohr-Ah vs Pkunk, Yehat and Shofixti vs Zoq-Fot-Pik) kept
+their incumbents. The Slylandro's nearer band against the Pkunk was
+tied on confirmation.
+
+For review (mixed):
+- **Orz vs Syreen:** the reach band, −0.562 [−0.824, −0.300] pooled,
+  ahead SS, behind WW; P90 4.33 s against 14.08 s.
+- **Mycon vs Utwig:** the reach band, −0.096 [−0.336, +0.143], ahead WW,
+  behind SS; P90 8.38 s against 11.33 s.
+- **Thraddash vs Melnorme:** closing in (+0.062) and the reach band
+  (+0.097), each behind in at least one weak-Thraddash cell; both within
+  pace.
+- **Syreen vs Kzer-Za:** farther was better on selection; its
+  confirmation was mixed, −0.011 [−0.019, −0.003].
+
+Kept, with a challenger that did not win:
+- **Slylandro vs Ilwrath (farther):** better in all four cells on
+  confirmation, +0.117 [+0.076, +0.158], P90 11.50 s to 10.75 s. Only
+  the 10 s pace limit blocked it.
+- **Druuge vs Utwig and Androsynth vs Yehat (close in):** much quicker
+  (P90 25.25 s to 9.17 s and 18.12 s to 7.67 s), but worse on harm.
+- **Androsynth vs Kzer-Za (no recharge), Mmrnmrhm vs Mycon (farther):**
+  tied on confirmation.
+
+The other 119 new pairings kept their incumbents.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,
