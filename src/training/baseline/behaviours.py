@@ -298,10 +298,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             ),
             # Against the Thraddash, pass 3. Against the Syreen, deployment
             # screen (block 90): +1.388 harm per deployment [+1.273,
-            # +1.503], P90 8.0 s against 17.0 s. In the mirror, deployment
-            # screen (block 221): +0.045 [+0.025, +0.064], P90 6.7 s
-            # against 20.2 s.
-            **dict.fromkeys(("Arilou", "Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
+            # +1.503], P90 8.0 s against 17.0 s. The mirror keeps the base
+            # band: dropping it (block 221) was screened against an
+            # opponent still flying the band, and two band-less Arilou
+            # dealt almost nothing (recheck, block 277: the base band
+            # +1.144 [+1.134, +1.154], P90 6.8 s against 50 s).
+            **dict.fromkeys(("Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
             # Recheck after the user notes: against the Zoq-Fot-Pik, which no
             # longer lunges, a back-off band at 0.7-1 of the laser's reach.
             "ZoqFotPik": {"band": Band(280.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -388,7 +390,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         opponents={
             # Pass 2: off or farther.
             **dict.fromkeys(("Chenjesu", "Mmrnmrhm"), {"band": None}),
-            "Druuge": {"band": Band(1300.0, 2808.0, inside=BAND_INSIDE_FACE, run_offset=135.0)},
+            # Against the Yehat, deployment screen (block 398): farther,
+            # ahead in the weak-Earthling cells; harm stays low (+0.008
+            # [-0.003, +0.019] pooled), P90 9.1 s against 8.5 s.
+            **dict.fromkeys(
+                ("Druuge", "Yehat"), {"band": Band(1300.0, 2808.0, inside=BAND_INSIDE_FACE, run_offset=135.0)}
+            ),
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: the
@@ -606,7 +613,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         # recheck rounds, then off (round 3): left unsettled at the round
         # cap. Against the Yehat pass 2 went predictive and a recheck went
         # back (a cycle; the base band ranks better flown together).
-        opponents={"Shofixti": {"band": None}},
+        # Against the Chenjesu, deployment screen (block 397): no
+        # recharging, ahead in both strong-Shofixti cells (+0.006 pooled),
+        # P90 7.5 s against 9.5 s.
+        opponents={
+            "Shofixti": {"band": None},
+            "Chenjesu": {"recharge_battery": None, "recharge_resume": None},
+        },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: harvest
     # asteroids throughout (a special, flying at the nearest below 10%
@@ -706,7 +719,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Chenjesu": {"band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             "Pkunk": {"band": Band(982.8, 1404.0, approach_speed=60.0)},
             "Utwig": {"band": None, "specials": ("spathi_return_to_gun_range",)},
-            "Yehat": {"band": None},
+            # Deployment screens: against the Yehat (block 332) a band at
+            # 0.5-0.9 of the rear missile's reach, +0.617 [+0.566, +0.668]
+            # and ahead in all four cells, P90 7.8 s against 29.2 s; against
+            # the Umgah (block 359) close in to 756 at the base pace, +0.468
+            # [+0.400, +0.535], all four cells, P90 8.8 s against 12.1 s.
+            "Yehat": {"band": Band(540.0, 972.0)},
+            "Umgah": {"band": Band(0.0, 756.0)},
             # The mirror and the Thraddash keep the base band: pass 2
             # dropped it and a recheck went back (cycles; the band ranks
             # better flown together).
@@ -762,7 +781,11 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             },
             # Pass 2: nearer, off, back-off or farther.
             **dict.fromkeys(("Arilou", "Shofixti"), {"band": Band(490.0, 840.0, approach_speed=60.0)}),
-            **dict.fromkeys(("Chenjesu", "KohrAh", "Melnorme", "Mycon", "Umgah"), {"band": None}),
+            **dict.fromkeys(("Chenjesu", "KohrAh", "Melnorme", "Mycon"), {"band": None}),
+            # Deployment screen (block 361): against the Umgah, a band at
+            # 0.5-0.9 of the gun's reach, +0.480 [+0.396, +0.564], ahead in
+            # three cells, P90 7.8 s against 9.9 s.
+            "Umgah": {"band": Band(810.0, 1458.0)},
             "Earthling": {"band": Band(700.0, 1200.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             # Farther again after the tolerance check.
             "KzerZa": {"band": Band(1183.0, 2028.0, approach_speed=60.0)},
@@ -897,7 +920,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Arilou": {"specials": ("zoq_fot_pik_tongue",)},
             # Pass 2: nearer or farther.
             "Melnorme": {"band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
-            "ZoqFotPik": {"band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            # Against the Chmmr, deployment screen (block 399): the same
+            # farther band; harm stays near zero (+0.004 [+0.001, +0.008]),
+            # P90 8.0 s against 8.4 s.
+            **dict.fromkeys(
+                ("ZoqFotPik", "Chmmr"),
+                {"band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            ),
             # Deferred item: against the Spathi, which keeps its distance,
             # chase it within 600, with no recharging.
             "Spathi": {
