@@ -2512,36 +2512,42 @@ def _mycon_regenerate(ctx: BaselineContext) -> None:
 
 
 def _mycon_save_to_regenerate(
-    ctx: BaselineContext, hold_deficit: float, fire_in_reach: bool = False
+    ctx: BaselineContext,
+    hold_deficit: float,
+    fire_in_reach: bool = False,
+    hold_below: float | None = None,
 ) -> None:
     """Special: save the battery for regeneration instead of firing.
 
     With a full regeneration's worth of crew lost and the battery for it,
     regenerate, and hold the plasmoid that frame: fired in the same frame,
     it goes first and leaves too little battery. With ``hold_deficit`` crew
-    or more lost, hold fire while the battery fills; with
-    ``fire_in_reach``, only while the opponent is beyond the plasmoid's
-    reach."""
+    or more lost (with ``hold_below``, instead while crew is below that
+    level), hold fire while the battery fills; with ``fire_in_reach``, only
+    while the opponent is beyond the plasmoid's reach."""
 
     deficit = ctx.me.max_crew - ctx.me.crew
+    holding = deficit >= hold_deficit if hold_below is None else ctx.me.crew < hold_below
     if deficit >= ctx.spec.hp_gain and ctx.me.battery >= ctx.spec.a2_cost:
         ctx.a1(False)
         ctx.a2(True)
-    elif deficit >= hold_deficit and not (fire_in_reach and ctx.in_range(1)):
+    elif holding and not (fire_in_reach and ctx.in_range(1)):
         ctx.a1(False)
 
 
-def _mycon_retreat_to_regenerate(ctx: BaselineContext, fire_in_reach: bool = False) -> None:
+def _mycon_retreat_to_regenerate(
+    ctx: BaselineContext, fire_in_reach: bool = False, below: float | None = None
+) -> None:
     """Special: break off to regenerate.
 
-    While a full regeneration's worth of crew is lost: keep out of the
-    opponent's reach as the recharge retreat does and, when not running,
-    make for the planet to whip round it; hold fire (with
-    ``fire_in_reach``, only while the opponent is beyond the plasmoid's
-    reach), and regenerate once the battery is full. Back to the band once
-    a full regeneration no longer fits."""
+    While a full regeneration's worth of crew is lost (with ``below``,
+    while crew is below that level): keep out of the opponent's reach as
+    the recharge retreat does and, when not running, make for the planet
+    to whip round it; hold fire (with ``fire_in_reach``, only while the
+    opponent is beyond the plasmoid's reach), and regenerate once the
+    battery is full. Back to the band once that no longer holds."""
 
-    if ctx.me.max_crew - ctx.me.crew < ctx.spec.hp_gain:
+    if ctx.me.max_crew - ctx.me.crew < ctx.spec.hp_gain or (below is not None and ctx.me.crew >= below):
         ctx.memory.values["regenerate_running"] = False
         return
     if ctx.me.battery >= ctx.spec.a2_cost:
@@ -2897,6 +2903,21 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "mycon_save_regenerate_out_of_reach": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0, fire_in_reach=True),
     "mycon_retreat_regenerate": _mycon_retreat_to_regenerate,
     "mycon_retreat_regenerate_firing": lambda ctx: _mycon_retreat_to_regenerate(ctx, fire_in_reach=True),
+    # The same, triggered by a crew level rather than by crew lost, so a
+    # Mycon that starts weak wins back only some crew before it fights.
+    "mycon_retreat_regenerate_below_8": lambda ctx: _mycon_retreat_to_regenerate(ctx, below=8.0),
+    "mycon_retreat_regenerate_firing_below_8": lambda ctx: _mycon_retreat_to_regenerate(
+        ctx, fire_in_reach=True, below=8.0
+    ),
+    "mycon_retreat_regenerate_firing_below_12": lambda ctx: _mycon_retreat_to_regenerate(
+        ctx, fire_in_reach=True, below=12.0
+    ),
+    "mycon_save_regenerate_out_of_reach_below_8": lambda ctx: _mycon_save_to_regenerate(
+        ctx, 4.0, fire_in_reach=True, hold_below=8.0
+    ),
+    "mycon_save_regenerate_out_of_reach_below_12": lambda ctx: _mycon_save_to_regenerate(
+        ctx, 4.0, fire_in_reach=True, hold_below=12.0
+    ),
     "orz_chmmr_dash": _orz_chmmr_dash,
     "orz_marines_uncounted": lambda ctx: _orz_marines(ctx, count_returning=False),
     "orz_marines": _orz_marines,
@@ -2933,6 +2954,11 @@ IDLE_RULES: dict[str, StrategyFunction] = {
     "mycon_save_regenerate_out_of_reach": _mycon_idle_regenerate,
     "mycon_retreat_regenerate": _mycon_idle_regenerate,
     "mycon_retreat_regenerate_firing": _mycon_idle_regenerate,
+    "mycon_retreat_regenerate_below_8": _mycon_idle_regenerate,
+    "mycon_retreat_regenerate_firing_below_8": _mycon_idle_regenerate,
+    "mycon_retreat_regenerate_firing_below_12": _mycon_idle_regenerate,
+    "mycon_save_regenerate_out_of_reach_below_8": _mycon_idle_regenerate,
+    "mycon_save_regenerate_out_of_reach_below_12": _mycon_idle_regenerate,
 }
 
 

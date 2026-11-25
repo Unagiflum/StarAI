@@ -85,6 +85,49 @@ class RetreatToRegenerateTests(unittest.TestCase):
         self.assertIsNone(context.plan.a1)
 
 
+class CrewLevelTests(unittest.TestCase):
+    def run_rule(self, name, **kwargs):
+        context = _mycon(**kwargs)
+        SPECIAL_RULES[name](context)
+        return context
+
+    def test_retreats_only_below_the_level(self):
+        for name, level in (
+            ("mycon_retreat_regenerate_below_8", 8.0),
+            ("mycon_retreat_regenerate_firing_below_8", 8.0),
+            ("mycon_retreat_regenerate_firing_below_12", 12.0),
+        ):
+            below = self.run_rule(name, crew=level - 1.0, battery=25.0)
+            self.assertTrue(below.movement_taken, name)
+            at = self.run_rule(name, crew=level, battery=25.0)
+            self.assertFalse(at.movement_taken, name)
+            self.assertIsNone(at.plan.a1, name)
+            self.assertIsNone(at.plan.a2, name)
+
+    def test_the_held_variant_holds_fire_below_the_level(self):
+        context = self.run_rule("mycon_retreat_regenerate_below_8", crew=5.0, battery=25.0, distance=1000.0)
+        self.assertFalse(context.plan.a1)
+        context = self.run_rule("mycon_retreat_regenerate_firing_below_8", crew=5.0, battery=25.0, distance=1000.0)
+        self.assertIsNone(context.plan.a1)
+
+    def test_regenerates_below_the_level_with_a_full_battery(self):
+        context = self.run_rule("mycon_retreat_regenerate_firing_below_8", crew=5.0, battery=40.0)
+        self.assertTrue(context.plan.a2)
+        self.assertFalse(context.plan.a1)
+
+    def test_saving_holds_fire_only_below_the_level(self):
+        name = "mycon_save_regenerate_out_of_reach_below_12"
+        self.assertFalse(self.run_rule(name, crew=11.0, battery=25.0).plan.a1)
+        self.assertIsNone(self.run_rule(name, crew=12.0, battery=25.0).plan.a1)
+        self.assertIsNone(self.run_rule(name, crew=11.0, battery=25.0, distance=1000.0).plan.a1)
+        self.assertIsNone(self.run_rule("mycon_save_regenerate_out_of_reach_below_8", crew=8.0, battery=25.0).plan.a1)
+
+    def test_saving_still_regenerates_above_the_level(self):
+        plan = self.run_rule("mycon_save_regenerate_out_of_reach_below_8", crew=14.0, battery=40.0).plan
+        self.assertTrue(plan.a2)
+        self.assertFalse(plan.a1)
+
+
 class IdleRegenerationTests(unittest.TestCase):
     def test_with_no_opponent_any_crew_lost_is_regenerated(self):
         context = _mycon(crew=19.0, battery=40.0, enemy=False)
@@ -117,6 +160,20 @@ class ScreenCandidateTests(unittest.TestCase):
         current = replace(screen.candidates("Mycon", "Spathi")["save_regenerate"][0])
         group = screen.candidates("Mycon", "Spathi", current)
         self.assertNotIn("save_regenerate_8", group)
+
+    def test_the_crew_level_rules_are_offered_against_a_promoted_rule(self):
+        current = screen.candidates("Mycon", "Spathi")["retreat_regenerate_firing"][0]
+        group = screen.candidates("Mycon", "Spathi", current)
+        for name, special in screen.MYCON_LEVEL_CHALLENGERS.items():
+            self.assertIn(special, group[name][0].specials)
+            self.assertNotIn("mycon_retreat_regenerate_firing", group[name][0].specials)
+        self.assertNotIn("retreat_regenerate", group)
+
+    def test_nothing_further_once_a_crew_level_rule_is_flown(self):
+        current = screen.candidates("Mycon", "Spathi")["retreat_regenerate_firing_below_8"][0]
+        group = screen.candidates("Mycon", "Spathi", current)
+        self.assertFalse(set(group) & set(screen.MYCON_LEVEL_CHALLENGERS))
+        self.assertFalse(set(group) & set(screen.MYCON_LOSS_CHALLENGERS))
 
 
 if __name__ == "__main__":
