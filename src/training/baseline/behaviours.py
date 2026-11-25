@@ -62,7 +62,10 @@ class Band:
     on: 180 straight away, less to veer off its line. With ``back_off``
     the near edge works as ``approach_range``'s does: inside it the ship
     steers ``run_offset`` off the bearing whether or not the opponent is
-    closing, with no prediction and no release distance.
+    closing, with no prediction and no release distance. With
+    ``intercept``, closing in (from beyond ``far``, or the chase posture)
+    steers for where the opponent will be met at top speed, through the
+    arena's wrap where that is sooner, in place of its bearing.
     """
 
     near: float
@@ -74,6 +77,7 @@ class Band:
     inside: str = BAND_INSIDE_FREE
     run_offset: float = 180.0
     back_off: bool = False
+    intercept: bool = False
 
     def __post_init__(self) -> None:
         if self.inside not in BAND_INSIDE_POSTURES:
@@ -144,6 +148,9 @@ class ShipBehaviour:
         the arena showed shoot-downs cost more than they saved.
         ``run_from_threats``: rule 1 also weighs flying straight away from
         the threats.
+        ``dodge_unseen``: while closing on the opponent within its weapon's
+        reach, rule 1 also weighs the straight shots it may have fired
+        along its nose that the perception delay still hides.
     Avoid the planet (rule 0):
         ``planet_horizon_frames``: how far ahead rule 0 follows the coasting
         path; None derives it from the ship's turn and acceleration.
@@ -202,6 +209,7 @@ class ShipBehaviour:
     evade_headings: bool = True
     shoot_down: bool = True
     run_from_threats: bool = False
+    dodge_unseen: bool = False
     planet_horizon_frames: int | None = None
     specials: tuple[str, ...] = ()
     form_switch: str | None = None

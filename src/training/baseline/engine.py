@@ -67,6 +67,23 @@ from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 
 ACTION_INDEX_BY_MASK = {action.mask: index for index, action in enumerate(ACTION_INDEX_TABLE)}
 
+
+def _intercept_frames(x: float, y: float, vx: float, vy: float, speed: float) -> float | None:
+    """Soonest frames for a mover at ``speed`` from the origin to meet a
+    target at (x, y) flying (vx, vy); None if it can't."""
+
+    a = vx * vx + vy * vy - speed * speed
+    b = 2.0 * (x * vx + y * vy)
+    c = x * x + y * y
+    if abs(a) < 1e-9:
+        return -c / b if b < 0.0 else None
+    disc = b * b - 4.0 * a * c
+    if disc < 0.0:
+        return None
+    root = math.sqrt(disc)
+    times = [t for t in ((-b - root) / (2.0 * a), (-b + root) / (2.0 * a)) if t > 0.0]
+    return min(times) if times else None
+
 TURN_LEFT = -1
 TURN_NONE = 0
 TURN_RIGHT = 1
@@ -1040,10 +1057,13 @@ class BaselineContext:
             return False
         spec = self.spec
         reach = spec.shot_reach
+        seen = list(self.view.enemy_objects)
+        if self.behaviour.dodge_unseen:
+            seen.extend(self.unseen_shots())
         tracks = [
             track
             for track in threat_tracks(
-                self.view.enemy_objects,
+                seen,
                 (self.me.velocity_forward, self.me.velocity_right),
                 enemy_name=self.enemy_name,
                 enemy_form=self.enemy_form,
@@ -1134,6 +1154,73 @@ class BaselineContext:
         self.memory.sides["evade"] = kind
         self.memory.sides["evade_heading"] = value
         return best[4]()
+
+    def unseen_shots(self) -> list[ObservedObject]:
+        """Straight shots the opponent may have fired along its nose that
+        the perception delay still hides: one just fired, one fired as long
+        ago as the delay. Only while closing on it within its weapon 1's
+        reach (a straight projectile); rule 1 weighs them as it does seen
+        ones, so they matter only when its nose is on my path."""
+
+        enemy = self.enemy
+        if enemy is None or enemy.closing_speed <= 0.0 or self.enemy_name is None:
+            return []
+        weapon = weapon_spec(self.enemy_name, 1, self.enemy_form)
+        if weapon.kind != "projectile" or weapon.tracking or weapon.speed <= 0.0 or weapon.damage <= 0.0:
+            return []
+        if enemy.distance > weapon.range + TYPICAL_HULL_RADIUS:
+            return []
+        own_forward, own_right = self.me.velocity_forward, self.me.velocity_right
+        enemy_forward = enemy.velocity_forward + own_forward
+        enemy_right = enemy.velocity_right + own_right
+        nose = self.enemy_block.heading - self.me.heading
+        delay = max(0, int(const.PERCEPTION_DELAY_FRAMES))
+        shots = []
+        for gun in sorted(set(weapon.gun_directions)):
+            radians = math.radians(nose + gun)
+            vx = weapon.speed * math.cos(radians) + weapon.parent_velocity * enemy_forward - own_forward
+            vy = weapon.speed * math.sin(radians) + weapon.parent_velocity * enemy_right - own_right
+            for age in sorted({0, delay}):
+                life = weapon.life_frames - age
+                if life <= 0.0:
+                    continue
+                x, y = enemy.forward + vx * age, enemy.right + vy * age
+                distance = max(math.hypot(x, y), 1e-6)
+                shots.append(ObservedObject(
+                    group="enemy_a1", distance=distance, bearing=math.degrees(math.atan2(y, x)),
+                    forward=x, right=y, velocity_forward=vx, velocity_right=vy,
+                    closing_speed=-(x * vx + y * vy) / distance, lateral_speed=(x * vy - y * vx) / distance,
+                    crew_effect=-weapon.damage, battery_effect=0.0, hit_points=math.inf,
+                    expires=True, remaining_seconds=life / const.FPS,
+                ))
+        return shots
+
+    def intercept_heading(self) -> float | None:
+        """Bearing to fly at top speed to meet the opponent flying on as it
+        is, over its images across the arena's wrap, whichever is met
+        soonest; None when none can be caught."""
+
+        enemy = self.enemy
+        speed = float(self.spec.max_thrust)
+        if enemy is None or speed <= 0.0:
+            return None
+        target_forward = enemy.velocity_forward + self.me.velocity_forward
+        target_right = enemy.velocity_right + self.me.velocity_right
+        heading = math.radians(self.me.heading)
+        sine, cosine = math.sin(heading), math.cos(heading)
+        size = float(const.ARENA_SIZE)
+        best = None
+        for kx in (-1, 0, 1):
+            for ky in (-1, 0, 1):
+                wx, wy = kx * size, ky * size
+                x = enemy.forward + wx * sine - wy * cosine
+                y = enemy.right + wx * cosine + wy * sine
+                frames = _intercept_frames(x, y, target_forward, target_right, speed)
+                if frames is not None and (best is None or frames < best[0]):
+                    best = (frames, x + target_forward * frames, y + target_right * frames)
+        if best is None:
+            return None
+        return math.degrees(math.atan2(best[2], best[1]))
 
     def _evade_moves(self, previous_kind, previous_heading, held_thrust: bool, tracks=()):
         """Moves rule 1 weighs besides coasting and shooting: each is
@@ -1598,6 +1685,7 @@ class BaselineContext:
         release: float | None = None,
         approach_speed: float = STANDOFF_APPROACH_SPEED,
         run_offset: float = 180.0,
+        intercept: bool = False,
     ) -> bool:
         """Hold the opponent between ``near`` and ``far``; True while running.
 
@@ -1606,7 +1694,8 @@ class BaselineContext:
         clearly falling back. It runs ``run_offset`` degrees off the
         opponent's bearing: straight away at 180, or on the side the nose
         reaches sooner below that. Closes in from beyond ``far`` at an
-        angle, thrusting only below ``approach_speed``. Inside the band
+        angle, thrusting only below ``approach_speed``; with ``intercept``,
+        on an intercept course instead where one exists. Inside the band
         steering is left free, for aiming.
         """
 
@@ -1629,7 +1718,9 @@ class BaselineContext:
             self.steer(away)
             return True
         if enemy.distance > far:
-            heading = self.drift_cancelling_side(f"{key}_far", enemy, APPROACH_ANGLE_OFFSET)
+            heading = self.intercept_heading() if intercept else None
+            if heading is None:
+                heading = self.drift_cancelling_side(f"{key}_far", enemy, APPROACH_ANGLE_OFFSET)
             self.steer(heading, thrust=enemy.closing_speed < approach_speed)
         return False
 
@@ -1728,6 +1819,7 @@ class BaselineContext:
             far,
             approach_speed=band.approach_speed,
             run_offset=band.run_offset,
+            intercept=band.intercept,
         )
         if running or self.enemy.distance > far:
             return running
@@ -1737,8 +1829,14 @@ class BaselineContext:
         elif band.inside == BAND_INSIDE_ORBIT:
             self.steer(self.side(f"{key}_orbit", self.enemy.bearing, 90.0))
         elif band.inside == BAND_INSIDE_CHASE:
-            self.approach_opponent()
+            self._chase(band)
         return False
+
+    def _chase(self, band: Band) -> bool:
+        heading = self.intercept_heading() if band.intercept else None
+        if heading is None:
+            return self.approach_opponent()
+        return self.steer(heading)
 
     def _back_off_band(self, band: Band, near: float, far: float, key: str) -> bool:
         """``hold_band`` for a ``back_off`` band: close in at an angle from
@@ -1747,7 +1845,9 @@ class BaselineContext:
 
         enemy = self.enemy
         if enemy.distance > far:
-            heading = self.drift_cancelling_side(f"{key}_far", enemy, APPROACH_ANGLE_OFFSET)
+            heading = self.intercept_heading() if band.intercept else None
+            if heading is None:
+                heading = self.drift_cancelling_side(f"{key}_far", enemy, APPROACH_ANGLE_OFFSET)
             self.steer(heading, thrust=enemy.closing_speed < band.approach_speed)
         elif enemy.distance < near:
             self.steer(self.side(f"{key}_near", enemy.bearing, float(band.run_offset)))
@@ -1757,7 +1857,7 @@ class BaselineContext:
         elif band.inside == BAND_INSIDE_ORBIT:
             self.steer(self.side(f"{key}_orbit", enemy.bearing, 90.0))
         elif band.inside == BAND_INSIDE_CHASE:
-            self.approach_opponent()
+            self._chase(band)
         return False
 
     def fire_weapon(self, action: int, use: WeaponUse | None = None) -> bool:
