@@ -10,7 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import src.const as const
-from src.training.baseline import arena, deployment, deployment_survey as survey
+from unittest import mock
+
+from src.training.baseline import arena, deployment, deployment_screen as screen, deployment_survey as survey
 
 
 def obj(name, type_="projectile", damage=1, tracking=False, position=(100.0, 100.0),
@@ -364,6 +366,50 @@ class SurveyTests(unittest.TestCase):
         self.assertIn("hard_zero", flags)
         self.assertIn("fast_death", flags)
         self.assertIn("pace", flags)
+
+
+class ScreenTests(unittest.TestCase):
+    def test_challengers_are_changes_against_one_opponent(self):
+        from dataclasses import replace
+
+        from src.training.baseline.behaviours import ship_behaviour
+
+        group = screen.candidates("Orz", "Chmmr")
+        current = replace(ship_behaviour("Orz", "Chmmr"), opponents={})
+        self.assertEqual(group[screen.INCUMBENT], (None, None))
+        self.assertEqual(group[screen.DEFAULTS][1], {})
+        for name, (entry, change) in group.items():
+            if change:
+                self.assertEqual(entry, replace(current, **change))
+            if entry is not None:
+                self.assertNotEqual(entry, current, name)
+
+    def test_blocks_and_phases_never_share_seeds(self):
+        spans = []
+        for block in (0, 1):
+            select, confirm = screen.block_seeds(block)
+            spans.append(range(select, select + screen.SELECTION_SEEDS * deployment.MAX_SEED_FACTOR))
+            spans.append(range(confirm, confirm + screen.CONFIRMATION_SEEDS * deployment.MAX_SEED_FACTOR))
+        seeds = [seed for span in spans for seed in span]
+        self.assertEqual(len(seeds), len(set(seeds)))
+
+    def test_a_phase_adds_the_short_cells_seeds_for_every_setting(self):
+        flown = []
+
+        def fly(jobs, path, workers, done):
+            for match, full in jobs:
+                cell = arena.CELL_CODES[(match.ship_condition, match.opponent_condition)]
+                flown.append(row(cell, match.seed, frames=150 if cell == "SS" else 1200,
+                                 variant=match.variant, ship_name=match.ship, opponent=match.opponent))
+            return []
+
+        group = {"default": (None, None), "other": (None, {})}
+        with mock.patch.object(survey, "fly", fly), mock.patch.object(survey, "read_rows", lambda path: list(flown)):
+            by_name = screen.fly_phase("Spathi", "Utwig", group, ["default", "other"], 500, 4, None, 1, set())
+        for name in ("default", "other"):
+            cells = deployment.by_cell(by_name[name])
+            self.assertEqual(len(cells["SS"]), 4 * deployment.MAX_SEED_FACTOR)
+            self.assertEqual({len(cells[c]) for c in ("SW", "WS", "WW")}, {4})
 
 
 if __name__ == "__main__":
