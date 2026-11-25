@@ -25,19 +25,28 @@ def main():
     parser.add_argument("--workers", type=int, default=20)
     args = parser.parse_args()
     request_current_process_below_normal_priority()
-    pairs = [tuple(text.split(":")) for text in args.pairs]
+    # SHIP:OPPONENT screens; SHIP:OPPONENT:NAME only confirms NAME.
+    jobs = [tuple(text.strip().split(":")) for text in args.pairs]
+    pairs = [job[:2] for job in jobs]
     seen = set()
     for ship, opponent in pairs:
         if (opponent, ship) in seen:
             parser.error(f"{ship}:{opponent} and its reverse are in one batch")
         seen.add((ship, opponent))
     args.out.mkdir(parents=True, exist_ok=True)
-    for index, (ship, opponent) in enumerate(pairs):
+    for index, job in enumerate(jobs):
+        ship, opponent = job[:2]
         block = args.first_block + index
-        if (args.out / f"{ship}_vs_{opponent}_b{block}.json").exists():
+        suffix = f"_confirm_{job[2]}" if len(job) > 2 else ""
+        if (args.out / f"{ship}_vs_{opponent}_b{block}{suffix}.json").exists():
             continue
         print(f"\n=== {ship} vs {opponent}, block {block} ===", flush=True)
         try:
+            if len(job) > 2:
+                report = screen.confirm_only(ship, opponent, block, job[2], args.out, args.workers)
+                print(json.dumps({"pair": f"{ship}:{opponent}", "block": block, "confirm": job[2],
+                                  "decision": report["confirmation"][job[2]]["decision"]}), flush=True)
+                continue
             report = screen.screen(ship, opponent, block, args.out, args.workers)
             print(json.dumps({"pair": f"{ship}:{opponent}", "block": block,
                               "result": report["result"], "selected": report["selected"]}), flush=True)
