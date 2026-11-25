@@ -31,7 +31,8 @@ from src.training.baseline.behaviours import ship_behaviour
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.windows_qos import request_current_process_below_normal_priority
 
-CURRENT = "current"
+# Flown without an entry, the current rule must use the default variant name.
+CURRENT = arena.DEFAULT_VARIANT
 DEFAULTS = "defaults"
 FIRST_SEED = 12000
 BASE_SEEDS = 5

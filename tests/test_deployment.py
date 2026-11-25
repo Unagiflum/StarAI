@@ -324,6 +324,13 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(set(survey.settings("Vux", "Chmmr")), {survey.CURRENT})
         self.assertEqual(survey.settings("Orz", "Chmmr")[survey.DEFAULTS].opponents, {})
 
+    def test_every_survey_setting_builds_a_controller(self):
+        from src.training.baseline.controller import BaselineController
+
+        for match, full in survey.base_jobs([("Androsynth", "Chmmr"), ("Vux", "Spathi")], 0, 1):
+            self.assertTrue(full)
+            BaselineController(match.ship, match.variant, entry=match.entry)
+
     def test_extra_seeds_are_shared_by_every_setting_of_a_pairing(self):
         rows = [row("SS", s, frames=150, ship_name="Orz", opponent="Chmmr") for s in (0, 1)]
         jobs = survey.extra_jobs(rows, [("Orz", "Chmmr")], first_seed=0, seeds=2)
