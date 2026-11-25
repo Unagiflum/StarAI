@@ -1997,6 +1997,87 @@ Pair settling runs in this order:
 2. the 25 mirrors, slowest survey P90 first;
 3. the other pairings, by the slower side's survey P90.
 
+A first run settled two pairings before it was stopped for the changes
+below:
+- **Utwig vs Spathi:** the Utwig dropped its band; the Spathi kept.
+- **Kzer-Za vs Chenjesu:** both kept.
+
+It restarts from scratch under the changes.
+
+**User decisions on the open items (2026-11-25).**
+
+1. **Large gains that cost pace: promoted.** The Mycon's reach band
+   against the Spathi (+1.091, P90 18.8 s to 20.9 s) and the Thraddash's
+   farther band against the Syreen (+1.150, 25.4 s to 26.8 s). Pair
+   settling starts from them.
+2. **Mixed results: the higher pooled harm wins.** The Syreen's farther
+   band against the Arilou (+1.083 pooled), and the Yehat's base band
+   against the Shofixti (+0.506 pooled, P90 16.6 s to 6.3 s).
+3. **Chasers dodge, and intercept courses are tried in pair settling.**
+
+**Why straight chasers are hit.** A probe of the five ships hit most
+while chasing straight (all opponents, 4 cells, seeds 13100–13101)
+classified each hit by what rule 1 was doing in the half-second before
+it, and by the shot's age. Rule 1 was never gated off. Most hits came
+from shots no more than 5 frames old: fired at point-blank range and
+still hidden by the 5-frame perception delay when they landed. A Yehat
+shot covers 400 px in those frames.
+
+| Ship | Straight-chase hits | Shot unseen (≤5 frames old) | While dodging | Mean shot age |
+|---|---:|---:|---:|---:|
+| Slylandro | 624 | 584 | 25 | 3.4 frames |
+| Zoq-Fot-Pik | 281 | 222 | 9 | 4.0 |
+| Androsynth | 115 | 47 | 60 (mostly the blazer ram) | 9.0 |
+| Spathi | 91 | 69 | 12 | 4.1 |
+| Thraddash | 57 | 14 | 17 | 18.1 |
+
+**Dodging unseen shots** (`ShipBehaviour.dodge_unseen`). Reacting cannot
+help, so a chaser weighs the shots it cannot see yet. While it closes on
+the opponent within the opponent's weapon 1 reach (a straight
+projectile), rule 1 adds two shots along the opponent's nose: one just
+fired, one fired as long ago as the perception delay. Rule 1 judges them
+as it judges seen shots, so they matter only when the nose is on the
+chaser's path. On the same probe, with every entry dodging:
+
+| Ship | Straight-chase hits | Dealt per fight | Taken per fight |
+|---|---|---|---|
+| Slylandro | 624 to 170 | 0.55 to 0.51 | 1.38 to 1.13 |
+| Zoq-Fot-Pik | 281 to 163 | 0.40 to 0.36 | 0.77 to 0.75 |
+| Androsynth | 115 to 74 | 0.37 to 0.28 | 0.37 to 0.36 |
+| Spathi | 91 to 51 | 0.28 to 0.23 | 0.37 to 0.31 |
+| Thraddash | 57 to 50 | 0.29 to 0.27 | 0.35 to 0.31 |
+
+Dodging costs aim, so it is a screen challenger ("dodge_unseen") for
+every ship, not a default.
+
+**Intercept courses** (`Band.intercept`). Closing in from beyond the far
+edge, or the chase posture, steers for where the opponent will be met at
+top speed. This replaces the bearing, or the 45° drift-cancelling
+approach. The course is solved over the opponent's images across the
+arena's wrap and takes the soonest meeting. An opponent fleeing as fast
+as the chaser is met head-on through the wrap, rather than chased round
+it. On the pairings with the most parallel chasing (both sides'
+bands intercepting, 6 seeds × 4 cells each way):
+
+| Ship vs opponent | Parallel share of active frames | Dealt | Taken |
+|---|---|---|---|
+| Androsynth vs Earthling | 0.215 to 0.000 | 0.02 to 0.02 | 0.01 to 0.01 |
+| Earthling vs Androsynth | 0.191 to 0.006 | 0.02 to 0.02 | 0.06 to 0.05 |
+| Chmmr vs Orz | 0.417 to 0.164 | 0.12 to 0.10 | 0.13 to 0.11 |
+| Orz vs Chmmr | 0.475 to 0.179 | 0.10 to 0.10 | 0.13 to 0.08 |
+| Kohr-Ah vs Kzer-Za | 0.065 to 0.000 | 0.66 to 0.62 | 0.09 to 0.18 |
+| Kzer-Za vs Kohr-Ah | 0.101 to 0.000 | 0.16 to 0.26 | 0.77 to 0.70 |
+| Druuge vs Thraddash | 0.206 to 0.125 | 0.40 to 0.32 | 0.07 to 0.04 |
+| Spathi mirror | 0.069 to 0.037 | 0.13 to 0.09 | 0.14 to 0.09 |
+| Druuge vs Supox | 0.181, unchanged | | |
+
+The Druuge has no band, and the Supox's band only runs, so nothing
+intercepts there. Every band gets an "intercept" challenger in pair
+settling. Both new fields default to off, so the table flies as before.
+
+Pair settling restarts with these challengers on the same queue, from
+block 5000, into `pair_settle2/`.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,

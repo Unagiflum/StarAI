@@ -98,6 +98,8 @@ def candidates(ship: str, opponent: str, current: ShipBehaviour | None = None) -
             add("predictive", band=replace(band, approach_speed=60.0, run_offset=180.0, back_off=False))
         else:
             add("back_off", band=replace(band, approach_speed=math.inf, run_offset=110.0, back_off=True))
+        if not band.intercept:
+            add("intercept", band=replace(band, intercept=True))
     else:
         if base.band is not None:
             add("base_band", band=base.band)
@@ -111,6 +113,8 @@ def candidates(ship: str, opponent: str, current: ShipBehaviour | None = None) -
         add("no_reserve", weapons=(replace(weapon, reserve=0.0), *current.weapons[1:]))
     if not current.run_from_threats:
         add("run_from_threats", run_from_threats=True)
+    if current.evade and not current.dodge_unseen:
+        add("dodge_unseen", dodge_unseen=True)
     if current.recharge_battery is not None:
         add("no_recharge", recharge_battery=None, recharge_resume=None)
     if opponent == "Chmmr" and current.satellite_band is not None:
