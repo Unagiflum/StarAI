@@ -302,12 +302,38 @@ def _arena_simulation_class():
                     satellites = satellites[:WEAK_SATELLITES]
                 self.world.add_all(satellites)
 
+        def _attempt_rebirth(self, ship):
+            """Roll a rebirth from its own stream, keyed by the battle, side,
+            deployment and attempt, so every setting flown on the same seed
+            and cell meets the same rolls. Only reached with rebirth on."""
+
+            attempt_rebirth = getattr(ship, "attempt_rebirth", None)
+            if attempt_rebirth is None:
+                return False
+            player = int(ship.player)
+            deployment = self._arena_lives.get(player, 1) - 1
+            attempt = int(getattr(ship, "rebirth_count", 0))
+            battle_rng = ship.rng
+            ship.rng = random.Random(
+                f"{self._arena_spawn_key}|rebirth|{player}|{deployment}|{attempt}"
+            )
+            try:
+                return bool(attempt_rebirth())
+            finally:
+                ship.rng = battle_rng
+
     _SIMULATION_CLASS = ArenaSimulation
     return ArenaSimulation
 
 
-def new_arena_battle(match: ArenaMatch):
-    """The match's training-mode battle and the event ledger it records to."""
+def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
+    """The match's training-mode battle and the event ledger it records to.
+
+    With ``rebirth``, a destroyed Pkunk on either side rolls for the game's
+    rebirth (``BattleSimulation.enable_training_rebirth``) before an
+    ordinary replacement is considered. It is off by default, so the
+    respawn screens are unchanged.
+    """
 
     from src.Objects.Ships.registry import create_ship
     from src.audio import NullAudioService
@@ -331,6 +357,8 @@ def new_arena_battle(match: ArenaMatch):
     )
     # Explosions and the like are visual only.
     simulation.visual_effects_enabled = False
+    if rebirth:
+        simulation.enable_training_rebirth()
     return simulation, ledger
 
 
@@ -339,11 +367,17 @@ def run_match(
     *,
     frames: int = DEFAULT_FRAMES,
     on_step=None,
+    rebirth: bool = False,
+    stop=None,
 ) -> ArenaResult:
     """Fly one fixed-length fight between two baseline-controlled ships.
 
     ``on_step``, if given, is called with the simulation before the first
     frame and after every frame, for measurements that follow the fight.
+    ``rebirth`` lets Pkunk be reborn (``new_arena_battle``). ``stop``, if
+    given, is called after every frame's ``on_step``; when it returns true
+    the fight ends there, and the result's ``frames`` counts the frames
+    flown.
     """
 
     from src.Battle.computer_control import guard_computer_controls
@@ -361,7 +395,7 @@ def run_match(
     from src.training.event_ledger import EVENT_CREW_CHANGED
     from src.training.observation import build_observation_context, encode_observation
 
-    simulation, ledger = new_arena_battle(match)
+    simulation, ledger = new_arena_battle(match, rebirth=rebirth)
     controllers = {
         1: BaselineController(match.ship, match.variant, entry=match.entry),
         2: BaselineController(match.opponent),
@@ -371,6 +405,7 @@ def run_match(
     still_speed = STILL_SPEED_FRACTION * ship_spec(match.ship).max_thrust
     still_frames = kills = deaths = planet_hits = 0
     frame_limit = max(1, int(frames))
+    flown_frames = 0
     if on_step is not None:
         on_step(simulation)
     for _ in range(frame_limit):
@@ -423,6 +458,9 @@ def run_match(
         killers = set(getattr(simulation, "training_episode_kills", ()))
         deaths += int(1 in died)
         kills += int(2 in died and 1 in killers)
+        flown_frames += 1
+        if stop is not None and stop():
+            break
     totals = tracker.totals
     return ArenaResult(
         ship=match.ship,
@@ -431,7 +469,7 @@ def run_match(
         seed=match.seed,
         ship_condition=match.ship_condition,
         opponent_condition=match.opponent_condition,
-        frames=frame_limit,
+        frames=flown_frames,
         harm_taken_weight=float(ship_behaviour(match.ship, match.opponent).harm_taken_weight),
         damage_dealt=float(totals[HARM_DAMAGE_ENEMY]),
         kills_dealt=float(totals[HARM_KILL_ENEMY]),
