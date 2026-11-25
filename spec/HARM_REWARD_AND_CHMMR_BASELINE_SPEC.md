@@ -1453,24 +1453,32 @@ the pilot's two matchups to every ship and opponent
 (`src/training/baseline/deployment.py`). The pilot and `return_screen` now
 use it.
 
-**Credible attack, by weapon kind.** A frame of an active deployment is
-under pressure when one of these holds for the starting hull.
+**Credible attack, by weapon kind.** Decided with the user on
+2026-11-24. A launch is judged once, when it is fired, and the attempt
+counts from launch until its predicted contact, whatever the opponent does
+afterwards. A shot the opponent dodges, outruns, shoots down or teleports
+away from still counts as an attempt. Afterwards only results count, so a
+ship cannot launch and then idle. A frame of an active deployment is under
+pressure when one of these holds for the starting hull.
 
 | Kind | Ships | Pressure |
 |---|---|---|
-| Any weapon that connects | All | The step credits it with Phase 5 damage or kill harm, including satellite damage, limpets, crew pulled by the Syreen song and ram damage. |
+| Any weapon that connects | All | The step credits it with Phase 5 damage or kill harm. This includes satellite damage, limpets, crew pulled by the Syreen song, crew killed by marines aboard, fighter lasers and rams. |
 | Defended hit | All | A hit from it reaches the opponent, and a shield (Utwig, Yehat) or the Arilou teleport takes it to nothing. |
-| Aimed shots | Most A1 guns, Chenjesu crystal and shards, Kohr-Ah blades and gas, Thraddash napalm, Ilwrath flame, Druuge cannon | A damaging, non-homing projectile is on course to touch the hull or a live Chmmr satellite within 12 frames of its remaining flight (wrapped relative motion, both collision radii). |
-| Homing launches | Spathi rear missile, Earthling nuke, Mycon plasmoid, Androsynth bubbles, Mmrnmrhm Y-wing missiles, Vux limpets | It could reach the hull or a live satellite within 12 frames at its speed and in its remaining life. A launch out of reach earns nothing. |
+| Aimed shots | Most A1 guns, Chenjesu crystal and shards, Kohr-Ah saws and gas, Thraddash napalm, Ilwrath flame, Druuge cannon | At launch, its straight flight would touch the hull or a live Chmmr satellite before it expires. The opponent is projected on its launch-time course, and the satellites on their orbits around it. It counts from launch to the predicted contact. Saws and crystals never expire and fly, wrapping, until released, so they are judged over one pass: the frames to cross half the arena (62 at speed 64). A wrap-around never makes them count. |
+| Homing launches | Spathi rear missile, Earthling nuke, Mycon plasmoid, Androsynth bubbles, Mmrnmrhm Y-wing missiles, Vux limpets | At launch, a pursuit is flown at its speed and turn rate toward the opponent on its launch-time course: one 16-direction step every `turn_wait + 1` frames, turning before moving, as `Ability.update_heading` does. It counts if that pursuit makes contact within its life, from launch to that contact. An off-angle launch therefore needs a nearer opponent, and a slow turner nearer still. Against an untrackable (cloaked) opponent it is judged as flying straight. |
 | Lasers | Chmmr, Arilou, Vux, Mmrnmrhm X-form, Slylandro, Chmmr satellites, Kzer-Za fighters | Only by connecting or being defended: a laser strikes in the frame it fires. |
 | Area weapons | Syreen song, Umgah cone, Zoq-Fot-Pik tongue, Shofixti glory device | Only by connecting or being defended, for the same reason. |
-| Boarding | Orz marines | A marine is aboard the opponent, or outbound and on course to touch it. |
-| Fighters | Kzer-Za | A fighter is attacking, not returning, and within its laser range of the opponent. |
-| Ramming | Androsynth blazer | The blazer is on course to touch the hull or a live satellite within 12 frames. |
+| Boarding and fighters | Orz marines, Kzer-Za fighters | Each launch counts for 3 s (`LAUNCH_CREDIT_SECONDS`). After that only the harm they deal counts: a marine aboard or a fighter in range earns nothing until it kills crew. |
+| Ramming | Androsynth blazer | The blazer is on course to touch the hull or a live satellite within 12 frames. The ship is steering itself, so it is judged every frame. |
 | Not an attack | Chenjesu Dogi, Melnorme confusion, Chmmr tractor, Earthling point defence, Slylandro asteroid harvest | These cause no Phase 5 harm to the opponent. |
 
-The quiet clock pauses while either side is out of play: dead, awaiting a
-rebirth, entering, or in the forced wait for the next opponent.
+Launches while either side is out of play earn nothing. The quiet clock
+pauses while either side is out of play: dead, awaiting a rebirth,
+entering, or in the forced wait for the next opponent. The pilot's rules
+judged a shot only within 12 frames of contact and counted every frame a
+marine was aboard. Pace measured before this rule is not directly
+comparable.
 
 **Pkunk rebirth.** The measurement flies with real rebirth on both sides
 (`run_match(rebirth=True)`, `BattleSimulation.enable_training_rebirth`).
@@ -1483,15 +1491,20 @@ matchups only.
 
 **Checks.** On Orz vs Chmmr and Spathi vs Utwig, three seeds in all four
 cells, the general measurement gave the same harm as the pilot in all 24
-fights, and the same pressure in all but two Spathi fights. In those two,
-the rear missile's reach rule added frames. No weapon of a lost hull stayed
-in the world (`lingering` is 0), so the death frame still closes the
-deployment. A shadowed `take_damage` must keep its `source` parameter:
-the battle passes the damage source only to handlers that name it, and
-an early version of the observer lost attribution this way. The
-neutrality test caught it.
+fights. Spathi's pressure rose by 5–50%, and its longest quiet spells
+fell by one frame, as the launch frame now counts. Orz's pressure rose in
+11 of 12 fights from the 3 s marine launches, and its longest quiet spell
+fell sharply where the opponent started weak (284 to 51 frames in one
+fight). It rose in two fights (175 to 248, 150 to 182), because marines
+aboard no longer count by themselves. A smoke run of every ship against
+the Chmmr, Utwig and Pkunk (75 fights) raised no errors. No weapon of a
+lost hull stayed in the world (`lingering` is 0), so the death frame
+still closes the deployment. A shadowed `take_damage` must keep its
+`source` parameter: the battle passes the damage source only to handlers
+that name it. An early version of the observer lost attribution this
+way, and the neutrality test caught it.
 
-**Measurement decisions, awaiting approval.**
+**Measurement decisions, approved by the user on 2026-11-24.**
 
 - **(a) Each cell separately.** The pooled mean let the cells where the
   opponent starts weak decide: Orz vs Chmmr had 1.473 harm in SW against
@@ -1540,8 +1553,14 @@ seeds. It flags each pairing:
 - `defaults_mixed`: the defaults are mixed against the override.
 
 Tests: `tests/test_deployment.py`, with no builds. They cover the
-classification of every weapon kind, the reach and intercept rules,
-defended hits and rams, the paused clock, keyed and repeatable rebirth
+classification of every weapon kind. They test the launch-time judgement:
+an aimed shot counts until predicted contact against the opponent's
+course, a saw or crystal counts over one pass without wrapping, and
+satellites count on their orbits. A homing launch needs a nearer opponent
+off-angle or with a slower turn, and flies straight at a cloaked one.
+Marine and fighter launches count for 3 s, and a dodged shot still counts.
+They also cover launches while the opponent is away, defended hits and
+rams, the paused clock, keyed and repeatable rebirth
 rolls that leave the battle stream alone, a rebirth inside one deployment,
 an early stop that changes nothing, an observer that keeps the arena
 result, the cell-weighted P90 and mean, the near-zero rule, mixed

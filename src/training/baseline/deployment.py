@@ -7,30 +7,40 @@ keeps its condition when the next opponent enters with its side's starting
 condition. Pace is each deployment's longest stretch of active frames
 without a credible attack.
 
-Credible attack, by weapon kind (``attack_kind``). A frame is under
-pressure when any of these holds for the evaluated ship's original hull:
+Credible attack. A frame is under pressure when one of these holds for the
+evaluated ship's starting hull:
 
 - **harm**: the step credited it with damage or kill harm, which covers
   every weapon that connects, including lasers, area weapons, the Syreen
-  song, limpets, ramming and satellite damage;
+  song, limpets, boarding marines, fighter lasers, rams and satellite
+  damage;
 - **defended**: a hit from it reached the opponent and a shield or the
   Arilou teleport took it to nothing (``take_damage`` returned 0);
-- **aimed**: a damaging, non-homing projectile is on course to touch the
-  opponent's hull or a live Chmmr satellite within ``PRESSURE_LOOKAHEAD``
-  frames of its remaining flight, by wrapped relative motion;
-- **homing**: a homing launch (or a Vux limpet) can reach the opponent's
-  hull or a live satellite within the lookahead at its speed, so a launch
-  out of reach earns nothing;
-- **boarding**: an Orz marine is aboard the opponent, or outbound and on
-  course to touch it;
-- **fighter**: a Kzer-Za fighter is attacking and within its laser range of
-  the opponent;
-- **ramming**: the Androsynth blazer is on course to touch the opponent or a
-  live satellite.
+- **attempt**: a launch judged when it is fired (``attack_frames``) is
+  still on its way. An attempt counts from launch until its predicted
+  contact, whatever the opponent does afterwards:
 
-Lasers and area weapons strike in the frame they fire, so only the harm and
-defended tests apply to them. Effects that cause no Phase 5 harm (Chenjesu
-Dogi battery drain, Melnorme confusion, the Chmmr tractor) are not attacks.
+  - an **aimed** shot (damaging, non-homing) whose straight flight would
+    touch the opponent's hull or a live Chmmr satellite before it expires,
+    with the opponent on its launch-time course and the satellites on their
+    orbits. A Kohr-Ah saw or Chenjesu crystal never expires and flies,
+    wrapping, until released: it is judged over one pass, the frames to
+    cross half the arena, so a wrap-around never makes it count;
+  - a **homing** launch (Vux limpets included) whose pursuit, flown at its
+    speed and turn rate toward the opponent on its launch-time course,
+    makes contact within its life. An off-angle launch therefore needs a
+    nearer opponent, and a slow turner nearer still;
+  - an Orz **marine** or Kzer-Za **fighter** launch, for
+    ``LAUNCH_CREDIT_SECONDS``; after that only the harm it deals counts, so
+    a ship cannot launch and then idle;
+- **ramming**: the Androsynth blazer is on course to touch the opponent or
+  a live satellite within ``PRESSURE_LOOKAHEAD`` frames.
+
+Lasers and area weapons strike in the frame they fire, so only harm and
+defence count for them. Effects that cause no Phase 5 harm (Chenjesu Dogi
+battery drain, Melnorme confusion, the Chmmr tractor, Slylandro asteroid
+harvest) are not attacks. Launches while either side is out of play earn
+nothing.
 
 The quiet clock pauses while either side is out of play: dead, awaiting a
 rebirth, entering, or the forced wait for the next opponent.
@@ -57,13 +67,18 @@ from typing import Iterable, Mapping, Sequence
 
 import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
-from src.toroidal import wrapped_distance
+from src.toroidal import wrapped_delta
 from src.training.baseline import arena
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
 PACE_LIMIT = 10 * const.FPS
 PACE_QUANTILE = 0.9
+# A marine or fighter launch counts this long; afterwards only its harm.
+LAUNCH_CREDIT_SECONDS = 3
+LAUNCH_CREDIT_FRAMES = LAUNCH_CREDIT_SECONDS * const.FPS
+# The longest flight a launch is judged over.
+MAX_PREDICTION_FRAMES = 400
 # Harm per deployment below which a cell counts as near zero for both
 # settings; there, pressure frames per deployment decide the cell. About 8%
 # of a full kill of the cheapest ship.
@@ -78,7 +93,6 @@ AIMED = "aimed"
 HOMING = "homing"
 BOARDING = "boarding"
 FIGHTER = "fighter"
-RAMMING = "ramming"
 ATTACK_OBJECT_TYPES = ("projectile", "special_object")
 
 
@@ -94,8 +108,8 @@ def root_owner(obj):
 
 
 def attack_kind(obj) -> str | None:
-    """How an object of the evaluated ship can put pressure on the opponent
-    before it connects, or None if only its harm or a defence counts."""
+    """How a launch of the evaluated ship is judged, or None if only its
+    harm or a defence counts."""
 
     name = getattr(obj, "name", None)
     if name == "OrzA3":
@@ -124,19 +138,10 @@ def _closes(position, velocity, reach_radius, target, frames) -> bool:
 
 
 def on_intercept(shot, target) -> bool:
-    """Could these moving collision circles touch within the remaining flight?"""
+    """Could these moving collision circles touch within the lookahead?"""
 
     frames = min(PRESSURE_LOOKAHEAD, max(0.0, shot.expiration_timer))
     return _closes(shot.position, shot.velocity, radius(shot), target, frames)
-
-
-def within_reach(shot, target) -> bool:
-    """Could a homing shot reach the target within the lookahead?"""
-
-    frames = min(PRESSURE_LOOKAHEAD, max(0.0, getattr(shot, "expiration_timer", math.inf)))
-    speed = max(math.hypot(*shot.velocity), float(getattr(shot, "speed", 0.0) or 0.0))
-    gap = wrapped_distance(shot.position, target.position) - radius(shot) - radius(target)
-    return gap <= speed * frames
 
 
 def live_satellites(world, enemy):
@@ -148,38 +153,118 @@ def live_satellites(world, enemy):
     ]
 
 
-def threatens(world, ship, enemy) -> bool:
-    """Whether the ship has an attack under way that could force a response."""
+def straight_path(obj):
+    """Position after t frames on the launch-time course."""
 
+    x, y = obj.position
+    vx, vy = getattr(obj, "velocity", (0.0, 0.0))
+    return lambda t: (x + vx * t, y + vy * t)
+
+
+def satellite_path(satellite):
+    """A satellite's position after t frames: its Chmmr on its launch-time
+    course, the satellite on its orbit (``ChmmrSatellite._orbit_target``)."""
+
+    needed = ("orbit_phase", "orbit_direction", "orbit_period", "orbit_distance")
+    if not all(hasattr(satellite, name) for name in needed):
+        return straight_path(satellite)
+    centre = straight_path(satellite.parent)
+    phase, step = satellite.orbit_phase, satellite.orbit_direction
+    period, distance = satellite.orbit_period, satellite.orbit_distance
+
+    def at(t):
+        cx, cy = centre(t)
+        angle = 2 * math.pi * (((phase + step * t) % period) / period)
+        return (cx + math.sin(angle) * distance, cy - math.cos(angle) * distance)
+
+    return at
+
+
+def flight_frames(obj) -> int:
+    """Frames a launch is judged over: its remaining life, or, for one that
+    never expires (a Kohr-Ah saw, a Chenjesu crystal), one pass of half the
+    arena at its speed."""
+
+    life = getattr(obj, "expiration_timer", math.inf)
+    if not math.isfinite(life):
+        speed = max(math.hypot(*obj.velocity), float(getattr(obj, "speed", 0.0) or 0.0))
+        life = (const.ARENA_SIZE / 2) / speed if speed > 0 else 0
+    return int(max(0, min(MAX_PREDICTION_FRAMES, life)))
+
+
+def turn_rate(obj) -> float:
+    """Degrees a homing weapon can turn per frame: one 16-direction step
+    every ``turn_wait + 1`` frames (``Ability.update_heading``)."""
+
+    return 360.0 / const.ASSET_SPRITE_DIRECTIONS / const.cooldown_frames(getattr(obj, "turn_wait", 0))
+
+
+def _bearing(dx, dy):
+    return math.degrees(math.atan2(dx, -dy))
+
+
+def _segment_to_origin(sx, sy, ex, ey):
+    dx, dy = ex - sx, ey - sy
+    length = dx * dx + dy * dy
+    ratio = 0.0 if length == 0 else max(0.0, min(1.0, -(sx * dx + sy * dy) / length))
+    return math.hypot(sx + dx * ratio, sy + dy * ratio)
+
+
+def predicted_contact(obj, enemy, targets, frames, turn=0.0) -> int | None:
+    """Frames until the launch would touch one of ``targets``, a list of
+    (target, path), or None. With ``turn``, it steers toward the enemy's
+    path at up to that many degrees a frame, then moves, as the game does."""
+
+    x, y = obj.position
+    vx, vy = obj.velocity
+    speed = max(math.hypot(vx, vy), float(getattr(obj, "speed", 0.0) or 0.0)) if turn else 0.0
+    enemy_path = next(path for target, path in targets if target is enemy)
+    reach = {id(target): radius(obj) + radius(target) for target, _ in targets}
+    for t in range(frames):
+        if turn:
+            dx, dy = wrapped_delta((x, y), enemy_path(t))
+            heading = _bearing(vx, vy) if (vx or vy) else _bearing(dx, dy)
+            diff = (_bearing(dx, dy) - heading + 180.0) % 360.0 - 180.0
+            angle = math.radians(heading + max(-turn, min(turn, diff)))
+            vx, vy = math.sin(angle) * speed, -math.cos(angle) * speed
+        for target, path in targets:
+            start, end = path(t), path(t + 1)
+            rx, ry = wrapped_delta(start, (x, y))
+            mx, my = vx - (end[0] - start[0]), vy - (end[1] - start[1])
+            if _segment_to_origin(rx, ry, rx + mx, ry + my) <= reach[id(target)]:
+                return t + 1
+        x, y = x + vx, y + vy
+    return None
+
+
+def attack_frames(obj, ship, enemy, world) -> int | None:
+    """Frames a fresh launch of ``ship`` counts as an attempt, from launch to
+    its predicted contact, or None if it is not a credible attack."""
+
+    kind = attack_kind(obj)
+    if kind is None:
+        return None
+    if kind in (BOARDING, FIGHTER):
+        return LAUNCH_CREDIT_FRAMES
+    targets = [(enemy, straight_path(enemy))]
+    if getattr(enemy, "name", None) == "Chmmr":
+        targets.extend((s, satellite_path(s)) for s in live_satellites(world, enemy))
+    turn = 0.0
+    if kind == HOMING and getattr(enemy, "trackable", True):
+        turn = turn_rate(obj)
+    return predicted_contact(obj, enemy, targets, flight_frames(obj), turn)
+
+
+def rams(world, ship, enemy) -> bool:
+    """Whether the Androsynth blazer is on course to touch the opponent or
+    a live satellite within the lookahead."""
+
+    if not getattr(ship, "is_blazer", False):
+        return False
     targets = [enemy]
     if getattr(enemy, "name", None) == "Chmmr":
         targets.extend(live_satellites(world, enemy))
-    if getattr(ship, "is_blazer", False):
-        if any(_closes(ship.position, ship.velocity, radius(ship), t, PRESSURE_LOOKAHEAD) for t in targets):
-            return True
-    for obj in world.objects:
-        if obj is ship or not getattr(obj, "currently_alive", False):
-            continue
-        kind = attack_kind(obj)
-        if kind is None or root_owner(obj) is not ship:
-            continue
-        if kind == BOARDING:
-            if obj.is_boarded:
-                if obj.boarded_ship is enemy:
-                    return True
-            elif not obj.is_returning and on_intercept(obj, enemy):
-                return True
-        elif kind == FIGHTER:
-            if obj.mode != obj.RETURNING and (
-                wrapped_distance(obj.position, enemy.position) <= obj.laser_range + radius(enemy)
-            ):
-                return True
-        elif kind == HOMING:
-            if any(within_reach(obj, t) for t in targets):
-                return True
-        elif any(on_intercept(obj, t) for t in targets):
-            return True
-    return False
+    return any(_closes(ship.position, ship.velocity, radius(ship), t, PRESSURE_LOOKAHEAD) for t in targets)
 
 
 @dataclass
@@ -221,14 +306,18 @@ class Deployment:
         self.before = None
         self.event_offset = 0
         self.can_fight = False
-        self.threat = False
+        self.ram = False
         self.defended = False
         self.lost = False
         self.frames = 0
         self.kills = 0
+        self.attempts = 0
         self.lingering = 0
+        # The last step an attempt in flight covers.
+        self.pressure_until = 0
         self._start_rebirths = 0
         self._guarded = {}
+        self._seen = ()
 
     @property
     def rebirths(self) -> int:
@@ -257,16 +346,35 @@ class Deployment:
 
         enemy.take_damage = take_damage
 
+    def _judge_launches(self, simulation, step):
+        """Judge the ship's launches that first appear after ``step``."""
+
+        seen = {id(obj) for obj in self._seen}
+        ship, enemy = self.before.self_ship, self.before.enemy_ship
+        for obj in simulation.world.objects:
+            if id(obj) in seen or not getattr(obj, "currently_alive", False):
+                continue
+            if attack_kind(obj) is None or root_owner(obj) is not ship:
+                continue
+            frames = attack_frames(obj, ship, enemy, simulation.world)
+            if frames is not None:
+                self.attempts += 1
+                self.pressure_until = max(self.pressure_until, step + frames)
+
     def on_step(self, simulation):
         if self.lost:
             return
         ledger = simulation.training_event_ledger
         if self.before is not None:
+            step = self.frames + 1
             events = ledger.events[self.event_offset:]
             effects = self.harm.contributions(self.before, SimpleNamespace(events=events))
             dealt = any(effect.component in (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY) for effect in effects)
-            self.pace.step(self.can_fight, self.threat or self.defended or dealt)
-            self.frames += 1
+            if self.can_fight:
+                self._judge_launches(simulation, step)
+            attempting = step <= self.pressure_until
+            self.pace.step(self.can_fight, dealt or self.defended or self.ram or attempting)
+            self.frames = step
             if 2 in simulation.training_episode_deaths and 1 in simulation.training_episode_kills:
                 self.kills += 1
             if simulation.player1 is not self.ship:
@@ -282,6 +390,7 @@ class Deployment:
             self.ship = ship
             self._start_rebirths = int(getattr(ship, "rebirth_count", 0) or 0)
         self._guard(enemy)
+        self._seen = tuple(simulation.world.objects)
         self.defended = False
         self.event_offset = len(ledger.events)
         self.before = SimpleNamespace(
@@ -290,7 +399,7 @@ class Deployment:
             self_limpets=ship.limpets_attached, enemy_limpets=enemy.limpets_attached,
         )
         self.can_fight = _in_play(simulation, ship, 1) and _in_play(simulation, enemy, 2)
-        self.threat = self.can_fight and threatens(simulation.world, ship, enemy)
+        self.ram = self.can_fight and rams(simulation.world, ship, enemy)
 
 
 @dataclass(frozen=True)
@@ -316,6 +425,8 @@ class DeploymentResult:
     # Objects of the lost hull still in the world when it was replaced;
     # their later harm would go unscored.
     lingering: int = 0
+    # Launches judged credible.
+    attempts: int = 0
 
 
 def measure(match, full=True):
@@ -337,6 +448,7 @@ def measure(match, full=True):
         active_frames=deployment.pace.active, pressure_frames=deployment.pace.pressure,
         longest_gap=deployment.pace.longest, survived_cap=not deployment.lost,
         full_fight=full_fight, rebirths=deployment.rebirths, lingering=deployment.lingering,
+        attempts=deployment.attempts,
     )
 
 

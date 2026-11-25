@@ -26,7 +26,6 @@ from src.training.baseline.deployment import (  # noqa: F401  (names used by wor
     measure,
     on_intercept,
     p90_gap,
-    threatens,
 )
 
 
