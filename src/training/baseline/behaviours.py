@@ -296,8 +296,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             **dict.fromkeys(
                 ("Androsynth", "KohrAh", "Vux"), {"band": Band(200.0, 400.0, approach_speed=60.0)}
             ),
-            # Against the Thraddash, pass 3.
-            **dict.fromkeys(("Slylandro", "Spathi", "Thraddash"), {"band": None}),
+            # Against the Thraddash, pass 3. Against the Syreen, deployment
+            # screen (block 90): +1.388 harm per deployment [+1.273,
+            # +1.503], P90 8.0 s against 17.0 s.
+            **dict.fromkeys(("Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
             # Recheck after the user notes: against the Zoq-Fot-Pik, which no
             # longer lunges, a back-off band at 0.7-1 of the laser's reach.
             "ZoqFotPik": {"band": Band(280.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},

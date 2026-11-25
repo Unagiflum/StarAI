@@ -222,6 +222,25 @@ def screen(ship, opponent, block, out_dir: Path, workers=20, names=None):
     return report
 
 
+def confirm_only(ship, opponent, block, name, out_dir: Path, workers=20):
+    """Fly the incumbent and ``name`` on block K's confirmation seeds alone,
+    for evidence on a challenger that selection kept, such as one that
+    gains harm but misses the pace limit. Nothing is promoted."""
+
+    group = candidates(ship, opponent)
+    _, confirm_first = block_seeds(block)
+    stem = out_dir / f"{ship}_vs_{opponent}_b{block}_confirm_{name}"
+    path = stem.with_suffix(".csv")
+    done = {survey.row_key(r) for r in survey.read_rows(path)}
+    table = judge(fly_phase(ship, opponent, group, [INCUMBENT, name], confirm_first,
+                            CONFIRMATION_SEEDS, path, workers, done))
+    _print(f"Confirmation only {ship} vs {opponent}: {name}, seeds {confirm_first}+", table)
+    report = {"ship": ship, "opponent": opponent, "block": block, "challenger": name,
+              "change": _change_text(group[name][1]), "confirmation": table}
+    stem.with_suffix(".json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 def _change_text(change):
     if change is None:
         return "incumbent"
@@ -239,10 +258,14 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=20)
     parser.add_argument("--variants", nargs="+")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--confirm", help="Only confirm this challenger against the incumbent.")
     args = parser.parse_args(argv)
     request_current_process_below_normal_priority()
     args.out.mkdir(parents=True, exist_ok=True)
-    screen(args.ship, args.opponent, args.block, args.out, args.workers, args.variants)
+    if args.confirm:
+        confirm_only(args.ship, args.opponent, args.block, args.confirm, args.out, args.workers)
+    else:
+        screen(args.ship, args.opponent, args.block, args.out, args.workers, args.variants)
     return 0
 
 

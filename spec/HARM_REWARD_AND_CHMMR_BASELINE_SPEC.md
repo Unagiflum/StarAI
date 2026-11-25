@@ -1760,6 +1760,40 @@ include dodging gates for chasers, or an intercept course on the
 opponent's heading when a chase runs parallel. These are left for the
 user to decide.
 
+**Batch 3** (blocks 32–91) screened the 60 slowest remaining pairings
+that miss the pace limit or deal near-zero harm in both hard cells. The
+Kzer-Za pairings and reverses of pairings already in the batch were left
+out.
+
+- **Arilou vs Syreen: promoted, no band.** On 1,700 confirmation
+  deployments it gained +1.388 harm [+1.273, +1.503], 0.543 to 1.931. It
+  led in all four cells and cut the P90 from 17.04 s to 8.00 s. The
+  Arilou also lived 24.1 s instead of 9.8 s and destroyed 2.46 Syreen
+  instead of 0.62.
+- **59 kept.** Most of these pairings sit at a 50 s P90: at least a tenth
+  of their deployments go the whole fight without a credible attack, and
+  no generic challenger changes that. Examples are the Druuge, Earthling,
+  Ilwrath, Spathi and Vux against fast or long-range opponents, and the
+  Chmmr against the Thraddash and Druuge. Many challengers flew exactly
+  like the incumbent, so the setting never comes into play there.
+
+**Gains blocked by the pace rule.** In these, selection found a
+challenger clearly ahead on harm and no slower than the incumbent. The
+approved rule kept the incumbent because the challenger still misses
+10 s. Whether a challenger no slower than an incumbent that misses the
+limit may be promoted is the user's decision. The three largest are
+being confirmed on fresh seeds as evidence, without promotion.
+
+| Ship vs opponent | Challenger | Selection gain [95% CI] | P90, incumbent to challenger |
+|---|---|---|---|
+| Kzer-Za vs Chenjesu | Defaults (no band) | +0.709 [+0.381, +1.036] | 12.21 s to 12.21 s |
+| Melnorme vs Zoq-Fot-Pik | No band | +0.489 [+0.172, +0.805] | 28.83 s to 21.33 s |
+| Zoq-Fot-Pik vs Vux | No recharge | +0.189 [+0.103, +0.275] | 28.50 s to 25.62 s |
+| Thraddash vs Androsynth | No band | +0.049 [+0.010, +0.089] | 50.00 s to 50.00 s |
+
+`deployment_screen --confirm NAME` (and `SHIP:OPPONENT:NAME` in a
+batch) flies only that confirmation.
+
 #### Respawn scoring used for the earlier passes
 
 Baselines are training opponents and the trainee's teacher in baseline phases,

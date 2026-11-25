@@ -393,6 +393,22 @@ class ScreenTests(unittest.TestCase):
         seeds = [seed for span in spans for seed in span]
         self.assertEqual(len(seeds), len(set(seeds)))
 
+    def test_confirm_only_flies_the_confirmation_seeds_and_promotes_nothing(self):
+        calls = []
+
+        def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done):
+            calls.append((names, first, seeds))
+            return {name: [row(cell, s, harm=1.0 + (name != "default")) for cell in deployment.CELL_ORDER
+                           for s in range(5)] for name in names}
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(screen, "fly_phase", fly_phase):
+            report = screen.confirm_only("Orz", "Chmmr", 3, "defaults", Path(folder))
+            self.assertTrue((Path(folder) / "Orz_vs_Chmmr_b3_confirm_defaults.json").exists())
+        self.assertEqual(calls, [([screen.INCUMBENT, "defaults"], screen.block_seeds(3)[1],
+                                  screen.CONFIRMATION_SEEDS)])
+        self.assertEqual(report["confirmation"]["defaults"]["decision"], "promote")
+        self.assertNotIn("result", report)
+
     def test_a_phase_adds_the_short_cells_seeds_for_every_setting(self):
         flown = []
 
