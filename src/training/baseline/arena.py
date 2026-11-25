@@ -96,7 +96,9 @@ class ArenaMatch:
 
     With ``entry``, the ship flies ``strategies.shared`` from that table
     entry, named ``variant`` in the results; λ still comes from the ship's
-    own table entry, so every setting is measured alike.
+    own table entry, so every setting is measured alike. With
+    ``opponent_entry``, the opponent likewise flies that entry in place of
+    its own rule against the ship.
     """
 
     ship: str
@@ -106,6 +108,7 @@ class ArenaMatch:
     ship_condition: str = STRONG
     opponent_condition: str = STRONG
     entry: ShipBehaviour | None = field(default=None, compare=False)
+    opponent_entry: ShipBehaviour | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +401,7 @@ def run_match(
     simulation, ledger = new_arena_battle(match, rebirth=rebirth)
     controllers = {
         1: BaselineController(match.ship, match.variant, entry=match.entry),
-        2: BaselineController(match.opponent),
+        2: BaselineController(match.opponent, entry=match.opponent_entry),
     }
     flown = {1: simulation.player1, 2: simulation.player2}
     tracker = HarmTracker()

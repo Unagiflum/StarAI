@@ -72,7 +72,10 @@ from src.training.baseline import arena
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
-PACE_LIMIT = 10 * const.FPS
+PACE_LIMIT = 15 * const.FPS
+# How much slower than an incumbent that misses the pace limit a
+# challenger that misses it too may be and still count as no slower.
+NO_SLOWER_ALLOWANCE = 1 * const.FPS
 PACE_QUANTILE = 0.9
 # A marine or fighter launch counts this long; afterwards only its harm.
 LAUNCH_CREDIT_SECONDS = 3
@@ -607,20 +610,26 @@ def compare(base, other) -> Verdict:
 def decide(incumbent, challenger) -> str:
     """``promote``, ``keep`` or ``review`` for a challenger on one seed block.
 
-    The challenger must meet the pace limit. Against an incumbent that also
-    meets it, the challenger must be clearly ahead in a cell and behind in
-    none. Against one that misses it, being behind in no cell is enough.
-    Ahead in one cell and behind in another is left for review.
+    Pace first. Against an incumbent that meets the pace limit, the
+    challenger must meet it too. Against one that misses it, a challenger
+    that also misses it must be no slower (within ``NO_SLOWER_ALLOWANCE``).
+    Then harm: the challenger must be clearly ahead in a cell and behind in
+    none. A challenger that meets the limit an incumbent misses needs only
+    to be behind in no cell. Ahead in one cell and behind in another is
+    left for review.
     """
 
     verdict = compare(incumbent, challenger)
-    if p90_gap(challenger) > PACE_LIMIT:
+    incumbent_gap, challenger_gap = p90_gap(incumbent), p90_gap(challenger)
+    incumbent_meets = incumbent_gap <= PACE_LIMIT
+    challenger_meets = challenger_gap <= PACE_LIMIT
+    if not challenger_meets and (incumbent_meets or challenger_gap > incumbent_gap + NO_SLOWER_ALLOWANCE):
         return "keep"
     if verdict.outcome == "mixed":
         return "review"
     if verdict.outcome == "better":
         return "promote"
-    if verdict.outcome == "tied" and p90_gap(incumbent) > PACE_LIMIT:
+    if verdict.outcome == "tied" and not incumbent_meets and challenger_meets:
         return "promote"
     return "keep"
 

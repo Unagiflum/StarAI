@@ -304,6 +304,20 @@ class StatisticsTests(unittest.TestCase):
         slow = [replace_gap(r, 400) for r in block(2.0, 0.3)]
         self.assertEqual(deployment.decide(incumbent, slow), "keep")
 
+    def test_against_a_slow_incumbent_a_slow_challenger_must_be_no_slower(self):
+        limit, allowance = deployment.PACE_LIMIT, deployment.NO_SLOWER_ALLOWANCE
+        incumbent = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=limit + 100) for s in range(10)]
+
+        def challenger(harm, gap):
+            return [row("SS", s, harm=harm + 0.01 * (s % 3), gap=gap) for s in range(10)]
+
+        # Better, and slower only within the allowance.
+        self.assertEqual(deployment.decide(incumbent, challenger(2.0, limit + 100 + allowance)), "promote")
+        self.assertEqual(deployment.decide(incumbent, challenger(2.0, limit + 101 + allowance)), "keep")
+        # Tied promotes only a challenger that meets the limit.
+        self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit + 50)), "keep")
+        self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit)), "promote")
+
     def test_short_cells_fly_more_seeds(self):
         self.assertEqual(deployment.seeds_for_cell(1200, 5), 5)
         self.assertEqual(deployment.seeds_for_cell(700, 5), 5)
@@ -358,8 +372,8 @@ class SurveyTests(unittest.TestCase):
         self.assertFalse(back[1].full_fight)
 
     def test_flags(self):
-        rows = ([row("SS", s, harm=0.0, gap=300, frames=100) for s in range(5)]
-                + [row("WS", s, harm=0.0, gap=300) for s in range(5)]
+        rows = ([row("SS", s, harm=0.0, gap=deployment.PACE_LIMIT + 60, frames=100) for s in range(5)]
+                + [row("WS", s, harm=0.0, gap=deployment.PACE_LIMIT + 60) for s in range(5)]
                 + [row("SW", s, harm=1.0, gap=20) for s in range(5)]
                 + [row("WW", s, harm=1.0, gap=20) for s in range(5)])
         flags = survey.flags_for(deployment.summarise(rows))
@@ -383,6 +397,37 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual(entry, replace(current, **change))
             if entry is not None:
                 self.assertNotEqual(entry, current, name)
+
+    def test_challengers_can_start_from_another_setting(self):
+        from dataclasses import replace
+
+        from src.training.baseline.behaviours import Band, ship_behaviour
+
+        start = replace(ship_behaviour("Spathi", "Mycon"), opponents={}, band=Band(500.0, 900.0, back_off=True))
+        group = screen.candidates("Spathi", "Mycon", start)
+        for name, (entry, change) in group.items():
+            if change:
+                self.assertEqual(entry, replace(start, **change), name)
+        # The table's own rule is a challenger to a setting that left it.
+        self.assertEqual(group[screen.DEFAULTS][0], replace(ship_behaviour("Spathi"), opponents={}))
+        self.assertEqual(group["predictive"][0].band, Band(500.0, 900.0, approach_speed=60.0))
+        self.assertEqual(group["chase_inside"][0].band.inside, "chase")
+        self.assertNotIn("back_off", group)
+
+    def test_a_mirror_flies_each_setting_on_both_sides(self):
+        from dataclasses import replace
+
+        from src.training.baseline.behaviours import ship_behaviour
+
+        current = replace(ship_behaviour("Arilou", "Arilou"), opponents={})
+        other = replace(current, band=None)
+        group = {screen.INCUMBENT: (current, None), "no_band": (other, {"band": None})}
+        jobs = screen._jobs("Arilou", "Arilou", group, list(group), 0, 1, mirror=True)
+        self.assertTrue(jobs)
+        for match, _ in jobs:
+            self.assertIs(match.opponent_entry, match.entry)
+        held = screen._jobs("Spathi", "Mycon", group, list(group), 0, 1, opponent_entry=current)
+        self.assertTrue(all(match.opponent_entry is current for match, _ in held))
 
     def test_blocks_and_phases_never_share_seeds(self):
         spans = []
