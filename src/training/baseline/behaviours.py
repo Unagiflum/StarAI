@@ -518,6 +518,11 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 ("Chmmr", "Melnorme", "Orz", "Shofixti"), {"band": Band(2882.88, 4118.4, approach_speed=60.0)}
             ),
             "Yehat": {"band": Band(2882.88, 4118.4, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            # Against the Spathi, by the user's choice over pace (2026-11-25):
+            # a band at 0.5-0.9 of the plasmoid's reach, +1.091 [+0.953,
+            # +1.228] and ahead in all four cells (block 163), though the P90
+            # slows from 18.8 s to 20.9 s.
+            "Spathi": {"band": Band(2059.2, 3706.56)},
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: marines
@@ -693,8 +698,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Supox": {"band": Band(845.0, 1521.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             # Its per-opponent sweep against the retuned base: off or farther.
             **dict.fromkeys(("Spathi", "Thraddash"), {"band": None}),
+            # Against the Arilou, by the user's choice of the higher pooled
+            # harm (2026-11-25): +1.083 [+0.992, +1.174] over 1,500
+            # deployments (block 92), ahead where the Syreen starts weak but
+            # behind where both start strong; P90 7.75 s against 7.58 s.
             **dict.fromkeys(
-                ("Ilwrath", "Pkunk", "Shofixti"), {"band": Band(260.0, 780.0, approach_speed=math.inf, run_offset=110.0, back_off=True)}
+                ("Arilou", "Ilwrath", "Pkunk", "Shofixti"),
+                {"band": Band(260.0, 780.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             ),
         },
     ),
@@ -789,10 +799,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Earthling": {"band": Band(700.0, 1200.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             # Farther again after the tolerance check.
             "KzerZa": {"band": Band(1183.0, 2028.0, approach_speed=60.0)},
-            # Deployment screen (block 261): farther. Harm stays near zero
-            # (0.019 to 0.026 per deployment); it led on pressure in all
-            # four cells, P90 5.75 s against 7.25 s.
-            "Utwig": {"band": Band(910.0, 1560.0, approach_speed=60.0)},
+            # Deployment screens, farther. Against the Utwig (block 261) harm
+            # stays near zero (0.019 to 0.026 per deployment); it led on
+            # pressure in all four cells, P90 5.75 s against 7.25 s. Against
+            # the Syreen (block 164), by the user's choice over pace
+            # (2026-11-25): +1.150 [+1.062, +1.237], ahead in all four
+            # cells, though the P90 slows from 25.4 s to 26.8 s.
+            **dict.fromkeys(("Syreen", "Utwig"), {"band": Band(910.0, 1560.0, approach_speed=60.0)}),
         },
     ),
     # The Umgah against 11 opponents (user note, 2026-11-24): its hop runs
@@ -865,8 +878,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         band=Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
         weapons=(WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, threat_seconds=0.2, on_crew_loss=True)),
         opponents={
-            # Pass 3: no band against the Shofixti.
-            "Shofixti": {"specials": ("shield_glory",), "band": None},
+            # Against the Shofixti, the base band again, by the user's choice
+            # of the higher pooled harm (2026-11-25): +0.506 [+0.426,
+            # +0.587] over 1,200 deployments (block 162), ahead where the
+            # Yehat starts strong but behind where it starts weak; P90 6.3 s
+            # against 16.6 s. Pass 3 had dropped the band.
+            "Shofixti": {"specials": ("shield_glory",)},
             # Pass 2: predictive, off or farther.
             "Ilwrath": {"band": Band(100.0, 700.0, approach_speed=60.0)},
             "Melnorme": {"band": None},
