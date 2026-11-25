@@ -29,7 +29,7 @@ from pathlib import Path
 import src.const as const
 from src.training.baseline import arena, deployment
 from src.training.baseline import deployment_survey as survey
-from src.training.baseline.behaviours import Band, ship_behaviour
+from src.training.baseline.behaviours import FIRE_AIMED, Band, ship_behaviour
 from src.training.baseline.ship_specs import weapon_spec
 from src.training.windows_qos import request_current_process_below_normal_priority
 
@@ -69,7 +69,8 @@ def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]
 
     def add(name, **changes):
         entry = replace(current, **changes)
-        if entry != current:
+        # A setting that flies like one already listed adds nothing.
+        if entry != current and all(entry != other for other, _ in group.values()):
             group[name] = (entry, changes)
 
     defaults = replace(base, opponents={})
@@ -88,6 +89,14 @@ def candidates(ship: str, opponent: str) -> dict[str, tuple[object, dict | None]
             add("base_band", band=base.band)
         if reach > 0:
             add("close_in", band=Band(0.0, 0.8 * reach))
+            add("reach_band", band=Band(0.5 * reach, 0.9 * reach))
+    weapon = current.weapons[0] if current.weapons else None
+    if weapon is not None and weapon.kind == FIRE_AIMED and weapon.tolerance:
+        add("wide_aim", weapons=(replace(weapon, tolerance=2 * weapon.tolerance), *current.weapons[1:]))
+    if weapon is not None and weapon.reserve > 0:
+        add("no_reserve", weapons=(replace(weapon, reserve=0.0), *current.weapons[1:]))
+    if not current.run_from_threats:
+        add("run_from_threats", run_from_threats=True)
     if current.recharge_battery is not None:
         add("no_recharge", recharge_battery=None, recharge_resume=None)
     if opponent == "Chmmr" and current.satellite_band is not None:
