@@ -52,14 +52,25 @@ assert CONFIRMATION_OFFSET + CONFIRMATION_SEEDS * deployment.MAX_SEED_FACTOR <= 
 
 
 # Specials with alternatives to screen: special -> {challenger: special}.
+# The Mycon's crew-level regeneration rules: offered against any of its
+# other regeneration rules, so also where one of those was promoted.
+MYCON_LEVEL_CHALLENGERS = {
+    "retreat_regenerate_below_8": "mycon_retreat_regenerate_below_8",
+    "retreat_regenerate_firing_below_8": "mycon_retreat_regenerate_firing_below_8",
+    "retreat_regenerate_firing_below_12": "mycon_retreat_regenerate_firing_below_12",
+    "save_regenerate_out_of_reach_below_8": "mycon_save_regenerate_out_of_reach_below_8",
+    "save_regenerate_out_of_reach_below_12": "mycon_save_regenerate_out_of_reach_below_12",
+}
+MYCON_LOSS_CHALLENGERS = {
+    "save_regenerate": "mycon_save_regenerate",
+    "save_regenerate_8": "mycon_save_regenerate_8",
+    "save_regenerate_out_of_reach": "mycon_save_regenerate_out_of_reach",
+    "retreat_regenerate": "mycon_retreat_regenerate",
+    "retreat_regenerate_firing": "mycon_retreat_regenerate_firing",
+}
 SPECIAL_CHALLENGERS = {
-    "mycon_regenerate": {
-        "save_regenerate": "mycon_save_regenerate",
-        "save_regenerate_8": "mycon_save_regenerate_8",
-        "save_regenerate_out_of_reach": "mycon_save_regenerate_out_of_reach",
-        "retreat_regenerate": "mycon_retreat_regenerate",
-        "retreat_regenerate_firing": "mycon_retreat_regenerate_firing",
-    },
+    "mycon_regenerate": {**MYCON_LOSS_CHALLENGERS, **MYCON_LEVEL_CHALLENGERS},
+    **{special: MYCON_LEVEL_CHALLENGERS for special in MYCON_LOSS_CHALLENGERS.values()},
 }
 
 
