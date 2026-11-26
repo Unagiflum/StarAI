@@ -2175,7 +2175,55 @@ Not promoted:
 Pair settling offers these challengers again in every Mycon pairing.
 Holding fire to win back crew from a weak start looks too greedy. A
 trigger on a crew level rather than on crew lost may serve the weak
-cells better; it is not yet tried.
+cells better.
+
+**Mycon crew-level screen (2026-11-25, at the user's request).** These
+rules break off or save for regeneration only while crew is below a
+level, and fight again once a regeneration lifts crew to it. From a weak
+start of 5 crew, a level of 8 means one regeneration and then the fight.
+The challengers:
+
+- `retreat_regenerate_below_8`: retreats holding fire;
+- `retreat_regenerate_firing_below_8` and `_below_12`: retreat, firing
+  within reach;
+- `save_regenerate_out_of_reach_below_8` and `_below_12`: hold fire beyond
+  reach below the level, and regenerate whenever the battery is full and
+  a full regeneration fits.
+
+They are offered against the base rule and against each crew-lost rule,
+so also where one of those is promoted
+(`deployment_screen.MYCON_LEVEL_CHALLENGERS`). The screen ran in blocks
+9100–9124 (`deployment_screens/mycon_level/`) against each opponent's
+current setting. Selection outcomes over 25 opponents, with the mean
+change in each cell's harm:
+
+| Challenger | Better | Tied | Mixed | Worse | SS | SW | WS | WW |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `retreat_regenerate_below_8` | 2 | 7 | 0 | 16 | −0.079 | −0.279 | −0.157 | −0.216 |
+| `retreat_regenerate_firing_below_8` | 1 | 6 | 0 | 18 | −0.027 | −0.107 | −0.133 | −0.143 |
+| `retreat_regenerate_firing_below_12` | 0 | 4 | 1 | 20 | −0.066 | −0.226 | −0.239 | −0.164 |
+| `save_regenerate_out_of_reach_below_8` | 1 | 12 | 0 | 12 | −0.008 | −0.046 | −0.076 | −0.056 |
+| `save_regenerate_out_of_reach_below_12` | 1 | 13 | 0 | 11 | −0.007 | −0.035 | −0.065 | −0.016 |
+
+The level trigger does not rescue the weak cells: on average every
+challenger loses harm in both weak-Mycon cells (WS, WW). From a weak start the Mycon does best to
+fight, not to win back crew first. Per opponent:
+
+- **Spathi:** `save_regenerate_out_of_reach_below_8` was promoted,
+  +0.145 [−0.023, +0.312] on confirmation, ahead in WS (P90 21.7 s to
+  23.0 s). Not written in: pair settling had already promoted `save_regenerate_out_of_reach` for
+  the Mycon and a back-off band for the Spathi in this pairing, and the
+  screen measured against the setting before that.
+- **Thraddash** (`retreat_regenerate_below_8`) and the **mirror**
+  (`retreat_regenerate_below_8`): selected, but not ahead on
+  confirmation (−0.049 and +0.001); kept.
+- **Syreen:** `retreat_regenerate_firing_below_12` was mixed (ahead in SW,
+  behind in WS); review, as in the crew-lost screen.
+
+The level rules stay in every Mycon pairing's challenger set. The two
+Mycon pairings pair settling had finished without them, Mycon:Spathi and
+Mycon:Utwig, are moved to `pair_settle2/superseded_level/` and settled
+again.
 
 #### Respawn scoring used for the earlier passes
 
