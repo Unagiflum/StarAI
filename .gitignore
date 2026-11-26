@@ -16,3 +16,6 @@ dist/
 !src/Models/
 !src/Models/**/*.json
 !src/Models/**/*.pth
+
+# Git worktrees for work kept apart from the main checkout.
+.worktrees/
