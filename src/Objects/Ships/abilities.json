@@ -913,6 +913,7 @@
         "life_time": 12,
         "file_path": "Objects/Ships/Orz/A1/",
         "end_anim": 6,
+        "end_anim_on_hit_only": true,
         "gun_locations": [
             [
                 71,
