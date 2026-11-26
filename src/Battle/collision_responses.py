@@ -500,6 +500,47 @@ def resolve_ship_planet_collision(
     return CollisionOutcome.RESOLVED
 
 
+def _contact_sound_state(obj):
+    """What a contact's sound needs from one side, read before the contact:
+    whether it can damage the other (a shot-like object, here), its damage
+    and its HP."""
+    damage = getattr(obj, "current_damage", 0) or 0
+    capabilities = getattr(obj, "special_object_collision_capabilities", None)
+    can_damage = damage > 0 and (capabilities is None or capabilities.damages_projectiles)
+    return can_damage, damage, getattr(obj, "current_hp", 0)
+
+
+def _hp_lost(obj, hp_before):
+    """HP lost in a contact; a destroyed object loses all it had."""
+    alive = getattr(obj, "currently_alive", True) and obj.current_hp > 0
+    return max(0, hp_before - (obj.current_hp if alive else 0))
+
+
+def contact_sound_damage(first, first_state, second, second_state):
+    """The damage the sound of a contact between two shot-like objects follows.
+
+    Both able to damage the other: the larger HP lost, so a big blast that
+    takes out a 1 HP shot sounds like 1 point. Only one able: the damage it
+    would do, however much the other lost (a blast into a marine). Neither,
+    or no HP lost: 0, for no sound."""
+
+    first_can, first_damage, first_hp = first_state
+    second_can, second_damage, second_hp = second_state
+    if first_can and second_can:
+        return max(_hp_lost(first, first_hp), _hp_lost(second, second_hp))
+    if first_can:
+        return first_damage
+    if second_can:
+        return second_damage
+    return 0
+
+
+def _play_contact_sound(first, first_state, second, second_state):
+    damage = contact_sound_damage(first, first_state, second, second_state)
+    if damage > 0:
+        BattleEffect.play_boom(damage)
+
+
 def _special_object_name(obj):
     return getattr(obj, "name", getattr(obj, "projectile_name", None))
 
@@ -610,6 +651,7 @@ def _resolve_configured_special_object_pair(
         _notify_collision_contact(first, second)
         return CollisionOutcome.RESOLVED
 
+    first_state, second_state = _contact_sound_state(first), _contact_sound_state(second)
     if outcome is SpecialObjectPairOutcome.DESTROY_FIRST:
         set_projectile_hp(first, 0, source=second)
         first_source = second
@@ -623,7 +665,7 @@ def _resolve_configured_special_object_pair(
         second_source = first
 
     damage = max(first.current_damage, second.current_damage)
-    BattleEffect.play_boom(damage)
+    _play_contact_sound(first, first_state, second, second_state)
     _finalize_dead_projectile_like(
         first,
         effects,
@@ -680,6 +722,10 @@ def _resolve_configured_projectile_contact(
         else 0
     )
 
+    special_state, projectile_state = (
+        _contact_sound_state(special_object),
+        _contact_sound_state(projectile),
+    )
     if policy is ProjectileContactPolicy.FRAGILE:
         set_projectile_hp(special_object, 0, source=projectile)
     else:
@@ -692,7 +738,7 @@ def _resolve_configured_projectile_contact(
             set_projectile_hp(projectile, 0, source=special_object)
 
     damage = max(special_object.current_damage, projectile.current_damage)
-    BattleEffect.play_boom(damage)
+    _play_contact_sound(special_object, special_state, projectile, projectile_state)
     for obj, direction in (
         (first, impact_normal),
         (second, [-impact_normal[0], -impact_normal[1]]),
@@ -750,13 +796,14 @@ def resolve_projectile_projectile_collision(
     if configured_outcome is not None:
         return configured_outcome
 
+    first_state, second_state = _contact_sound_state(first), _contact_sound_state(second)
     first_handler = getattr(first, "handle_projectile_contact", None)
     second_handler = getattr(second, "handle_projectile_contact", None)
     first_handled = bool(first_handler and first_handler(second))
     second_handled = bool(second_handler and second_handler(first))
 
     if first_handled or second_handled:
-        BattleEffect.play_boom(max(first.current_damage, second.current_damage))
+        _play_contact_sound(first, first_state, second, second_state)
         if first.current_hp <= 0:
             destroy_projectile(
                 first,
@@ -791,7 +838,6 @@ def resolve_projectile_projectile_collision(
             _notify_collision_contact(first, second)
             return CollisionOutcome.RESOLVED
 
-        BattleEffect.play_boom(max(first.current_damage, second.current_damage))
         destroy_projectile(
             first,
             effects,
@@ -808,6 +854,7 @@ def resolve_projectile_projectile_collision(
             contact,
             source=first,
         )
+        _play_contact_sound(first, first_state, second, second_state)
         return CollisionOutcome.CONSUMED_BOTH
 
     first_caps = getattr(first, "special_object_collision_capabilities", None)
@@ -825,8 +872,6 @@ def resolve_projectile_projectile_collision(
 
     first_hp = first.current_hp - second_damage
     second_hp = second.current_hp - first_damage
-
-    BattleEffect.play_boom(max(first.current_damage, second.current_damage))
 
     if first_hp <= 0 and second_hp <= 0:
         destroy_projectile(
@@ -888,6 +933,7 @@ def resolve_projectile_projectile_collision(
             source=first,
             dealt_damage=second_damage > 0,
         )
+    _play_contact_sound(first, first_state, second, second_state)
     return _consumption_outcome(first, second)
 
 
@@ -920,7 +966,8 @@ def resolve_projectile_planet_collision(
         return _consumption_outcome(projectile, planet)
 
     damage = projectile.current_damage
-    BattleEffect.play_boom(damage)
+    if damage > 0:
+        BattleEffect.play_boom(damage)
     destroy_projectile(
         projectile,
         context.effects,
@@ -991,7 +1038,8 @@ def resolve_projectile_ship_collision(
         return _consumption_outcome(projectile, ship)
 
     damage = projectile.current_damage
-    BattleEffect.play_boom(damage)
+    if damage > 0:
+        BattleEffect.play_boom(damage)
     damage_ship(ship, damage, source=projectile)
     projectile.on_ship_impact(ship)
     motion_handler = getattr(ship, "on_projectile_motion_contact", None)
@@ -1043,7 +1091,8 @@ def resolve_projectile_asteroid_collision(
         return _consumption_outcome(projectile, asteroid)
 
     damage = projectile.current_damage
-    BattleEffect.play_boom(damage)
+    if damage > 0:
+        BattleEffect.play_boom(damage)
     attached = (
         asteroid
         if capabilities and not capabilities.damages_asteroids
@@ -1354,7 +1403,8 @@ def resolve_laser_hit(
         laser.initial_target_heading = getattr(attached, "heading", 0)
 
     effects.append(BattleEffect.from_blast(contact, normal, damage, attached_target=attached))
-    BattleEffect.play_boom(damage)
+    if damage > 0:
+        BattleEffect.play_boom(damage)
 
 
 def destroy_projectile(
