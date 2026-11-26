@@ -1151,6 +1151,10 @@ def run(
         if not running:
             continue
 
+        accumulated_key_changes.extend(
+            held_key_changes(simulation, ai_manager, accumulated_key_changes)
+        )
+
         if is_paused or resume_countdown_pending:
             for key, pressed in filter_ai_key_changes(
                 simulation,
@@ -1283,6 +1287,37 @@ def filter_ai_key_changes(simulation, key_changes, ai_manager):
         for key, pressed in key_changes or []
         if not _is_ai_action_key(simulation, key, ai_manager)
     ]
+
+
+def held_key_changes(simulation, ai_manager, pending=(), pressed=None):
+    """Presses for keys a human player is holding that the battle has released.
+
+    The battle learns of keys only from press and release events. A new
+    ship, a rebirth or the resume countdown marks every key released and
+    drops pending events, so a key held down through it would stay ignored
+    until pressed again. ``pending`` are this frame's changes not yet
+    applied; ``pressed`` is the keyboard state, by default pygame's.
+    """
+    if pressed is None:
+        pressed = pygame.key.get_pressed()
+    states = dict(simulation.key_states)
+    states.update(pending or ())
+    changes = []
+    for player in (1, 2):
+        if ai_manager.is_ai_player(player):
+            continue
+        for control in CONTROL_NAMES:
+            key = simulation.settings.get(f"Player {player}: {control}")
+            if key not in states or states[key]:
+                continue
+            try:
+                held = bool(pressed[key])
+            except (IndexError, KeyError, TypeError):
+                held = False
+            if held:
+                states[key] = True
+                changes.append((key, True))
+    return changes
 
 
 def reset_ai_player_inputs(simulation, ai_manager):
