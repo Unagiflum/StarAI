@@ -36,13 +36,17 @@ class ScriptedScreen:
         return {"result": "promote", "selected": name}
 
 
-def fake_profile(paces):
+def fake_profile(paces, harms=None, slow=None):
+    """Each profile's P90 and harm by index. With ``slow``, only that ship
+    flies the given P90s; the other side's is 4 s."""
+
     calls = []
 
     def fly(ship, opponent, entry, opponent_entry, block, out_dir, workers, tag):
         calls.append((ship, tag, block))
         index = int(tag.removeprefix("profile"))
-        return {"p90_gap_s": paces[index], "harm": 1.0}
+        pace = paces[index] if slow is None or ship == slow else 4.0
+        return {"p90_gap_s": pace, "harm": harms[index] if harms else 1.0}
 
     fly.calls = calls
     return fly
@@ -101,9 +105,29 @@ class PairSettleTests(unittest.TestCase):
         state, fake = self.settle({"Pkunk": ["up"] * 10, "Spathi": []}, profile)
         self.assertEqual(state.status, pair_settle.CAP)
         self.assertEqual([c["ship"] for c in fake.calls], ["Pkunk", "Spathi"] * pair_settle.MAX_ROUNDS)
-        # Five settings visited; the third (two promotions) is quickest.
+        # Five settings visited, all over the pace limit; the third (two
+        # promotions) is quickest.
         self.assertEqual(state.profiles[-1], {"chosen": 2})
         self.assertLessEqual(max(block for _, _, block in profile.calls), 50 + pair_settle.BLOCKS_PER_PAIR - 1)
+
+    def test_the_most_harm_within_the_pace_limit_wins(self):
+        # Profile 3 deals the most but misses the limit; of the rest,
+        # profile 1 deals the most, though profile 0 is quicker.
+        profile = fake_profile([4.0, 9.0, 5.0, 20.0, 6.0], harms=[1.0, 3.0, 2.0, 9.0, 1.5])
+        state, _ = self.settle({"Pkunk": ["up"] * 10, "Spathi": []}, profile)
+        self.assertEqual(state.status, pair_settle.CAP)
+        self.assertEqual(state.profiles[-1], {"chosen": 1})
+
+    def test_each_side_is_held_to_its_own_pace_limit(self):
+        # The Mycon may take 30 s: profile 1's 20 s is within its limit.
+        paces, harms = [4.0, 20.0, 5.0, 6.0, 7.0], [1.0, 3.0, 2.0, 1.0, 1.0]
+        profile = fake_profile(paces, harms, slow="Mycon")
+        state, _ = self.settle({"Mycon": ["up"] * 10, "Spathi": []}, profile, ship="Mycon")
+        self.assertEqual(state.profiles[-1], {"chosen": 1})
+        # The Spathi's own limit stays 15 s.
+        profile = fake_profile(paces, harms, slow="Spathi")
+        state, _ = self.settle({"Spathi": ["up"] * 10, "Mycon": []}, profile, ship="Spathi", opponent="Mycon")
+        self.assertEqual(state.profiles[-1], {"chosen": 2})
 
     def test_a_mirror_flies_each_setting_on_both_sides_until_it_keeps(self):
         state, fake = self.settle({"Arilou": ["up"]}, ship="Arilou", opponent="Arilou")
