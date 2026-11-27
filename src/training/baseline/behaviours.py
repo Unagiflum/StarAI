@@ -986,6 +986,599 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
     ),
 }
 
+# Pair settling (2026-11-25 to 2026-11-27, pair_settle2/, seed blocks
+# 5000-8249): every pairing and mirror was settled on its own, its two sides
+# screened in turn (deployment_screen) against each other's current setting
+# until both kept. Each entry is what a pairing's report (*_pair.json)
+# changed against the rules above, merged over the ship's overrides against
+# that opponent. "cap" and "cycle": a side reached 4 screens, or a pair of
+# settings recurred, so every pair visited was flown on fresh seeds and the
+# quickest pace (the slower side's P90) won, then the most harm by both.
+# 140 of the 325 pairings kept both sides' rules and have no entry.
+PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
+    "Androsynth": {
+        "Chenjesu": {"recharge_battery": None, "band": None},
+        "Ilwrath": {"band": Band(1000.0, None, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "KzerZa": {"recharge_battery": None, "band": None},
+        "Mycon": {"recharge_battery": None},
+        "Orz": {"band": Band(1000.0, None, inside=BAND_INSIDE_CHASE, run_offset=135.0)},
+        "Yehat": {"band": Band(0.0, 1000.0)},
+        "ZoqFotPik": {"dodge_unseen": True},
+    },
+    "Arilou": {
+        "Androsynth": {"band": Band(200.0, 400.0, approach_speed=60.0, intercept=True)},
+        "Arilou": {
+            "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Chenjesu": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        "Ilwrath": {
+            "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
+        },
+        "KzerZa": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        "Melnorme": {
+            "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mmrnmrhm": {"band": Band(200.0, 400.0, approach_speed=60.0, intercept=True)},
+        "Orz": {
+            "band": Band(
+                200.0, 400.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Slylandro": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        "Supox": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        "Syreen": {
+            "dodge_unseen": True,
+            "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
+        },
+        "Thraddash": {"band": Band(0.0, 320.0)},
+        "Utwig": {"dodge_unseen": True},
+        "Yehat": {  # cap: the quickest profile
+            "band": Band(182.0, 364.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+    },
+    "Chmmr": {
+        "Androsynth": {
+            "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+        },
+        "Chenjesu": {
+            "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+        },
+        "Ilwrath": {
+            "band": Band(0.0, 780.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+        },
+        "Pkunk": {"band": None, "weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None)},
+        "Shofixti": {"band": Band(0.0, 600.0, approach_speed=60.0, inside=BAND_INSIDE_FACE)},
+        "Slylandro": {"band": None},
+        "Supox": {
+            "band": Band(0.0, 780.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, back_off=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None),
+        },
+        "Syreen": {"band": None},
+        "Umgah": {
+            "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+        },
+        "Utwig": {"band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, back_off=True)},
+        "Yehat": {
+            "band": Band(
+                0.0, 1318.2, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True,
+            ),
+        },
+    },
+    "Druuge": {
+        "Chenjesu": {"specials": ("druuge_recoil_escape", "druuge_crew_battery")},
+        "Druuge": {"band": Band(0.0, 1728.0)},
+        "Melnorme": {
+            "band": Band(1512.0, 2160.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Orz": {"band": None},
+        "Vux": {"band": Band(0.0, 1512.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+    },
+    "Earthling": {
+        "Earthling": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "KohrAh": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+        "KzerZa": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Melnorme": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Mycon": {"band": Band(1000.0, 2160.0, inside=BAND_INSIDE_FACE, run_offset=135.0, intercept=True)},
+        "Orz": {"band": Band(1000.0, 2160.0, inside=BAND_INSIDE_FACE, run_offset=135.0, intercept=True)},
+        "Pkunk": {"band": Band(0.0, 1000.0)},
+        "Shofixti": {"band": Band(0.0, 1000.0)},
+        "Slylandro": {"band": None},
+        "Syreen": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "ZoqFotPik": {
+            "band": Band(
+                0.0, 1000.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+    },
+    "Ilwrath": {
+        "Chenjesu": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Ilwrath": {
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "KzerZa": {  # cap: the quickest profile
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+        "Orz": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+        "Pkunk": {"band": None},
+        "Yehat": {  # cap: the quickest profile
+            "dodge_unseen": True,
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+    },
+    "KzerZa": {
+        "Chenjesu": {
+            "band": Band(
+                0.0, 1000.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+        "Ilwrath": {  # cap: the quickest profile
+            "band": Band(
+                0.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "KohrAh": {
+            "band": Band(
+                0.0, 1000.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+        "KzerZa": {"band": Band(0.0, 1152.0)},
+        "Pkunk": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Slylandro": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Umgah": {
+            "band": Band(
+                0.0, 1000.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+    },
+    "Melnorme": {
+        "Chenjesu": {
+            "band": Band(800.0, 1400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Ilwrath": {
+            "band": Band(800.0, 1400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mmrnmrhm": {
+            "band": Band(800.0, 1400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Orz": {
+            "band": Band(1040.0, 1820.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Shofixti": {
+            "band": Band(800.0, 1400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Spathi": {"band": None},
+        "Supox": {"band": None},
+        "Syreen": {
+            "band": Band(800.0, 1400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {
+            "band": Band(1040.0, 1820.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "ZoqFotPik": {"band": Band(392.0, 686.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+    },
+    "Mmrnmrhm": {
+        "Mmrnmrhm": {
+            "band": Band(394.8, 564.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {
+            "band": Band(394.8, 564.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Supox": {"dodge_unseen": True},
+    },
+    "Mycon": {
+        "Earthling": {"specials": ("mycon_retreat_regenerate_below_8",)},
+        "Mmrnmrhm": {"specials": ("mycon_save_regenerate_out_of_reach_below_12",)},
+        "Orz": {"band": Band(3747.744, 5353.92, approach_speed=60.0)},
+        "Spathi": {"specials": ("mycon_save_regenerate_out_of_reach",)},
+        "Vux": {"specials": ("mycon_save_regenerate_out_of_reach",)},
+        "Yehat": {
+            "specials": ("mycon_save_regenerate_out_of_reach_below_12",),
+            "band": Band(3747.744, 5353.92, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        },
+        "ZoqFotPik": {"dodge_unseen": True},
+    },
+    "Orz": {
+        "Androsynth": {"band": Band(907.2, 1296.0, approach_speed=60.0)},
+        "Arilou": {"band": Band(700.0, 1100.0, intercept=True)},
+        "Chenjesu": {"band": Band(907.2, 1296.0, approach_speed=60.0)},
+        "Druuge": {
+            "dodge_unseen": True,
+            "band": Band(700.0, 1100.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {"band": Band(907.2, 1296.0, approach_speed=60.0, intercept=True)},
+        "Melnorme": {"band": None},
+        "Mmrnmrhm": {
+            "band": Band(907.2, 1296.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Orz": {"band": Band(907.2, 1296.0, approach_speed=60.0)},
+        "Thraddash": {
+            "band": Band(907.2, 1296.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Utwig": {"band": Band(907.2, 1296.0, approach_speed=60.0, intercept=True)},
+        "Yehat": {"dodge_unseen": True, "band": Band(490.0, 770.0, intercept=True)},
+        "ZoqFotPik": {"band": Band(1179.36, 1684.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+    },
+    "Pkunk": {
+        "Arilou": {  # cap: the quickest profile
+            "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {
+            "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Ilwrath": {
+            "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "KohrAh": {"band": Band(253.5, 591.5, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Mmrnmrhm": {
+            "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {
+            "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Slylandro": {"band": None},
+        "Supox": {  # cap: the quickest profile
+            "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        },
+        "Syreen": {"band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Thraddash": {
+            "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Umgah": {
+            "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {"band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Yehat": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None)},
+        "ZoqFotPik": {  # cap: the quickest profile
+            "dodge_unseen": True,
+            "band": Band(
+                150.0, 350.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+    },
+    "Shofixti": {
+        "Androsynth": {
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "dodge_unseen": True,
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Ilwrath": {
+            "recharge_battery": None,
+            "recharge_resume": None,
+            "band": Band(520.0, 910.0, approach_speed=60.0),
+        },
+        "Mmrnmrhm": {
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {"recharge_battery": None, "recharge_resume": None},
+        "Orz": {
+            "band": Band(
+                400.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Shofixti": {"band": Band(0.0, 691.2)},
+        "Spathi": {"band": Band(520.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Syreen": {
+            "band": Band(
+                400.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Thraddash": {
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Utwig": {
+            "band": Band(676.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {"band": Band(280.0, 490.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+        "Yehat": {
+            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+    },
+    "Slylandro": {
+        "Androsynth": {
+            "band": Band(195.0, 390.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Arilou": {
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Chenjesu": {
+            "dodge_unseen": True,
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Chmmr": {
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {"band": Band(150.0, 300.0, approach_speed=60.0, intercept=True)},
+        "KohrAh": {
+            "band": Band(
+                150.0, 300.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "KzerZa": {
+            "dodge_unseen": True,
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mmrnmrhm": {
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {
+            "band": Band(
+                150.0, 300.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+        "Pkunk": {
+            "band": Band(105.0, 210.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Supox": {"dodge_unseen": True},
+        "Syreen": {
+            "band": Band(
+                150.0, 300.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Thraddash": {
+            "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Umgah": {"band": Band(253.5, 507.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Utwig": {
+            "band": Band(
+                150.0, 300.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Vux": {"band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+        "Yehat": {"dodge_unseen": True, "band": Band(150.0, 300.0, approach_speed=60.0, intercept=True)},
+    },
+    "Spathi": {
+        "Druuge": {
+            "band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "KohrAh": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
+        "KzerZa": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
+        "Mycon": {"band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Slylandro": {"band": Band(982.8, 1404.0, approach_speed=60.0)},
+        "Spathi": {
+            "band": Band(0.0, 756.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {"band": Band(390.0, 982.8, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+    },
+    "Supox": {
+        "Androsynth": {"band": Band(0.0, 400.0)},
+        "Chenjesu": {"dodge_unseen": True, "band": Band(280.0, 490.0, outside_reach_margin=150.0, reach_cap=0.95)},
+        "Ilwrath": {"band": Band(982.8, 1404.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "KohrAh": {"dodge_unseen": True},
+        "KzerZa": {"band": None},
+        "Melnorme": {"band": Band(0.0, 280.0)},
+        "Mmrnmrhm": {"band": Band(0.0, 400.0)},
+        "Mycon": {"band": Band(0.0, 400.0)},
+        "Orz": {"band": Band(520.0, 910.0, outside_reach_margin=150.0, reach_cap=0.95)},
+        "Shofixti": {"band": Band(982.8, 1404.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Slylandro": {"band": None},
+        "Syreen": {"band": None},
+        "Umgah": {"band": None},
+        "Utwig": {"band": Band(0.0, 280.0)},
+        "ZoqFotPik": {"band": Band(540.0, 972.0)},
+    },
+    "Syreen": {
+        "Arilou": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Chenjesu": {
+            "recharge_battery": None,
+            "band": Band(
+                200.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Chmmr": {
+            "band": Band(200.0, 600.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "band": Band(200.0, 600.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Ilwrath": {"band": Band(338.0, 1014.0, approach_speed=60.0)},
+        "KzerZa": {
+            "band": Band(
+                200.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Melnorme": {"band": Band(140.0, 420.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Mycon": {
+            "band": Band(200.0, 600.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Pkunk": {"band": None, "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Slylandro": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Supox": {"band": None},
+        "Syreen": {"band": Band(140.0, 420.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Utwig": {
+            "band": Band(260.0, 780.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {
+            "band": Band(338.0, 1014.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+    },
+    "Thraddash": {
+        "Androsynth": {"band": None},
+        "Chenjesu": {"dodge_unseen": True},
+        "KohrAh": {"dodge_unseen": True},
+        "Pkunk": {"band": Band(490.0, 840.0, approach_speed=60.0)},
+        "Spathi": {"band": None},
+        "Vux": {"band": None},
+        "ZoqFotPik": {"band": Band(900.0, 1400.0, approach_speed=60.0, inside=BAND_INSIDE_CHASE)},
+    },
+    "Umgah": {
+        "Earthling": {"specials": ("umgah_rules",)},
+    },
+    "Utwig": {
+        "Androsynth": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True))},
+        "Arilou": {
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Chenjesu": {
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "band": Band(650.0, 1170.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "KohrAh": {
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Melnorme": {
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mmrnmrhm": {
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {  # cycle: the quickest profile
+            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Orz": {"band": None},
+        "Slylandro": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True))},
+        "Spathi": {"band": None},
+        "Umgah": {
+            "band": Band(650.0, 1170.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Utwig": {"band": Band(0.0, 864.0)},
+        "Yehat": {
+            "band": None,
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True)),
+        },
+    },
+    "Yehat": {
+        "Chmmr": {
+            "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {
+            "band": Band(
+                100.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Ilwrath": {  # cap: the quickest profile
+            "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        },
+        "Mmrnmrhm": {
+            "band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {
+            "band": Band(
+                100.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
+        "Orz": {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Pkunk": {
+            "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=60.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True)),
+        },
+        "Shofixti": {
+            "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Spathi": {
+            "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Umgah": {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Utwig": {
+            "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+    },
+    "ZoqFotPik": {
+        "Androsynth": {"recharge_battery": None},
+        "Chenjesu": {"dodge_unseen": True},
+        "Chmmr": {"band": Band(169.0, 1460.16, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Druuge": {
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Earthling": {"band": Band(0.0, 100.0, intercept=True)},
+        "Ilwrath": {
+            "band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
+        },
+        "Melnorme": {"recharge_battery": None, "band": Band(0.0, 70.0)},
+        "Mmrnmrhm": {
+            "recharge_battery": None,
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Mycon": {
+            "band": Band(
+                100.0, 864.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
+        "Orz": {"band": Band(786.24, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Pkunk": {"band": Band(0.0, 691.2)},  # cap: the quickest profile
+        "Shofixti": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
+        "Slylandro": {"band": None},
+        "Supox": {"band": None},
+        "Syreen": {
+            "recharge_battery": None,
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Umgah": {
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
+        },
+        "Utwig": {
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Vux": {
+            "recharge_battery": None,
+            "band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
+        },
+    },
+}
+
+
+def _with_pair_settled(
+    table: dict[str, ShipBehaviour], settled: Mapping[str, Mapping[str, Mapping[str, Any]]]
+) -> dict[str, ShipBehaviour]:
+    """``table`` with each ship's pair-settled fields merged over its
+    overrides against each opponent."""
+
+    merged = dict(table)
+    for ship, against in settled.items():
+        entry = merged.get(ship, DEFAULT_BEHAVIOUR)
+        opponents = dict(entry.opponents)
+        for opponent, changes in against.items():
+            opponents[opponent] = {**opponents.get(opponent, {}), **changes}
+        merged[ship] = replace(entry, opponents=opponents)
+    return merged
+
+
+SHIP_BEHAVIOURS = _with_pair_settled(SHIP_BEHAVIOURS, PAIR_SETTLED)
+
 # (id of the base entry, opponent) -> (base entry, entry with the overrides
 # applied). The base is kept so a reused id is never served stale.
 _AGAINST: dict[tuple[int, str], tuple[ShipBehaviour, ShipBehaviour]] = {}

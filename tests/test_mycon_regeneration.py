@@ -148,8 +148,10 @@ class IdleRegenerationTests(unittest.TestCase):
 
 
 class ScreenCandidateTests(unittest.TestCase):
+    # Against the Shofixti the Mycon still flies the table's regeneration
+    # rule (pair settling promoted others against the Spathi and five more).
     def test_the_mycon_is_offered_the_saving_rules(self):
-        group = screen.candidates("Mycon", "Spathi")
+        group = screen.candidates("Mycon", "Shofixti")
         for name, special in screen.SPECIAL_CHALLENGERS["mycon_regenerate"].items():
             entry, change = group[name]
             self.assertIn(special, entry.specials)
@@ -157,21 +159,21 @@ class ScreenCandidateTests(unittest.TestCase):
             self.assertEqual(change, {"specials": entry.specials})
 
     def test_no_saving_rule_once_one_is_flown(self):
-        current = replace(screen.candidates("Mycon", "Spathi")["save_regenerate"][0])
-        group = screen.candidates("Mycon", "Spathi", current)
+        current = replace(screen.candidates("Mycon", "Shofixti")["save_regenerate"][0])
+        group = screen.candidates("Mycon", "Shofixti", current)
         self.assertNotIn("save_regenerate_8", group)
 
     def test_the_crew_level_rules_are_offered_against_a_promoted_rule(self):
-        current = screen.candidates("Mycon", "Spathi")["retreat_regenerate_firing"][0]
-        group = screen.candidates("Mycon", "Spathi", current)
+        current = screen.candidates("Mycon", "Shofixti")["retreat_regenerate_firing"][0]
+        group = screen.candidates("Mycon", "Shofixti", current)
         for name, special in screen.MYCON_LEVEL_CHALLENGERS.items():
             self.assertIn(special, group[name][0].specials)
             self.assertNotIn("mycon_retreat_regenerate_firing", group[name][0].specials)
         self.assertNotIn("retreat_regenerate", group)
 
     def test_nothing_further_once_a_crew_level_rule_is_flown(self):
-        current = screen.candidates("Mycon", "Spathi")["retreat_regenerate_firing_below_8"][0]
-        group = screen.candidates("Mycon", "Spathi", current)
+        current = screen.candidates("Mycon", "Shofixti")["retreat_regenerate_firing_below_8"][0]
+        group = screen.candidates("Mycon", "Shofixti", current)
         self.assertFalse(set(group) & set(screen.MYCON_LEVEL_CHALLENGERS))
         self.assertFalse(set(group) & set(screen.MYCON_LOSS_CHALLENGERS))
 

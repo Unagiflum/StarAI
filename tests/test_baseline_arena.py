@@ -123,12 +123,14 @@ class ArenaFightTests(unittest.TestCase):
     def test_a_match_can_fly_a_candidate_table_entry(self):
         from src.training.baseline.behaviours import Band, ship_behaviour
 
+        # The Spathi flies its base entry against the Shofixti.
         table = ship_behaviour("Spathi")
-        default = run_match(ArenaMatch("Spathi", "Mycon", 2), frames=240)
-        same = run_match(ArenaMatch("Spathi", "Mycon", 2, "same", entry=table), frames=240)
+        self.assertIs(ship_behaviour("Spathi", "Shofixti"), table)
+        default = run_match(ArenaMatch("Spathi", "Shofixti", 2), frames=240)
+        same = run_match(ArenaMatch("Spathi", "Shofixti", 2, "same", entry=table), frames=240)
         close = run_match(
             ArenaMatch(
-                "Spathi", "Mycon", 2, "close", entry=replace(table, band=Band(0.0, 300.0))
+                "Spathi", "Shofixti", 2, "close", entry=replace(table, band=Band(0.0, 300.0))
             ),
             frames=240,
         )
@@ -137,11 +139,13 @@ class ArenaFightTests(unittest.TestCase):
         self.assertNotEqual(replace(close, variant="default"), default)
         # The opponent's rule against the ship, given as an entry, flies
         # as its own does.
-        theirs = replace(ship_behaviour("Mycon", "Spathi"), opponents={})
-        both = run_match(ArenaMatch("Spathi", "Mycon", 2, "same", entry=table, opponent_entry=theirs), frames=240)
+        theirs = replace(ship_behaviour("Shofixti", "Spathi"), opponents={})
+        both = run_match(
+            ArenaMatch("Spathi", "Shofixti", 2, "same", entry=table, opponent_entry=theirs), frames=240
+        )
         self.assertEqual(replace(both, variant="default"), default)
         held = run_match(
-            ArenaMatch("Spathi", "Mycon", 2, opponent_entry=replace(theirs, band=Band(0.0, 300.0))), frames=240
+            ArenaMatch("Spathi", "Shofixti", 2, opponent_entry=replace(theirs, band=Band(0.0, 300.0))), frames=240
         )
         self.assertNotEqual(held, default)
         # λ is the ship's own, whatever the entry.

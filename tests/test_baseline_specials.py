@@ -8,7 +8,7 @@ from unittest import mock
 
 from src.training.baseline import strategies
 from src.training.baseline.arena import ArenaMatch, run_match
-from src.training.baseline.behaviours import SHIP_BEHAVIOURS, Band, ShipBehaviour, ship_behaviour
+from src.training.baseline.behaviours import PAIR_SETTLED, SHIP_BEHAVIOURS, Band, ShipBehaviour, ship_behaviour
 
 # Every special and mode switch, with the ship that uses it, an opponent
 # that exercises it, and whether it runs late.
@@ -96,19 +96,24 @@ class SpecialRuleTests(unittest.TestCase):
 
 class MovedShipTests(unittest.TestCase):
     def test_the_druuge_entry_flies_as_its_earlier_rules(self):
-        for opponent in ("Chenjesu", "KzerZa", "Mycon"):
+        # Pair settling dropped its Chenjesu rule, so the Arilou stands in.
+        for opponent in ("Arilou", "KzerZa", "Mycon"):
             with self.subTest(opponent=opponent):
                 earlier = run_match(ArenaMatch("Druuge", opponent, 2, "earlier"), frames=240)
                 moved = run_match(ArenaMatch("Druuge", opponent, 2), frames=240)
                 self.assertEqual(dataclasses.replace(earlier, variant="default"), moved)
 
     def test_the_slylandro_syreen_and_earthling_fly_their_entries_against_the_chmmr(self):
-        # The recheck after the tolerance check dropped their Chmmr rules.
+        # The recheck after the tolerance check dropped their Chmmr rules;
+        # pair settling gave the Slylandro and Syreen a band against it.
         for ship in ("Earthling", "Slylandro", "Syreen"):
             with self.subTest(ship=ship):
                 self.assertIs(strategies.STRATEGIES[ship], strategies.shared)
-                self.assertNotIn("Chmmr", SHIP_BEHAVIOURS[ship].opponents)
-                self.assertEqual(ship_behaviour(ship, "Chmmr").band, ship_behaviour(ship).band)
+                if ship == "Earthling":
+                    self.assertNotIn("Chmmr", SHIP_BEHAVIOURS[ship].opponents)
+                    self.assertEqual(ship_behaviour(ship, "Chmmr").band, ship_behaviour(ship).band)
+                else:
+                    self.assertEqual(SHIP_BEHAVIOURS[ship].opponents["Chmmr"], PAIR_SETTLED[ship]["Chmmr"])
                 earlier = run_match(ArenaMatch(ship, "Chmmr", 1, "earlier"), frames=240)
                 moved = run_match(ArenaMatch(ship, "Chmmr", 1), frames=240)
                 self.assertNotEqual(dataclasses.replace(earlier, variant="default"), moved)
@@ -129,7 +134,7 @@ class MovedShipTests(unittest.TestCase):
     def test_the_utwig_holds_inside_its_bolts_reach(self):
         band = ship_behaviour("Utwig", "Mycon").band
         self.assertEqual((band.near, band.far, band.back_off), (500.0, 900.0, True))
-        self.assertEqual(ship_behaviour("Utwig", "Spathi").band, band)
+        self.assertEqual(ship_behaviour("Utwig", "Vux").band, ship_behaviour("Utwig", "Earthling").band)
         self.assertEqual(ship_behaviour("Utwig", "Shofixti").specials, ("shield_glory",))
 
     def test_the_yehat_flies_its_table_defaults_against_the_chmmr(self):
@@ -137,17 +142,19 @@ class MovedShipTests(unittest.TestCase):
         self.assertIs(strategies.STRATEGIES["Yehat"], strategies.shared)
         chmmr = ship_behaviour("Yehat", "Chmmr")
         self.assertEqual(chmmr.specials, ())
-        self.assertEqual(chmmr.band, ship_behaviour("Yehat").band)
+        # Pair settling gave it a band against the Chmmr.
+        self.assertEqual(chmmr.band, PAIR_SETTLED["Yehat"]["Chmmr"]["band"])
         earlier = run_match(ArenaMatch("Yehat", "Chmmr", 1, "earlier"), frames=240)
         moved = run_match(ArenaMatch("Yehat", "Chmmr", 1), frames=240)
         self.assertNotEqual(dataclasses.replace(earlier, variant="default"), moved)
 
     def test_the_yehat_closes_to_its_guns_and_shields_against_the_shofixti(self):
-        band = ship_behaviour("Yehat", "Orz").band
+        band = ship_behaviour("Yehat", "Androsynth").band
         self.assertEqual((band.near, band.far, band.back_off), (100.0, 700.0, True))
         self.assertIsNone(ship_behaviour("Yehat", "Melnorme").band)
         shofixti = ship_behaviour("Yehat", "Shofixti")
-        self.assertEqual(shofixti.band, band)
+        # Pair settling: it intercepts the Shofixti.
+        self.assertEqual(shofixti.band, dataclasses.replace(band, intercept=True))
         self.assertEqual(shofixti.specials, ("shield_glory",))
 
     def test_the_zoq_fot_pik_closes_to_its_gun_except_against_the_orz(self):
@@ -155,7 +162,8 @@ class MovedShipTests(unittest.TestCase):
         behaviour = ship_behaviour("ZoqFotPik", "Mycon")
         self.assertEqual((behaviour.band.near, behaviour.band.far), (100.0, 864.0))
         self.assertEqual(behaviour.recharge_battery, 3.0)
-        self.assertEqual(ship_behaviour("ZoqFotPik", "Orz").band.near, 604.8)
+        # Pair settling moved its Orz band out to 786-1,123.
+        self.assertEqual(ship_behaviour("ZoqFotPik", "Orz").band.near, 786.24)
         # It doesn't lunge into the Arilou's laser.
         self.assertEqual(ship_behaviour("ZoqFotPik", "Arilou").specials, ("zoq_fot_pik_tongue",))
         self.assertIn("zoq_fot_pik_lunge", ship_behaviour("ZoqFotPik", "Mycon").specials)
@@ -165,14 +173,14 @@ class MovedShipTests(unittest.TestCase):
         self.assertIsNone(spathi.recharge_battery)
 
     def test_the_thraddash_holds_a_predictive_band_except_where_the_earlier_one_paid(self):
-        band = ship_behaviour("Thraddash", "Pkunk").band
+        band = ship_behaviour("Thraddash", "Druuge").band
         self.assertEqual((band.near, band.far, band.back_off), (700.0, 1200.0, False))
-        for opponent in ("Mmrnmrhm", "Spathi", "Thraddash", "Vux", "ZoqFotPik"):
+        # Pair settling moved its bands against the Spathi, Vux and Zoq-Fot-Pik.
+        for opponent in ("Mmrnmrhm", "Thraddash"):
             with self.subTest(opponent=opponent):
                 earlier = ship_behaviour("Thraddash", opponent)
-                back_off = opponent != "ZoqFotPik"  # predictive after the tolerance check
                 band = earlier.band
-                self.assertEqual((band.near, band.far, band.back_off), (900.0, 1400.0, back_off))
+                self.assertEqual((band.near, band.far, band.back_off), (900.0, 1400.0, True))
                 self.assertEqual(earlier.weapons[0].range_fraction, 1400.0 / 1620.0)
         # Against the Orz no band, with the same weapons (the recheck after
         # the user notes).
@@ -198,12 +206,36 @@ class PerOpponentOverrideTests(unittest.TestCase):
                     self.assertTrue(overrides)
                     self.assertLessEqual(set(overrides), fields)
 
-    def test_the_kzer_za_holds_its_band_only_against_seven_opponents(self):
+    def test_pair_settled_fields_merge_over_the_opponents_overrides(self):
+        fields = {field.name for field in dataclasses.fields(ShipBehaviour)} - {"opponents"}
+        for ship, against in PAIR_SETTLED.items():
+            for opponent, changes in against.items():
+                with self.subTest(ship=ship, opponent=opponent):
+                    self.assertTrue(changes)
+                    self.assertLessEqual(set(changes), fields)
+                    entry = ship_behaviour(ship, opponent)
+                    for name, value in changes.items():
+                        self.assertEqual(getattr(entry, name), value)
+        # The Arilou dodges unseen shots against the Utwig and keeps its
+        # earlier band there; the Orz keeps its marine rule against the Arilou.
+        utwig = ship_behaviour("Arilou", "Utwig")
+        self.assertTrue(utwig.dodge_unseen)
+        self.assertEqual((utwig.band.near, utwig.band.far), (140.0, 280.0))
+        self.assertEqual(ship_behaviour("Orz", "Arilou").specials, ("orz_marines",))
+        # Ships and opponents without an entry are untouched.
+        self.assertIs(ship_behaviour("Spathi", "Chmmr"), ship_behaviour("Spathi"))
+
+    def test_the_kzer_za_holds_its_face_band_against_six_opponents(self):
         from src.training.baseline.arena import SHIP_TYPE_CATALOG_ORDER
 
-        # The recheck after the tolerance check dropped the Yehat.
-        banded = {"Arilou", "Chenjesu", "Earthling", "Ilwrath", "KohrAh", "Umgah", "Vux"}
-        for opponent in SHIP_TYPE_CATALOG_ORDER:
+        # The recheck after the tolerance check dropped the Yehat. Pair
+        # settling chases the Ilwrath within 700 and holds the mirror within
+        # 1,152.
+        banded = {"Arilou", "Chenjesu", "Earthling", "KohrAh", "Umgah", "Vux"}
+        ilwrath = ship_behaviour("KzerZa", "Ilwrath").band
+        self.assertEqual((ilwrath.near, ilwrath.far, ilwrath.inside), (0.0, 700.0, "chase"))
+        self.assertEqual(ship_behaviour("KzerZa", "KzerZa").band.far, 1152.0)
+        for opponent in set(SHIP_TYPE_CATALOG_ORDER) - {"Ilwrath", "KzerZa"}:
             with self.subTest(opponent=opponent):
                 band = ship_behaviour("KzerZa", opponent).band
                 if opponent in banded:
@@ -211,15 +243,16 @@ class PerOpponentOverrideTests(unittest.TestCase):
                 else:
                     self.assertIsNone(band)
 
-    def test_the_umgah_caps_its_runs_against_eleven_opponents(self):
+    def test_the_umgah_caps_its_runs_against_ten_opponents(self):
+        # Pair settling dropped the cap against the Earthling.
         caps = {
             **dict.fromkeys(("Pkunk", "Slylandro", "Umgah", "Vux"), ("umgah_close_in_800",)),
             **dict.fromkeys(
-                ("Earthling", "Melnorme", "Mycon", "Spathi", "Syreen", "Thraddash", "Utwig"),
+                ("Melnorme", "Mycon", "Spathi", "Syreen", "Thraddash", "Utwig"),
                 ("umgah_close_in_1000",),
             ),
         }
-        for opponent in ("Chmmr", "Supox", *caps):
+        for opponent in ("Chmmr", "Earthling", "Supox", *caps):
             with self.subTest(opponent=opponent):
                 self.assertEqual(ship_behaviour("Umgah", opponent).specials, caps.get(opponent, ("umgah_rules",)))
 
@@ -242,7 +275,8 @@ class PerOpponentOverrideTests(unittest.TestCase):
         edges = lambda opponent: (lambda b: (b.near, b.far))(ship_behaviour("Pkunk", opponent).band)
         self.assertEqual(edges("Mycon"), (150.0, 350.0))
         self.assertEqual(edges("Spathi"), (195.0, 455.0))
-        self.assertEqual(edges("Syreen"), (105.0, 245.0))
+        # Pair settling took it back to the base band against the Syreen.
+        self.assertEqual(edges("Syreen"), (150.0, 350.0))
         self.assertEqual(ship_behaviour("Pkunk", "Syreen").weapons[0].tolerance, 45.0)
         # The Arilou flies its base band against the retuned Pkunk.
         self.assertIs(ship_behaviour("Arilou", "Pkunk").band, ship_behaviour("Arilou").band)
@@ -255,7 +289,7 @@ class PerOpponentOverrideTests(unittest.TestCase):
         # The Chmmr's laser keeps half a turn step against the Yehat, and
         # fires within 30 degrees against the Mmrnmrhm.
         self.assertIsNone(ship_behaviour("Chmmr", "Yehat").weapons[0].tolerance)
-        self.assertEqual(ship_behaviour("Chmmr", "Yehat").band.far, 1014.0)
+        self.assertEqual(ship_behaviour("Chmmr", "Yehat").band.far, 1318.2)  # pair settling
         self.assertEqual(ship_behaviour("Chmmr", "Mmrnmrhm").weapons[0].tolerance, 30.0)
         # The Zoq-Fot-Pik's gun is a table weapon keeping the tongue's battery.
         zoq = ship_behaviour("ZoqFotPik", "Mycon")
@@ -287,7 +321,7 @@ class PerOpponentOverrideTests(unittest.TestCase):
         self.assertIsNone(ship_behaviour("Mycon", "Androsynth").band)
         mycon = ship_behaviour("Mycon", "Shofixti").band
         self.assertEqual((mycon.near, mycon.far, mycon.back_off), (2882.88, 4118.4, False))
-        druuge = ship_behaviour("Druuge", "Vux").band
+        druuge = ship_behaviour("Druuge", "Earthling").band
         self.assertEqual((druuge.near, druuge.far, druuge.back_off), (1512.0, 2160.0, True))
         self.assertEqual(ship_behaviour("Supox", "Spathi").band.reach_cap, 0.95)
         self.assertEqual(ship_behaviour("Supox", "Pkunk").band.far, 1080.0)
