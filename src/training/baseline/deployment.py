@@ -643,8 +643,10 @@ def decide(incumbent, challenger) -> str:
     that also misses it must be no slower (within ``NO_SLOWER_ALLOWANCE``).
     Then harm: the challenger must be clearly ahead in a cell and behind in
     none. A challenger that meets the limit an incumbent misses needs only
-    to be behind in no cell. Ahead in one cell and behind in another is
-    left for review.
+    to be behind in no cell. Ahead in one cell and behind in another
+    (mixed) goes to the higher pooled harm (user decision, 2026-11-27): the
+    challenger is promoted when the pooled difference's 95% interval lies
+    above zero.
     """
 
     verdict = compare(incumbent, challenger)
@@ -655,7 +657,7 @@ def decide(incumbent, challenger) -> str:
     if not challenger_meets and (incumbent_meets or challenger_gap > incumbent_gap + NO_SLOWER_ALLOWANCE):
         return "keep"
     if verdict.outcome == "mixed":
-        return "review"
+        return "promote" if verdict.pooled.low > 0.0 else "keep"
     if verdict.outcome == "better":
         return "promote"
     if verdict.outcome == "tied" and not incumbent_meets and challenger_meets:

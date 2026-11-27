@@ -300,7 +300,7 @@ class StatisticsTests(unittest.TestCase):
         attacker = [row("SS", s, harm=0.012, pressure=400 + s, gap=60) for s in range(10)]
         self.assertEqual(deployment.decide(incumbent, attacker), "promote")
 
-    def test_each_cell_counts_and_mixed_results_go_to_review(self):
+    def test_each_cell_counts_and_mixed_results_go_to_the_higher_pooled_harm(self):
         def block(easy, hard):
             return ([row("SW", s, harm=easy + 0.01 * (s % 3), gap=100) for s in range(10)]
                     + [row("SS", s, harm=hard + 0.01 * (s % 2), gap=100) for s in range(10)])
@@ -312,7 +312,13 @@ class StatisticsTests(unittest.TestCase):
         mixed = block(2.0, 0.1)
         self.assertGreater(deployment.mean_harm(mixed), deployment.mean_harm(incumbent))
         self.assertEqual(deployment.compare(incumbent, mixed).outcome, "mixed")
-        self.assertEqual(deployment.decide(incumbent, mixed), "review")
+        self.assertGreater(deployment.compare(incumbent, mixed).pooled.low, 0.0)
+        self.assertEqual(deployment.decide(incumbent, mixed), "promote")
+        # Ahead in the easy cell by less than it falls behind in the hard one.
+        behind = block(1.1, 0.1)
+        self.assertEqual(deployment.compare(incumbent, behind).outcome, "mixed")
+        self.assertLess(deployment.compare(incumbent, behind).pooled.high, 0.0)
+        self.assertEqual(deployment.decide(incumbent, behind), "keep")
         slow = [replace_gap(r, 400) for r in block(2.0, 0.3)]
         self.assertEqual(deployment.decide(incumbent, slow), "keep")
 

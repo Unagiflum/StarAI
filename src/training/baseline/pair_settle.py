@@ -14,8 +14,10 @@ their setting in a row.
 - **Cycles and the cap.** A side gets at most ``MAX_ROUNDS`` screens. If a
   pair of settings recurs, or a side reaches the cap, every pair of
   settings in the cycle (or every one visited) is flown on the same fresh
-  seeds. The quickest pace wins (the slower side's P90), then the most
-  harm on both sides.
+  seeds. Of the pairs in which each side meets its pace limit, the one
+  with the most harm dealt by both sides wins (user decision,
+  2026-11-27). If none meets it, the quickest pace wins (the slower
+  side's P90), then the most harm.
 
 Nothing is written to the behaviour table: each pairing's report (``*_pair.json``)
 lists the settings it settled on, as fields that differ from the table,
@@ -33,6 +35,8 @@ from pathlib import Path
 import traceback
 from typing import Callable
 
+from src import const
+from src.training.baseline import deployment
 from src.training.baseline import deployment_screen as screen
 from src.training.baseline.behaviours import ShipBehaviour, ship_behaviour
 from src.training.windows_qos import request_current_process_below_normal_priority
@@ -148,8 +152,9 @@ def settle(
 
 def _pick_profile(state: PairState, profiles: list[dict], block: int, out_dir: Path, workers: int,
                   profile_fn: Callable) -> None:
-    """Fly each pair of settings on the same seeds; keep the quickest pace,
-    then the most harm dealt by both sides."""
+    """Fly each pair of settings on the same seeds; keep the most harm dealt
+    by both sides among the pairs within both sides' pace limits, or if none
+    is, the quickest pace, then the most harm."""
 
     ship, opponent = state.ship, state.opponent
     scored = []
@@ -164,8 +169,14 @@ def _pick_profile(state: PairState, profiles: list[dict], block: int, out_dir: P
                         opponent: entry_changes(opponent, ship, entries[opponent])},
             "ship": mine, "opponent": theirs,
         })
-        scored.append((pace, -harm, index))
-    best = min(scored)[2]
+        within = (mine["p90_gap_s"] * const.FPS <= deployment.pace_limit(ship)
+                  and theirs["p90_gap_s"] * const.FPS <= deployment.pace_limit(opponent))
+        scored.append((within, pace, harm, index))
+    within = [s for s in scored if s[0]]
+    if within:
+        best = max(within, key=lambda s: (s[2], -s[1]))[3]
+    else:
+        best = min(scored, key=lambda s: (s[1], -s[2]))[3]
     state.entries = dict(profiles[best])
     state.profiles.append({"chosen": best})
 
