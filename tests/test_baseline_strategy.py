@@ -1008,7 +1008,7 @@ class BehaviourSchemaTests(unittest.TestCase):
             behaviour_table.SHIP_BEHAVIOURS["Spathi"] = changed
             self.assertIs(ship_behaviour("Spathi", "Vux").evade, True)
             self.assertEqual(ship_behaviour("Spathi", "Mycon").recharge_battery, 7.0)
-        self.assertEqual(_rule_context("Spathi", enemy_name="Vux").behaviour.band.near, 300.0)
+        self.assertEqual(_rule_context("Spathi", enemy_name="Vux").behaviour.band.near, 390.0)
 
     def test_unknown_postures_and_fire_kinds_are_rejected(self):
         with self.assertRaises(ValueError):
@@ -1136,13 +1136,18 @@ class BehaviourSchemaTests(unittest.TestCase):
         chase.assert_called_once()
 
     def test_spathi_settings_differ_by_opponent(self):
+        # Pair settling: a back-off band against the Mycon, and against the
+        # Vux one held farther out that intercepts.
         self.assertEqual(
-            ship_behaviour("Spathi", "Mycon").band, Band(756.0, 1080.0, approach_speed=60.0)
+            ship_behaviour("Spathi", "Mycon").band,
+            Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
         )
+        self.assertEqual(ship_behaviour("Spathi").band, Band(756.0, 1080.0, approach_speed=60.0))
         self.assertIsNone(ship_behaviour("Spathi", "Mycon").recharge_battery)
         self.assertIs(ship_behaviour("Spathi", "Chmmr"), ship_behaviour("Spathi"))
         vux = ship_behaviour("Spathi", "Vux")
-        self.assertEqual((vux.band.near, vux.band.far, vux.band.run_offset), (300.0, 756.0, 110.0))
+        self.assertEqual((vux.band.near, vux.band.far, vux.band.run_offset), (390.0, 982.8, 110.0))
+        self.assertTrue(vux.band.intercept)
 
     def test_recharging_lasts_until_the_resume_battery(self):
         memory = BaselineMemory()
@@ -2106,7 +2111,8 @@ class ShipRuleTests(unittest.TestCase):
 
     def test_the_syreen_entry_holds_its_band_and_fires_within_15_degrees(self):
         # No closing in to sing: from far off the band closes in.
-        far = self._syreen(_seen(0.0, 2000.0), enemy_name="Mycon")
+        # Against the Mycon pair settling intercepts instead.
+        far = self._syreen(_seen(0.0, 2000.0), enemy_name="Earthling")
         self.assertIn("band_far", far.memory.sides)
         self.assertNotIn("song_far", far.memory.sides)
         # The gun spends the song's battery too, 12 degrees off the nose.
@@ -2472,6 +2478,11 @@ class ShipRuleTests(unittest.TestCase):
             enemy_objects=(dogi,),
             battery=1.0,
         )
+        # Pair settling dropped the rule against the Chenjesu; it is flown
+        # as an entry.
+        context.behaviour = dataclasses.replace(
+            context.behaviour, specials=("druuge_recoil_escape", "druuge_dogi_targets", "druuge_crew_battery")
+        )
         STRATEGIES["Druuge"](context)
 
         self.assertEqual(context.plan.turn, TURN_LEFT)
@@ -2735,7 +2746,10 @@ class ChmmrMatchupMoreTests(unittest.TestCase):
         self.assertEqual(ship_behaviour("Orz", "Mycon").specials, ("orz_marines_uncounted",))
         for opponent in ("Arilou", "Ilwrath"):
             self.assertEqual(ship_behaviour("Orz", opponent).specials, ("orz_marines",))
-        self.assertEqual(ship_behaviour("Orz", "Arilou").band, ship_behaviour("Orz", "KzerZa").band)
+        # Pair settling: against the Arilou the same band, intercepting.
+        self.assertEqual(
+            ship_behaviour("Orz", "Arilou").band, dataclasses.replace(ship_behaviour("Orz", "KzerZa").band, intercept=True)
+        )
         table = self._orz_marines_context((home,))
         strategy_module.SPECIAL_RULES["orz_marines_uncounted"](table)
         self.assertTrue(table.plan.a2)
@@ -3107,7 +3121,8 @@ class SpathiBandTests(unittest.TestCase):
         )
 
     def test_runs_straight_from_a_closer_entering_the_band(self):
-        context = self._context(_seen(0.0, 800.0, closing=40.0))
+        # Against the Mycon pair settling backs off instead.
+        context = self._context(_seen(0.0, 800.0, closing=40.0), enemy_name="Chmmr")
 
         heading = _first_steer(context, STRATEGIES["Spathi"])
 
