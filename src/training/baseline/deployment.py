@@ -34,7 +34,12 @@ evaluated ship's starting hull:
     ``LAUNCH_CREDIT_SECONDS``; after that only the harm it deals counts, so
     a ship cannot launch and then idle;
 - **ramming**: the Androsynth blazer is on course to touch the opponent or
-  a live satellite within ``PRESSURE_LOOKAHEAD`` frames.
+  a live satellite within ``PRESSURE_LOOKAHEAD`` frames;
+- **regenerating**: the crew of a ship in ``REGENERATING_SHIPS`` (the
+  Mycon) rose;
+- **crew pickup**: either ship picked up crew from a Syreen pod
+  (``CREW_PICKUP_OBJECTS``), the evaluated ship's own pods or the
+  opponent's, credited on the frame its crew rises.
 
 Lasers and area weapons strike in the frame they fire, so only harm and
 defence count for them. Effects that cause no Phase 5 harm (Chenjesu Dogi
@@ -69,6 +74,7 @@ import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
 from src.toroidal import wrapped_delta
 from src.training.baseline import arena
+from src.training.event_ledger import EVENT_CREW_CHANGED
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
@@ -80,6 +86,9 @@ PACE_LIMITS = {"Mycon": 30 * const.FPS}
 # Ships whose own regeneration counts as pressure: it makes the opponent
 # press the attack.
 REGENERATING_SHIPS = frozenset({"Mycon"})
+# Objects whose crew a ship picks up (the Syreen's pods): a pickup by either
+# ship counts as pressure, for the crew are fought over.
+CREW_PICKUP_OBJECTS = frozenset({"SyreenCrew"})
 # How much slower than an incumbent that misses the pace limit a
 # challenger that misses it too may be and still count as no slower.
 NO_SLOWER_ALLOWANCE = 1 * const.FPS
@@ -307,6 +316,19 @@ class Pace:
                 self.longest = max(self.longest, self.quiet)
 
 
+def crew_picked_up(events, ships) -> bool:
+    """Whether one of ``ships`` picked up crew (``CREW_PICKUP_OBJECTS``)
+    among ``events``."""
+
+    return any(
+        event.event_type == EVENT_CREW_CHANGED
+        and event.magnitude > 0
+        and type(event.obj).__name__ in CREW_PICKUP_OBJECTS
+        and any(event.target is ship for ship in ships)
+        for event in events
+    )
+
+
 def _in_play(simulation, ship, player) -> bool:
     if not getattr(ship, "currently_alive", False):
         return False
@@ -401,7 +423,11 @@ class Deployment:
                 and getattr(ship, "name", None) in REGENERATING_SHIPS
                 and ship.current_hp > self.before.self_crew
             )
-            self.pace.step(self.can_fight, dealt or self.defended or self.ram or attempting or regenerated)
+            picked_up = crew_picked_up(events, (ship, self.before.enemy_ship))
+            self.pace.step(
+                self.can_fight,
+                dealt or self.defended or self.ram or attempting or regenerated or picked_up,
+            )
             self.frames = step
             if 2 in simulation.training_episode_deaths and 1 in simulation.training_episode_kills:
                 self.kills += 1
