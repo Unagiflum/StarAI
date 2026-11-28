@@ -2262,6 +2262,30 @@ class ShipRuleTests(unittest.TestCase):
         self.assertEqual(context.plan.turn, TURN_LEFT)
         self.assertTrue(context.plan.thrust)
 
+    def test_any_ship_short_of_crew_may_collect_crew_pods(self):
+        near = _seen(-60.0, 200.0, group="syreen_crew")
+        # 700 away, but only 100 short of the Syreen at 600 ahead.
+        by_enemy = _seen(0.0, 700.0, group="syreen_crew")
+
+        def collect(special, crew, pods):
+            context = _rule_context("Spathi", enemy=_seen(0.0, 600.0), enemy_name="Syreen")
+            context.view.me.crew = crew
+            context.view.me.max_crew = 30.0
+            context.view.crew_pods = tuple(pods)
+            strategy_module.SPECIAL_RULES[special](context)
+            return context
+
+        for special in ("collect_crew_pods", "collect_near_crew_pods"):
+            with self.subTest(special=special):
+                taking = collect(special, 20.0, (near, by_enemy))
+                self.assertEqual(taking.plan.turn, TURN_LEFT)
+                self.assertTrue(taking.plan.thrust)
+                # At full crew a pod gives nothing.
+                self.assertIsNone(collect(special, 30.0, (near,)).plan.turn)
+        # A pod nearer the opponent is left to the other special only.
+        self.assertTrue(collect("collect_crew_pods", 20.0, (by_enemy,)).plan.thrust)
+        self.assertIsNone(collect("collect_near_crew_pods", 20.0, (by_enemy,)).plan.thrust)
+
     def test_small_earlier_syreen_keeps_to_gun_range_from_fast_close_fighters(self):
         enemy = _seen(0.0, 2000.0)
 

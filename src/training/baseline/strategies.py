@@ -2799,6 +2799,38 @@ def _syreen_pods(ctx: BaselineContext) -> None:
         ctx.approach_object(min(pods, key=lambda pod: pod.distance))
 
 
+def _crew_pod_target(ctx: BaselineContext, *, near_only: bool) -> ObservedObject | None:
+    """The nearest Syreen crew pod worth flying to, while below full crew;
+    with ``near_only``, only a pod nearer this ship than the opponent."""
+
+    if ctx.me.crew >= ctx.me.max_crew:
+        return None
+    pods = list(ctx.view.crew_pods)
+    enemy = ctx.enemy
+    if near_only and enemy is not None:
+        pods = [
+            pod
+            for pod in pods
+            if pod.distance < math.hypot(pod.forward - enemy.forward, pod.right - enemy.right)
+        ]
+    return min(pods, key=lambda pod: pod.distance, default=None)
+
+
+def _collect_crew_pods(ctx: BaselineContext) -> None:
+    """Special: below full crew, fly to the nearest Syreen crew pod (a pod
+    gives one crew to any ship it touches but the Slylandro)."""
+
+    ctx.approach_object(_crew_pod_target(ctx, near_only=False))
+
+
+def _collect_near_crew_pods(ctx: BaselineContext) -> None:
+    """Special: below full crew, fly to the nearest Syreen crew pod that is
+    nearer this ship than the opponent. Pods home on their Syreen, so a pod
+    nearer the opponent is likely to reach it first."""
+
+    ctx.approach_object(_crew_pod_target(ctx, near_only=True))
+
+
 def _syreen_close_in(ctx: BaselineContext) -> None:
     """Special: with the song ready, close in to sing unless that is too
     risky while the crew is small."""
@@ -2878,6 +2910,8 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "chenjesu_crystal": _chenjesu_crystal,
     "chenjesu_dogi": _chenjesu_dogi,
     "chmmr_tractor": _chmmr_tractor,
+    "collect_crew_pods": _collect_crew_pods,
+    "collect_near_crew_pods": _collect_near_crew_pods,
     "druuge_crew_battery": _druuge_crew_battery,
     "druuge_dogi_targets": _druuge_dogi_targets,
     "druuge_recoil_escape": _druuge_recoil_escape,

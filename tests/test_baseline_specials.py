@@ -56,18 +56,25 @@ SPECIALS = {
     "Umgah": ("Spathi", ("umgah_rules", "umgah_close_in_800", "umgah_close_in_1000"), (), None),
     "Vux": ("Chmmr", ("vux_rules",), (), None),
 }
+# Specials any ship may fly: ship, opponent and specials flown.
+GENERIC_SPECIALS = (
+    ("Spathi", "Syreen", ("collect_crew_pods", "collect_near_crew_pods")),
+)
 
 
 class SpecialRuleTests(unittest.TestCase):
     def test_every_special_and_mode_switch_is_covered(self):
         specials = {name for _, early, late, _ in SPECIALS.values() for name in early + late}
+        specials |= {name for *_, early in GENERIC_SPECIALS for name in early}
         switches = {switch for *_, switch in SPECIALS.values() if switch}
         self.assertEqual(specials, set(strategies.SPECIAL_RULES))
         self.assertEqual(switches, set(strategies.FORM_SWITCHES))
 
     def test_every_special_flies_in_a_real_fight(self):
-        for ship, (opponent, early, late, switch) in SPECIALS.items():
-            with self.subTest(ship=ship):
+        flights = [(ship, *rules) for ship, rules in SPECIALS.items()]
+        flights += [(ship, opponent, early, (), None) for ship, opponent, early in GENERIC_SPECIALS]
+        for ship, opponent, early, late, switch in flights:
+            with self.subTest(ship=ship, specials=early):
                 entry = dataclasses.replace(
                     ship_behaviour(ship),
                     specials=early,
