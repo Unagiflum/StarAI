@@ -423,6 +423,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "KzerZa": {"band": None},
             # Against the retuned Pkunk: predictive at 0.7-1 of its 180 reach.
             "Pkunk": {"band": Band(126.0, 180.0, approach_speed=60.0)},
+            # Pod screen (play-test notes, 2026-11-28, blocks 12000-12050):
+            # collect crew pods below full crew; harm near zero both ways,
+            # so pressure decided it.
+            "Syreen": {
+                "specials": ("collect_crew_pods", "ilwrath_flame_cloak", "ilwrath_hang_back", "ilwrath_follow")
+            },
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: gas when
@@ -487,6 +493,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             # 2) and a band at the gun's reach (pass 3) and back; flown
             # together, the base band ranks best.
             "Vux": {"band": Band(1040.0, 1820.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            # Pod screen (play-test notes, 2026-11-28, blocks 12000-12050):
+            # collect crew pods below full crew, +0.016 [-0.085, +0.117] on
+            # confirmation, ahead in a cell and behind in none.
+            "Syreen": {"specials": ("collect_crew_pods", "melnorme_charge")},
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: the forms
@@ -547,6 +557,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "Thraddash": {"specials": ("mycon_retreat_regenerate",)},
             **dict.fromkeys(("Druuge", "KohrAh"), {"specials": ("mycon_retreat_regenerate_firing",)}),
             **dict.fromkeys(("Ilwrath", "Mycon"), {"specials": ("mycon_save_regenerate_out_of_reach",)}),
+            # Pod screen (play-test notes, 2026-11-28, blocks 12000-12050):
+            # collect the crew pods nearer it than the Syreen, below full
+            # crew, +0.241 [+0.201, +0.281] on confirmation.
+            "Syreen": {"specials": ("collect_near_crew_pods", "mycon_regenerate")},
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: marines
@@ -730,6 +744,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 ("Arilou", "Ilwrath", "Pkunk", "Shofixti"),
                 {"band": Band(260.0, 780.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             ),
+            # Pod screen (play-test notes, 2026-11-28, blocks 12000-12050):
+            # collect crew pods below full crew against the Utwig, +0.022
+            # [+0.012, +0.032] on confirmation; in the mirror only those
+            # nearer it than the other Syreen, ahead in a cell and behind in
+            # none. Against every other ship collecting dealt no more.
+            "Utwig": {"specials": ("collect_crew_pods", "syreen_song")},
+            "Syreen": {"specials": ("collect_near_crew_pods", "syreen_song")},
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: the band

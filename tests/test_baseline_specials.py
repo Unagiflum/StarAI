@@ -125,6 +125,25 @@ class MovedShipTests(unittest.TestCase):
                 moved = run_match(ArenaMatch(ship, "Chmmr", 1), frames=240)
                 self.assertNotEqual(dataclasses.replace(earlier, variant="default"), moved)
 
+    def test_crew_pods_are_collected_where_the_pod_screen_promoted_it(self):
+        # Play-test notes (2026-11-28): every other pairing kept its rules.
+        promoted = {
+            ("Syreen", "Utwig"): "collect_crew_pods",
+            ("Syreen", "Syreen"): "collect_near_crew_pods",
+            ("Ilwrath", "Syreen"): "collect_crew_pods",
+            ("Melnorme", "Syreen"): "collect_crew_pods",
+            ("Mycon", "Syreen"): "collect_near_crew_pods",
+        }
+        pods = {"collect_crew_pods", "collect_near_crew_pods"}
+        for ship in SHIP_BEHAVIOURS:
+            for opponent in SHIP_BEHAVIOURS:
+                with self.subTest(ship=ship, opponent=opponent):
+                    specials = ship_behaviour(ship, opponent).specials
+                    expected = promoted.get((ship, opponent))
+                    self.assertEqual(pods.intersection(specials), {expected} if expected else set())
+                    if expected:
+                        self.assertEqual(specials[0], expected)
+
     def test_the_syreen_recharges_below_the_songs_cost(self):
         behaviour = ship_behaviour("Syreen", "Mycon")
         self.assertEqual(behaviour.recharge_battery, 5.0)
