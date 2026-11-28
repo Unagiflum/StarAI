@@ -607,6 +607,139 @@ class PlanetRuleTests(unittest.TestCase):
         self.assertTrue(_rule_context("Chenjesu", planet=planet).avoid_planet())
 
 
+def _skirting(ship_name, planet_bearing, planet_distance, wanted, *, memory=None):
+    """A context whose plan steers toward ``wanted`` with thrust, the planet
+    at ``planet_bearing`` and ``planet_distance``."""
+
+    context = _rule_context(
+        ship_name, planet=_planet(planet_bearing, planet_distance), memory=memory
+    )
+    context.steer(wanted)
+    return context
+
+
+class PlanetSkirtTests(unittest.TestCase):
+    """Rule 0 for the Arilou, which stops dead without thrust."""
+
+    def test_a_ship_that_stops_dead_is_left_to_the_skirt(self):
+        # Flying straight at the planet, its motion would carry it in, but it
+        # stops the moment it lets go of thrust.
+        context = _rule_context("Arilou", planet=_planet(0.0, 600.0, own_forward=40.0))
+
+        self.assertFalse(context.avoid_planet())
+
+    def test_a_heading_clear_of_the_planet_is_left_alone(self):
+        context = _skirting("Arilou", 90.0, 300.0, 0.0)
+
+        self.assertFalse(context.skirt_planet())
+        self.assertTrue(context.plan.thrust)
+        self.assertEqual(context.plan.bearing, 0.0)
+
+    def test_a_heading_into_the_planet_turns_to_skirt_it(self):
+        # Dead ahead at 300: every heading within 43 degrees of it meets the
+        # surface within half a second. The next two frames' steps still
+        # miss it, so thrust stays on as the nose turns.
+        context = _skirting("Arilou", 0.0, 300.0, 0.0)
+
+        self.assertTrue(context.skirt_planet())
+        self.assertGreater(abs(context.plan.bearing), 43.0)
+        self.assertNotEqual(context.plan.turn, TURN_NONE)
+        self.assertTrue(context.plan.thrust)
+
+    def test_waits_while_the_next_steps_would_meet_the_planet(self):
+        # Dead ahead at 240: two frames' thrust brings the hull within the
+        # clearance, so the ship waits, still, as the nose turns.
+        context = _skirting("Arilou", 0.0, 240.0, 0.0)
+
+        self.assertTrue(context.skirt_planet())
+        self.assertNotEqual(context.plan.turn, TURN_NONE)
+        self.assertFalse(context.plan.thrust)
+
+    def test_flies_the_nearest_skirting_heading_at_once_when_the_nose_points_along_it(self):
+        # The planet at -60 and 300 blocks -103 to -17; the nose (0) clears it
+        # and is the nearest clear heading to the -40 wanted.
+        context = _skirting("Arilou", -60.0, 300.0, -40.0)
+
+        self.assertTrue(context.skirt_planet())
+        self.assertEqual(context.plan.bearing, 0.0)
+        self.assertEqual(context.plan.turn, TURN_NONE)
+        self.assertTrue(context.plan.thrust)
+
+    def test_keeps_its_side_until_the_heading_wanted_clears_the_planet(self):
+        # As above, but already skirting by the left: it keeps to the left
+        # (-112.5) though the right (0) is nearer the -40 wanted.
+        memory = BaselineMemory()
+        memory.sides["skirt_planet"] = -1
+        context = _skirting("Arilou", -60.0, 300.0, -40.0, memory=memory)
+
+        self.assertTrue(context.skirt_planet())
+        self.assertEqual(context.plan.bearing, -112.5)
+
+        # Once the heading wanted clears it, the side is let go.
+        clear = _skirting("Arilou", -60.0, 300.0, 60.0, memory=memory)
+        memory.begin_decision(clear.view)
+        self.assertFalse(clear.skirt_planet())
+        memory.end_decision(clear.view)
+        self.assertNotIn("skirt_planet", memory.sides)
+
+    def test_keeps_its_side_through_a_frame_without_thrust(self):
+        memory = BaselineMemory()
+        memory.sides["skirt_planet"] = -1
+        context = _rule_context("Arilou", planet=_planet(-60.0, 300.0), memory=memory)
+        context.steer(-40.0, thrust=False)
+        memory.begin_decision(context.view)
+
+        self.assertFalse(context.skirt_planet())
+        memory.end_decision(context.view)
+        self.assertEqual(memory.sides["skirt_planet"], -1)
+
+    def test_holds_thrust_while_the_turn_passes_through_the_planet(self):
+        # Wanted -90 is clear, but the next steps along the nose, turned
+        # left or not, meet the planet at -30 and 240.
+        context = _skirting("Arilou", -30.0, 240.0, -90.0)
+
+        self.assertTrue(context.skirt_planet())
+        self.assertEqual(context.plan.bearing, -90.0)
+        self.assertEqual(context.plan.turn, TURN_LEFT)
+        self.assertFalse(context.plan.thrust)
+
+    def test_ships_with_inertia_are_left_to_the_coasting_check(self):
+        for name in ("Chenjesu", "Slylandro"):
+            with self.subTest(ship=name):
+                self.assertFalse(_skirting(name, 0.0, 300.0, 0.0).skirt_planet())
+
+    def test_arilou_flies_past_the_planet_to_an_opponent_beyond_it(self):
+        simulation = _simulation("Arilou", "Spathi")
+        simulation.world.objects[:] = [
+            obj for obj in simulation.world.objects if type(obj).__name__ != "Asteroid"
+        ]
+        planet = simulation.world.planets[0]
+        me, enemy = simulation.player1, simulation.player2
+        me.position = [planet.position[0], planet.position[1] + 900.0]
+        me.velocity = [0.0, 0.0]
+        enemy.position = [planet.position[0] + 60.0, planet.position[1] - 1500.0]
+        enemy.velocity = [0.0, 0.0]
+        crew = me.current_hp
+        # A close band, so it closes in across the planet.
+        entry = dataclasses.replace(
+            ship_behaviour("Arilou", "Spathi"), band=Band(140.0, 280.0), opponents={}
+        )
+        controller = BaselineController("Arilou", entry=entry)
+        contact = PLANET_RADIUS + PLANET_HULL_REACH["Arilou"]
+        closest_to_planet = closest_to_enemy = math.inf
+        for _ in range(10 * const.FPS):
+            action = ACTION_INDEX_TABLE[controller.decide(_observation(simulation))]
+            # The teleport could land it anywhere.
+            action = dataclasses.replace(action, a2=False)
+            simulation.step(actions={1: action, 2: ACTION_INDEX_TABLE[0]})
+            closest_to_planet = min(closest_to_planet, me.distance_to(planet)[1])
+            closest_to_enemy = min(closest_to_enemy, me.distance_to(enemy)[1])
+
+        self.assertGreater(closest_to_planet, contact)
+        self.assertEqual(me.current_hp, crew)
+        self.assertLess(closest_to_enemy, 600.0)
+
+
 def _shot(bearing, distance, *, closing, damage=1.0, hit_points=1.0, group="enemy_a1",
           life_seconds=None, sideways=0.0):
     """An enemy shot at ``bearing`` flying in at ``closing``, drifting

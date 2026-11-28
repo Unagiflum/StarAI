@@ -125,6 +125,15 @@ PLANET_ESCAPE_THRUST_ANGLE = 90.0
 # hits, the shallowest graze wins. An escape, once chosen, is kept unless
 # another's pass comes this much less close.
 PLANET_SIDE_SWITCH_MARGIN = 30.0
+# A ship that stops dead without thrust (the Arilou) has no coasting path to
+# follow: rule 0 instead checks, after the strategy, the straight path its
+# thrust would fly for this many seconds, and turns a heading that would
+# bring the hull within the clearance to the nearest one that skirts it.
+# Thrust itself waits only while this many frames along the nose would: the
+# ship can stop on any frame, so a nose swinging past the planet at a
+# distance need not stop it.
+PLANET_SKIRT_SECONDS = 0.5
+PLANET_SKIRT_THRUST_FRAMES = 2
 # Rule 1, incoming shots: how far ahead moves are flown, the headings tried
 # (degrees off the nose), and thrust only while the nose is within this many
 # degrees of the heading. Threats whose straight path passes farther than
@@ -988,7 +997,8 @@ class BaselineContext:
         """
 
         planet = self.planet
-        if planet is None:
+        if planet is None or stops_dead(self.spec):
+            # A ship that stops dead is kept off by ``skirt_planet``.
             return False
         frames = self.behaviour.planet_horizon_frames or planet_horizon_frames(self.spec)
         if planet.distance - planet.relative_speed * frames > const.GRAVITY_RANGE:
@@ -1033,6 +1043,80 @@ class BaselineContext:
         heading = wrap_degrees(planet.bearing + sign * PLANET_ESCAPE_OFFSETS[index])
         thrust = spec.constant_speed or abs(heading) <= PLANET_ESCAPE_THRUST_ANGLE
         return self.steer(heading, thrust=thrust)
+
+    def skirt_planet(self) -> bool:
+        """Rule 0 for a ship that stops dead without thrust (the Arilou).
+
+        Runs after every other rule, on the plan they made. Thrust moves
+        such a ship straight along its nose at top speed, so its path is
+        known: the nose's heading flown for ``PLANET_SKIRT_SECONDS``. When
+        the heading the plan steers toward, taken to the nearest heading
+        the nose can point, would bring the hull within the clearance, the
+        plan steers instead to the nearest one that does not. The side of
+        the planet first chosen is kept until the heading wanted clears it,
+        through frames without thrust too, so a strategy whose heading
+        swings from side to side does not spin the ship in place. Thrust is
+        held while the nose, before or after this frame's turn, points along
+        a path that comes within the clearance in
+        ``PLANET_SKIRT_THRUST_FRAMES``: the ship then waits, still, as the
+        nose turns. True when it changed the plan.
+        """
+
+        planet = self.planet
+        spec = self.spec
+        if planet is None or not stops_dead(spec):
+            return False
+        reach = PLANET_SKIRT_SECONDS * const.FPS * spec.max_thrust
+        if planet.distance - reach > planet_contact_distance(spec):
+            return False
+        key = "skirt_planet"
+        previous = self.memory.sides.get(key)
+        if not self.plan.thrust:
+            if previous is not None:
+                self.memory.touched_sides.add(key)
+            return False
+        step = turn_step_degrees()
+
+        def blocked(heading: float, reach: float = reach) -> bool:
+            return heading_meets_planet(planet, heading, reach, spec)
+
+        wanted = self.plan.bearing
+        if wanted is None:
+            wanted = {TURN_LEFT: -step, TURN_RIGHT: step}.get(self.plan.turn, 0.0)
+        wanted = wrap_degrees(wanted)
+        changed = False
+        if blocked(wrap_degrees(round(wanted / step) * step)):
+            count = max(1, int(round(360.0 / step)))
+            # Headings the nose can point, on each side of the planet.
+            best: dict[int, float] = {}
+            for index in range(count):
+                heading = wrap_degrees(index * step)
+                if blocked(heading):
+                    continue
+                sign = 1 if wrap_degrees(heading - planet.bearing) >= 0.0 else -1
+                if sign not in best or abs(wrap_degrees(heading - wanted)) < abs(
+                    wrap_degrees(best[sign] - wanted)
+                ):
+                    best[sign] = heading
+            if not best:
+                self.plan.thrust = False
+                return True
+            if previous in best:
+                sign = previous
+            else:
+                sign = min(best, key=lambda side: abs(wrap_degrees(best[side] - wanted)))
+            self.memory.touched_sides.add(key)
+            self.memory.sides[key] = sign
+            heading = best[sign]
+            self.plan.turn = self.turn_toward(heading)
+            self.plan.bearing = heading
+            changed = True
+        turned = {TURN_LEFT: -step, TURN_RIGHT: step}.get(self.plan.turn, 0.0)
+        near = PLANET_SKIRT_THRUST_FRAMES * spec.max_thrust
+        if blocked(0.0, near) or blocked(turned, near):
+            self.plan.thrust = False
+            changed = True
+        return changed
 
     def evade_threats(self) -> bool:
         """Rule 1: keep enemy shots in flight off the hull.
@@ -1960,6 +2044,31 @@ def planet_contact_distance(spec: ShipSpec) -> float:
     """Centre distance from the planet that rule 0 keeps this hull beyond."""
 
     return PLANET_RADIUS + spec.planet_reach + PLANET_CLEARANCE_MARGIN
+
+
+def stops_dead(spec: ShipSpec) -> bool:
+    """Whether the ship stops whenever it does not thrust (the Arilou)."""
+
+    return not spec.inertial and not spec.constant_speed
+
+
+def heading_meets_planet(
+    planet: ObservedObject, heading: float, reach: float, spec: ShipSpec
+) -> bool:
+    """Whether flying ``reach`` straight along ``heading`` (degrees off the
+    nose) brings the hull within the clearance of the planet's surface.
+    Already within it, any heading that closes on the planet does."""
+
+    radians = math.radians(heading)
+    along = planet.forward * math.cos(radians) + planet.right * math.sin(radians)
+    if along <= 0.0:
+        return False
+    along = min(along, float(reach))
+    miss = math.hypot(
+        planet.forward - along * math.cos(radians),
+        planet.right - along * math.sin(radians),
+    )
+    return miss < min(planet_contact_distance(spec), planet.distance) - 1e-6
 
 
 def turn_about_frames(spec: ShipSpec) -> int:
