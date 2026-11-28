@@ -268,7 +268,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         band=Band(1000.0, None, run_offset=135.0),
         weapons=(WeaponUse(FIRE_LAUNCH, reserve=9.0), None),
         opponents={
-            "Chmmr": {"specials": ("androsynth_chmmr",)},
+            # Escape screen (play-test notes, 2026-11-28, blocks 12100-12149):
+            # blaze through escorts that close in.
+            "Chmmr": {"specials": ("androsynth_escort_blaze", "androsynth_chmmr")},
+            **dict.fromkeys(("Melnorme", "Vux"), {"specials": ("androsynth_escort_blaze",)}),
             "KohrAh": {"specials": ("androsynth_saved_ram",), "band": None},
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
@@ -376,8 +379,21 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 ("Earthling", "Melnorme", "Vux"),
                 {"band": Band(1512.0, 2160.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             ),
-            # Recheck round 2: nearer.
-            "Orz": {"band": Band(1058.4, 1512.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            # Recheck round 2: nearer. Escape screen (play-test notes,
+            # 2026-11-28, blocks 12100-12149): recoil from any opponent's
+            # close objects and its closing hull.
+            "Orz": {
+                "band": Band(1058.4, 1512.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+                "specials": ("druuge_recoil_escape_close", "druuge_crew_battery"),
+            },
+            # Escape screen (play-test notes, 2026-11-28, blocks 12100-12149):
+            # recoil from any opponent's close objects (the Chmmr), and its
+            # closing hull too (the rest).
+            "Chmmr": {"specials": ("druuge_recoil_escape_any", "druuge_crew_battery")},
+            **dict.fromkeys(
+                ("Pkunk", "Slylandro", "Spathi", "ZoqFotPik"),
+                {"specials": ("druuge_recoil_escape_close", "druuge_crew_battery")},
+            ),
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: point

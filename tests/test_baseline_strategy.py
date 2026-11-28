@@ -2626,7 +2626,9 @@ class ShipRuleTests(unittest.TestCase):
         self.assertTrue(fires("Vux", ahead))
         self.assertFalse(fires("KzerZa", ahead, behind))
         self.assertFalse(fires("KzerZa", opening))
-        self.assertFalse(fires("Spathi", ahead))
+        # The Earthling sends no escorts; its entry keeps the base rule (the
+        # escape screen widened it against the Spathi, among others).
+        self.assertFalse(fires("Earthling", ahead))
 
     def test_wider_druuge_recoil_escapes_from_any_opponent_and_a_closing_hull(self):
         ahead = _seen(20.0, 400.0, closing=10.0, group="enemy_non_a1")
