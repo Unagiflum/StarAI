@@ -56,9 +56,13 @@ SPECIALS = {
     "Umgah": ("Spathi", ("umgah_rules", "umgah_close_in_800", "umgah_close_in_1000"), (), None),
     "Vux": ("Chmmr", ("vux_rules",), (), None),
 }
-# Specials any ship may fly: ship, opponent and specials flown.
+# Further specials, each flown by a ship (with its own mode switch)
+# against an opponent that exercises it: ship, opponent and specials.
 GENERIC_SPECIALS = (
     ("Spathi", "Syreen", ("collect_crew_pods", "collect_near_crew_pods")),
+    ("Androsynth", "KzerZa", ("androsynth_escort_blaze",)),
+    ("Androsynth", "KzerZa", ("androsynth_escort_sweep",)),
+    ("Druuge", "Orz", ("druuge_recoil_escape_any", "druuge_recoil_escape_close")),
 )
 
 
@@ -72,7 +76,9 @@ class SpecialRuleTests(unittest.TestCase):
 
     def test_every_special_flies_in_a_real_fight(self):
         flights = [(ship, *rules) for ship, rules in SPECIALS.items()]
-        flights += [(ship, opponent, early, (), None) for ship, opponent, early in GENERIC_SPECIALS]
+        flights += [
+            (ship, opponent, early, (), SPECIALS[ship][3]) for ship, opponent, early in GENERIC_SPECIALS
+        ]
         for ship, opponent, early, late, switch in flights:
             with self.subTest(ship=ship, specials=early):
                 entry = dataclasses.replace(
