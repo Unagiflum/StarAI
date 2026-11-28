@@ -2628,6 +2628,53 @@ class ShipRuleTests(unittest.TestCase):
         self.assertFalse(fires("KzerZa", opening))
         self.assertFalse(fires("Spathi", ahead))
 
+    def test_wider_druuge_recoil_escapes_from_any_opponent_and_a_closing_hull(self):
+        ahead = _seen(20.0, 400.0, closing=10.0, group="enemy_non_a1")
+
+        def fires(special, enemy, *dangers):
+            context = _rule_context("Druuge", enemy=enemy, enemy_name="Orz", enemy_objects=dangers)
+            strategy_module.SPECIAL_RULES[special](context)
+            return bool(context.plan.a1)
+
+        far = _seen(90.0, 3000.0)
+        closing_hull = _seen(10.0, 250.0, closing=8.0)
+        self.assertFalse(fires("druuge_recoil_escape", far, ahead))
+        self.assertTrue(fires("druuge_recoil_escape_any", far, ahead))
+        self.assertTrue(fires("druuge_recoil_escape_close", far, ahead))
+        # Only the closing variant counts the hull.
+        self.assertFalse(fires("druuge_recoil_escape_any", closing_hull))
+        self.assertTrue(fires("druuge_recoil_escape_close", closing_hull))
+        self.assertFalse(fires("druuge_recoil_escape_close", _seen(10.0, 250.0, closing=-8.0)))
+        # Behind, the recoil would push the Druuge onto it.
+        self.assertFalse(fires("druuge_recoil_escape_close", _seen(170.0, 250.0, closing=8.0)))
+
+    def test_androsynth_blazes_from_close_escorts_and_may_sweep_through_them(self):
+        fighter = _seen(-40.0, 250.0, closing=5.0, group="enemy_non_a1")
+        distant = _seen(-40.0, 450.0, closing=5.0, group="enemy_non_a1")
+
+        def fly(special, *escorts, battery=0.5, blazing=False):
+            context = _rule_context(
+                "Androsynth",
+                enemy=_seen(60.0, 900.0),
+                enemy_name="KzerZa",
+                enemy_objects=escorts,
+                battery_fraction=battery,
+            )
+            context.view.me.androsynth_blazer = blazing
+            strategy_module.SPECIAL_RULES[special](context)
+            return context
+
+        for special in ("androsynth_escort_blaze", "androsynth_escort_sweep"):
+            with self.subTest(special=special):
+                self.assertTrue(fly(special, fighter).plan.a2)
+                self.assertFalse(fly(special, distant).plan.a2)
+                self.assertFalse(fly(special, fighter, battery=0.2).plan.a2)
+        # Blazing, only the sweep steers, at the nearest escort.
+        self.assertIsNone(fly("androsynth_escort_blaze", fighter, blazing=True).plan.turn)
+        sweeping = fly("androsynth_escort_sweep", distant, fighter, blazing=True)
+        self.assertEqual(sweeping.plan.turn, TURN_LEFT)
+        self.assertEqual(sweeping.plan.bearing, -40.0)
+
     def test_druuge_points_at_the_nearest_target_and_burns_crew_when_drained(self):
         dogi = _seen(-60.0, 900.0, group="enemy_non_a1")
         context = _rule_context(

@@ -106,6 +106,9 @@ EARTHLING_PD_CLOSE_FRACTION = 0.5
 DRUUGE_ESCAPE_RANGE = 500.0
 # Ships whose fighters, Dogi or limpets the Druuge recoils away from.
 DRUUGE_ESCAPE_DANGER_SHIPS = frozenset({"KzerZa", "Chenjesu", "Vux"})
+# The wider recoil escape (play-test notes, 2026-11-28) also recoils from
+# the opponent's hull closing within this range, ahead.
+DRUUGE_ESCAPE_HULL_RANGE = 300.0
 # Ships whose hulls the Kzer-Za fighters should not be wasted on.
 KZER_ZA_FIGHTER_COUNTERS = frozenset({"Earthling", "Thraddash"})
 # Chmmr tractor: pull an opponent from laser reach out to CHMMR_TRACTOR_FAR
@@ -229,6 +232,14 @@ ANDROSYNTH_CHMMR_BLAZE_BATTERY = 0.9
 # The blazer rams at the intercept point, except against these opponents,
 # where the arena shows ramming straight at them works better.
 ANDROSYNTH_STRAIGHT_RAM_OPPONENTS = frozenset({"Mmrnmrhm", "Supox"})
+# Escort blaze (play-test notes, 2026-11-28): blaze once an escort (a
+# fighter, marine, Dogi or limpet) comes within this range, the fighters'
+# 176 laser reach and a margin, on at least this share of the battery. The
+# sweep then steers the blazer through the nearest escort within the sweep
+# range: an escort dies on touching a ship.
+ANDROSYNTH_ESCORT_RANGE = 300.0
+ANDROSYNTH_ESCORT_BATTERY = 0.25
+ANDROSYNTH_SWEEP_RANGE = 600.0
 # Opponents the Orz kites, as the arena favours: it holds them in a band,
 # running hull away from one closing in while the turret fires back.
 ORZ_KITE_OPPONENTS = frozenset(
@@ -2235,6 +2246,31 @@ def _androsynth_blazer(ctx: BaselineContext) -> None:
         ctx.a2(True)
 
 
+def _androsynth_escort_blaze(ctx: BaselineContext, *, sweep: bool = False) -> None:
+    """Special: blaze once an escort comes within ``ANDROSYNTH_ESCORT_RANGE``
+    on ``ANDROSYNTH_ESCORT_BATTERY`` of the battery. With ``sweep``, while
+    blazing, steer through the nearest escort within
+    ``ANDROSYNTH_SWEEP_RANGE``; the mode switch rams the opponent otherwise."""
+
+    escorts = ctx.view.objects("enemy_non_a1")
+    if ctx.me.androsynth_blazer:
+        if sweep and ctx.me.battery_fraction > 0.10:
+            near = [item for item in escorts if item.distance <= ANDROSYNTH_SWEEP_RANGE]
+            if near:
+                ctx.steer(min(near, key=lambda item: item.distance).bearing)
+        return
+    if ctx.me.battery_fraction >= ANDROSYNTH_ESCORT_BATTERY and any(
+        item.distance <= ANDROSYNTH_ESCORT_RANGE for item in escorts
+    ):
+        ctx.a2(True)
+
+
+def _androsynth_escort_sweep(ctx: BaselineContext) -> None:
+    """Special: ``_androsynth_escort_blaze``, sweeping through the escorts."""
+
+    _androsynth_escort_blaze(ctx, sweep=True)
+
+
 def _androsynth_chmmr(ctx: BaselineContext) -> None:
     """Special against the Chmmr: while its satellites are up, one ram on a
     full battery (``_androsynth_vs_chmmr``), claiming steering and both
@@ -2297,23 +2333,43 @@ def _chmmr_tractor(ctx: BaselineContext) -> None:
         ctx.a2(True)
 
 
-def _druuge_recoil_escape(ctx: BaselineContext) -> None:
+def _druuge_recoil_escape(
+    ctx: BaselineContext, *, any_opponent: bool = False, hull: bool = False
+) -> None:
     """Special: against escort and limpet ships, fire to recoil away from
-    close dangers that are closing, when they all sit ahead."""
+    close dangers that are closing, when they all sit ahead. With
+    ``any_opponent``, against every opponent; with ``hull``, the
+    opponent's hull within ``DRUUGE_ESCAPE_HULL_RANGE`` is a danger too."""
 
-    if ctx.enemy_name not in DRUUGE_ESCAPE_DANGER_SHIPS:
+    if not any_opponent and ctx.enemy_name not in DRUUGE_ESCAPE_DANGER_SHIPS:
         return
     dangers = [
         danger
         for danger in ctx.view.objects("enemy_non_a1")
         if danger.distance < DRUUGE_ESCAPE_RANGE
     ]
+    enemy = ctx.enemy
+    if hull and enemy is not None and enemy.distance < DRUUGE_ESCAPE_HULL_RANGE:
+        dangers.append(enemy)
     if any(danger.closing_speed > 0.0 for danger in dangers) and all(
         # Recoil pushes the ship backward, so every danger must sit ahead.
         abs(danger.bearing) <= 90.0
         for danger in dangers
     ):
         ctx.a1(True)
+
+
+def _druuge_recoil_escape_any(ctx: BaselineContext) -> None:
+    """Special: ``_druuge_recoil_escape`` against every opponent."""
+
+    _druuge_recoil_escape(ctx, any_opponent=True)
+
+
+def _druuge_recoil_escape_close(ctx: BaselineContext) -> None:
+    """Special: ``_druuge_recoil_escape`` against every opponent, its
+    closing hull counted as a danger too."""
+
+    _druuge_recoil_escape(ctx, any_opponent=True, hull=True)
 
 
 def _druuge_dogi_targets(ctx: BaselineContext) -> None:
@@ -2905,6 +2961,8 @@ def _shield_glory(ctx: BaselineContext) -> None:
 # switches it names in ``form_switch`` (``behaviours.SHIP_BEHAVIOURS``).
 SPECIAL_RULES: dict[str, StrategyFunction] = {
     "androsynth_chmmr": _androsynth_chmmr,
+    "androsynth_escort_blaze": _androsynth_escort_blaze,
+    "androsynth_escort_sweep": _androsynth_escort_sweep,
     "androsynth_saved_ram": _androsynth_saved_ram,
     "arilou_chmmr": _arilou_chmmr,
     "chenjesu_crystal": _chenjesu_crystal,
@@ -2915,6 +2973,8 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "druuge_crew_battery": _druuge_crew_battery,
     "druuge_dogi_targets": _druuge_dogi_targets,
     "druuge_recoil_escape": _druuge_recoil_escape,
+    "druuge_recoil_escape_any": _druuge_recoil_escape_any,
+    "druuge_recoil_escape_close": _druuge_recoil_escape_close,
     "earthling_nuke": _earthling_nuke,
     "earthling_point_defense": _earthling_point_defense,
     "earthling_whip": _earthling_whip_special,
