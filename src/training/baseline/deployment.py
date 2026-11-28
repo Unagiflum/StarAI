@@ -92,6 +92,10 @@ CREW_PICKUP_OBJECTS = frozenset({"SyreenCrew"})
 # How much slower than an incumbent that misses the pace limit a
 # challenger that misses it too may be and still count as no slower.
 NO_SLOWER_ALLOWANCE = 1 * const.FPS
+# Against an incumbent that misses the pace limit, a challenger whose P90
+# is quicker by at least this share of the limit (5 s of 15 s) is promoted
+# unless it is clearly behind on pooled harm (user decision, 2026-11-28).
+PACE_GAIN_SHARE = 1 / 3
 PACE_QUANTILE = 0.9
 
 
@@ -673,6 +677,12 @@ def decide(incumbent, challenger) -> str:
     (mixed) goes to the higher pooled harm (user decision, 2026-11-27): the
     challenger is promoted when the pooled difference's 95% interval lies
     above zero.
+
+    A meaningful pace gain on an incumbent that misses the limit (user
+    decision, 2026-11-28): a challenger quicker by ``PACE_GAIN_SHARE`` of the
+    limit or more is promoted unless clearly behind: its pooled harm
+    interval wholly below zero, or behind on pressure in a near-zero cell.
+    It need not meet the limit itself.
     """
 
     verdict = compare(incumbent, challenger)
@@ -682,12 +692,18 @@ def decide(incumbent, challenger) -> str:
     challenger_meets = challenger_gap <= limit
     if not challenger_meets and (incumbent_meets or challenger_gap > incumbent_gap + NO_SLOWER_ALLOWANCE):
         return "keep"
-    if verdict.outcome == "mixed":
-        return "promote" if verdict.pooled.low > 0.0 else "keep"
+    if verdict.outcome == "mixed" and verdict.pooled.low > 0.0:
+        return "promote"
     if verdict.outcome == "better":
         return "promote"
     if verdict.outcome == "tied" and not incumbent_meets and challenger_meets:
         return "promote"
+    if not incumbent_meets and challenger_gap <= incumbent_gap - PACE_GAIN_SHARE * limit:
+        # Behind on pressure in a near-zero cell counts as clearly behind:
+        # a setting that dies fast is quick but cannot replace one that
+        # survives and attacks.
+        behind_on_pressure = any(c.near_zero and c.lead < 0 for c in verdict.cells)
+        return "keep" if verdict.pooled.high < 0.0 or behind_on_pressure else "promote"
     return "keep"
 
 
