@@ -66,6 +66,7 @@ class BaselineController:
             context.hold_thrust_while_confused()
         else:
             idle(context)
+        context.skirt_planet()
         self.memory.end_decision(view)
         return context.plan.action_index()
 
