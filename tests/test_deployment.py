@@ -364,6 +364,41 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit + 50)), "keep")
         self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit)), "promote")
 
+    def test_a_meaningful_pace_gain_wins_unless_clearly_behind_on_harm(self):
+        limit = deployment.PACE_LIMIT
+        gain = round(deployment.PACE_GAIN_SHARE * limit)
+        slow = limit + 200
+
+        def block(easy, hard, gap, noise=0.0):
+            return ([row("SW", s, harm=easy + 0.01 * (s % 3) + noise * (-1) ** s, gap=gap) for s in range(10)]
+                    + [row("SS", s, harm=hard + 0.01 * (s % 2), gap=gap) for s in range(10)])
+
+        incumbent = block(1.0, 0.3, slow)
+        # Clearly behind in one cell, but not clearly behind pooled: the gain
+        # wins, whether or not the challenger meets the limit itself.
+        dips = block(1.0, 0.25, slow - gain, noise=0.4)
+        self.assertEqual(deployment.compare(incumbent, dips).outcome, "worse")
+        self.assertGreaterEqual(deployment.compare(incumbent, dips).pooled.high, 0.0)
+        self.assertGreater(slow - gain, limit)
+        self.assertEqual(deployment.decide(incumbent, dips), "promote")
+        # A smaller gain is not enough.
+        self.assertEqual(deployment.decide(incumbent, block(1.0, 0.25, slow - gain + 1, noise=0.4)), "keep")
+        # Clearly behind on pooled harm: kept, however quick.
+        far_behind = block(0.5, 0.1, 100)
+        self.assertLess(deployment.compare(incumbent, far_behind).pooled.high, 0.0)
+        self.assertEqual(deployment.decide(incumbent, far_behind), "keep")
+        # Against an incumbent that meets the limit, pace gains do not count.
+        quick = block(1.0, 0.3, limit)
+        self.assertEqual(deployment.decide(quick, block(1.0, 0.25, 10, noise=0.4)), "keep")
+        # The gain is a share of the ship's own limit: a third of the Mycon's 30 s.
+        mycon_limit = deployment.pace_limit("Mycon")
+        mycon = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=mycon_limit + 400, ship_name="Mycon")
+                 for s in range(10)]
+        self.assertEqual(deployment.decide(mycon, [replace_gap(r, r.longest_gap - gain) for r in mycon]), "keep")
+        enough = [replace_gap(r, r.longest_gap - round(deployment.PACE_GAIN_SHARE * mycon_limit)) for r in mycon]
+        self.assertGreater(enough[0].longest_gap, mycon_limit)
+        self.assertEqual(deployment.decide(mycon, enough), "promote")
+
     def test_the_mycon_has_a_longer_window(self):
         self.assertEqual(deployment.pace_limit("Spathi"), deployment.PACE_LIMIT)
         self.assertGreater(deployment.pace_limit("Mycon"), deployment.PACE_LIMIT)
