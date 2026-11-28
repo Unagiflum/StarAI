@@ -150,6 +150,28 @@ class MovedShipTests(unittest.TestCase):
                     if expected:
                         self.assertEqual(specials[0], expected)
 
+    def test_escapes_are_flown_where_the_escape_screen_promoted_them(self):
+        # Play-test notes (2026-11-28): every other pairing kept its rules.
+        promoted = {
+            ("Androsynth", "Chmmr"): "androsynth_escort_blaze",
+            ("Androsynth", "Melnorme"): "androsynth_escort_blaze",
+            ("Androsynth", "Vux"): "androsynth_escort_blaze",
+            ("Druuge", "Chmmr"): "druuge_recoil_escape_any",
+            **{("Druuge", o): "druuge_recoil_escape_close"
+               for o in ("Orz", "Pkunk", "Slylandro", "Spathi", "ZoqFotPik")},
+        }
+        escapes = {"androsynth_escort_blaze", "androsynth_escort_sweep",
+                   "druuge_recoil_escape_any", "druuge_recoil_escape_close"}
+        for ship in SHIP_BEHAVIOURS:
+            for opponent in SHIP_BEHAVIOURS:
+                with self.subTest(ship=ship, opponent=opponent):
+                    specials = ship_behaviour(ship, opponent).specials
+                    expected = promoted.get((ship, opponent))
+                    self.assertEqual(escapes.intersection(specials), {expected} if expected else set())
+                    if expected:
+                        self.assertEqual(specials[0], expected)
+                        self.assertNotIn("druuge_recoil_escape", specials)
+
     def test_the_syreen_recharges_below_the_songs_cost(self):
         behaviour = ship_behaviour("Syreen", "Mycon")
         self.assertEqual(behaviour.recharge_battery, 5.0)
