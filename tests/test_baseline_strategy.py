@@ -1600,10 +1600,12 @@ class ShipRuleTests(unittest.TestCase):
                 self.assertFalse(fires_a1(a2_cost, variant=variant))
                 self.assertTrue(fires_a1(a2_cost + 1, variant=variant))
         # The earlier late special fires freely where the tongue cannot
-        # catch the opponent (a Slylandro); the entry's table gun always
-        # keeps the tongue's battery spare.
+        # catch the opponent (a Slylandro). The entry's table gun keeps the
+        # tongue's battery spare, except where pair settling dropped the
+        # reserve: against the Slylandro, it fires freely too.
         self.assertTrue(fires_a1(a2_cost, enemy_name="Slylandro", variant="earlier"))
-        self.assertFalse(fires_a1(a2_cost, enemy_name="Slylandro"))
+        self.assertEqual(ship_behaviour("ZoqFotPik", "Slylandro").weapons[0].reserve, 0.0)
+        self.assertTrue(fires_a1(a2_cost, enemy_name="Slylandro"))
         # The table gun fires within 30 degrees of the opponent.
         self.assertTrue(fires_a1(a2_cost + 1, target=_seen(25.0, a1_range * 0.8)))
         self.assertFalse(fires_a1(a2_cost + 1, target=_seen(35.0, a1_range * 0.8)))

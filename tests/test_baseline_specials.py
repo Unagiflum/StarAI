@@ -153,8 +153,8 @@ class MovedShipTests(unittest.TestCase):
         self.assertEqual((band.near, band.far, band.back_off), (100.0, 700.0, True))
         self.assertIsNone(ship_behaviour("Yehat", "Melnorme").band)
         shofixti = ship_behaviour("Yehat", "Shofixti")
-        # Pair settling: it intercepts the Shofixti.
-        self.assertEqual(shofixti.band, dataclasses.replace(band, intercept=True))
+        # Pair settling: it holds 130-910 and intercepts the Shofixti.
+        self.assertEqual(shofixti.band, dataclasses.replace(band, near=130.0, far=910.0, intercept=True))
         self.assertEqual(shofixti.specials, ("shield_glory",))
 
     def test_the_zoq_fot_pik_closes_to_its_gun_except_against_the_orz(self):
@@ -162,8 +162,8 @@ class MovedShipTests(unittest.TestCase):
         behaviour = ship_behaviour("ZoqFotPik", "Mycon")
         self.assertEqual((behaviour.band.near, behaviour.band.far), (100.0, 864.0))
         self.assertEqual(behaviour.recharge_battery, 3.0)
-        # Pair settling moved its Orz band out to 786-1,123.
-        self.assertEqual(ship_behaviour("ZoqFotPik", "Orz").band.near, 786.24)
+        # It holds back to 605-864 against the Orz (pair settling kept it).
+        self.assertEqual(ship_behaviour("ZoqFotPik", "Orz").band.near, 604.8)
         # It doesn't lunge into the Arilou's laser.
         self.assertEqual(ship_behaviour("ZoqFotPik", "Arilou").specials, ("zoq_fot_pik_tongue",))
         self.assertIn("zoq_fot_pik_lunge", ship_behaviour("ZoqFotPik", "Mycon").specials)

@@ -991,10 +991,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
 # screened in turn (deployment_screen) against each other's current setting
 # until both kept. Each entry is what a pairing's report (*_pair.json)
 # changed against the rules above, merged over the ship's overrides against
-# that opponent. "cap" and "cycle": a side reached 4 screens, or a pair of
-# settings recurred, so every pair visited was flown on fresh seeds and the
-# quickest pace (the slower side's P90) won, then the most harm by both.
-# 140 of the 325 pairings kept both sides' rules and have no entry.
+# that opponent. A mixed confirmation (ahead in one cell, behind in another)
+# was promoted when its pooled interval lay above zero. "cap" and "cycle": a
+# side reached 4 screens, or a pair of settings recurred, so every pair
+# visited was flown on fresh seeds; of those within both sides' pace limits,
+# the most harm dealt by both won (if none were, the quickest pace would).
+# 127 of the 325 pairings kept both sides' rules and have no entry.
 PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
     "Androsynth": {
         "Chenjesu": {"recharge_battery": None, "band": None},
@@ -1011,6 +1013,10 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Chenjesu": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        "Earthling": {  # cap: the most harm within the pace limits
+            "band": Band(140.0, 280.0, approach_speed=60.0, intercept=True),
+            "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
+        },
         "Ilwrath": {
             "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
             "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
@@ -1025,15 +1031,14 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 200.0, 400.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
         },
+        "Pkunk": {"dodge_unseen": True},  # cap: the most harm within the pace limits
         "Slylandro": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
         "Supox": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
-        "Syreen": {
-            "dodge_unseen": True,
-            "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
-        },
+        "Syreen": {"dodge_unseen": True},
         "Thraddash": {"band": Band(0.0, 320.0)},
         "Utwig": {"dodge_unseen": True},
-        "Yehat": {  # cap: the quickest profile
+        "Yehat": {  # cap: the most harm within the pace limits
+            "dodge_unseen": True,
             "band": Band(182.0, 364.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
     },
@@ -1050,7 +1055,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Ilwrath": {
             "band": Band(0.0, 780.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
         },
-        "Pkunk": {"band": None, "weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None)},
+        "Pkunk": {"band": None},
         "Shofixti": {"band": Band(0.0, 600.0, approach_speed=60.0, inside=BAND_INSIDE_FACE)},
         "Slylandro": {"band": None},
         "Supox": {
@@ -1104,7 +1109,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Pkunk": {"band": Band(0.0, 1000.0)},
         "Shofixti": {"band": Band(0.0, 1000.0)},
         "Slylandro": {"band": None},
-        "Syreen": {
+        "Syreen": {  # cap: the most harm within the pace limits
             "band": Band(
                 1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
             ),
@@ -1120,16 +1125,15 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Ilwrath": {
             "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
-        "KzerZa": {  # cap: the quickest profile
-            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        "KzerZa": {  # cap: the most harm within the pace limits
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
         },
+        "Melnorme": {"band": Band(0.0, 300.0, approach_speed=60.0)},
         "Mycon": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Orz": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
-        "Pkunk": {"band": None},
-        "Yehat": {  # cap: the quickest profile
-            "dodge_unseen": True,
-            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
-        },
+        "Pkunk": {"band": Band(0.0, 144.0)},
+        "Utwig": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
+        "Yehat": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
     },
     "KzerZa": {
         "Chenjesu": {
@@ -1138,7 +1142,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 intercept=True,
             ),
         },
-        "Ilwrath": {  # cap: the quickest profile
+        "Ilwrath": {  # cap: the most harm within the pace limits
             "band": Band(
                 0.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
@@ -1199,6 +1203,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Mmrnmrhm": {"specials": ("mycon_save_regenerate_out_of_reach_below_12",)},
         "Orz": {"band": Band(3747.744, 5353.92, approach_speed=60.0)},
         "Spathi": {"specials": ("mycon_save_regenerate_out_of_reach",)},
+        "Utwig": {"band": Band(2676.96, 4818.528)},
         "Vux": {"specials": ("mycon_save_regenerate_out_of_reach",)},
         "Yehat": {
             "specials": ("mycon_save_regenerate_out_of_reach_below_12",),
@@ -1225,17 +1230,21 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
         "Utwig": {"band": Band(907.2, 1296.0, approach_speed=60.0, intercept=True)},
         "Yehat": {"dodge_unseen": True, "band": Band(490.0, 770.0, intercept=True)},
-        "ZoqFotPik": {"band": Band(1179.36, 1684.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "ZoqFotPik": {  # cap: the most harm within the pace limits
+            "band": Band(1533.168, 2190.24, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        },
     },
     "Pkunk": {
-        "Arilou": {  # cap: the quickest profile
+        "Arilou": {  # cap: the most harm within the pace limits
             "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None),
         },
+        "Chmmr": {"band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Earthling": {
             "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Ilwrath": {
-            "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(253.5, 591.5, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "KohrAh": {"band": Band(253.5, 591.5, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Mmrnmrhm": {
@@ -1245,7 +1254,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Slylandro": {"band": None},
-        "Supox": {  # cap: the quickest profile
+        "Supox": {  # cap: the most harm within the pace limits
             "band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
         },
         "Syreen": {"band": Band(150.0, 350.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -1257,7 +1266,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
         "Vux": {"band": Band(195.0, 455.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Yehat": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=90.0), None)},
-        "ZoqFotPik": {  # cap: the quickest profile
+        "ZoqFotPik": {  # cap: the most harm within the pace limits
             "dodge_unseen": True,
             "band": Band(
                 150.0, 350.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
@@ -1265,9 +1274,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
     },
     "Shofixti": {
-        "Androsynth": {
-            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
-        },
+        "Chenjesu": {"band": Band(280.0, 490.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Druuge": {
             "dodge_unseen": True,
             "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
@@ -1280,6 +1287,11 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "recharge_resume": None,
             "band": Band(520.0, 910.0, approach_speed=60.0),
         },
+        "KzerZa": {
+            "band": Band(
+                400.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
         "Mmrnmrhm": {
             "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
@@ -1290,8 +1302,9 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "Shofixti": {"band": Band(0.0, 691.2)},
+        "Slylandro": {"band": Band(0.0, 691.2, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Spathi": {"band": Band(520.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
-        "Syreen": {
+        "Syreen": {  # cap: the most harm within the pace limits
             "band": Band(
                 400.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
@@ -1299,12 +1312,14 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Thraddash": {
             "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
-        "Utwig": {
-            "band": Band(676.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        "Utwig": {  # cap: the most harm within the pace limits
+            "band": Band(280.0, 490.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Vux": {"band": Band(280.0, 490.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Yehat": {
-            "band": Band(400.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(
+                520.0, 910.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
         },
     },
     "Slylandro": {
@@ -1320,6 +1335,13 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
         "Chmmr": {
             "band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Druuge": {
+            "dodge_unseen": True,
+            "band": Band(
+                150.0, 300.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
         },
         "Earthling": {"band": Band(150.0, 300.0, approach_speed=60.0, intercept=True)},
         "KohrAh": {
@@ -1343,6 +1365,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Pkunk": {
             "band": Band(105.0, 210.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
+        "Shofixti": {"dodge_unseen": True, "band": Band(195.0, 390.0, approach_speed=60.0)},
         "Supox": {"dodge_unseen": True},
         "Syreen": {
             "band": Band(
@@ -1359,14 +1382,16 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             ),
         },
         "Vux": {"band": Band(150.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
-        "Yehat": {"dodge_unseen": True, "band": Band(150.0, 300.0, approach_speed=60.0, intercept=True)},
+        "ZoqFotPik": {"dodge_unseen": True},  # cap: the most harm within the pace limits
     },
     "Spathi": {
         "Druuge": {
             "band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
+        "Earthling": {"band": Band(0.0, 756.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "KohrAh": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
         "KzerZa": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
+        "Melnorme": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
         "Mycon": {"band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Slylandro": {"band": Band(982.8, 1404.0, approach_speed=60.0)},
         "Spathi": {
@@ -1389,7 +1414,10 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Syreen": {"band": None},
         "Umgah": {"band": None},
         "Utwig": {"band": Band(0.0, 280.0)},
-        "ZoqFotPik": {"band": Band(540.0, 972.0)},
+        "ZoqFotPik": {  # cap: the most harm within the pace limits
+            "dodge_unseen": True,
+            "band": Band(520.0, 910.0, outside_reach_margin=150.0, reach_cap=0.95),
+        },
     },
     "Syreen": {
         "Arilou": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
@@ -1406,12 +1434,20 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(200.0, 600.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Ilwrath": {"band": Band(338.0, 1014.0, approach_speed=60.0)},
+        "KohrAh": {
+            "band": Band(
+                260.0, 780.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
         "KzerZa": {
             "band": Band(
                 200.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
         },
         "Melnorme": {"band": Band(140.0, 420.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "Mmrnmrhm": {
+            "band": Band(260.0, 780.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
         "Mycon": {
             "band": Band(200.0, 600.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
@@ -1458,10 +1494,10 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Mmrnmrhm": {
             "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
-        "Mycon": {  # cycle: the quickest profile
-            "band": Band(500.0, 900.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
-        },
         "Orz": {"band": None},
+        "Pkunk": {  # cap: the most harm within the pace limits
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True)),
+        },
         "Slylandro": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True))},
         "Spathi": {"band": None},
         "Umgah": {
@@ -1474,6 +1510,11 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
     },
     "Yehat": {
+        "Arilou": {  # cap: the most harm within the pace limits
+            "band": Band(
+                130.0, 910.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+            ),
+        },
         "Chmmr": {
             "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
@@ -1485,9 +1526,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 100.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
         },
-        "Ilwrath": {  # cap: the quickest profile
-            "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
-        },
+        "Ilwrath": {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Mmrnmrhm": {
             "band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
@@ -1502,10 +1541,13 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=60.0), WeaponUse(FIRE_DEFEND, on_crew_loss=True)),
         },
         "Shofixti": {
-            "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Spathi": {
             "band": Band(100.0, 700.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "Syreen": {  # cap: the most harm within the pace limits
+            "band": Band(169.0, 1183.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Umgah": {"band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Utwig": {
@@ -1522,13 +1564,16 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
         "Earthling": {"band": Band(0.0, 100.0, intercept=True)},
         "Ilwrath": {
-            "band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, 864.0, approach_speed=60.0, intercept=True),
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
+        "KohrAh": {"band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        "KzerZa": {"band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Melnorme": {"recharge_battery": None, "band": Band(0.0, 70.0)},
         "Mmrnmrhm": {
             "recharge_battery": None,
             "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Mycon": {
             "band": Band(
@@ -1536,14 +1581,21 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 intercept=True,
             ),
         },
-        "Orz": {"band": Band(786.24, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True)},
-        "Pkunk": {"band": Band(0.0, 691.2)},  # cap: the quickest profile
+        "Pkunk": {"band": None},  # cap: the most harm within the pace limits
         "Shofixti": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
-        "Slylandro": {"band": None},
-        "Supox": {"band": None},
-        "Syreen": {
+        "Slylandro": {  # cap: the most harm within the pace limits
             "recharge_battery": None,
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": None,
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=60.0), None),
+        },
+        "Supox": {  # cap: the most harm within the pace limits
+            "band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
+        },
+        "Syreen": {  # cap: the most harm within the pace limits
+            "recharge_battery": None,
+            "band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Umgah": {
             "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
@@ -1557,6 +1609,10 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(130.0, 1123.2, approach_speed=math.inf, run_offset=110.0, back_off=True),
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
+        "Yehat": {
+            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        "ZoqFotPik": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
     },
 }
 
