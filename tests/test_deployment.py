@@ -217,6 +217,34 @@ class ObserverTests(unittest.TestCase):
             observer.on_step(sim)
             self.assertEqual(observer.pace.pressure, expected, name)
 
+    def test_a_crew_pickup_by_either_ship_is_pressure(self):
+        from src.training.event_ledger import BattleEventLedger
+
+        class SyreenCrew:
+            pass
+
+        class SpathiA1:
+            pass
+
+        for picker, source, expected in (
+            ("me", SyreenCrew, 1),
+            ("enemy", SyreenCrew, 1),
+            ("me", SpathiA1, 0),  # Crew from anything else is not.
+        ):
+            with self.subTest(picker=picker, source=source.__name__):
+                me, enemy = ship("Spathi"), ship("Syreen", position=(5000.0, 5000.0))
+                sim = self.sim(me, enemy)
+                ledger = BattleEventLedger()
+                sim.training_event_ledger = ledger
+                observer = deployment.Deployment()
+                observer.on_step(sim)
+                observer.on_step(sim)
+                target = me if picker == "me" else enemy
+                ledger.record_crew_changed(target, 1, actor=enemy, source=source())
+                observer.on_step(sim)
+                observer.on_step(sim)
+                self.assertEqual(observer.pace.pressure, expected)
+
     def test_quiet_clock_pauses_while_a_side_is_out_of_play(self):
         me, enemy = ship(), ship(position=(5000.0, 5000.0))
         sim = self.sim(me, enemy)
