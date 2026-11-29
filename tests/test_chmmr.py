@@ -139,6 +139,10 @@ class ChmmrTests(unittest.TestCase):
         )
         self.assertEqual(self.chmmr.drain_spawned_objects(), list(satellites))
         self.assertEqual(self.chmmr.drain_spawned_objects(), [])
+        # The Chmmr keeps them after they leave its spawn list.
+        self.assertEqual(self.chmmr.satellites, satellites)
+        self.chmmr.initialize_in_battle([1000.0, 1000.0], 0)
+        self.assertEqual(self.chmmr.satellites, ())
 
     def test_satellites_share_and_retain_the_parent_orbit_direction(self):
         rng = mock.Mock()

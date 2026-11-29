@@ -628,7 +628,7 @@ The same formulas give the reward and the penalty:
 - The penalty uses the trainee's own values, with D_self and K_self.
 
 ```text
-Damage = D * s * [0.5 * p * hp_damage/HP + L + 0.5 * sat_damage/satHP] / (1 + 0.5 * has_sats)
+Damage = D * s * [(0.5 * p * hp_damage/HP + 0.5 * sat_damage/satHP) / (1 + has_sats) + L]
 Kill   = K * s * (ship_kills + sat_kills/3) / (1 + has_sats)
 ```
 
@@ -703,34 +703,46 @@ hp_damage = trainee's starting crew - current effective crew   (per life for the
   - The n-th limpet on a ship is worth 0.25 × 0.5^(n−1), so L stays below 0.5.
   - Limpets already on the ship at fight start set n, so a later Vux continues
     the series.
-- `sat_damage`: satellite HP removed.
+- `sat_damage`: satellite HP removed. When a Chmmr dies, its surviving
+  satellites' HP at that moment is added (see the Chmmr death below).
 
 Kill definitions:
 
 - `ship_kills`: 1 per qualifying death, 0.5 for each Pkunk death.
-- `sat_kills`: satellites destroyed.
+- `sat_kills`: satellites destroyed, plus those still alive when the Chmmr
+  dies.
+- **Chmmr death** (D16): a Chmmr's surviving satellites are destroyed with it,
+  so its death credits their HP to `sat_damage` and their number to
+  `sat_kills`, for the opponent's death only when the trainee caused it. The
+  ledger records their HP on the death event
+  (`SURVIVING_SATELLITE_HP_KEY`), before the dead ship's cleanup zeroes it.
+  Satellite events after the death count for nothing.
 
 ### Checks of the formulas
 
 - **Kill:** a full kill gives exactly K × s for every ship.
   - A Chmmr kill is (1 + 3/3) ÷ 2 = 1. Each satellite is worth 1/6 and the ship
-    itself 1/2.
+    itself 1/2. Satellites still up when it dies count as killed with it, so
+    every Chmmr kill pays 1.
   - The Pkunk's 0.5 per death averages about 0.93 kills per Pkunk.
 - **Damage:**
-  - Killing all crew gives 0.5 × D × s, or 0.67 × D × s for a Chmmr with all
-    satellites destroyed.
-  - With limpets at their 0.5 limit, the total is exactly D for every ship. For
-    a Chmmr it is (0.5 + 0.5 + 0.5) ÷ 1.5 = 1. Any finite number of limpets
-    leaves it just short.
+  - Killing all crew gives 0.5 × D × s. A Chmmr's crew and satellites share
+    that half: (0.5 + 0.5) ÷ 2 = 0.5, whether its satellites were shot down or
+    went with it.
+  - Limpets aren't divided, so a limpet is worth the same on every ship of the
+    same cost. With limpets at their 0.5 limit, the total is exactly D for every
+    ship, the Chmmr included. Any finite number of limpets leaves it just short.
   - This is intended. Limpets, the first especially, cripple a ship, while a
     ship down to 1 crew can still fight at full strength.
+- **Chmmr and Kohr-Ah** (both cost 30, s = 1): killing either is worth
+  0.5 D + K by any route, so 1.5 when D = K = 1.
 - **Vux vs Chmmr example** (D = K = 1.28, s = 1):
   - 3 satellites destroyed;
   - 3 limpets (L = 0.4375);
   - all crew and the kill.
 
-  Damage is (0.5 + 0.4375 + 0.5) ÷ 1.5 = 0.958 D = 1.23, plus the kill 1.28,
-  total 2.51. With limpets at their limit it would be 1.0 D = 1.28, total 2.56.
+  Damage is (0.5 + 0.5) ÷ 2 + 0.4375 = 0.9375 D = 1.20, plus the kill 1.28,
+  total 2.48. With limpets at their limit it would be 1.0 D = 1.28, total 2.56.
 - **Opponent Mycon example** (starting crew 20):
 
   | Step | Crew | Low-water mark | Trainee credit |
@@ -3314,9 +3326,10 @@ Recorded 2026-11-20.
 | D10 | Crew gains and losses | Opponent: for every opponent, the trainee is credited only for new lows it causes; gains and losses it didn't cause just move the low-water mark. Trainee: the penalty follows the crew level, so every loss is penalised and every gain credited, netting to the real change in crew. |
 | D11 | Perception delay | Recorded 2026-11-21. Computer controllers see enemy objects only once they are N frames old: a Game Play setting, 0–24, default 5. Ships, own objects, neutral objects and own state are not delayed. Game-rule targeting (Chmmr satellites, Earthling point defence, homing) still sees the live world. Chosen over a delay on everything, which would mistime every aim and dodge, and over UQM's random gate, which would bind only the baseline and not trained networks. |
 | D12 | Baseline screening | Recorded 2026-11-24. Score lasting harm per fleet ship, including its natural Pkunk rebirths, and check the longest gap between credible attacks. The first paired screen retained the Orz and Spathi incumbents for pace review. See “First fleet-deployment screen results”. |
-| D13 | Training toward deployment harm | Recorded 2026-11-24. Training optimises the deployment score of D12. A trainee that outlives its opponent keeps its ship, condition and reward trajectory against the replacement (causal and shadow modes). Returns the window's end cuts short add the discounted gre| D14 | Keys held through a new ship | Recorded 2026-11-26, from play testing. A new ship, a Pkunk rebirth and the resume countdown mark every key released and drop pending key events, so a key held through them was ignored until pressed again. Each frame the battle loop now presses any key a human player is holding that the battle shows released (`battle.held_key_changes`). AI players are untouched, and taps within one frame are kept. `tests/test_held_keys.py`. |
+| D13 | Training toward deployment harm | Recorded 2026-11-24. Training optimises the deployment score of D12. A trainee that outlives its opponent keeps its ship, condition and reward trajectory against the replacement (causal and shadow modes). Returns the window's end cuts short add the discounted greedy value of the final state. Pkunk on both sides are reborn as in a real battle, in training only; the baseline arena keeps ordinary respawns. Kzer-Za fighters are removed with their carrier in every battle, departing from UQM, so no harm goes uncredited. The rebirth count is not added to observations. |
+| D14 | Keys held through a new ship | Recorded 2026-11-26, from play testing. A new ship, a Pkunk rebirth and the resume countdown mark every key released and drop pending key events, so a key held through them was ignored until pressed again. Each frame the battle loop now presses any key a human player is holding that the battle shows released (`battle.held_key_changes`). AI players are untouched, and taps within one frame are kept. `tests/test_held_keys.py`. |
 | D15 | Collision sounds | Recorded 2026-11-26, from play testing. Bands unchanged (1: `boom1`, 2–3: `boom2`, 4–5: `boom4`, 6+: `boom6`). Between two shot-like objects (shots, marines, fighters, satellites): if both can damage the other, the sound follows the larger HP lost, a destroyed object losing all it had (a Kzer-Za blast destroying a 1 HP Shofixti shot sounds 1); if only one can, its full damage (a Kzer-Za blast into a marine sounds 6); if neither can, or neither loses HP, no sound. A shot into a ship (shielded or nearly dead too), asteroid or planet sounds its full damage; a laser its own damage on whatever stops it; 0 damage, no sound. A destroyed ship also plays `shipdies.wav`. Ramming, planet and area-blast sounds unchanged, and a ship ramming a shot that hits it keeps both sounds. Sound only: the same seeded fights give identical results (`contact_sound_damage` in `collision_responses.py`; `tests/test_collision_sounds.py`). |
-edy value of the final state. Pkunk on both sides are reborn as in a real battle, in training only; the baseline arena keeps ordinary respawns. Kzer-Za fighters are removed with their carrier in every battle, departing from UQM, so no harm goes uncredited. The rebirth count is not added to observations. |
+| D16 | Chmmr harm parity | Recorded 2026-11-29. Killing a Chmmr is worth what killing a Kohr-Ah is (both cost 30), by any route. Crew and satellite damage are divided by 2 (was 1.5), so the two share the half crew is worth on other ships; limpets are no longer divided. When a Chmmr dies, its surviving satellites' HP and kills are credited with the death (for the opponent only when the trainee caused it), and on the penalty side for a Chmmr trainee. `harm.py`; `tests/test_harm_reward.py`. Earlier harm measurements against or by the Chmmr used the old split. |
 
 ---
 

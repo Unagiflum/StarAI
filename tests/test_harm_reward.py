@@ -11,6 +11,7 @@ from src.training.event_ledger import (
     EVENT_OBJECT_REMOVED,
     EVENT_REBIRTH_COMPLETED,
     EVENT_SHIP_DIED,
+    SURVIVING_SATELLITE_HP_KEY,
     BattleEventLedger,
     TrainingBattleEvent,
 )
@@ -52,14 +53,17 @@ def crew_event(target, delta, source=None, **metadata):
     )
 
 
-def died(target, source=None):
+def died(target, source=None, *, satellites=()):
+    metadata = {"source": source} if source is not None else {}
+    if satellites:
+        metadata[SURVIVING_SATELLITE_HP_KEY] = tuple(satellites)
     return TrainingBattleEvent(
         frame_id=0,
         event_type=EVENT_SHIP_DIED,
         owner=target,
         target=target,
         obj=source,
-        metadata={"source": source} if source is not None else {},
+        metadata=metadata,
     )
 
 
@@ -163,9 +167,89 @@ class HarmFormulaTests(unittest.TestCase):
         )
         fight.frame_of(crew_event(enemy, -42, shot), died(enemy, shot))
 
-        # (0.5 crew + 0.5 satellites) / 1.5, and (1 ship + 3/3 satellites) / 2.
-        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 1.0 / 1.5)
+        # (0.5 crew + 0.5 satellites) / 2, and (1 ship + 3/3 satellites) / 2.
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5)
         self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0)
+
+    def test_a_chmmr_kill_is_worth_a_kohrah_kill_by_any_route(self):
+        kohrah = harm_profile_for_name("KohrAh")
+        kohrah_total = kohrah.crew_damage(kohrah.normal_crew) + kohrah.ship_kill()
+        routes = {
+            "satellites untouched": ((), (10, 10, 10)),
+            "satellites first": (
+                (
+                    lambda enemy, shot: satellite_damage(enemy, 30, shot),
+                    *(lambda enemy, shot: satellite_destroyed(enemy, shot),) * 3,
+                ),
+                (),
+            ),
+            "one destroyed, one damaged": (
+                (
+                    lambda enemy, shot: satellite_damage(enemy, 14, shot),
+                    lambda enemy, shot: satellite_destroyed(enemy, shot),
+                ),
+                (6, 10),
+            ),
+        }
+        for route, (before, surviving) in routes.items():
+            with self.subTest(route=route):
+                trainee = ship("Earthling", 18)
+                enemy = ship("Chmmr", 42)
+                fight = Fight(trainee, enemy)
+                shot = weapon(trainee)
+                fight.frame_of(*(make(enemy, shot) for make in before))
+                found = fight.frame_of(
+                    crew_event(enemy, -42, shot),
+                    died(enemy, shot, satellites=surviving),
+                )
+                self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5)
+                self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0)
+                self.assertAlmostEqual(
+                    fight.total(HARM_DAMAGE_ENEMY) + fight.total(HARM_KILL_ENEMY),
+                    kohrah_total,
+                )
+                self.assertTrue(all(effect.relocate for effect in found))
+
+    def test_satellite_events_after_the_chmmr_dies_count_for_nothing(self):
+        trainee = ship("Earthling", 18)
+        enemy = ship("Chmmr", 42)
+        fight = Fight(trainee, enemy)
+        shot = weapon(trainee)
+        fight.frame_of(
+            crew_event(enemy, -42, shot),
+            died(enemy, shot, satellites=(10, 10, 10)),
+            satellite_damage(enemy, 10, shot),
+            satellite_destroyed(enemy, shot),
+        )
+        fight.frame_of(satellite_damage(enemy, 20, shot))
+
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5)
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0)
+
+    def test_a_chmmr_death_the_trainee_did_not_cause_credits_no_satellites(self):
+        trainee = ship("Earthling", 18)
+        enemy = ship("Chmmr", 42)
+        fight = Fight(trainee, enemy)
+        planet = SimpleNamespace(name="Planet")
+        fight.frame_of(
+            crew_event(enemy, -42, planet),
+            died(enemy, planet, satellites=(10, 10, 10)),
+        )
+        fight.frame_of(satellite_destroyed(enemy, weapon(trainee)))
+
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 0.0)
+
+    def test_a_limpet_on_a_chmmr_is_worth_a_limpet_on_a_kohrah(self):
+        totals = {}
+        for name in ("Chmmr", "KohrAh"):
+            vux = ship("Vux", 20)
+            enemy = ship(name, 42)
+            fight = Fight(vux, enemy)
+            fight.frame_of(limpet(enemy, weapon(vux)))
+            totals[name] = fight.total(HARM_DAMAGE_ENEMY)
+        self.assertAlmostEqual(totals["Chmmr"], 0.25)
+        self.assertAlmostEqual(totals["KohrAh"], 0.25)
 
     def test_vux_limpets_on_a_chmmr_match_the_specification_example(self):
         vux = ship("Vux", 20)
@@ -179,7 +263,7 @@ class HarmFormulaTests(unittest.TestCase):
         )
         fight.frame_of(crew_event(enemy, -42, shot), died(enemy, shot))
 
-        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 1.4375 / 1.5)
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 1.0 / 2 + 0.4375)
         self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0)
 
     def test_limpet_series_continues_from_limpets_already_attached(self):
@@ -365,8 +449,41 @@ class TraineeCrewLevelTests(unittest.TestCase):
         )
         fight.frame_of(crew_event(chmmr, -42, hit), died(chmmr, hit))
 
-        self.assertAlmostEqual(fight.total(HARM_DAMAGE_TAKEN), 1.0 / 1.5)
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_TAKEN), 0.5)
         self.assertAlmostEqual(fight.total(HARM_OWN_DEATH), 1.0)
+
+    def test_own_surviving_satellites_are_lost_with_the_chmmr(self):
+        chmmr = ship("Chmmr", 42)
+        enemy = ship("Earthling", 18)
+        fight = Fight(chmmr, enemy)
+        hit = weapon(enemy)
+        fight.frame_of(satellite_destroyed(chmmr, hit))
+        fight.frame_of(
+            crew_event(chmmr, -42, hit),
+            died(chmmr, hit, satellites=(10, 10)),
+        )
+
+        # Crew 0.25, the two survivors' 20 of 30 HP, and all three kills.
+        self.assertAlmostEqual(
+            fight.total(HARM_DAMAGE_TAKEN), 0.25 + 0.25 * 20 / 30
+        )
+        self.assertAlmostEqual(fight.total(HARM_OWN_DEATH), 1.0)
+
+    def test_the_ledger_records_surviving_satellite_hp_on_a_death(self):
+        satellites = (
+            SimpleNamespace(name="ChmmrSatellite", current_hp=7, currently_alive=True),
+            SimpleNamespace(name="ChmmrSatellite", current_hp=0, currently_alive=False),
+            SimpleNamespace(name="ChmmrSatellite", current_hp=10, currently_alive=True),
+        )
+        chmmr = SimpleNamespace(name="Chmmr", current_hp=0, satellites=satellites)
+        ledger = BattleEventLedger()
+        ledger.record_crew_changed(chmmr, -3, source=weapon(ship("Earthling", 18)))
+
+        deaths = [e for e in ledger.events if e.event_type == EVENT_SHIP_DIED]
+        self.assertEqual(len(deaths), 1)
+        self.assertEqual(
+            deaths[0].metadata[SURVIVING_SATELLITE_HP_KEY], (7.0, 10.0)
+        )
 
 
 class HarmPipelineTests(unittest.TestCase):

@@ -15,11 +15,15 @@ class Chmmr(SpaceShip):
         self._satellites_spawned = False
         self.satellite_orbit_direction = None
         self._spawned_objects = []
+        # The satellites this life spawned; the training ledger records what
+        # is left of them when the Chmmr dies.
+        self.satellites = ()
 
     def initialize_in_battle(self, position, heading):
         super().initialize_in_battle(position, heading)
         self._satellites_spawned = False
         self._spawned_objects = []
+        self.satellites = ()
 
     def update(self):
         alive = super().update()
@@ -61,7 +65,8 @@ class Chmmr(SpaceShip):
             total_hp -= satellite_hp
         self._spawned_objects.extend(satellites)
         self._satellites_spawned = True
-        return tuple(satellites)
+        self.satellites = tuple(satellites)
+        return self.satellites
 
     def drain_spawned_objects(self):
         spawned, self._spawned_objects = self._spawned_objects, []
