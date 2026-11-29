@@ -888,13 +888,18 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         keep_moving=False,
         specials=("umgah_rules",),
         opponents={
+            **dict.fromkeys(("Pkunk", "Umgah", "Vux"), {"specials": ("umgah_close_in_800",)}),
             **dict.fromkeys(
-                ("Pkunk", "Slylandro", "Umgah", "Vux"), {"specials": ("umgah_close_in_800",)}
-            ),
-            **dict.fromkeys(
-                ("Earthling", "Melnorme", "Mycon", "Spathi", "Syreen", "Thraddash", "Utwig"),
+                ("Earthling", "Melnorme", "Mycon", "Spathi", "Syreen", "Thraddash"),
                 {"specials": ("umgah_close_in_1000",)},
             ),
+            # Hop escape screen (play-test notes, 2026-11-28, blocks
+            # 12150-12174): hop straight back off a hull closing ahead, and
+            # against the Ilwrath and Slylandro also from shots ahead.
+            **dict.fromkeys(("Androsynth", "Supox"), {"specials": ("umgah_hop_off_hull", "umgah_rules")}),
+            "Ilwrath": {"specials": ("umgah_hop_from_shots", "umgah_hop_off_hull", "umgah_rules")},
+            "Slylandro": {"specials": ("umgah_hop_from_shots", "umgah_hop_off_hull", "umgah_close_in_800")},
+            "Utwig": {"specials": ("umgah_hop_off_hull", "umgah_close_in_1000")},
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: the
