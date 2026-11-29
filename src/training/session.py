@@ -102,6 +102,9 @@ EVALUATION_LOG_PREFIX = "E"
 _LEGACY_EVALUATION_LOG_PREFIX = "EVAL"
 EVALUATION_SEED = 0x51A7E7A1
 EVALUATION_TOP_ACTION_COUNT = 3
+# The evaluation log line shows fewer actions than the CSV records, so the
+# line stays narrow enough to read in the training screen's log box.
+EVALUATION_LOG_ACTION_COUNT = 2
 # One fixed-width column per control, in CONTROL_ORDER: thrust, turn left,
 # turn right, weapon 1, weapon 2. Unheld controls show as underscores.
 ACTION_GLYPHS = {
@@ -114,7 +117,7 @@ ACTION_GLYPHS = {
 _EVALUATION_ACTION_SEPARATOR = " | "
 # Width of the evaluation line's action block, chosen so its duration column
 # lines up with the duration column of ordinary batch summary lines.
-_EVALUATION_ACTION_BLOCK_WIDTH = 54
+_EVALUATION_ACTION_BLOCK_WIDTH = 30
 
 
 @dataclass(frozen=True)
@@ -300,15 +303,15 @@ def format_evaluation_summary_line(metrics: EvaluationMetrics) -> str:
 
     actions = _EVALUATION_ACTION_SEPARATOR.join(
         f"{training_action_glyphs(index)} {share:4.0%}"
-        for index, share in metrics.action_shares
+        for index, share in metrics.action_shares[:EVALUATION_LOG_ACTION_COUNT]
     ) or "none"
     return (
         f"{EVALUATION_LOG_PREFIX} {metrics.batch:8d} | "
-        f"{metrics.kills:4d}K{'':12s}{metrics.deaths:4d}D "
+        f"{metrics.kills:4d} K{'':12s}{metrics.deaths:4d} D "
         f"KD: {metrics.kill_death_ratio:5.2f} | "
         f"Score: {metrics.average_match_score:7.3f}{'':10s} | "
         f"Harm/life: {metrics.harm_per_life:7.3f} ||   "
-        f"Actions: {actions:<{_EVALUATION_ACTION_BLOCK_WIDTH}s}|| "
+        f"{actions:<{_EVALUATION_ACTION_BLOCK_WIDTH}s}|| "
         f"{format_batch_duration(metrics.batch_seconds)}"
     )
 
@@ -625,12 +628,10 @@ def format_batch_duration(seconds: float) -> str:
 def format_batch_summary_line(metrics: BatchMetrics, rolling: BatchMetrics) -> str:
     return (
         f"# {metrics.batch:8d} | "
-        f"{metrics.kills:4d}K ({rolling.average_kills:7.2f}), "
-        f"{metrics.deaths:4d}D ({rolling.average_deaths:7.2f}) | "
+        f"{metrics.kills:4d} K ({rolling.average_kills:7.2f}), "
+        f"{metrics.deaths:4d} D ({rolling.average_deaths:7.2f}) | "
         f"Score: {metrics.average_match_score:7.3f} ({rolling.average_match_score:7.3f}) | "
         f"Harm/life: {metrics.harm_per_life:7.3f} ({rolling.harm_per_life:7.3f}) | "
-        f"Epsilon: {metrics.epsilon:.5f} | "
-        f"LR: {metrics.learning_rate:.5f} | "
         f"Loss: {metrics.average_loss:7.4f} ({rolling.average_loss:7.4f}) | "
         f"{format_batch_duration(metrics.batch_seconds)}"
     )
