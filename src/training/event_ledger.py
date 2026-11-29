@@ -31,6 +31,8 @@ from src.training.causal_credit import (
 EVENT_OBJECT_SPAWNED = "object_spawned"
 EVENT_OBJECT_REMOVED = "object_removed"
 EVENT_OBJECT_HP_CHANGED = "object_hp_changed"
+# On a ship death: the HP of each of the ship's satellites still alive then.
+SURVIVING_SATELLITE_HP_KEY = "surviving_satellite_hp"
 EVENT_ACTION_USED = "action_used"
 EVENT_ACTION_RELEASED = "action_released"
 EVENT_CREW_CHANGED = "crew_changed"
@@ -415,7 +417,8 @@ class BattleEventLedger:
                     **self._source_metadata(source, _root_owner(source)),
                     "enemy_death_reward_credit": (
                         self._enemy_death_reward_credit_for_ship(ship)
-                    )
+                    ),
+                    SURVIVING_SATELLITE_HP_KEY: _surviving_satellite_hp(ship),
                 },
             )
             if ship is not self.trainee_ship:
@@ -850,6 +853,17 @@ def record_debuff_applied(
 
 def _is_reward_relevant_object(obj) -> bool:
     return getattr(obj, "type", None) in {"projectile", "special_object", "laser", "area"}
+
+
+def _surviving_satellite_hp(ship) -> tuple[float, ...]:
+    """HP of each satellite ``ship`` spawned that is still alive."""
+
+    return tuple(
+        float(satellite.current_hp)
+        for satellite in (getattr(ship, "satellites", None) or ())
+        if getattr(satellite, "currently_alive", True)
+        and float(getattr(satellite, "current_hp", 0) or 0) > 0.0
+    )
 
 
 def _root_owner(obj):

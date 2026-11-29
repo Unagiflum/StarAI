@@ -14,12 +14,17 @@ For a ship of cost V, s = sqrt(V / Vmax) with Vmax the highest cost in the
 catalog, HP its normal starting crew, satHP its normal satellite HP, and p 0.5
 for the Pkunk (else 1):
 
-    Damage = s * [0.5 * p * hp_damage / HP + L + 0.5 * sat_damage / satHP]
-             / (1 + 0.5 * has_sats)
+    Damage = s * [(0.5 * p * hp_damage / HP + 0.5 * sat_damage / satHP)
+                  / (1 + has_sats) + L]
     Kill   = s * (ship_kills + sat_kills / satellite_count) / (1 + has_sats)
 
 where each Pkunk death counts 0.5 and the n-th limpet on a ship adds
 0.25 * 0.5 ** (n - 1) to L. The weights multiply these afterwards.
+
+A Chmmr's crew and satellites share the half a crew is worth on any other
+ship, and its hull and satellites share the kill. When a Chmmr dies, its
+surviving satellites' HP and kills are credited with the death, so killing
+one is worth what killing a Kohr-Ah of the same cost is, by any route.
 
 Crew is effective crew: crew aboard plus launched crew still away, so
 launching and recovering a unit changes nothing and a unit lost for good is a
@@ -42,6 +47,7 @@ from src.training.event_ledger import (
     EVENT_OBJECT_REMOVED,
     EVENT_REBIRTH_COMPLETED,
     EVENT_SHIP_DIED,
+    SURVIVING_SATELLITE_HP_KEY,
     TrainingBattleEvent,
 )
 
@@ -86,7 +92,8 @@ class HarmProfile:
 
     @property
     def _damage_divisor(self) -> float:
-        return 1.0 + 0.5 * float(self.has_satellites)
+        # Divides crew and satellite damage, not limpets.
+        return 1.0 + float(self.has_satellites)
 
     @property
     def _kill_divisor(self) -> float:
@@ -109,7 +116,6 @@ class HarmProfile:
             self.scale
             * FIRST_LIMPET_WEIGHT
             * LIMPET_WEIGHT_RATIO ** (int(limpet_number) - 1)
-            / self._damage_divisor
         )
 
     def satellite_damage(self, hp: float) -> float:
@@ -202,6 +208,9 @@ class _ShipHarm:
     crew: float
     low: float
     limpets: int
+    # Set once a dead ship's surviving satellites have been credited; later
+    # satellite events for it count for nothing.
+    satellites_settled: bool = False
 
 
 def _root(obj):
@@ -234,6 +243,17 @@ def caused_by(event: TrainingBattleEvent, ship) -> bool:
 def _is_satellite_event(event: TrainingBattleEvent) -> bool:
     target = event.target if event.event_type == EVENT_OBJECT_HP_CHANGED else event.obj
     return str(getattr(target, "name", "") or "") == CHMMR_SATELLITE_NAME
+
+
+def surviving_satellite_hp(event: TrainingBattleEvent) -> tuple[float, ...]:
+    """HP of each satellite still alive when the ship of a death event died."""
+
+    metadata = event.metadata if isinstance(event.metadata, Mapping) else {}
+    return tuple(
+        float(hp)
+        for hp in metadata.get(SURVIVING_SATELLITE_HP_KEY, ()) or ()
+        if float(hp) > 0.0
+    )
 
 
 def _is_escrow_event(event: TrainingBattleEvent) -> bool:
@@ -309,6 +329,9 @@ class HarmTracker:
         )
         found: list[HarmContribution] = []
 
+        def satellites_open(state):
+            return state is not None and not state.satellites_settled
+
         def emit(component, amount, event, relocate=False):
             if amount == 0.0:
                 return
@@ -364,15 +387,15 @@ class HarmTracker:
                     )
             elif kind == EVENT_OBJECT_HP_CHANGED and _is_satellite_event(event):
                 damage = max(0.0, -float(event.magnitude))
-                if enemy_state is not None and event.owner is enemy:
-                    if caused_by(event, trainee):
+                if event.owner is enemy:
+                    if satellites_open(enemy_state) and caused_by(event, trainee):
                         emit(
                             HARM_DAMAGE_ENEMY,
                             enemy_state.profile.satellite_damage(damage),
                             event,
                             relocate=True,
                         )
-                elif trainee_state is not None and event.owner is trainee:
+                elif event.owner is trainee and satellites_open(trainee_state):
                     emit(
                         HARM_DAMAGE_TAKEN,
                         trainee_state.profile.satellite_damage(damage),
@@ -382,15 +405,15 @@ class HarmTracker:
             elif kind == EVENT_OBJECT_REMOVED and _is_satellite_event(event):
                 if not event.destroyed:
                     continue
-                if enemy_state is not None and event.owner is enemy:
-                    if caused_by(event, trainee):
+                if event.owner is enemy:
+                    if satellites_open(enemy_state) and caused_by(event, trainee):
                         emit(
                             HARM_KILL_ENEMY,
                             enemy_state.profile.satellite_kill(),
                             event,
                             relocate=True,
                         )
-                elif trainee_state is not None and event.owner is trainee:
+                elif event.owner is trainee and satellites_open(trainee_state):
                     emit(
                         HARM_OWN_DEATH,
                         trainee_state.profile.satellite_kill(),
@@ -399,19 +422,37 @@ class HarmTracker:
                     )
             elif kind == EVENT_SHIP_DIED:
                 if enemy_state is not None and event.target is enemy:
-                    if caused_by(event, trainee):
+                    credited = caused_by(event, trainee)
+                    if credited:
                         emit(
                             HARM_KILL_ENEMY,
                             enemy_state.profile.ship_kill(),
                             event,
                             relocate=True,
                         )
+                    self._settle_satellites(
+                        enemy_state,
+                        event,
+                        HARM_DAMAGE_ENEMY,
+                        HARM_KILL_ENEMY,
+                        emit if credited else None,
+                        relocate=True,
+                    )
                 elif trainee_state is not None and event.target is trainee:
+                    relocate = caused_by(event, trainee)
                     emit(
                         HARM_OWN_DEATH,
                         trainee_state.profile.ship_kill(),
                         event,
-                        relocate=caused_by(event, trainee),
+                        relocate=relocate,
+                    )
+                    self._settle_satellites(
+                        trainee_state,
+                        event,
+                        HARM_DAMAGE_TAKEN,
+                        HARM_OWN_DEATH,
+                        emit,
+                        relocate=relocate,
                     )
             elif kind == EVENT_REBIRTH_COMPLETED:
                 ship = event.target
@@ -426,3 +467,31 @@ class HarmTracker:
                     else:
                         trainee_state = state
         return found
+
+    @staticmethod
+    def _settle_satellites(state, event, damage_component, kill_component, emit, *, relocate):
+        """Count a dead ship's surviving satellites as destroyed with it.
+
+        The death event carries their HP at the moment of death. Satellite
+        events after it count for nothing. ``emit`` is ``None`` when the
+        death earns no credit.
+        """
+
+        if state.satellites_settled or not state.profile.has_satellites:
+            return
+        state.satellites_settled = True
+        if emit is None:
+            return
+        surviving = surviving_satellite_hp(event)
+        emit(
+            damage_component,
+            state.profile.satellite_damage(sum(surviving)),
+            event,
+            relocate,
+        )
+        emit(
+            kill_component,
+            state.profile.satellite_kill() * len(surviving),
+            event,
+            relocate,
+        )
