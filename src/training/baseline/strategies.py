@@ -83,6 +83,11 @@ UMGAH_FACING_ANGLE = 60.0
 UMGAH_AMBUSH_SHIPS = frozenset({"Ilwrath", "Pkunk", "Shofixti"})
 # Against a Chmmr the Umgah hops back off its hull from this distance.
 UMGAH_CHMMR_HOP_DISTANCE = 120.0
+# Hop escapes (play-test notes, 2026-11-28): hop straight back, nose kept,
+# from a shot ahead (within the cone's half angle) due within this many
+# seconds, or off a closing hull ahead within the Chmmr rule's distance.
+UMGAH_ESCAPE_SECONDS = 0.3
+UMGAH_HULL_HOP_DISTANCE = UMGAH_CHMMR_HOP_DISTANCE
 # Distances from the specification, in world units.
 LONG_RANGE = 1000.0
 FAR_RANGE = 2000.0
@@ -1611,6 +1616,38 @@ def _umgah_dodge(ctx: BaselineContext) -> None:
             return
 
 
+def _umgah_hop_back(ctx: BaselineContext) -> None:
+    ctx.plan.claim_turn(TURN_NONE)
+    ctx.plan.claim_thrust(False)
+    ctx.a2(True)
+
+
+def _umgah_hop_from_shots(ctx: BaselineContext) -> None:
+    """Special: hop straight back, nose kept, from an enemy shot ahead
+    (within ``UMGAH_CONE_HALF_ANGLE``) due within ``UMGAH_ESCAPE_SECONDS``.
+    The hop outruns slow shots and delays fast ones; the cone stays on the
+    opponent."""
+
+    if ctx.me.battery < ctx.spec.a2_cost:
+        return
+    for threat in ctx.view.enemy_objects:
+        if abs(wrap_degrees(threat.bearing)) <= UMGAH_CONE_HALF_ANGLE and ctx.imminent(threat, UMGAH_ESCAPE_SECONDS):
+            _umgah_hop_back(ctx)
+            return
+
+
+def _umgah_hop_off_hull(ctx: BaselineContext) -> None:
+    """Special: hop straight back off the opponent's hull closing ahead
+    within ``UMGAH_HULL_HOP_DISTANCE``, so it stays in front of the cone
+    rather than bumping it off, as against the Chmmr."""
+
+    enemy = ctx.enemy
+    if enemy is None or ctx.me.battery < ctx.spec.a2_cost:
+        return
+    if abs(enemy.bearing) <= 90.0 and enemy.distance <= UMGAH_HULL_HOP_DISTANCE and enemy.closing_speed > 0.0:
+        _umgah_hop_back(ctx)
+
+
 def _umgah_recharging(ctx: BaselineContext) -> bool:
     me = ctx.me
     values = ctx.memory.values
@@ -3099,6 +3136,8 @@ SPECIAL_RULES.update(
         "umgah_rules": lambda ctx: umgah(ctx),
         "umgah_close_in_800": lambda ctx: umgah(ctx, run_max_distance=800.0, close_in=True),
         "umgah_close_in_1000": lambda ctx: umgah(ctx, run_max_distance=1000.0, close_in=True),
+        "umgah_hop_from_shots": _umgah_hop_from_shots,
+        "umgah_hop_off_hull": _umgah_hop_off_hull,
         "utwig_chmmr": lambda ctx: _utwig_vs_chmmr(ctx),
         "vux_rules": lambda ctx: vux(ctx),
         "yehat_chmmr": lambda ctx: _yehat_vs_chmmr(ctx) if ctx.enemy is not None else None,
