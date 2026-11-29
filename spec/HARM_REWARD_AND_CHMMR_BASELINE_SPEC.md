@@ -3024,16 +3024,38 @@ three ships (Kzer-Za, Chenjesu, Vux).
 | Druuge | Spathi | `druuge_recoil_escape_close` | +0.156 [+0.057, +0.254] | 9.7 → 8.0 s |
 | Druuge | Zoq-Fot-Pik | `druuge_recoil_escape_close` | +0.319 [+0.197, +0.441] | 19.2 → 13.6 s |
 
-  - **Kept on pace, for the user's decision:** the escort blaze against the
-    Kzer-Za, which prompted it, more than doubles harm on selection (0.139
-    → 0.318, +0.178 [+0.079, +0.278]) but its P90 rises from 14.7 s to
-    33.9 s, over the limit the incumbent meets. Against the Orz, +0.344
-    [+0.104, +0.584] with P90 15.3 → 23.7 s.
+  - **Kept on pace:** the escort blaze against the Kzer-Za, which prompted
+    it, more than doubles harm on selection (0.139 → 0.318, +0.178
+    [+0.079, +0.278]) but its P90 rises from 14.7 s to 33.9 s, over the
+    limit the incumbent meets. Against the Orz, +0.344 [+0.104, +0.584]
+    with P90 15.3 → 23.7 s.
+  - **The Kzer-Za's quiet spells** (`androsynth_kzerza_gaps.py`,
+    `androsynth_kzerza_deaths.py`, `results/playtest/androsynth_kzerza_*`).
+    The incumbent is quick partly because it dies early: deployments of
+    23 s in the strong cells against 42 s with the blaze, 15% against 70%
+    reaching the cap. The long spells are of two kinds. Blazing clear of
+    the fighters, the Androsynth outruns them and they die when their life
+    runs out: in one fight the Kzer-Za lost 19 crew so, each loss booked
+    to the fighter itself, so neither harm nor pressure credits the
+    Androsynth (harm 0.012 in that fight). Between blazes, on a full
+    battery, it drifts 3,000–7,000 away and attacks nothing for 20 s or
+    more: pair settling dropped its band there.
+  - **Confirmation** (`androsynth_kzerza_confirm.py`, block 12108's
+    confirmation seeds): +0.116 [+0.068, +0.164] (0.154 → 0.270), ahead
+    in both strong-Androsynth cells and behind in none; P90 15.1 → 29.7 s,
+    49% of deployments over the limit against 10%. The user judged a gain
+    this large probably acceptable over pace (2026-11-28). To be written in
+    as an exception once the re-settle below finishes, then
+    Androsynth:Kzer-Za re-settled with the blaze, the Kzer-Za first, so
+    the Androsynth's band challengers can address the drift.
+  - **Open question:** whether a fighter that dies outrun should count as
+    harm by the ship that outran it. That would change the accounting of
+    every Kzer-Za pairing.
   - **Kept otherwise:** the sweep was never selected, and against the
     Chmmr and Vux it dealt clearly less than the incumbent. Against the
     Syreen the Druuge's close recoil was selected and tied on confirmation
-    (−0.004). Against the Kzer-Za and Mmrnmrhm, the ships whose escape it
-    was meant to fix, the Druuge's variants tied the incumbent.
+    (−0.004). Against the Kzer-Za and Mmrnmrhm the Druuge's variants tied
+    the incumbent.
 - **Written in** as per-opponent `specials` overrides; pair settling set
   no specials in these pairings. Tests:
   `test_escapes_are_flown_where_the_escape_screen_promoted_them`
