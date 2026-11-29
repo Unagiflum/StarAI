@@ -63,6 +63,7 @@ GENERIC_SPECIALS = (
     ("Androsynth", "KzerZa", ("androsynth_escort_blaze",)),
     ("Androsynth", "KzerZa", ("androsynth_escort_sweep",)),
     ("Druuge", "Orz", ("druuge_recoil_escape_any", "druuge_recoil_escape_close")),
+    ("Umgah", "Spathi", ("umgah_hop_from_shots", "umgah_hop_off_hull", "umgah_rules")),
 )
 
 
@@ -157,6 +158,7 @@ class MovedShipTests(unittest.TestCase):
             ("Androsynth", "Melnorme"): "androsynth_escort_blaze",
             # Accepted by the user over the pace limit.
             ("Androsynth", "KzerZa"): "androsynth_escort_blaze",
+            ("Androsynth", "Orz"): "androsynth_escort_blaze",
             ("Androsynth", "Vux"): "androsynth_escort_blaze",
             ("Druuge", "Chmmr"): "druuge_recoil_escape_any",
             **{("Druuge", o): "druuge_recoil_escape_close"

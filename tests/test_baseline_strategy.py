@@ -960,6 +960,32 @@ class EvadeRuleTests(unittest.TestCase):
         context.evade_threats()
         self.assertIsNone(context.plan.a2)
 
+    def test_umgah_hop_escapes_from_shots_ahead_and_off_a_closing_hull(self):
+        def hops(special, *, enemy=None, objects=(), battery=None):
+            context = _rule_context("Umgah", enemy=enemy, enemy_objects=objects, battery=battery)
+            strategy_module.SPECIAL_RULES[special](context)
+            return context
+
+        far = _seen(0.0, 1500.0)
+        ahead = hops("umgah_hop_from_shots", enemy=far, objects=[_shot(10.0, 120.0, closing=60.0)])
+        self.assertTrue(ahead.plan.a2)
+        self.assertEqual(ahead.plan.turn, TURN_NONE)
+        self.assertFalse(ahead.plan.thrust)
+        # Not from a shot well off the nose (the side dodge covers those),
+        # one not yet due, or without the battery.
+        self.assertIsNone(hops("umgah_hop_from_shots", enemy=far, objects=[_shot(90.0, 120.0, closing=60.0)]).plan.a2)
+        self.assertIsNone(hops("umgah_hop_from_shots", enemy=far, objects=[_shot(0.0, 2000.0, closing=60.0)]).plan.a2)
+        self.assertIsNone(
+            hops("umgah_hop_from_shots", enemy=far, objects=[_shot(0.0, 120.0, closing=60.0)], battery=0.0).plan.a2
+        )
+        hull = hops("umgah_hop_off_hull", enemy=_seen(20.0, 100.0, closing=10.0))
+        self.assertTrue(hull.plan.a2)
+        self.assertFalse(hull.plan.thrust)
+        # Not off a hull that is opening, out of reach, or behind.
+        self.assertIsNone(hops("umgah_hop_off_hull", enemy=_seen(20.0, 100.0, closing=-10.0)).plan.a2)
+        self.assertIsNone(hops("umgah_hop_off_hull", enemy=_seen(20.0, 300.0, closing=10.0)).plan.a2)
+        self.assertIsNone(hops("umgah_hop_off_hull", enemy=_seen(170.0, 100.0, closing=10.0)).plan.a2)
+
     def test_slylandro_turns_off_a_shot_dead_ahead(self):
         shell = _shot(0.0, 600.0, closing=40.0)
         context = _rule_context("Slylandro", enemy_objects=[shell])

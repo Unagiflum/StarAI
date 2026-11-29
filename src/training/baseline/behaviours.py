@@ -272,10 +272,11 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             # blaze through escorts that close in.
             "Chmmr": {"specials": ("androsynth_escort_blaze", "androsynth_chmmr")},
             **dict.fromkeys(("Melnorme", "Vux"), {"specials": ("androsynth_escort_blaze",)}),
-            # Against the Kzer-Za, accepted by the user over the pace limit:
-            # +0.116 [+0.068, +0.164] on confirmation, P90 15.1 -> 29.7 s.
-            # Outrun fighters expire, which neither harm nor pace credits.
-            "KzerZa": {"specials": ("androsynth_escort_blaze",)},
+            # Against the Kzer-Za and Orz, accepted by the user over the pace
+            # limit. Confirmation: +0.116 [+0.068, +0.164], P90 15.1 -> 29.7 s
+            # (outrun fighters expire, which neither harm nor pace credits);
+            # +0.179 [+0.078, +0.279], P90 12.0 -> 24.8 s.
+            **dict.fromkeys(("KzerZa", "Orz"), {"specials": ("androsynth_escort_blaze",)}),
             "KohrAh": {"specials": ("androsynth_saved_ram",), "band": None},
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
