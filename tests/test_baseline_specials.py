@@ -176,6 +176,23 @@ class MovedShipTests(unittest.TestCase):
                         self.assertEqual(specials[0], expected)
                         self.assertNotIn("druuge_recoil_escape", specials)
 
+    def test_umgah_hops_are_flown_where_the_hop_screen_promoted_them(self):
+        # Play-test notes (2026-11-28): every other opponent kept its rules.
+        promoted = {
+            "Androsynth": ("umgah_hop_off_hull",),
+            "Supox": ("umgah_hop_off_hull",),
+            "Utwig": ("umgah_hop_off_hull",),
+            "Ilwrath": ("umgah_hop_from_shots", "umgah_hop_off_hull"),
+            "Slylandro": ("umgah_hop_from_shots", "umgah_hop_off_hull"),
+        }
+        for opponent in SHIP_BEHAVIOURS:
+            with self.subTest(opponent=opponent):
+                specials = ship_behaviour("Umgah", opponent).specials
+                hops = promoted.get(opponent, ())
+                self.assertEqual(specials[: len(hops)], hops)
+                self.assertEqual(len(specials) - len(hops), 1)
+                self.assertTrue(specials[-1].startswith("umgah_rules") or specials[-1].startswith("umgah_close_in"))
+
     def test_the_syreen_recharges_below_the_songs_cost(self):
         behaviour = ship_behaviour("Syreen", "Mycon")
         self.assertEqual(behaviour.recharge_battery, 5.0)
@@ -313,9 +330,11 @@ class PerOpponentOverrideTests(unittest.TestCase):
                 ("umgah_close_in_1000",),
             ),
         }
+        # The run rule comes last, after any hop escape (the hop screen).
         for opponent in ("Chmmr", "Earthling", "Supox", *caps):
             with self.subTest(opponent=opponent):
-                self.assertEqual(ship_behaviour("Umgah", opponent).specials, caps.get(opponent, ("umgah_rules",)))
+                specials = ship_behaviour("Umgah", opponent).specials
+                self.assertEqual(specials[-1:], caps.get(opponent, ("umgah_rules",)))
 
     def test_the_kzer_za_launches_fighters_at_the_thraddash_but_not_the_earthling(self):
         from tests.test_baseline_strategy import _rule_context, _seen
