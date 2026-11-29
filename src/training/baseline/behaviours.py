@@ -272,6 +272,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             # blaze through escorts that close in.
             "Chmmr": {"specials": ("androsynth_escort_blaze", "androsynth_chmmr")},
             **dict.fromkeys(("Melnorme", "Vux"), {"specials": ("androsynth_escort_blaze",)}),
+            # Against the Kzer-Za, accepted by the user over the pace limit:
+            # +0.116 [+0.068, +0.164] on confirmation, P90 15.1 -> 29.7 s.
+            # Outrun fighters expire, which neither harm nor pace credits.
+            "KzerZa": {"specials": ("androsynth_escort_blaze",)},
             "KohrAh": {"specials": ("androsynth_saved_ram",), "band": None},
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
@@ -1050,6 +1054,10 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Chenjesu": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Druuge": {
+            "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
         "Earthling": {  # cap: the most harm within the pace limits
             "band": Band(140.0, 280.0, approach_speed=60.0, intercept=True),
             "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
@@ -1058,15 +1066,24 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
             "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
         },
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "KohrAh": {"dodge_unseen": True, "band": Band(200.0, 400.0, approach_speed=60.0, intercept=True)},
         "KzerZa": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
         "Melnorme": {
             "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Mmrnmrhm": {"band": Band(200.0, 400.0, approach_speed=60.0, intercept=True)},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Mycon": {
+            "band": Band(200.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
         "Orz": {
             "band": Band(
                 200.0, 400.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),
+            "dodge_unseen": True,
+            "weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1)),
         },
         "Pkunk": {"dodge_unseen": True},  # cap: the most harm within the pace limits
         "Slylandro": {"weapons": (WeaponUse(FIRE_LAUNCH), WeaponUse(FIRE_DEFEND, threat_seconds=0.1))},
@@ -1080,8 +1097,11 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         },
     },
     "Chmmr": {
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
         "Androsynth": {
-            "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
+            "band": Band(
+                0.0, 1318.2, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True,
+            ),
         },
         "Chenjesu": {
             "band": Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True, intercept=True),
@@ -1120,6 +1140,13 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Vux": {"band": Band(0.0, 1512.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
     },
     "Earthling": {
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Chenjesu": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
         "Earthling": {
             "band": Band(
                 1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
@@ -1141,7 +1168,13 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
             ),
         },
-        "Mycon": {"band": Band(1000.0, 2160.0, inside=BAND_INSIDE_FACE, run_offset=135.0, intercept=True)},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Mycon": {
+            "band": Band(
+                1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
+                intercept=True,
+            ),
+        },
         "Orz": {"band": Band(1000.0, 2160.0, inside=BAND_INSIDE_FACE, run_offset=135.0, intercept=True)},
         "Pkunk": {"band": Band(0.0, 1000.0)},
         "Shofixti": {"band": Band(0.0, 1000.0)},
@@ -1151,6 +1184,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 1000.0, 2160.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, run_offset=110.0, back_off=True,
             ),
         },
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Vux": {"band": Band(1000.0, 2160.0, inside=BAND_INSIDE_FACE, run_offset=135.0, intercept=True)},
         "ZoqFotPik": {
             "band": Band(
                 0.0, 1000.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
@@ -1159,11 +1194,16 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
     },
     "Ilwrath": {
         "Chenjesu": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Druuge": {
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+        },
         "Ilwrath": {
             "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
-        "KzerZa": {  # cap: the most harm within the pace limits
-            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "KzerZa": {
+            "band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Melnorme": {"band": Band(0.0, 300.0, approach_speed=60.0)},
         "Mycon": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
@@ -1179,6 +1219,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
                 intercept=True,
             ),
         },
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Druuge": {"dodge_unseen": True},
         "Ilwrath": {  # cap: the most harm within the pace limits
             "band": Band(
                 0.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
@@ -1227,6 +1269,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "ZoqFotPik": {"band": Band(392.0, 686.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
     },
     "Mmrnmrhm": {
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Androsynth": {"band": Band(0.0, 394.8)},
         "Mmrnmrhm": {
             "band": Band(394.8, 564.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
@@ -1250,7 +1294,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
     },
     "Orz": {
         "Androsynth": {"band": Band(907.2, 1296.0, approach_speed=60.0)},
-        "Arilou": {"band": Band(700.0, 1100.0, intercept=True)},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Arilou": {"band": Band(490.0, 770.0, approach_speed=60.0, intercept=True)},
         "Chenjesu": {"band": Band(907.2, 1296.0, approach_speed=60.0)},
         "Druuge": {
             "dodge_unseen": True,
@@ -1422,13 +1467,17 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "ZoqFotPik": {"dodge_unseen": True},  # cap: the most harm within the pace limits
     },
     "Spathi": {
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
         "Druuge": {
             "band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "dodge_unseen": True,
         },
         "Earthling": {"band": Band(0.0, 756.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "KohrAh": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
         "KzerZa": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
         "Melnorme": {"band": Band(756.0, 1080.0, approach_speed=60.0, intercept=True)},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Mmrnmrhm": {"band": Band(0.0, 756.0)},
         "Mycon": {"band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Slylandro": {"band": Band(982.8, 1404.0, approach_speed=60.0)},
         "Spathi": {
@@ -1502,6 +1551,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
     "Thraddash": {
         "Androsynth": {"band": None},
         "Chenjesu": {"dodge_unseen": True},
+        # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
+        "Druuge": {"band": None},
         "KohrAh": {"dodge_unseen": True},
         "Pkunk": {"band": Band(490.0, 840.0, approach_speed=60.0)},
         "Spathi": {"band": None},

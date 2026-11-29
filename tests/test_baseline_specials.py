@@ -155,6 +155,8 @@ class MovedShipTests(unittest.TestCase):
         promoted = {
             ("Androsynth", "Chmmr"): "androsynth_escort_blaze",
             ("Androsynth", "Melnorme"): "androsynth_escort_blaze",
+            # Accepted by the user over the pace limit.
+            ("Androsynth", "KzerZa"): "androsynth_escort_blaze",
             ("Androsynth", "Vux"): "androsynth_escort_blaze",
             ("Druuge", "Chmmr"): "druuge_recoil_escape_any",
             **{("Druuge", o): "druuge_recoil_escape_close"
@@ -227,8 +229,11 @@ class MovedShipTests(unittest.TestCase):
         self.assertIsNone(spathi.recharge_battery)
 
     def test_the_thraddash_holds_a_predictive_band_except_where_the_earlier_one_paid(self):
-        band = ship_behaviour("Thraddash", "Druuge").band
+        # The re-settle under the pace-gain rule dropped its band against the
+        # Druuge, so the Yehat shows the predictive band.
+        band = ship_behaviour("Thraddash", "Yehat").band
         self.assertEqual((band.near, band.far, band.back_off), (700.0, 1200.0, False))
+        self.assertIsNone(ship_behaviour("Thraddash", "Druuge").band)
         # Pair settling moved its bands against the Spathi, Vux and Zoq-Fot-Pik.
         for opponent in ("Mmrnmrhm", "Thraddash"):
             with self.subTest(opponent=opponent):

@@ -2954,10 +2954,10 @@ class ChmmrMatchupMoreTests(unittest.TestCase):
         self.assertEqual(ship_behaviour("Orz", "Mycon").specials, ("orz_marines_uncounted",))
         for opponent in ("Arilou", "Ilwrath"):
             self.assertEqual(ship_behaviour("Orz", opponent).specials, ("orz_marines",))
-        # Pair settling: against the Arilou the same band, intercepting.
-        self.assertEqual(
-            ship_behaviour("Orz", "Arilou").band, dataclasses.replace(ship_behaviour("Orz", "KzerZa").band, intercept=True)
-        )
+        # Pair settling, then the re-settle under the pace-gain rule: against
+        # the Arilou a nearer band, approaching at 60 and intercepting.
+        band = ship_behaviour("Orz", "Arilou").band
+        self.assertEqual((band.near, band.far, band.approach_speed, band.intercept), (490.0, 770.0, 60.0, True))
         table = self._orz_marines_context((home,))
         strategy_module.SPECIAL_RULES["orz_marines_uncounted"](table)
         self.assertTrue(table.plan.a2)
