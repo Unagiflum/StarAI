@@ -1051,6 +1051,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "KzerZa": {"recharge_battery": None, "band": None},
         "Mycon": {"recharge_battery": None},
         "Orz": {"band": Band(1000.0, None, inside=BAND_INSIDE_CHASE, run_offset=135.0)},
+        # Re-settled after the Umgah's hop screen (2026-11-28, pair_settle_pace/).
+        "Umgah": {"weapons": (WeaponUse(FIRE_LAUNCH), None)},
         "Yehat": {"band": Band(0.0, 1000.0)},
         "ZoqFotPik": {"dodge_unseen": True},
     },
@@ -1215,6 +1217,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Mycon": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Orz": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Pkunk": {"band": Band(0.0, 144.0)},
+        # Re-settled after the Umgah's hop screen (2026-11-28, pair_settle_pace/).
+        "Umgah": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Utwig": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
         "Yehat": {"band": Band(0.0, 300.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True)},
     },
