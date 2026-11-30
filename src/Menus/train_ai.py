@@ -155,6 +155,10 @@ STARTING_EPSILON_BELOW_FLOOR_WARNING = (
     "Starting epsilon is below the floor and will be raised to the floor when "
     "training starts."
 )
+STARTING_BASELINE_BELOW_FLOOR_WARNING = (
+    "Starting baseline use is below the floor and will be raised to the floor "
+    "when training starts."
+)
 DISCOUNT_CUTOFF_WARNING = (
     "Credit reaches back further than a match lasts (cutoff {cutoff}, match "
     "{match}); returns will end at the match end."
@@ -255,7 +259,7 @@ REGIMEN_CONTROL_TOOLTIPS = (
     ),
     (
         "Epsilon floor: set the lowest exploration chance allowed as epsilon "
-        "decays."
+        "decays. A floor above the starting epsilon replaces it."
     ),
     (
         "Epsilon decay half-life: batches over which epsilon halves."
@@ -267,7 +271,8 @@ REGIMEN_CONTROL_TOOLTIPS = (
         "is the current baseline use."
     ),
     (
-        "Baseline floor: set the lowest baseline use allowed as it decays."
+        "Baseline floor: set the lowest baseline use allowed as it decays. A "
+        "floor above the starting baseline use replaces it."
     ),
     (
         "Baseline decay half-life: batches over which baseline use halves."
@@ -349,10 +354,12 @@ MINIBATCH_SIZE_VALUES = (16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
 REPLAY_UPDATES_PER_BATCH_VALUES = (10, 15) + tuple(range(20, 501, 10))
 LEARNING_RATE_VALUES = (0.00001, 0.00003, 0.00010, 0.00030, 0.00100, 0.00300, 0.01000)
 EPSILON_VALUES = tuple(round(i * 0.025, 3) for i in range(41))
-EPSILON_FLOOR_VALUES = tuple(round(i * 0.005, 3) for i in range(31))
+# Floors reach 1.0 so a run can hold epsilon or baseline use at any level,
+# such as all baseline at no exploration to train toward the baseline first.
+EPSILON_FLOOR_VALUES = tuple(round(i * 0.005, 3) for i in range(201))
 EPSILON_DECAY_HALF_LIFE_VALUES = DECAY_HALF_LIFE_VALUES
 STARTING_BASELINE_USE_VALUES = tuple(round(i * 0.01, 3) for i in range(101))
-BASELINE_FLOOR_VALUES = tuple(round(i * 0.005, 3) for i in range(51))
+BASELINE_FLOOR_VALUES = EPSILON_FLOOR_VALUES
 BASELINE_DECAY_HALF_LIFE_VALUES = DECAY_HALF_LIFE_VALUES
 # Decay settings are stored as half-lives in batches, with the per-batch
 # factors they imply kept beside them for older readers.
@@ -958,6 +965,10 @@ def _regimen_control_warnings(state: TrainingUIState) -> dict[int, str]:
         warnings[
             REGIMEN_STARTING_EPSILON_INDEX
         ] = STARTING_EPSILON_BELOW_FLOOR_WARNING
+    if float(state.starting_baseline_use) < float(state.baseline_floor):
+        warnings[
+            REGIMEN_STARTING_BASELINE_USE_INDEX
+        ] = STARTING_BASELINE_BELOW_FLOOR_WARNING
     cutoff = half_life_cutoff_frames(state.discount_half_life)
     if cutoff > int(state.match_time_limit):
         warnings[REGIMEN_DISCOUNT_HALF_LIFE_INDEX] = DISCOUNT_CUTOFF_WARNING.format(
@@ -7176,6 +7187,9 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         delete_button.callback = lambda slot=index + 1: request_delete(slot)
     refresh_slot_controls()
     apply_state_to_ui()
+    # The mouse position holds its last in-window value once the pointer
+    # leaves, so a control touching the window edge would keep its tooltip.
+    mouse_in_window = [True]
 
     while not exited[0]:
         frame_in_progress[0] = True
@@ -7185,6 +7199,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         )
         refresh_stopping_transition()
         for event in pygame.event.get():
+            if event.type == pygame.WINDOWLEAVE:
+                mouse_in_window[0] = False
+            elif event.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION):
+                mouse_in_window[0] = True
             if event.type == pygame.QUIT:
                 if not application_close_requested[0]:
                     application_close_requested[0] = True
@@ -8206,6 +8224,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
 
         if (
             instance_manager.tooltips_enabled
+            and mouse_in_window[0]
             and confirmation_prompt[0] is None
             and ship_picker is None
             and not instance_dropdown.expanded
