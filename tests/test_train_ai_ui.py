@@ -3697,6 +3697,8 @@ class TrainingTooltipTests(unittest.TestCase):
             replay_updates_per_batch=10,
             starting_epsilon=0.025,
             epsilon_floor=0.050,
+            starting_baseline_use=0.5,
+            baseline_floor=1.0,
         )
 
         warnings = train_ai._regimen_control_warnings(state)
@@ -3712,6 +3714,10 @@ class TrainingTooltipTests(unittest.TestCase):
         self.assertEqual(
             warnings[train_ai.REGIMEN_STARTING_EPSILON_INDEX],
             train_ai.STARTING_EPSILON_BELOW_FLOOR_WARNING,
+        )
+        self.assertEqual(
+            warnings[train_ai.REGIMEN_STARTING_BASELINE_USE_INDEX],
+            train_ai.STARTING_BASELINE_BELOW_FLOOR_WARNING,
         )
 
     def test_cutoff_warning_shows_exactly_when_credit_outlasts_the_match(self):
@@ -5035,8 +5041,10 @@ class RegimenSliderTests(unittest.TestCase):
         )
         self.assertEqual(
             EPSILON_FLOOR_VALUES,
-            tuple(round(i * 0.005, 3) for i in range(31)),
+            tuple(round(i * 0.005, 3) for i in range(201)),
         )
+        self.assertEqual(train_ai.BASELINE_FLOOR_VALUES, EPSILON_FLOOR_VALUES)
+        self.assertEqual(EPSILON_FLOOR_VALUES[-1], 1.0)
         self.assertEqual(
             EPSILON_DECAY_HALF_LIFE_VALUES,
             (10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000, 100_000, "off"),
