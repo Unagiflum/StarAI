@@ -201,13 +201,16 @@ to free the CPU, and resumes where it stopped.
   installed by hand) to `models_backup`, then makes a fresh copy of its
   baseline. The Yehat prototype is retrained this way, with the new reward
   (D10), rather than continued.
-- The screen shows each ship's state (waiting, copying, training, paused,
-  done), iterations, and harm against its baseline.
+- The screen shows each ship's state (waiting, copying, training, exploiter,
+  paused, done), iterations, net harm against its baseline, pace against its
+  baseline (D11), and net harm against the newer pool versions (D8). The
+  column headers explain these when hovered.
 - This replaces Start All and the coordinated scheduler, which exist to batch
   many ships on the GPU.
 
 Time: about 10 minutes to make a copy and 3 hours for 200 iterations, so about
-3 days for all 25 ships on this PC. That needs the GPU build
+3 days for all 25 ships on this PC, and about 3½ with exploiter turns (D8)
+taking a fifth of the time. That needs the GPU build
 (`buildgpu.cmd`, `StarAI_Train`): the CPU build (`StarAI_CPUAI`) learns on the
 CPU, and in the first packaged run its copy took 14 minutes and each iteration
 spent about 60 s learning on top of 50 s of fights, so about 6–7 days. The
@@ -249,22 +252,36 @@ How these are built (`src/training/ppo/league.py`):
 - The pool keeps each ship's last 5 saved pilots in
   `<models>/pilot_pool/<Ship>/`. A main pilot is saved into it at the end of a
   turn, if at least 10 iterations have passed since its last snapshot.
+- It also keeps 2 older main snapshots per ship (decided 2026-12-05). At one
+  snapshot per turn, the newest 5 cover only a ship's last 50–60 iterations, so
+  by the end of a run nothing would remind the other pilots of what it did
+  earlier. A main snapshot leaving the newest 5 is kept if it is at least 50
+  iterations past the last one kept; beyond 2, the oldest kept goes. At
+  iteration 200 a ship's pool holds about iterations 50, 100 and 150–200. Kept
+  versions are training opponents like any other. Exploiters aren't kept.
 - Each training fight meets the baseline with probability 0.5, or else a pool
   version of the opponent ship. A quarter of pool picks are uniform; the rest
   are weighted by a softmax of minus the pilot's recent net harm against each
   version (temperature 0.5, an exponential average with weight 0.2 per fight).
   Ships with no pool versions yet are always met as baselines.
-- After every full round of turns, one ship (in turn) trains an exploiter: 30
-  iterations from the main pilot's copy, against the newest snapshot of every
-  other ship's main pilot (or the baseline where there is none). It then joins
-  its ship's pool. An exploiter that doesn't finish in one turn continues after
-  the next round.
+- After every 5 ship turns, one ship (in turn) trains an exploiter for a turn:
+  30 iterations from the main pilot's copy, against the newest snapshot of
+  every other ship's main pilot (or the baseline where there is none). It then
+  joins its ship's pool. An exploiter that doesn't finish in one turn
+  continues at the next exploiter turn. (Decided 2026-12-05: one exploiter
+  turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
+  Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
+  the time.)
 - The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
   20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
   already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than
   the 10-minute turn itself. Single pairings are noisy at 8 fights; the
   averages the screen and log show (all baselines, the older half and the newer
-  half of the pool) pool hundreds of fights each.
+  half of the newest pool versions) pool hundreds of fights each.
+- The kept older versions join the panel in every third of a ship's panels
+  (the first included), which keeps the others to about 3 minutes. Their
+  average is logged on its own line ("vs kept older versions"), so the halves
+  of the newest versions compare like with like from turn to turn.
 
 ### D9. The user plays against the Yehat before the other 24 ships train
 
@@ -284,6 +301,37 @@ cost (staying slow for the rest of the battle, and dying sooner) went unseen.
   its next fight in a fleet battle.
 - The prototype's Yehat was trained without this. Its later training uses the
   new reward.
+
+### D11. Watch for pilots that flee
+
+Under D10 a pilot that loses its trades can score better by running than by
+fighting: running scores about 0, fighting below 0. In a real battle running
+only postpones the loss, since nothing times out. In training it pays, because
+a fight stops after 50 s and harm far ahead counts little (γ 0.998: harm 20 s
+away counts 38%, 50 s away 9%). It would show where a ship can outrun an
+opponent it can't beat, such as a Skiff or Arilou against a Kohr-Ah.
+Hit-and-run that keeps dealing harm is good play; running without engaging
+isn't. Nothing in the reward guards against it, and the "vs baseline" check
+would score it well.
+
+Decided 2026-12-05: measure it first, change the reward only if it appears.
+
+- Every check against the baseline (after the copy and every 10 iterations)
+  also compares pace: each fight's longest spell without pressure on the
+  opponent, as the baselines are measured (`deployment.Pace`: a hit, a hit a
+  shield took, a shot on its way, or closing in), against the ship's pace
+  limit (15 s; Mycon 30 s).
+- The training screen's **Pace P90** column shows the pilot's 90th percentile
+  and the baseline's, in brackets, from the same fights. It is red when the
+  pilot is over the limit and quieter than the baseline.
+- P90 can miss running from only a few opponents (2 of 25 is 8% of fights),
+  so the log also gives the share of fights over the limit, pilot against
+  baseline, and names the opponents where the pilot goes over it in more of
+  their 8 fights than the baseline does.
+- Each panel's log line gives the P90 across all its fights.
+- **If a ship goes red** (fallback, not built): add a pace rule to the reward,
+  such as a small cost for each frame past the pace limit without pressure, the
+  rule the baselines already follow.
 
 ## Suggestions (not decided)
 
@@ -331,17 +379,21 @@ involved.
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
 | 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
-| 4 | Training schedule and screen, opponent pool and panel (D7, D8) | 3 | Done; not yet run for a full turn |
+| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 
 A smoke run of phase 3 (the Yehat, in a scratch models folder) made a copy in
 4 minutes (4 rounds, 94.5% agreement with the baseline on its latest training
 frames) that scored −0.24 ± 0.22 net harm against the baseline, like the
-prototype's copy (−0.19 ± 0.18). Two PPO iterations then took 45 s each.
+prototype's copy (−0.19 ± 0.18). Two PPO iterations then took 45 s each. (It
+learned on the GPU: the source `.venv` has CUDA torch.)
 
-Check at the next scheduled packaging run: `StarAI_Train.spec` no longer
-excludes numpy, and the training builds now bundle `src.training.ppo` in place
-of the old worker processes. Training starts a process with `spawn`, so the
-packaged game must start that process correctly; it hasn't been tried
-packaged yet.
+On 2026-12-05 the Yehat trained to its 10-iteration target from the training
+screen, in the packaged CPU build and then the GPU build: the copy scored
+−0.28 ± 0.22 against the baseline and iteration 10 −0.08 ± 0.22, with an
+exploiter at 27 of 30. Both builds start the training process and its workers.
+The first try found two faults, both fixed: the training process loaded torch
+after limiting threads for the workers, so it learned on one core, and a
+turn's clock threw away an unfinished copy, so a copy longer than a turn never
+finished.

@@ -112,6 +112,27 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIn("Training paused.", screen.log_lines)
 
 
+    def test_pace_shows_pilot_and_baseline_and_turns_red_only_when_fleeing(self):
+        from src.UI import ui
+        from src.training.ppo.schedule import ShipProgress
+
+        screen = train_pilots.TrainingScreen(self.surface)
+
+        def label(pilot, baseline, limit=15.0):
+            return screen._pace_label(
+                ShipProgress("Vux", "ppo", 10, pace_p90=pilot, baseline_pace_p90=baseline, pace_limit=limit)
+            )
+
+        self.assertEqual(label(7.9, 6.2), ("7.9s (6.2)", ui.WHITE))
+        self.assertEqual(label(18.4, 11.0), ("18.4s (11.0)", ui.RED))
+        # Over the limit but no quieter than the baseline: the ship is slow.
+        self.assertEqual(label(18.0, 19.0)[1], ui.WHITE)
+        self.assertIsNone(screen._pace_label(ShipProgress("Vux", "ppo", 10)))
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, pace_p90=18.4, baseline_pace_p90=11.0, pace_limit=15.0)
+        with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect("pace").center):
+            screen.draw()
+
+
 class ServiceTests(unittest.TestCase):
     def test_an_empty_schedule_reports_and_stops(self):
         directory = tempfile.TemporaryDirectory()
