@@ -229,13 +229,17 @@ class SlotTests(unittest.TestCase):
         with self.assertRaises(trainer.SlotInUseError):
             trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
 
+        lines = []
         training = trainer.ShipTraining(
-            "Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None, replace_existing=True
+            "Yehat", 1, repository=self.repository, device="cpu", log=lines.append, replace_existing=True
         )
         self.addCleanup(training.close)
 
         backups = list((self.repository.user_dir.parent / "models_backup").glob("Yehat-01_*/Yehat-01.json"))
         self.assertEqual(len(backups), 1)
+        # The log names the backup from the data folder: the full path
+        # doesn't fit the training screen.
+        self.assertEqual(lines[0], f"Moved the old Yehat-01 to {Path('models_backup') / backups[0].parent.name}")
         self.assertEqual(training.stage, trainer.STAGE_COPY)
 
     def test_a_saved_pilot_plays_in_the_game_and_training_resumes_where_it_stopped(self):

@@ -249,7 +249,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         0,
         const.PERCEPTION_DELAY_MAX_FRAMES,
         settings.perception_delay_frames,
-        "AI Perception Delay (frames)",
+        "AI Weapon Perception Delay (frames)",
         is_int=True,
         bg_color=ui.MENU_BUTTON_COLOR,
         hover_color=ui.MENU_BUTTON_COLOR_HI,

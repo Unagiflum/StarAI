@@ -136,6 +136,19 @@ def back_up_slot(repository: TrainingModelRepository, ship: str, slot: int) -> P
     return target
 
 
+def moved_line(repository: TrainingModelRepository, ship: str, slot: int, moved: Path | None) -> str:
+    """The log line for a backed-up slot, naming the folder from the game's
+    data folder (the full path doesn't fit the training screen's log)."""
+
+    shown = moved
+    if moved is not None:
+        try:
+            shown = moved.relative_to(repository.user_dir.parent)
+        except ValueError:
+            pass
+    return f"Moved the old {model_basename(ship, slot)} to {shown}"
+
+
 def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
     """Worker processes for fights, below normal priority (``arena``)."""
 
@@ -269,7 +282,7 @@ class ShipTraining:
                 kind = "a pilot without training state" if is_pilot_slot(current) else "a model that isn't a pilot"
                 raise SlotInUseError(f"{model_basename(self.ship, self.slot)} holds {kind}")
             moved = back_up_slot(self.repository, self.ship, self.slot)
-            self.log(f"Moved the old {model_basename(self.ship, self.slot)} to {moved}")
+            self.log(moved_line(self.repository, self.ship, self.slot, moved))
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
@@ -662,7 +675,7 @@ def install_pilot(
         if not replace_existing:
             raise SlotInUseError(f"{model_basename(ship, slot)} already holds a model")
         moved = back_up_slot(repository, ship, slot)
-        log(f"Moved the old {model_basename(ship, slot)} to {moved}")
+        log(moved_line(repository, ship, slot, moved))
     pilot = pilot.with_input_size(OBSERVATION_INPUT_SIZE)
     model_path, metadata_path = model_paths(repository.user_dir, ship, slot)
     save_training_checkpoint(model_path, pilot.to_network(), extra_state={"completed_batches": 0})
