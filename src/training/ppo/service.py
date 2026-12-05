@@ -7,10 +7,15 @@ progress finishes (under a minute), everything is saved, the worker
 processes close, and the process ends. Starting again continues where it
 stopped.
 
+Every log line also goes to ``pilot_training.log`` beside the schedule,
+and the time spent training adds up in the schedule (``elapsed_seconds``).
+
 Messages to the screen are dictionaries with a ``kind``:
 
-- ``log``: ``text``, a line for the log box.
+- ``log``: ``text``, a line for the log.
 - ``turn``: ``ship`` and ``role`` (main or exploiter): a turn started.
+- ``status``: ``ship``, ``text`` and, where there are steps, ``done`` of
+  ``total``: what the training is doing now.
 - ``progress``: ``ship``, ``stage``, ``iteration``.
 - ``finished``: every scheduled ship reached its target.
 - ``stopped``: the process is about to end (``error`` set if it failed).
@@ -43,17 +48,55 @@ def run_schedule(
 ) -> None:
     """Train the schedule until it is finished or ``stop`` is set."""
 
+    from src.training.ppo.schedule import add_elapsed, log_path
+
+    schedule_file = Path(schedule_file)
+    log_file = log_path(schedule_file)
+    began = [time.time()]
+
+    def log(text: str) -> None:
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        _append_log(log_file, [f"{stamp} {line}" for line in str(text).splitlines() or [""]])
+        _post(messages, kind="log", text=f"{time.strftime('%H:%M')} {text}")
+
+    def record_time() -> None:
+        """Add the time since the last call to the schedule's total."""
+
+        now = time.time()
+        add_elapsed(schedule_file, now - began[0])
+        began[0] = now
+
     error = None
     try:
-        _run(Path(schedule_file), Path(bundled_dir), Path(user_dir), messages, stop, workers)
+        _run(schedule_file, Path(bundled_dir), Path(user_dir), messages, stop, workers, log, record_time)
     except Exception:
         error = traceback.format_exc()
-        _post(messages, kind="log", text=f"Training stopped by an error:\n{error}")
+        log(f"Training stopped by an error:\n{error}")
     finally:
-        _post(messages, kind="stopped", error=error)
+        try:
+            record_time()
+        finally:
+            _post(messages, kind="stopped", error=error)
 
 
-def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
+def _append_log(path: Path, lines) -> None:
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.writelines(line + "\n" for line in lines)
+    except OSError:
+        pass
+
+
+def _status(messages, ship):
+    """A trainer's ``status`` callback: it posts ``status`` messages."""
+
+    def status(text, done=None, total=None):
+        _post(messages, kind="status", ship=ship, text=text, done=done, total=total)
+
+    return status
+
+
+def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, record_time) -> None:
     from src.training.model_registry import TrainingModelRepository
     from src.training.ppo import trainer
     from src.training.ppo.league import OpponentPool
@@ -66,9 +109,6 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
 
     def stopping() -> bool:
         return stop is not None and stop.is_set()
-
-    def log(text: str) -> None:
-        _post(messages, kind="log", text=f"{time.strftime('%H:%M')} {text}")
 
     def finished_ships(schedule) -> dict[str, bool]:
         from src.training.ppo.schedule import read_progress
@@ -90,6 +130,7 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
                     exploiter_ship, schedule, repository, opponent_pool, pool, log, messages, stopping
                 )
                 save_schedule(schedule, schedule_file)
+                record_time()
                 continue
             ship, after = schedule.next_ship(finished_ships(schedule))
             if ship is None:
@@ -105,6 +146,7 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
                 log=log,
                 replace_existing=True,
                 pool=opponent_pool,
+                status=_status(messages, ship),
             )
             turn_end = time.time() + 60.0 * schedule.turn_minutes
             try:
@@ -124,8 +166,11 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
                 )
                 if not stopping():
                     training.end_turn(pool)
+                    _post(messages, kind="progress", ship=ship, stage=training.stage,
+                          iteration=training.iteration)
             finally:
                 training.close()
+                record_time()
 
 
 def _exploiter_turn(ship, schedule, repository, opponent_pool, pool, log, messages, stopping):
@@ -134,7 +179,8 @@ def _exploiter_turn(ship, schedule, repository, opponent_pool, pool, log, messag
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER)
     try:
         training = trainer.ShipTraining(
-            ship, 1, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER
+            ship, 1, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
+            status=_status(messages, ship),
         )
     except RuntimeError as error:
         # The ship hasn't been copied yet: its exploiter waits.

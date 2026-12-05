@@ -7,18 +7,28 @@ from dataclasses import dataclass
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 
 
-# Schema 8 appended the viewer's perception delay. Training continues only
-# from the current schema; a model saved with a legacy schema can still play,
-# reading only the first LEGACY_OBSERVATION_INPUT_SIZE inputs.
-OBSERVATION_SCHEMA_VERSION = 8
+# Schema 8 appended the viewer's perception delay, schema 9 its quiet clock.
+# Training continues only from the current schema; a model saved with a
+# legacy schema can still play, reading only its schema's first
+# OBSERVATION_INPUT_SIZES inputs.
+OBSERVATION_SCHEMA_VERSION = 9
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7, 8)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 622
+OBSERVATION_INPUT_SIZE = 623
+# The oldest playable size (schemas 5 to 7).
 LEGACY_OBSERVATION_INPUT_SIZE = 621
+OBSERVATION_INPUT_SIZES = {
+    5: LEGACY_OBSERVATION_INPUT_SIZE,
+    6: LEGACY_OBSERVATION_INPUT_SIZE,
+    7: LEGACY_OBSERVATION_INPUT_SIZE,
+    8: 622,
+    OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
+}
+PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
 
 ACTION_SCHEMA_VERSION = 1
 ACTION_OUTPUT_SIZE = 24
@@ -114,10 +124,13 @@ OBJECT_SLOT_FIELDS = (
     "current_hit_points",
 )
 
-# Facts about the viewer's controller rather than the battle: its perception
-# delay, as a share of const.PERCEPTION_DELAY_MAX_FRAMES.
-CONTEXT_FIELDS = ("perception_delay",)
+# Facts about the viewer rather than the battle: its controller's perception
+# delay, as a share of const.PERCEPTION_DELAY_MAX_FRAMES, and its quiet clock,
+# the time since it last pressed its opponent (spec D11), in units of
+# QUIET_CLOCK_UNIT_FRAMES up to QUIET_CLOCK_CAP.
+CONTEXT_FIELDS = ("perception_delay", "quiet_clock")
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
+QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),

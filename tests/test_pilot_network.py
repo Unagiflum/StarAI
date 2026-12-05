@@ -81,9 +81,10 @@ class PilotWeightsTests(unittest.TestCase):
         wider = pilot.with_input_size(OBSERVATION_INPUT_SIZE)
 
         self.assertEqual(wider.input_size, OBSERVATION_INPUT_SIZE)
-        for delay_input in (0.0, 0.5, 1.0):
+        added = OBSERVATION_INPUT_SIZE - LEGACY_OBSERVATION_INPUT_SIZE
+        for value in (0.0, 0.5, 1.0):
             np.testing.assert_allclose(
-                wider.logits(np.append(observation, delay_input)),
+                wider.logits(np.append(observation, [value] * added)),
                 pilot.logits(observation),
                 rtol=1e-6,
             )

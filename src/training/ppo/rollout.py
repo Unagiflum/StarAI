@@ -4,16 +4,19 @@ A pilot flies player 1 against a baseline (or, with ``Opponent``, another
 pilot). While its ship is in play it records each standardized observation
 and the action it took. Its reward (spec D10) is harm dealt minus harm
 taken, measured as the deployment score measures harm (``harm.py``,
-limpets included). A life ends when an ordinary replacement takes its
-ship's place; harm until then, its own death included, is credited to the
-life's last decision.
+limpets included), less a small cost for each frame it stays quiet past
+the pace limit (spec D11, ``QUIET_COST_PER_SECOND``). A life ends when an
+ordinary replacement takes its ship's place; harm until then, its own death
+included, is credited to the life's last decision.
+
+Every side a pilot flies keeps its quiet clock (``deployment.PressureWatch``),
+which the pilot reads as an input, as it does in battle.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import random
-from types import SimpleNamespace
 from typing import Sequence
 import zlib
 
@@ -21,12 +24,12 @@ import numpy as np
 
 import src.const as const
 from src.training.baseline import arena, deployment
+from src.training.contracts import OBSERVATION_INPUT_SIZE
 from src.training.harm import (
     HARM_DAMAGE_ENEMY,
     HARM_DAMAGE_TAKEN,
     HARM_KILL_ENEMY,
     HARM_OWN_DEATH,
-    HarmTracker,
 )
 from src.training.pilot_network import PilotWeights
 
@@ -37,6 +40,14 @@ TAKEN = (HARM_DAMAGE_TAKEN, HARM_OWN_DEATH)
 # fight (spec D2); evaluations use the game's default.
 DELAY_RANGE = (0, const.PERCEPTION_DELAY_MAX_FRAMES)
 EVALUATION_DELAY = const.DEFAULT_GAMEPLAY["perception_delay_frames"]
+# The training reward's cost of staying quiet (spec D11): for each second in
+# play past the pace limit without pressing the opponent. Sized so the
+# baselines would pay little (``work/ppo/quiet_cost.py``, 2026-12-05): over
+# 15 s in 18% of training fights, 1.85 s past it per fight, so 0.046 harm a
+# fight on average (Vux, the most, 0.11). Quiet from 15 s to the end of a
+# 50 s fight costs 0.875.
+QUIET_COST_PER_SECOND = 0.025
+QUIET_COST_PER_FRAME = QUIET_COST_PER_SECOND / const.FPS
 
 
 def net_harm(totals) -> float:
@@ -81,6 +92,8 @@ def load_pilot(path: str | None) -> PilotWeights | None:
     """The pilot saved at ``path``, kept while the path stays the same.
 
     Each iteration saves to a new path, so a cached pilot is never stale.
+    A pilot saved before the latest inputs existed gains them with zero
+    weights.
     """
 
     if path is None:
@@ -89,8 +102,19 @@ def load_pilot(path: str | None) -> PilotWeights | None:
     if pilot is None:
         if len(_LOADED) >= 8:
             _LOADED.clear()
-        pilot = _LOADED[path] = PilotWeights.load(path)
+        pilot = PilotWeights.load(path)
+        if pilot.input_size < OBSERVATION_INPUT_SIZE:
+            pilot = pilot.with_input_size(OBSERVATION_INPUT_SIZE)
+        _LOADED[path] = pilot
     return pilot
+
+
+def quiet_cost(watch: deployment.PressureWatch) -> float:
+    """The reward's cost for the frame ``watch`` last judged."""
+
+    if watch.quiet_frame and watch.pace.quiet > deployment.PACE_LIMIT:
+        return QUIET_COST_PER_FRAME
+    return 0.0
 
 
 class PilotController:
@@ -119,7 +143,8 @@ class PilotController:
 class RecordingPilot(PilotController):
     """A sampling pilot for player 1 that records samples and rewards.
 
-    Pass ``on_step`` to ``arena.run_match``.
+    Pass ``on_step`` to ``arena.run_match``: it also keeps the pilot's quiet
+    clock (``watch``), which measures the harm too.
     """
 
     def __init__(self, pilot: PilotWeights, *, seed):
@@ -128,9 +153,8 @@ class RecordingPilot(PilotController):
         self.actions: list[int] = []
         self.rewards: list[float] = []
         self.ends: list[int] = []
-        self.harm = HarmTracker()
-        self.before = None
-        self.offset = 0
+        self.watch = deployment.PressureWatch(1)
+        self.quiet_cost = 0.0
         self.in_play = False
 
     def decide(self, observation) -> int:
@@ -144,27 +168,20 @@ class RecordingPilot(PilotController):
         return action
 
     def on_step(self, simulation) -> None:
-        ledger = simulation.training_event_ledger
-        if self.before is not None and self.rewards:
-            events = ledger.events[self.offset:]
-            found = self.harm.contributions(self.before, SimpleNamespace(events=events))
+        watch = self.watch
+        flown = watch.before.self_ship if watch.before is not None else None
+        if watch.observe(simulation) and self.rewards:
             if not self.ends[-1]:
+                found = watch.effects
+                cost = quiet_cost(watch)
+                self.quiet_cost += cost
                 self.rewards[-1] += sum(
                     c.amount for c in found if c.component in DEALT
-                ) - sum(c.amount for c in found if c.component in TAKEN)
-            if simulation.player1 is not self.before.self_ship:
+                ) - sum(c.amount for c in found if c.component in TAKEN) - cost
+            if simulation.player1 is not flown:
                 self.ends[-1] = 1
-        ship, enemy = simulation.player1, simulation.player2
-        self.offset = len(ledger.events)
-        self.before = SimpleNamespace(
-            self_ship=ship,
-            enemy_ship=enemy,
-            self_crew=ship.current_hp,
-            enemy_crew=enemy.current_hp,
-            self_limpets=ship.limpets_attached,
-            enemy_limpets=enemy.limpets_attached,
-        )
-        self.in_play = deployment._in_play(simulation, ship, 1)
+        watch.snapshot(simulation)
+        self.in_play = deployment._in_play(simulation, simulation.player1, 1)
 
     def fight(self) -> "Fight":
         size = self.pilot.input_size
@@ -177,6 +194,7 @@ class RecordingPilot(PilotController):
             actions=np.asarray(self.actions, np.int64),
             rewards=np.asarray(self.rewards, np.float32),
             ends=np.asarray(self.ends, np.float32),
+            quiet_cost=float(self.quiet_cost),
         )
 
 
@@ -200,15 +218,23 @@ BASELINE = Opponent()
 @dataclass(frozen=True)
 class Fight:
     """One training fight's samples, in order. ``ends[t]`` is 1 when a life
-    ended after sample ``t``."""
+    ended after sample ``t``. ``rewards`` include the quiet cost, whose
+    total is ``quiet_cost``."""
 
     observations: np.ndarray
     actions: np.ndarray
     rewards: np.ndarray
     ends: np.ndarray
+    quiet_cost: float = 0.0
 
     def __len__(self) -> int:
         return len(self.actions)
+
+    @property
+    def net_harm(self) -> float:
+        """Harm dealt minus harm taken: the rewards without the quiet cost."""
+
+        return float(self.rewards.sum()) + float(self.quiet_cost)
 
 
 @dataclass(frozen=True)
@@ -224,11 +250,23 @@ def rollout(job: RolloutJob) -> Fight:
     match = with_training_delays(job.match)
     pilot = RecordingPilot(load_pilot(job.pilot_path), seed=match.seed)
     controllers = {1: pilot}
+    on_step = pilot.on_step
     opponent = job.opponent.controller(match.seed)
     if opponent is not None:
         controllers[2] = opponent
-    arena.run_match(match, on_step=pilot.on_step, rebirth=True, controllers=controllers)
+        on_step = _with_watch(on_step, deployment.PressureWatch(2))
+    arena.run_match(match, on_step=on_step, rebirth=True, controllers=controllers)
     return pilot.fight()
+
+
+def _with_watch(on_step, watch):
+    """``on_step`` that also keeps ``watch``: a pilot opponent's quiet clock."""
+
+    def step(simulation):
+        watch.on_step(simulation)
+        on_step(simulation)
+
+    return step
 
 
 # ----- evaluation ------------------------------------------------------------
@@ -267,15 +305,18 @@ def evaluate(job: EvaluationJob) -> Evaluation:
     pilot = load_pilot(job.pilot_path)
     if pilot is not None:
         controllers[1] = PilotController(pilot, seed=match.seed, greedy=job.greedy)
+    # The deployment's watch keeps the pilot's quiet clock.
+    measured = deployment.Deployment()
+    on_step = measured.on_step
     opponent = job.opponent.controller(match.seed)
     if opponent is not None:
         controllers[2] = opponent
-    measured = deployment.Deployment()
+        on_step = _with_watch(on_step, deployment.PressureWatch(2))
     stop = lambda: measured.lost  # noqa: E731
     arena.run_match(
         match,
         frames=deployment.deployment_frames(match.ship),
-        on_step=measured.on_step,
+        on_step=on_step,
         rebirth=True,
         stop=stop,
         controllers=controllers,
@@ -353,7 +394,8 @@ def copy_rollout(job: CopyJob):
 
     match = with_training_delays(job.match)
     recorder = CopyRecorder(match.ship, load_pilot(job.student_path), job.share, match.seed)
-    arena.run_match(match, controllers={1: recorder})
+    # The copy's observations carry the quiet clock, as its pilot's will.
+    arena.run_match(match, controllers={1: recorder}, on_step=deployment.PressureWatch(1).on_step)
     observations = (
         np.stack(recorder.observations)
         if recorder.observations

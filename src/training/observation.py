@@ -15,6 +15,7 @@ from src.training.contracts import (
     OBJECT_SLOT_SIZE,
     OBSERVATION_INPUT_SIZE,
     PERCEPTION_DELAY_INDEX,
+    QUIET_CLOCK_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
 )
@@ -40,6 +41,12 @@ _SHIP_TYPE_INDEX = {
     ship_name: index for index, ship_name in enumerate(SHIP_TYPE_CATALOG_ORDER)
 }
 _FLOAT32_MAX = 3.4028234663852886e38
+# The quiet clock input (spec D11): frames since the viewer last pressed its
+# opponent, in units of the pace limit (15 s), up to twice that. A pressure
+# watch (``deployment.PressureWatch``) keeps it on the ship.
+QUIET_CLOCK_ATTRIBUTE = "pressure_quiet_frames"
+QUIET_CLOCK_UNIT_FRAMES = 15 * const.FPS
+QUIET_CLOCK_CAP = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +281,9 @@ def encode_observation(
     values[PERCEPTION_DELAY_INDEX] = perception_delay_input(
         const.perception_delay_for(self_ship)
     )
+    values[QUIET_CLOCK_INDEX] = quiet_clock_input(
+        getattr(self_ship, QUIET_CLOCK_ATTRIBUTE, 0)
+    )
 
     if validate:
         _validate_observation(values)
@@ -284,6 +294,19 @@ def perception_delay_input(frames: int) -> float:
     """The observation input for a perception delay of ``frames``."""
 
     return float(frames) / float(const.PERCEPTION_DELAY_MAX_FRAMES)
+
+
+def quiet_clock_input(frames) -> float:
+    """The observation input for a quiet clock of ``frames`` (0 when no
+    watch keeps one)."""
+
+    try:
+        frames = float(frames or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(frames) or frames <= 0.0:
+        return 0.0
+    return min(frames / QUIET_CLOCK_UNIT_FRAMES, QUIET_CLOCK_CAP)
 
 
 def perception_delay_from_input(value: float) -> int:

@@ -28,6 +28,7 @@ from src.training.model_loader import (
 )
 from src.training.contracts import (
     LEGACY_OBSERVATION_INPUT_SIZE,
+    OBSERVATION_INPUT_SIZES,
     OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
     PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
@@ -132,8 +133,11 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
         validate_schema_metadata(
             {
                 "observation_schema_version": OBSERVATION_SCHEMA_VERSION - 1,
-                "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE,
+                "observation_input_size": OBSERVATION_INPUT_SIZES[OBSERVATION_SCHEMA_VERSION - 1],
             }
+        )
+        validate_schema_metadata(
+            {"observation_schema_version": 7, "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE}
         )
         validate_schema_metadata(
             {
@@ -332,6 +336,51 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
             slot=slot,
             description=slot.description,
         )
+
+
+class PilotPressureTests(unittest.TestCase):
+    def test_a_battle_without_a_ledger_gets_one_and_keeps_no_read_events(self):
+        from src.Battle.battle_ai import PilotPressure
+        from src.training.observation import QUIET_CLOCK_ATTRIBUTE
+
+        def ship(position):
+            return SimpleNamespace(name="Spathi", position=position, velocity=(0.0, 0.0), size=(20, 20),
+                                   currently_alive=True, current_hp=10, limpets_attached=0)
+
+        bound = []
+        world = SimpleNamespace(objects=[], set_training_event_ledger=bound.append)
+        sim = SimpleNamespace(player1=ship((100.0, 100.0)), player2=ship((5000.0, 5000.0)), world=world,
+                              training_event_ledger=None, entry=None, frame_id=0)
+        pressure = PilotPressure.of(sim)
+        self.assertIs(PilotPressure.of(sim), pressure)
+        self.assertIsNotNone(sim.training_event_ledger)
+        self.assertEqual(bound, [sim.training_event_ledger])
+
+        for frame in range(1, 6):
+            pressure.update(sim, 2)
+            pressure.update(sim, 2)  # Twice in a frame: judged once.
+            sim.training_event_ledger.append("test")
+            sim.frame_id = frame
+        pressure.update(sim, 2)
+        self.assertEqual(getattr(sim.player2, QUIET_CLOCK_ATTRIBUTE), 5)
+        self.assertEqual(sim.training_event_ledger.events, [])
+        self.assertEqual(list(pressure.watches), [2])
+
+    def test_a_battle_ledger_it_did_not_make_keeps_its_events(self):
+        from src.Battle.battle_ai import PilotPressure
+        from src.training.event_ledger import BattleEventLedger
+
+        ledger = BattleEventLedger()
+        ship = SimpleNamespace(name="Spathi", position=(0.0, 0.0), velocity=(0.0, 0.0), size=(20, 20),
+                               currently_alive=True, current_hp=10, limpets_attached=0)
+        sim = SimpleNamespace(player1=ship, player2=ship, world=SimpleNamespace(objects=[]),
+                              training_event_ledger=ledger, entry=None, frame_id=0)
+        pressure = PilotPressure.of(sim)
+        pressure.update(sim, 1)
+        ledger.append("test")
+        sim.frame_id = 1
+        pressure.update(sim, 1)
+        self.assertEqual(len(ledger.events), 1)
 
 
 class BattleAIFallbackControllerTests(unittest.TestCase):

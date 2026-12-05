@@ -214,7 +214,7 @@ def update_scores(scores: dict[str, float], names: Sequence[str], fights: Sequen
     opponent."""
 
     for name, fight in zip(names, fights):
-        net = float(fight.rewards.sum())
+        net = fight.net_harm
         previous = scores.get(name)
         scores[name] = net if previous is None else (1 - SCORE_SMOOTHING) * previous + SCORE_SMOOTHING * net
 

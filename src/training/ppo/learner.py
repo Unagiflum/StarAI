@@ -190,9 +190,22 @@ class UpdateStats:
     stray_weight: float
     policy_updated: bool
 
+    # The reward's quiet cost (spec D11), included in ``reward``.
+    quiet_cost: float = 0.0
+
     @property
     def reward_per_life(self) -> float:
         return self.reward / max(1, self.lives)
+
+    @property
+    def net_harm_per_life(self) -> float:
+        """Harm dealt minus harm taken, without the quiet cost."""
+
+        return (self.reward + self.quiet_cost) / max(1, self.lives)
+
+    @property
+    def quiet_cost_per_fight(self) -> float:
+        return self.quiet_cost / max(1, self.fights)
 
 
 class PPOLearner:
@@ -320,5 +333,6 @@ class PPOLearner:
             strayed=strayed,
             stray_weight=stray,
             policy_updated=policy_updated,
+            quiet_cost=float(sum(float(getattr(f, "quiet_cost", 0.0)) for f in fights)),
         )
 

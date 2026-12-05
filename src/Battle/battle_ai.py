@@ -71,16 +71,85 @@ def controls_for_action_index(action_index: int) -> dict[str, bool]:
     }
 
 
+class PilotPressure:
+    """The quiet clocks of the ships pilots fly in one battle (spec D11).
+
+    A pilot reads how long its ship has gone without pressing the opponent,
+    as it did in training, so the battle gets the training's event ledger
+    and a ``PressureWatch`` per piloted side. When the battle had no ledger
+    before, only the watches read it, so it keeps no events they have read.
+    """
+
+    ATTRIBUTE = "_pilot_pressure"
+
+    def __init__(self, ledger, *, owned: bool):
+        self.ledger = ledger
+        self.owned = owned
+        self.watches: dict[int, Any] = {}
+        self.frame_id = None
+
+    @classmethod
+    def of(cls, simulation) -> "PilotPressure":
+        pressure = getattr(simulation, cls.ATTRIBUTE, None)
+        if pressure is None:
+            ledger = getattr(simulation, "training_event_ledger", None)
+            owned = ledger is None
+            if owned:
+                from src.training.event_ledger import BattleEventLedger
+
+                ledger = BattleEventLedger()
+                simulation.training_event_ledger = ledger
+                world = getattr(simulation, "world", None)
+                if world is not None and hasattr(world, "set_training_event_ledger"):
+                    world.set_training_event_ledger(ledger)
+            pressure = cls(ledger, owned=owned)
+            setattr(simulation, cls.ATTRIBUTE, pressure)
+        return pressure
+
+    def update(self, simulation, player: int) -> None:
+        """Judge the frame just flown for every watch, once per frame, then
+        start watching ``player`` if no watch does yet."""
+
+        from src.training.baseline.deployment import PressureWatch
+
+        frame_id = getattr(simulation, "frame_id", None)
+        if frame_id != self.frame_id:
+            self.frame_id = frame_id
+            for watch in self.watches.values():
+                watch.on_step(simulation)
+            read = len(self.ledger.events) if self.owned else 0
+            if read:
+                del self.ledger.events[:read]
+                for watch in self.watches.values():
+                    watch.events_trimmed(read)
+        if int(player) not in self.watches:
+            watch = PressureWatch(int(player))
+            watch.snapshot(simulation)
+            self.watches[int(player)] = watch
+
+
+def reads_quiet_clock(model) -> bool:
+    """Whether ``model`` reads the quiet clock: a pilot of the current
+    observation schema (older models read only their first inputs)."""
+
+    from src.training.pilot_network import is_pilot_network
+
+    return is_pilot_network(model)
+
+
 class TrainedModelController:
     """Play a trained model, deciding afresh every frame."""
 
     def __init__(self, player: int, model):
         self.player = int(player)
         self.model = model
+        self.reads_quiet_clock = reads_quiet_clock(model)
 
     def actions_for_frame(self, simulation) -> dict[str, bool]:
         from src.training.checkpoint import best_action_index
 
+        if self.reads_quiet_clock:
+            PilotPressure.of(simulation).update(simulation, self.player)
         self_ship, enemy_ship = _ships_for_player(simulation, self.player)
         observation = encode_observation(
             self_ship,

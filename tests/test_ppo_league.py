@@ -329,7 +329,12 @@ class PaceTests(unittest.TestCase):
         self.assertAlmostEqual(pace["pilot_over"], 7 / 24)
         self.assertAlmostEqual(pace["baseline_over"], 1 / 24)
         self.assertEqual(pace["quieter"], [["KohrAh", 5, 1, 8], ["Chmmr", 2, 0, 8]])
-        self.assertEqual(trainer.pace_summary("Mycon", base, mine)["limit"], 30.0)
+        # The opponents it is quiet against longest, with the baseline's mean.
+        self.assertEqual([row[0] for row in pace["longest"]], ["KohrAh", "Chmmr", "Vux"])
+        self.assertAlmostEqual(pace["longest"][0][1], (5 * 20.0 + 3 * 2.0) / 8)
+        self.assertAlmostEqual(pace["longest"][0][2], (7 * 2.0 + 20.0) / 8)
+        # Every ship has the same limit since 2026-12-05, the Mycon too.
+        self.assertEqual(trainer.pace_summary("Mycon", base, mine)["limit"], 15.0)
 
 
 class ScheduleTests(unittest.TestCase):

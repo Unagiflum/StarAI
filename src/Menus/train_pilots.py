@@ -3,11 +3,14 @@
 Ships train in turns, in the order shown. Training runs in its own process
 and uses the whole CPU; Pause finishes the step in progress, saves and frees
 the CPU. The schedule and every ship's progress survive closing the game.
+The training log is a file (``pilot_training.log``); the screen shows its
+latest line.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+import os
 import sys
 import time
 
@@ -19,8 +22,11 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo.schedule import (
     TARGET_ITERATIONS_RANGE,
     TURN_MINUTES_RANGE,
+    estimates,
     load_schedule,
+    log_path,
     read_progress,
+    run_remaining,
     save_schedule,
     schedule_path,
 )
@@ -28,16 +34,27 @@ from src.UI import ui, ui_button, ui_slider
 
 
 TITLE = "Train AI Pilots"
-LOG_LINES = 7
 PROGRESS_REFRESH_SECONDS = 5.0
+HEADING_COLOR = (255, 255, 0)
 HEADERS = (
-    ("ship", "Ship (turn order)"), ("state", "State"), ("iterations", "Iterations"),
-    ("harm", "vs baseline"), ("pace", "Pace P90"), ("panel", "vs pool"), ("move", "Order"),
+    ("ship", "Ship"), ("state", "State"), ("iterations", "Iterations"),
+    ("harm", "vs Baseline"), ("panel", "vs Pool"), ("pace", "Pace"),
+    ("time", "Time"), ("remaining", "Remaining"),
 )
 HEADER_TOOLTIPS = {
     "ship": (
-        "Ticked ships train in turns, top to bottom. Click to sort by name, ticked ships "
-        "first; click again to reverse. Use the arrows to move a ship."
+        "Ticked ships train in turns, top to bottom; drag a ship by its handle to move it. "
+        "Click to sort by name, ticked ships first; click again to reverse. The box above "
+        "the ticks ticks every ship, or none."
+    ),
+    "state": (
+        "What the ship is doing: copying its baseline (round of 4), training (fights of the "
+        "iteration's 300), checking against its baseline (fights), flying the panel against "
+        "the opponent pool (fights), or training an exploiter (iteration of 30)."
+    ),
+    "iterations": (
+        "PPO iterations done of the target. An iteration flies 300 fights, then updates "
+        "the pilot once. The total counts the ticked ships."
     ),
     "harm": (
         "Net harm (harm dealt minus harm taken) of the pilot minus the baseline's, flying "
@@ -45,18 +62,28 @@ HEADER_TOOLTIPS = {
         "better than the baseline; red: clearly worse. Checked after the copy and every "
         "10 iterations."
     ),
-    "pace": (
-        "From the same check: the 90th percentile of the pilot's longest spell without "
-        "pressuring the opponent, in seconds, with the baseline's in brackets. Red: over "
-        "the ship's pace limit (15 s; Mycon 30 s) and quieter than the baseline, a sign "
-        "of fleeing. The log names the opponents it runs from."
-    ),
     "panel": (
         "Net harm per fight against the newer half of the opponent pool (every ship's "
         "recent pilots), from the panel flown at the end of the ship's last turn. "
         "Positive: it does more harm than it takes against current pilots."
     ),
+    "pace": (
+        "From the check against the baseline: the 90th percentile of the pilot's longest "
+        "spell without pressuring the opponent, in seconds, with the baseline's in "
+        "brackets. Red: over the 15 s pace limit and quieter than the baseline, a sign of "
+        "fleeing. Hover over a ship's pace to see the opponents it is quiet against."
+    ),
+    "time": (
+        "Time spent training the ship: its copy, iterations, checks and panels. The total "
+        "is the whole run's training time, exploiters included."
+    ),
+    "remaining": (
+        "Estimated time until the ship reaches the target, from its own time per iteration "
+        "(or the other ships' average until it has one). The total adds the exploiter "
+        "turns' share. Rough until ships have flown a few turns."
+    ),
 }
+STATUS_TOOLTIP = "The training log's latest line. Click to open the whole log:\n{path}"
 
 
 def _background():
@@ -74,39 +101,67 @@ def sorted_by_name(order, included, *, reverse=False):
     )
 
 
-def wrap_line(line, width, measure):
-    """``line`` in pieces no wider than ``width`` (``measure`` gives a
-    text's width), broken at spaces. A word too wide on its own, such as a
-    path, is split after its last fitting slash, or else where it fills
-    the width."""
+def moved(order, ship, index):
+    """``order`` with ``ship`` moved to ``index``."""
 
-    pieces = []
-    current = ""
-    for word in line.split(" "):
-        trial = f"{current} {word}".strip()
-        if not current or measure(trial) <= width:
-            current = trial
-            if measure(current) <= width:
-                continue
-            word, current = current, ""
+    rest = [item for item in order if item != ship]
+    index = max(0, min(len(rest), int(index)))
+    return rest[:index] + [ship] + rest[index:]
+
+
+def format_duration(seconds) -> str:
+    """A duration in the largest units that read well: 45s, 12m, 3h 05m, 2d 4h."""
+
+    seconds = max(0, int(round(float(seconds))))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes}m"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours}h {minutes:02d}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d {hours}h"
+
+
+def fit_text(text, width, measure, ellipsis="..."):
+    """``text`` cut to fit ``width`` (``measure`` gives a text's width),
+    ending in ``ellipsis`` when cut."""
+
+    if measure(text) <= width:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if measure(text[:middle] + ellipsis) <= width:
+            low = middle
         else:
-            pieces.append(current)
-            current = word
-            if measure(word) <= width:
-                continue
-            current = ""
-        while measure(word) > width:
-            fit = 1
-            while fit < len(word) and measure(word[: fit + 1]) <= width:
-                fit += 1
-            cut = max(word.rfind("\\", 0, fit), word.rfind("/", 0, fit)) + 1
-            # A slash near the start would leave a scrap of a line.
-            cut = cut if cut > fit // 2 else fit
-            pieces.append(word[:cut])
-            word = word[cut:]
-        current = word
-    pieces.append(current)
-    return pieces
+            high = middle - 1
+    return text[:low] + ellipsis
+
+
+def pace_details(progress) -> str:
+    """The pace cell's tooltip: the opponents the pilot is quiet against."""
+
+    lines = []
+    if progress.pace_longest:
+        lines.append("Longest quiet spells, mean per fight, pilot (baseline):")
+        for row in progress.pace_longest:
+            name, mine = row[0], float(row[1])
+            theirs = row[2] if len(row) > 2 else None
+            shown = "-" if theirs is None else f"{float(theirs):.1f}"
+            lines.append(f"  {name} {mine:.1f}s ({shown})")
+    limit = progress.pace_limit
+    limit_text = f"{float(limit):.0f} s" if limit is not None else "pace"
+    if progress.pace_quieter:
+        lines.append(f"Over the {limit_text} limit in more fights than the baseline, pilot (baseline):")
+        for row in progress.pace_quieter:
+            name, mine, theirs, count = row[0], row[1], row[2], row[3]
+            lines.append(f"  {name} {mine}/{count} ({theirs})")
+    elif lines:
+        lines.append(f"No opponent where it is over the {limit_text} limit in more fights than the baseline.")
+    return "\n".join(lines)
 
 
 class TrainingScreen:
@@ -115,21 +170,28 @@ class TrainingScreen:
         self.sounds = menu_sound_manager
         self.background = _background()
         height = const.SCREEN_HEIGHT
-        self.font = pygame.font.SysFont(None, int(0.026 * height))
+        self.font = pygame.font.SysFont(None, int(0.024 * height))
         self.small = pygame.font.SysFont(None, int(0.022 * height))
-        self.title_font_size = int(0.06 * height)
+        self.title_font_size = int(0.055 * height)
         self.schedule = load_schedule()
         chosen = list(self.schedule.ships)
         # Scheduled ships first, in their order, then the rest.
         self.order = chosen + [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in chosen]
         self.included = {ship: ship in chosen for ship in SHIP_TYPE_CATALOG_ORDER}
         self.progress = {}
+        self.estimates = {}
         self.progress_read_at = 0.0
         self.process = None
         self.current = None
+        # The training's latest status: (ship, text, done, total).
+        self.status = None
         self.log_lines: list[str] = []
         self.finished = False
         self.leave_when_stopped = False
+        self.dragging = None
+        # The run's training time when Start was pressed, and when.
+        self.elapsed_base = self.schedule.elapsed_seconds
+        self.started_at = None
         self._build_controls()
         self._refresh_progress(force=True)
 
@@ -137,66 +199,95 @@ class TrainingScreen:
 
     def _build_controls(self):
         width, height = const.SCREEN_WIDTH, const.SCREEN_HEIGHT
-        self.table_left = int(0.06 * width)
-        self.table_top = int(0.12 * height)
-        self.row_height = int(0.03 * height)
+        self.table_left = int(0.035 * width)
+        self.table_right = int(0.965 * width)
+        self.table_top = int(0.095 * height)
+        self.row_height = int(0.0275 * height)
         self.columns = {
-            "check": self.table_left,
-            "ship": self.table_left + int(0.035 * width),
-            "state": self.table_left + int(0.15 * width),
-            "iterations": self.table_left + int(0.25 * width),
-            "harm": self.table_left + int(0.32 * width),
-            "pace": self.table_left + int(0.42 * width),
-            "panel": self.table_left + int(0.50 * width),
-            "move": self.table_left + int(0.57 * width),
+            "handle": self.table_left,
+            "check": self.table_left + int(0.017 * width),
+            "ship": self.table_left + int(0.043 * width),
+            "state": self.table_left + int(0.16 * width),
+            "iterations": self.table_left + int(0.31 * width),
+            "harm": self.table_left + int(0.395 * width),
+            "panel": self.table_left + int(0.495 * width),
+            "pace": self.table_left + int(0.575 * width),
+            "time": self.table_left + int(0.695 * width),
+            "remaining": self.table_left + int(0.795 * width),
         }
-        right = int(0.68 * width)
-        control_width = int(0.27 * width)
+        totals = self._totals_rect()
+        self.status_rect = pygame.Rect(
+            self.table_left, totals.bottom + int(0.012 * height),
+            self.table_right - self.table_left, self.small.get_linesize() + 4,
+        )
+        strip_y = int(0.885 * height)
+        strip_height = int(0.07 * height)
+        gap = int(0.012 * width)
+        slider_width = int(0.22 * width)
+        x = self.table_left
         self.turn_slider = ui_slider.Slider(
-            right, int(0.14 * height), control_width,
+            x, strip_y, slider_width,
             TURN_MINUTES_RANGE[0], TURN_MINUTES_RANGE[1], self.schedule.turn_minutes,
-            "Turn length (minutes)", is_int=True,
+            "Turn length (minutes)", is_int=True, height=strip_height,
         )
+        x += slider_width + gap
         self.target_slider = ui_slider.Slider(
-            right, int(0.24 * height), control_width,
+            x, strip_y, slider_width,
             TARGET_ITERATIONS_RANGE[0], 400, min(400, self.schedule.target_iterations),
-            "Iterations per ship", is_int=True, step=10,
+            "Iterations per ship", is_int=True, step=10, height=strip_height,
         )
+        x += slider_width + gap
         self.exploiter_box = ui_button.Checkbox(
-            right, int(0.34 * height), control_width, int(0.05 * height),
+            x, strip_y, int(0.17 * width), strip_height,
             "Train exploiters", self.schedule.exploiters, text_offset=(15, 0),
         )
-        button_height = int(0.055 * height)
-        self.start_button = ui_button.Button(
-            right, int(0.42 * height), control_width, button_height, "Start",
-            self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
-        )
+        button_width = int(0.12 * width)
         self.back_button = ui_button.Button(
-            right, int(0.49 * height), control_width, button_height, "Back",
+            self.table_right - button_width, strip_y, button_width, strip_height, "Back",
             self._back, ui.CAN_RED, ui.CAN_RED_HI,
         )
-        self.log_rect = pygame.Rect(
-            right, int(0.57 * height), control_width, int(0.36 * height)
+        self.start_button = ui_button.Button(
+            self.back_button.rect.x - gap - button_width, strip_y, button_width, strip_height, "Start",
+            self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
         )
 
     def _row_rect(self, index):
         return pygame.Rect(
             self.table_left,
             self.table_top + (index + 1) * self.row_height,
-            self.columns["move"] + int(0.045 * const.SCREEN_WIDTH) - self.table_left,
+            self.table_right - self.table_left,
             self.row_height - 2,
         )
 
-    def _check_rect(self, index):
-        row = self._row_rect(index)
-        return pygame.Rect(self.columns["check"] + 4, row.y + 4, row.height - 8, row.height - 8)
+    def _totals_rect(self):
+        return self._row_rect(len(SHIP_TYPE_CATALOG_ORDER))
 
-    def _move_rects(self, index):
+    def _box(self, row):
+        size = row.height - 8
+        return pygame.Rect(self.columns["check"] + 4, row.y + 4, size, size)
+
+    def _check_rect(self, index):
+        return self._box(self._row_rect(index))
+
+    def _check_all_rect(self):
+        return self._box(self._row_rect(-1))
+
+    def _handle_rect(self, index):
         row = self._row_rect(index)
-        size = row.height - 4
-        up = pygame.Rect(self.columns["move"], row.y + 2, size, size)
-        down = pygame.Rect(self.columns["move"] + size + 6, row.y + 2, size, size)
-        return up, down
+        return pygame.Rect(self.columns["handle"], row.y, self.columns["check"] - self.columns["handle"], row.height)
+
+    def _cell_rect(self, index, column):
+        row = self._row_rect(index)
+        names = [name for name, _text in HEADERS]
+        following = names.index(column) + 1
+        right = self.columns[names[following]] if following < len(names) else self.table_right
+        return pygame.Rect(self.columns[column], row.y, right - self.columns[column], row.height)
+
+    def _index_at(self, y):
+        """The row index at height ``y``, kept within the table."""
+
+        index = (y - self.table_top) // self.row_height - 1
+        return max(0, min(len(self.order) - 1, int(index)))
 
     # ----- state ----------------------------------------------------------
 
@@ -241,6 +332,8 @@ class TrainingScreen:
         self._save_schedule()
         from src.training.ppo.service import TrainingProcess
 
+        self.elapsed_base = self.schedule.elapsed_seconds
+        self.started_at = time.time()
         self.process = TrainingProcess(schedule_path(), const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
         self._log("Training started.")
 
@@ -254,6 +347,13 @@ class TrainingScreen:
         self._save_schedule()
         self.finished = True
 
+    def _stopped(self):
+        self.current = None
+        self.status = None
+        self.started_at = None
+        self.schedule = load_schedule()
+        self.elapsed_base = self.schedule.elapsed_seconds
+
     def _poll(self):
         if self.process is None:
             return
@@ -262,23 +362,31 @@ class TrainingScreen:
             if kind == "log":
                 self._log(message.get("text", ""))
             elif kind == "turn":
-                role = message.get("role")
-                self.current = (message.get("ship"), role)
+                self.current = (message.get("ship"), message.get("role"))
+                self.status = None
+            elif kind == "status":
+                self.status = (message.get("ship"), message.get("text"), message.get("done"), message.get("total"))
             elif kind == "progress":
                 self._refresh_progress(force=True)
             elif kind == "stopped":
-                self.current = None
                 self._log("Training paused." if not message.get("error") else "Training stopped.")
-                self.schedule = load_schedule()
+                self._stopped()
         if not self.process.running:
             self.process.join(0)
             self.process = None
-            self.current = None
+            self._stopped()
             self._refresh_progress(force=True)
             if self.leave_when_stopped:
                 self.finished = True
 
-    # ----- events and drawing ---------------------------------------------
+    def run_elapsed(self) -> float:
+        """The whole run's training time, counting the current session."""
+
+        if self.started_at is None:
+            return self.elapsed_base
+        return self.elapsed_base + time.time() - self.started_at
+
+    # ----- events ---------------------------------------------------------
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
@@ -291,6 +399,8 @@ class TrainingScreen:
             self._back()
             return
         editable = not self.running
+        if not editable:
+            self.dragging = None
         self.turn_slider.enabled = editable
         self.target_slider.enabled = editable
         self.exploiter_box.enabled = editable
@@ -299,21 +409,33 @@ class TrainingScreen:
         self.exploiter_box.handle_event(event, self.sounds)
         self.start_button.handle_event(event, self.sounds)
         self.back_button.handle_event(event, self.sounds)
-        if editable and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self._header_rect("ship").collidepoint(event.pos):
-                self._sort_by_name()
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self.dragging = None
+            return
+        if event.type == pygame.MOUSEMOTION and self.dragging is not None:
+            self.order = moved(self.order, self.dragging, self._index_at(event.pos[1]))
+            return
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return
+        if self.status_rect.collidepoint(event.pos):
+            self._open_log()
+            return
+        if not editable:
+            return
+        if self._header_rect("ship").collidepoint(event.pos):
+            self._sort_by_name()
+            return
+        if self._check_all_rect().inflate(8, 4).collidepoint(event.pos):
+            everything = all(self.included.values())
+            self.included = {ship: not everything for ship in self.included}
+            return
+        for index, ship in enumerate(self.order):
+            if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
+                self.included[ship] = not self.included[ship]
                 return
-            for index, ship in enumerate(self.order):
-                if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
-                    self.included[ship] = not self.included[ship]
-                    return
-                up, down = self._move_rects(index)
-                if up.collidepoint(event.pos) and index > 0:
-                    self.order[index - 1], self.order[index] = ship, self.order[index - 1]
-                    return
-                if down.collidepoint(event.pos) and index < len(self.order) - 1:
-                    self.order[index + 1], self.order[index] = ship, self.order[index + 1]
-                    return
+            if self._handle_rect(index).collidepoint(event.pos):
+                self.dragging = ship
+                return
 
     def _sort_by_name(self):
         """Sort the turn order by name; sorting a sorted order reverses it."""
@@ -323,10 +445,21 @@ class TrainingScreen:
             order = sorted_by_name(self.order, self.included, reverse=True)
         self.order = order
 
+    def _open_log(self):
+        path = log_path(schedule_path())
+        if path.exists() and hasattr(os, "startfile"):
+            try:
+                os.startfile(str(path))
+            except OSError:
+                pass
+
+    # ----- labels ---------------------------------------------------------
+
     def _header_rect(self, column):
         text = dict(HEADERS)[column]
-        width, height = self.small.size(text)
-        return pygame.Rect(self.columns[column], self.table_top + 4, width, height)
+        width, height = self.font.size(text)
+        row = self._row_rect(-1)
+        return pygame.Rect(self.columns[column], row.y + (row.height - height) // 2, width, height)
 
     def _pace_label(self, progress):
         """The pilot's pace P90 and the baseline's, red when the pilot is
@@ -342,7 +475,11 @@ class TrainingScreen:
     def _state_label(self, ship):
         progress = self.progress[ship]
         if self.current and self.current[0] == ship:
-            if self.current[1] == "exploiter":
+            if self.status and self.status[0] == ship and self.status[1]:
+                _ship, label, done, total = self.status
+                if total:
+                    label = f"{label} {int(done or 0):,}/{int(total):,}"
+            elif self.current[1] == "exploiter":
                 label = "Exploiter"
             elif progress.stage == "ppo":
                 label = "Training"
@@ -357,62 +494,123 @@ class TrainingScreen:
             return "Waiting", ui.WHITE
         return ("Paused" if not self.running else "Waiting"), ui.WHITE
 
+    def _iterations_label(self, ship):
+        progress = self.progress[ship]
+        if progress.stage == "waiting":
+            return None
+        done = progress.iteration if progress.stage == "ppo" else 0
+        return f"{done}/{int(self.target_slider.value)}"
+
+    def _totals(self):
+        """The totals row: iterations done and wanted for the ticked ships,
+        the run's training time, and its time left."""
+
+        ships = self._scheduled_ships()
+        target = int(self.target_slider.value)
+        done = sum(
+            min(target, self.progress[ship].iteration)
+            for ship in ships
+            if self.progress[ship].stage == "ppo"
+        )
+        remaining = run_remaining(self.estimates, ships, bool(self.exploiter_box.value)) if ships else 0.0
+        return {
+            "iterations": f"{done:,}/{target * len(ships):,}",
+            "time": format_duration(self.run_elapsed()),
+            "remaining": format_duration(remaining) if ships else "-",
+        }
+
+    # ----- drawing --------------------------------------------------------
+
+    def _text(self, text, column, row, color=ui.WHITE, font=None):
+        font = font or self.font
+        surface = font.render(text, True, color)
+        self.screen.blit(surface, (self.columns[column], row.y + (row.height - surface.get_height()) // 2))
+
+    def _draw_box(self, box, state):
+        """A tick box: ``state`` True, False or None (some ticked)."""
+
+        pygame.draw.rect(self.screen, ui.WHITE if not self.running else ui.GREY, box, 2)
+        if state is True:
+            pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, box.inflate(-8, -8))
+        elif state is None:
+            inner = box.inflate(-8, -8)
+            pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, inner.inflate(0, -inner.height + 3))
+
+    def _draw_handle(self, rect, hovered):
+        color = ui.WHITE if hovered else ui.GREY
+        width = max(6, rect.width - 10)
+        left = rect.centerx - width // 2
+        for offset in (-4, 0, 4):
+            y = rect.centery + offset
+            pygame.draw.line(self.screen, color, (left, y), (left + width, y), 2)
+
+    def _shade(self, row, color):
+        shade = pygame.Surface(row.size, pygame.SRCALPHA)
+        shade.fill(color)
+        self.screen.blit(shade, row.topleft)
+
     def draw(self):
         if self.background:
             self.screen.blit(self.background, (0, 0))
         else:
             self.screen.fill(ui.BG_COLOR)
-        ui.draw_title(self.screen, TITLE, self.title_font_size, int(0.06 * const.SCREEN_HEIGHT))
-        for column, text in HEADERS:
-            self.screen.blit(self.small.render(text, True, ui.LIGHT_GREY), self._header_rect(column).topleft)
+        ui.draw_title(self.screen, TITLE, self.title_font_size, int(0.045 * const.SCREEN_HEIGHT))
         mouse = pygame.mouse.get_pos()
+        editable = not self.running
+        self.estimates = estimates(self.progress, int(self.target_slider.value))
+        self._shade(self._row_rect(-1), (0, 0, 0, 170))
+        for column, text in HEADERS:
+            self.screen.blit(self.font.render(text, True, HEADING_COLOR), self._header_rect(column).topleft)
+        ticked = sum(self.included.values())
+        self._draw_box(self._check_all_rect(), True if ticked == len(self.included) else (False if not ticked else None))
+        tooltip = None
         turn = 0
         for index, ship in enumerate(self.order):
             row = self._row_rect(index)
-            shade = pygame.Surface(row.size, pygame.SRCALPHA)
-            shade.fill((40, 40, 60, 150) if index % 2 == 0 else (25, 25, 40, 150))
-            self.screen.blit(shade, row.topleft)
-            box = self._check_rect(index)
-            pygame.draw.rect(self.screen, ui.WHITE if not self.running else ui.GREY, box, 2)
+            if ship == self.dragging:
+                self._shade(row, (90, 90, 140, 200))
+            else:
+                self._shade(row, (40, 40, 60, 150) if index % 2 == 0 else (25, 25, 40, 150))
+            if editable:
+                handle = self._handle_rect(index)
+                self._draw_handle(handle, handle.collidepoint(mouse) or ship == self.dragging)
+            self._draw_box(self._check_rect(index), bool(self.included[ship]))
             if self.included[ship]:
                 turn += 1
-                pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, box.inflate(-8, -8))
-            name = f"{turn}. {ship}" if self.included[ship] else ship
-            self.screen.blit(self.font.render(name, True, ui.WHITE), (self.columns["ship"], row.y + 3))
+            self._text(f"{turn}. {ship}" if self.included[ship] else ship, "ship", row)
             label, color = self._state_label(ship)
-            self.screen.blit(self.font.render(label, True, color), (self.columns["state"], row.y + 3))
+            self._text(label, "state", row, color)
             progress = self.progress[ship]
-            if progress.stage != "waiting":
-                self.screen.blit(
-                    self.font.render(str(progress.iteration), True, ui.WHITE),
-                    (self.columns["iterations"], row.y + 3),
-                )
+            iterations = self._iterations_label(ship)
+            if iterations is not None:
+                self._text(iterations, "iterations", row)
             if progress.net_difference is not None:
                 difference = float(progress.net_difference)
                 half = float(progress.net_half_width or 0.0)
                 color = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else ui.WHITE)
-                self.screen.blit(
-                    self.font.render(f"{difference:+.2f} ±{half:.2f}", True, color),
-                    (self.columns["harm"], row.y + 3),
-                )
-            pace = self._pace_label(progress)
-            if pace is not None:
-                self.screen.blit(self.font.render(pace[0], True, pace[1]), (self.columns["pace"], row.y + 3))
+                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, color)
             pool_net = progress.panel.get("pool_newer") if progress.panel else None
             if pool_net is not None:
-                self.screen.blit(
-                    self.font.render(f"{float(pool_net):+.2f}", True, ui.WHITE),
-                    (self.columns["panel"], row.y + 3),
-                )
-            if not self.running:
-                up, down = self._move_rects(index)
-                for rect, symbol in ((up, "^"), (down, "v")):
-                    color = ui.MENU_BUTTON_COLOR_HI if rect.collidepoint(mouse) else ui.MENU_BUTTON_COLOR
-                    surface = pygame.Surface(rect.size, pygame.SRCALPHA)
-                    pygame.draw.rect(surface, color, surface.get_rect(), border_radius=3)
-                    self.screen.blit(surface, rect.topleft)
-                    text = self.small.render(symbol, True, ui.WHITE)
-                    self.screen.blit(text, text.get_rect(center=rect.center))
+                self._text(f"{float(pool_net):+.2f}", "panel", row)
+            pace = self._pace_label(progress)
+            if pace is not None:
+                self._text(pace[0], "pace", row, pace[1])
+                if self._cell_rect(index, "pace").collidepoint(mouse):
+                    details = pace_details(progress)
+                    if details:
+                        tooltip = (details, self._cell_rect(index, "pace"))
+            estimate = self.estimates.get(ship)
+            if progress.stage != "waiting" and estimate is not None:
+                self._text(format_duration(estimate.spent), "time", row)
+            if self.included[ship] and estimate is not None:
+                left = estimate.remaining
+                self._text(format_duration(left) if left > 0 else "-", "remaining", row, ui.LIGHT_GREY)
+        totals_row = self._totals_rect()
+        self._shade(totals_row, (0, 0, 0, 170))
+        self._text("Total", "ship", totals_row, HEADING_COLOR)
+        for column, text in self._totals().items():
+            self._text(text, column, totals_row, HEADING_COLOR)
+        self._draw_status(mouse)
         self.turn_slider.draw(self.screen, self.font)
         self.target_slider.draw(self.screen, self.font)
         self.exploiter_box.draw(self.screen, self.font)
@@ -422,27 +620,26 @@ class TrainingScreen:
             self.start_button.text = "Start"
         self.start_button.draw(self.screen, self.font)
         self.back_button.draw(self.screen, self.font)
-        shade = pygame.Surface(self.log_rect.size, pygame.SRCALPHA)
-        shade.fill((0, 0, 0, 170))
-        self.screen.blit(shade, self.log_rect.topleft)
-        lines = self._wrapped_log()
-        y = self.log_rect.y + 6
-        for line in lines:
-            self.screen.blit(self.small.render(line, True, ui.LIGHT_GREY), (self.log_rect.x + 6, y))
-            y += self.small.get_linesize()
-        for column, tooltip in HEADER_TOOLTIPS.items():
+        if tooltip is not None:
+            ui.draw_tooltip(self.screen, self.small, tooltip[0], mouse, tooltip[1], max_width=560)
+        for column, text in HEADER_TOOLTIPS.items():
             anchor = self._header_rect(column)
             if anchor.collidepoint(mouse):
-                ui.draw_tooltip(self.screen, self.small, tooltip, mouse, anchor)
+                ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
+        if self.status_rect.collidepoint(mouse):
+            ui.draw_tooltip(
+                self.screen, self.small, STATUS_TOOLTIP.format(path=log_path(schedule_path())),
+                mouse, self.status_rect, max_width=640,
+            )
         pygame.display.flip()
 
-    def _wrapped_log(self):
-        width = self.log_rect.width - 12
-        capacity = max(1, (self.log_rect.height - 12) // self.small.get_linesize())
-        wrapped = []
-        for line in self.log_lines[-60:]:
-            wrapped.extend(wrap_line(line, width, lambda text: self.small.size(text)[0]))
-        return wrapped[-capacity:]
+    def _draw_status(self, mouse):
+        """The log's latest line, which opens the log when clicked."""
+
+        line = self.log_lines[-1] if self.log_lines else "The training log's latest line shows here."
+        color = ui.WHITE if self.status_rect.collidepoint(mouse) else ui.LIGHT_GREY
+        text = fit_text(line, self.status_rect.width - 8, lambda value: self.small.size(value)[0])
+        self.screen.blit(self.small.render(text, True, color), (self.status_rect.x + 4, self.status_rect.y + 2))
 
     def run(self):
         clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
