@@ -146,9 +146,9 @@ def handle_menu_selection(
 def main_menu_items(training_available=TORCH_AVAILABLE):
     items = [("Play Game", pick_fleet.run)]
     if training_available:
-        from src.Menus import train_ai
+        from src.Menus import train_pilots
 
-        items.append(("Train AI", train_ai.run))
+        items.append(("Train AI", train_pilots.run))
     items.extend(
         (
             ("Game Settings", game_settings.run),

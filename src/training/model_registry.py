@@ -13,6 +13,7 @@ from src.training.contracts import (
     ACTION_SCHEMA_METADATA,
     ACTION_SCHEMA_VERSION,
     DEFAULT_NEW_MODEL_VALUE_HEAD,
+    LEGACY_OBSERVATION_INPUT_SIZE,
     OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
     REFLECTION_AUGMENTATION_METADATA_KEY,
@@ -79,6 +80,13 @@ def replay_checkpoint_path(model_path: Path) -> Path:
     return Path(model_path).with_suffix(".replay.pth")
 
 
+def pilot_training_state_path(model_path: Path) -> Path:
+    """Where a PPO pilot's critic and optimizer state live, beside the model
+    the game plays (spec D6)."""
+
+    return Path(model_path).with_suffix(".ppo.pth")
+
+
 def model_architecture_metadata(
     hidden_layer_width: int,
     hidden_layer_count: int,
@@ -86,11 +94,12 @@ def model_architecture_metadata(
     optimizer: str = "adam",
     loss: str = TRAINING_LOSS,
     head: str = DEFAULT_NEW_MODEL_VALUE_HEAD,
+    input_size: int = OBSERVATION_INPUT_SIZE,
 ) -> dict[str, Any]:
     """Return architecture metadata; new models default to the dueling head."""
 
     return {
-        "input_size": OBSERVATION_INPUT_SIZE,
+        "input_size": int(input_size),
         "hidden_layer_width": int(hidden_layer_width),
         "hidden_layer_count": int(hidden_layer_count),
         "output_count": ACTION_OUTPUT_SIZE,
@@ -107,9 +116,17 @@ def normalize_architecture_metadata(architecture: Mapping[str, Any]) -> dict[str
 
     A missing ``head`` means the model predates dueling heads. Loss is a
     training choice rather than a weight layout, so every model now records the
-    current training loss.
+    current training loss. A model saved before the perception delay input
+    keeps its legacy input size. Pilots (spec D6) keep their own layout.
     """
 
+    from src.training.pilot_network import (
+        is_pilot_architecture,
+        normalize_pilot_architecture,
+    )
+
+    if is_pilot_architecture(architecture):
+        return normalize_pilot_architecture(architecture)
     width = architecture.get("hidden_layer_width", architecture.get("hidden_layer_size"))
     count = architecture.get("hidden_layer_count")
     if width is None or count is None:
@@ -117,12 +134,16 @@ def normalize_architecture_metadata(architecture: Mapping[str, Any]) -> dict[str
     head = str(architecture.get("head", VALUE_HEAD_STANDARD))
     if head not in VALUE_HEADS:
         head = VALUE_HEAD_STANDARD
+    input_size = int(architecture.get("input_size", OBSERVATION_INPUT_SIZE))
+    if input_size not in (OBSERVATION_INPUT_SIZE, LEGACY_OBSERVATION_INPUT_SIZE):
+        input_size = OBSERVATION_INPUT_SIZE
     return model_architecture_metadata(
         int(width),
         int(count),
         optimizer=str(architecture.get("optimizer", "adam")),
         loss=TRAINING_LOSS,
         head=head,
+        input_size=input_size,
     )
 
 
@@ -268,6 +289,7 @@ class TrainingModelRepository:
             previous_metadata,
             pth_path.with_suffix(".csv"),
             replay_checkpoint_path(pth_path),
+            pilot_training_state_path(pth_path),
             metadata_path,
             pth_path,
         ):

@@ -9,10 +9,12 @@ from dataclasses import dataclass
 import src.const as const
 from src.toroidal import wrapped_delta
 from src.training.contracts import (
+    CONTEXT_OFFSET,
     OBJECT_SLOT_GROUPS,
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
     OBSERVATION_INPUT_SIZE,
+    PERCEPTION_DELAY_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
 )
@@ -264,15 +266,30 @@ def encode_observation(
             else [0.0] * SHIP_BLOCK_SIZE
         )
     )
-    values[OBJECT_SLOT_OFFSET:] = _object_slots(
+    values[OBJECT_SLOT_OFFSET:CONTEXT_OFFSET] = _object_slots(
         self_ship,
         observed_enemy,
         context,
+    )
+    values[PERCEPTION_DELAY_INDEX] = perception_delay_input(
+        const.perception_delay_for(self_ship)
     )
 
     if validate:
         _validate_observation(values)
     return values
+
+
+def perception_delay_input(frames: int) -> float:
+    """The observation input for a perception delay of ``frames``."""
+
+    return float(frames) / float(const.PERCEPTION_DELAY_MAX_FRAMES)
+
+
+def perception_delay_from_input(value: float) -> int:
+    """The perception delay an observation input stands for."""
+
+    return int(round(float(value) * const.PERCEPTION_DELAY_MAX_FRAMES))
 
 
 def _ship_block(
