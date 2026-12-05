@@ -4,6 +4,7 @@ import os
 import random
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -375,6 +376,23 @@ class ScheduleTests(unittest.TestCase):
         self.assertIsNone(
             turns(Schedule(ships=("Yehat",), exploiters=False), 10).next_exploiter_ship()[0]
         )
+
+    def test_exploiter_turns_wait_until_every_ship_has_a_pilot(self):
+        from src.training.ppo.schedule import EXPLOITER_EVERY_TURNS
+
+        schedule = Schedule(ships=("Yehat", "Vux"))
+        for _ in range(3 * EXPLOITER_EVERY_TURNS):
+            _ship, schedule = schedule.next_ship({}, exploiters_ready=False)
+        # Turns before then don't count.
+        self.assertEqual(schedule.turns_since_exploiter, 0)
+        self.assertFalse(schedule.exploiter_due)
+        # One already due waits too.
+        due = replace(schedule, exploiter_due=True)
+        self.assertIsNone(due.next_exploiter_ship(ready=False)[0])
+        self.assertEqual(due.next_exploiter_ship(ready=True)[0], "Yehat")
+        for _ in range(EXPLOITER_EVERY_TURNS):
+            _ship, schedule = schedule.next_ship({}, exploiters_ready=True)
+        self.assertEqual(schedule.next_exploiter_ship(ready=True)[0], "Yehat")
 
     def test_changing_the_ships_keeps_the_next_ship_in_turn(self):
         schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), next_index=1)
