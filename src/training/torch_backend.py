@@ -86,18 +86,3 @@ def training_device_key(choice: str | None = DEVICE_AUTO) -> str:
     if device is None:
         return DEVICE_CPU
     return DEVICE_GPU if str(device).startswith("cuda") else DEVICE_CPU
-
-
-def training_device_selector_visible() -> bool:
-    """Return whether PyTorch device selection should be offered to the user."""
-    return get_torch() is not None
-
-
-def move_optimizer_state_to_device(optimizer, device) -> None:
-    """Move loaded optimizer tensor state to the selected training device."""
-    if optimizer is None or device is None:
-        return
-    for state in optimizer.state.values():
-        for key, value in list(state.items()):
-            if hasattr(value, "to"):
-                state[key] = value.to(device)

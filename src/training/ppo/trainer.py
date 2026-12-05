@@ -276,7 +276,8 @@ class ShipTraining:
         _write_state(self.state_path, self.state)
 
     def _save_model(self, pilot: PilotWeights, *, note: str) -> None:
-        from src.training.replay import save_training_checkpoint
+        from src.training.checkpoint import save_training_checkpoint
+        from src.training.model_persistence import rotate_previous_model_save
 
         progress = {"completed_batches": self.iteration, "stage": self.stage}
         latest = self.state["evaluations"][-1] if self.state["evaluations"] else None
@@ -304,6 +305,9 @@ class ShipTraining:
             progress=progress,
         )
         network = pilot.to_network()
+        # Keep the last good pair, which the game falls back to if this
+        # write is cut short.
+        rotate_previous_model_save(self.model_path, self.metadata_path)
         save_training_checkpoint(
             self.model_path,
             network,
@@ -587,7 +591,7 @@ def install_pilot(
     """
 
     from src.training.contracts import OBSERVATION_INPUT_SIZE
-    from src.training.replay import save_training_checkpoint
+    from src.training.checkpoint import save_training_checkpoint
 
     repository = repository or TrainingModelRepository(const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
     current = repository.slot_for(ship, slot)

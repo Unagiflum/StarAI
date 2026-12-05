@@ -60,10 +60,10 @@ def package_smoke_test():
         from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
         from src.Objects.Ships.registry import get_ability_class, get_ship_class
         if TORCH_AVAILABLE:
-            from src.training import process_worker
+            from src.training.ppo import service, trainer
 
-            if not callable(process_worker.worker_process_main):
-                raise RuntimeError("training process worker entry point is unavailable")
+            if not callable(service.run_schedule) or not callable(trainer.open_pool):
+                raise RuntimeError("pilot training entry points are unavailable")
 
         for ship_name in SHIP_DEFINITIONS:
             get_ship_class(ship_name)

@@ -25,9 +25,6 @@ from src.training.baseline.engine import ACTION_INDEX_BY_MASK
 from src.training.contracts import ACTION_INDEX_TABLE, OBSERVATION_FIELD_NAMES
 from src.training.model_registry import current_game_settings_metadata
 from src.training.observation import build_observation_context, encode_observation
-from src.training.process_worker import CoordinatedSimulationWorker
-from src.training.session import validate_model_metadata
-from src.training.worker_protocol import StartRunCommand
 
 pygame.init()
 
@@ -383,24 +380,6 @@ class PerceptionDelayModelTests(unittest.TestCase):
         with _delay(3):
             self.assertEqual(current_game_settings_metadata()["perception_delay_frames"], 3)
 
-    def test_a_model_without_it_was_trained_at_zero(self):
-        with _delay(5):
-            report = validate_model_metadata(
-                {"game_settings": {"ship_directions": const.SHIP_DIRECTIONS}}
-            )
-
-        self.assertIn("perception delay differs: model 0, current 5", report.warnings)
-
-    def test_a_matching_delay_gives_no_warning(self):
-        with _delay(0):
-            report = validate_model_metadata(
-                {"game_settings": {"ship_directions": const.SHIP_DIRECTIONS}}
-            )
-
-        self.assertFalse(
-            [warning for warning in report.warnings if "perception delay" in warning]
-        )
-
 
 _PLAYER_SETTINGS = {
     "asteroid_count": 9,
@@ -421,69 +400,6 @@ class SpawnedProcessSettingsTests(unittest.TestCase):
         const.apply_runtime_game_settings(_PLAYER_SETTINGS)
 
         self.assertEqual(const.runtime_game_settings(), _PLAYER_SETTINGS)
-
-    def test_the_start_command_carries_the_settings_in_force(self):
-        const.apply_runtime_game_settings(_PLAYER_SETTINGS)
-
-        command = StartRunCommand(worker_id=1, record_id=2, base_seed=3)
-
-        self.assertEqual(command.game_settings, _PLAYER_SETTINGS)
-
-    def test_coordinated_workers_apply_the_start_commands_settings(self):
-        worker = CoordinatedSimulationWorker()
-        command = StartRunCommand(
-            worker_id=1,
-            record_id=2,
-            base_seed=3,
-            video_fps_multiplier=const.VIDEO_FPS_MULTIPLIER,
-            game_settings=_PLAYER_SETTINGS,
-        )
-
-        worker.handle(command)
-
-        self.assertEqual(const.runtime_game_settings(), _PLAYER_SETTINGS)
-        self.assertEqual(current_game_settings_metadata()["perception_delay_frames"], 8)
-
-    def test_the_independent_training_process_applies_them_before_training(self):
-        from src.training import process_session
-
-        seen = {}
-
-        def engine(**_kwargs):
-            seen.update(const.runtime_game_settings())
-            raise RuntimeError("stop here")
-
-        with mock.patch.multiple(
-            process_session,
-            _set_worker_process_normal_priority=mock.DEFAULT,
-            _set_worker_process_below_normal_priority=mock.DEFAULT,
-            request_current_process_high_qos=mock.DEFAULT,
-            request_current_thread_high_qos=mock.DEFAULT,
-            _ProcessPublisher=mock.DEFAULT,
-            TrainingModelRepository=mock.DEFAULT,
-            _ProcessTrainingEngine=engine,
-        ), mock.patch.object(process_session.torch_backend, "get_torch", return_value=None):
-            process_session.independent_training_process_main(
-                bundled_dir=Path("bundled"),
-                user_dir=Path("user"),
-                slot=SimpleNamespace(ship="Spathi"),
-                metadata={},
-                config=None,
-                batch_grouping=1,
-                stop_at_batch=None,
-                stop_at_epsilon=None,
-                initial_history=(),
-                initial_log_lines=(),
-                save_coordinator=None,
-                message_queue=mock.Mock(),
-                control_queue=None,
-                stop_event=None,
-                display_event=None,
-                display_frame_count=1,
-                game_settings=_PLAYER_SETTINGS,
-            )
-
-        self.assertEqual(seen, _PLAYER_SETTINGS)
 
 
 class PerceptionDelayProcessTests(unittest.TestCase):

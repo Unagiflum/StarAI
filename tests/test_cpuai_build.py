@@ -35,10 +35,18 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
         self.assertIn("torchvision", excludes)
         self.assertIn("torchaudio", excludes)
 
-    def test_lightweight_spec_does_not_bundle_training_worker(self):
+    def test_lightweight_spec_does_not_bundle_pilot_training(self):
         spec = (PROJECT_ROOT / "StarAI.spec").read_text(encoding="utf-8")
 
-        self.assertNotIn('"src.training.process_worker"', spec)
+        self.assertNotIn('"src.training.ppo', spec)
+
+    def test_training_specs_bundle_pilot_training_and_numpy(self):
+        for name in ("StarAI_CPUAI.spec", "StarAI_Train.spec"):
+            with self.subTest(spec=name):
+                tree = _spec_tree(name)
+                spec = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn('"src.training.ppo.service"', spec)
+                self.assertNotIn("numpy", _literal_keyword_from_call(tree, "Analysis", "excludes"))
 
     def test_cpuai_spec_bundles_torch_but_excludes_companion_packages(self):
         excludes = _literal_keyword_from_call(

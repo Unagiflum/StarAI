@@ -79,7 +79,7 @@ class TrainedModelController:
         self.model = model
 
     def actions_for_frame(self, simulation) -> dict[str, bool]:
-        from src.training.replay import select_action_epsilon_greedy
+        from src.training.checkpoint import best_action_index
 
         self_ship, enemy_ship = _ships_for_player(simulation, self.player)
         observation = encode_observation(
@@ -88,12 +88,7 @@ class TrainedModelController:
             frame_id=getattr(simulation, "frame_id", None),
             game_objects=getattr(simulation, "world", None),
         )
-        selection = select_action_epsilon_greedy(
-            self.model,
-            observation,
-            epsilon=0.0,
-        )
-        return controls_for_action_index(selection.action_index)
+        return controls_for_action_index(best_action_index(self.model, observation))
 
 
 class BaselineBattleController:

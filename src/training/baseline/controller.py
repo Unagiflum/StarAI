@@ -3,7 +3,6 @@ and a simulation-driven opponent adapter."""
 
 from __future__ import annotations
 
-import random
 from typing import Any, Sequence
 
 from src.training.baseline.behaviours import ShipBehaviour
@@ -71,77 +70,6 @@ class BaselineController:
         return context.plan.action_index()
 
 
-class BaselinePhaseMixer:
-    """Split a trainee's frames into baseline and network phases.
-
-    Each phase lasts ``frames_per_phase`` frames, that is the action frame
-    span times the frame span multiplier. At the start of each phase a roll
-    against ``baseline_use`` decides whether the baseline strategy or the
-    network controls it. Exploration applies on top of both.
-    """
-
-    def __init__(
-        self,
-        ship_name: str,
-        *,
-        baseline_use: float,
-        frames_per_phase: int,
-        rng: Any | None = None,
-    ):
-        self.baseline_use = max(0.0, min(1.0, float(baseline_use)))
-        self.frames_per_phase = max(1, int(frames_per_phase))
-        self.rng = rng or random
-        self.controller = BaselineController(ship_name)
-        # Frames seen and frames the baseline chose the action for.
-        self.decisions = 0
-        self.baseline_decisions = 0
-        self._phase_remaining = 0
-        self._baseline_phase = False
-        self._last_baseline_frame: int | None = None
-
-    @property
-    def enabled(self) -> bool:
-        return self.baseline_use > 0.0
-
-    def reset(self) -> None:
-        """Start the next episode with a fresh phase roll."""
-
-        self._phase_remaining = 0
-        self._baseline_phase = False
-        self._last_baseline_frame = None
-        self.controller.reset()
-
-    def begin_decision(self) -> bool:
-        """Advance one frame; return whether the baseline phase is active."""
-
-        self.decisions += 1
-        if not self.enabled:
-            return False
-        if self._phase_remaining <= 0:
-            self._baseline_phase = (
-                self.baseline_use >= 1.0 or self.rng.random() < self.baseline_use
-            )
-            self._phase_remaining = self.frames_per_phase
-            if self._baseline_phase:
-                self.controller.begin_phase()
-                self._last_baseline_frame = None
-        self._phase_remaining -= 1
-        return self._baseline_phase
-
-    def baseline_action(self, observation: Sequence[float]) -> int:
-        if (
-            self._last_baseline_frame is not None
-            and self._last_baseline_frame != self.decisions - 1
-        ):
-            # An exploratory hold flew the ship in between.
-            self.controller.interrupt()
-        self._last_baseline_frame = self.decisions
-        self.baseline_decisions += 1
-        return self.controller.decide(observation)
-
-
-def baseline_frames_per_phase(action_frame_span: int, frame_span_multiplier: int) -> int:
-    return max(1, int(action_frame_span)) * max(1, int(frame_span_multiplier))
 
 
 class BaselineOpponentController:

@@ -10,6 +10,11 @@ network with PPO, and for the game settings that training depends on. Items
 under "Decisions" are settled. Items under "Suggestions" are not, and must not
 be built until the user accepts them.
 
+Phase 6 removed the Monte Carlo trainer. The specs that describe it
+(coordinated batch scheduling, multi-process and multi-training, event reward
+update, opponent model cache, inference) are history: their code is gone,
+except the event ledger, causal credit and harm measurement, which remain.
+
 The prototype is `work/ppo/ppo_prototype.py` on the `ppo-prototype` branch
 (worktree `.worktrees/ppo-prototype`, uncommitted). Its runs are in
 `C:\Users\Murtaza\StarAI-measurements\ppo`.
@@ -323,12 +328,15 @@ involved.
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
 | 4 | Training schedule and screen, opponent pool and panel (D7, D8) | 3 | Done; not yet run for a full turn |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
-| 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Not started |
+| 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 
 A smoke run of phase 3 (the Yehat, in a scratch models folder) made a copy in
 4 minutes (4 rounds, 94.5% agreement with the baseline on its latest training
 frames) that scored −0.24 ± 0.22 net harm against the baseline, like the
 prototype's copy (−0.19 ± 0.18). Two PPO iterations then took 45 s each.
 
-Check at the next scheduled packaging run: `StarAI_Train.spec` excludes numpy,
-but the training code imports it.
+Check at the next scheduled packaging run: `StarAI_Train.spec` no longer
+excludes numpy, and the training builds now bundle `src.training.ppo` in place
+of the old worker processes. Training starts a process with `spawn`, so the
+packaged game must start that process correctly; it hasn't been tried
+packaged yet.

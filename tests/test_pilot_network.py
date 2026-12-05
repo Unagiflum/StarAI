@@ -25,7 +25,7 @@ from src.training.pilot_network import (
     is_pilot_architecture,
     pilot_architecture_metadata,
 )
-from src.training.replay import save_training_checkpoint
+from src.training.checkpoint import save_training_checkpoint
 from src.training.value_network import ValueNetworkConfig, build_value_network
 
 

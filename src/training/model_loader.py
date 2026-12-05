@@ -31,7 +31,7 @@ from src.training.model_registry import (
     normalize_architecture_metadata,
 )
 from src.training.model_persistence import resolve_model_save
-from src.training.replay import load_training_checkpoint
+from src.training.checkpoint import load_training_checkpoint
 from src.training.value_network import (
     build_value_network,
     value_network_config_from_architecture,
