@@ -3,15 +3,15 @@ how long each turn lasts.
 
 Ships take turns, so every ship improves early. After every
 ``EXPLOITER_EVERY_TURNS`` ship turns one ship, in rotation, trains an
-exploiter for a turn (spec D8), once every scheduled ship has a main pilot
-in the opponent pool for exploiters to hunt. The schedule and its place survive
+exploiter for a turn (spec D8), once every scheduled ship's main pilot has
+trained about as long as an exploiter does. The schedule and its place survive
 closing the game: it lives in ``pilot_training.json`` in the user's data,
 and the training log in ``pilot_training.log`` beside it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,10 @@ TARGET_ITERATIONS_RANGE = (10, 1000)
 # An exploiter turn comes after this many ship turns: about a fifth of the
 # time, so most ships get an exploiter in a full run.
 EXPLOITER_EVERY_TURNS = 5
+# Exploiter turns wait until every scheduled ship's main pilot has this many
+# iterations (or the target, if lower) and a version in the pool: about as
+# long as an exploiter trains, so it hunts pilots that have learned something.
+EXPLOITERS_FROM_ITERATION = 30
 # Time estimates before a ship has measured its own (spec D7): a copy, and
 # an iteration with its share of checks and panels.
 DEFAULT_COPY_SECONDS = 600.0
@@ -76,8 +80,8 @@ class Schedule:
         """The next ship to train and the schedule after its turn starts.
 
         Ships at their target are skipped; ``None`` when every ship is done.
-        Until ``exploiters_ready`` (every scheduled ship has a main pilot in
-        the pool) turns don't count towards an exploiter turn.
+        Until ``exploiters_ready`` (``exploiters_ready()``) turns don't count
+        towards an exploiter turn.
         """
 
         count = len(self.ships)
@@ -102,7 +106,7 @@ class Schedule:
 
     def next_exploiter_ship(self, ready: bool = True) -> tuple[str | None, "Schedule"]:
         """The ship whose exploiter trains now, if one is due and ``ready``
-        (every scheduled ship has a main pilot in the pool)."""
+        (``exploiters_ready()``)."""
 
         if not (ready and self.exploiters and self.exploiter_due and self.ships):
             return None, self
@@ -220,6 +224,17 @@ class ShipProgress:
         if not self.copied or self.iteration <= 0:
             return None
         return max(0.0, self.seconds - self.copy_seconds) / self.iteration
+
+
+def exploiters_ready(
+    schedule: Schedule, iterations: Mapping[str, int], in_pool: Callable[[str], bool]
+) -> bool:
+    """Whether exploiters have pilots worth hunting: every scheduled ship's
+    main pilot has ``EXPLOITERS_FROM_ITERATION`` iterations (or the target,
+    if lower) and a version in the opponent pool (``in_pool``)."""
+
+    needed = min(EXPLOITERS_FROM_ITERATION, schedule.target_iterations)
+    return all(iterations.get(ship, 0) >= needed and in_pool(ship) for ship in schedule.ships)
 
 
 def read_progress(ship: str, user_dir: Path, slot: int = 1) -> ShipProgress:

@@ -100,7 +100,7 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
     from src.training.model_registry import TrainingModelRepository
     from src.training.ppo import trainer
     from src.training.ppo.league import OpponentPool
-    from src.training.ppo.schedule import load_schedule, save_schedule
+    from src.training.ppo.schedule import exploiters_ready, load_schedule, save_schedule
     from src.training.windows_qos import request_current_process_below_normal_priority
 
     request_current_process_below_normal_priority()
@@ -110,18 +110,13 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
     def stopping() -> bool:
         return stop is not None and stop.is_set()
 
-    def finished_ships(schedule) -> dict[str, bool]:
+    def iterations(schedule) -> dict[str, int]:
         from src.training.ppo.schedule import read_progress
 
-        return {
-            ship: read_progress(ship, user_dir).iteration >= schedule.target_iterations
-            for ship in schedule.ships
-        }
+        return {ship: read_progress(ship, user_dir).iteration for ship in schedule.ships}
 
-    def exploiters_ready(schedule) -> bool:
-        # Exploiters hunt the other ships' main pilots: they wait until every
-        # scheduled ship has one in the pool, after the first round.
-        return all(opponent_pool.newest(ship, trainer.ROLE_MAIN) is not None for ship in schedule.ships)
+    def in_pool(ship: str) -> bool:
+        return opponent_pool.newest(ship, trainer.ROLE_MAIN) is not None
 
     with trainer.open_pool(workers) as pool:
         while not stopping():
@@ -129,7 +124,10 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
             if not schedule.ships:
                 log("No ships are scheduled.")
                 return
-            ready = exploiters_ready(schedule)
+            done = iterations(schedule)
+            # Exploiters hunt the main pilots: they wait until those have
+            # trained a while.
+            ready = exploiters_ready(schedule, done, in_pool)
             exploiter_ship, schedule = schedule.next_exploiter_ship(ready)
             if exploiter_ship is not None:
                 schedule = _exploiter_turn(
@@ -138,7 +136,9 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
                 save_schedule(schedule, schedule_file)
                 record_time()
                 continue
-            ship, after = schedule.next_ship(finished_ships(schedule), ready)
+            ship, after = schedule.next_ship(
+                {ship: count >= schedule.target_iterations for ship, count in done.items()}, ready
+            )
             if ship is None:
                 log("Every scheduled ship has reached its target.")
                 _post(messages, kind="finished")

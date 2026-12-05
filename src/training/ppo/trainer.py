@@ -31,7 +31,7 @@ from typing import Any, Sequence
 import numpy as np
 
 import src.const as const
-from src.persistence import atomic_write_json
+from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
 from src.training import torch_backend
 from src.training.baseline import arena, deployment
 from src.training.contracts import OBSERVATION_INPUT_SIZE, SHIP_TYPE_CATALOG_ORDER
@@ -82,6 +82,11 @@ PILOT_DESCRIPTION = "PPO pilot"
 # An exploiter trains this many iterations against the current pilots, then
 # joins the opponent pool (spec D8).
 EXPLOITER_ITERATIONS = 30
+# A finished exploiter's check (``exploiter_check``) is kept in this file in
+# its ship's pool folder, one record per exploiter.
+EXPLOITER_CHECKS_FILE = "exploiter_checks.json"
+# Opponents named in the check's line in the log, most gained first.
+EXPLOITER_GAINS_SHOWN = 3
 ROLE_MAIN = ppo_league.MAIN
 ROLE_EXPLOITER = ppo_league.EXPLOITER
 # The fewest seconds between progress reports while fights are flown.
@@ -654,7 +659,7 @@ class ShipTraining:
         while self.iteration < int(target_iterations) and not should_stop():
             self.iterate(pool)
         if self.role == ROLE_EXPLOITER and self.iteration >= EXPLOITER_ITERATIONS:
-            self.finish_exploiter()
+            self.finish_exploiter(pool)
 
     def done(self, target_iterations: int = DEFAULT_TARGET_ITERATIONS) -> bool:
         if self.role == ROLE_EXPLOITER:
@@ -663,12 +668,68 @@ class ShipTraining:
 
     # ----- the opponent pool (spec D8) ------------------------------------
 
-    def finish_exploiter(self) -> ppo_league.PoolEntry:
+    def finish_exploiter(self, pool) -> ppo_league.PoolEntry:
         self._ensure_learner()
-        entry = self.pool.add(self.ship, self.learner.pilot(), kind=ROLE_EXPLOITER, iteration=self.iteration)
+        pilot = self.learner.pilot()
+        check = self.exploiter_check(pool, self._pilot_file(pilot, "exploiter"))
+        if check is not None:
+            self._keep_exploiter_check(check)
+            self.log(_exploiter_check_line(self.ship, check))
+        entry = self.pool.add(self.ship, pilot, kind=ROLE_EXPLOITER, iteration=self.iteration)
         self.state_path.unlink(missing_ok=True)
         self.log(f"{self.ship} exploiter joined the opponent pool after {self.iteration} iterations")
         return entry
+
+    def exploiter_check(self, pool, pilot_path: str) -> dict[str, Any] | None:
+        """Whether the exploiter found something (spec D8): it and its
+        ship's baseline fly the same fights (the panel's seeds) against the
+        newest main pilot of every ship, the pilots it hunted. An exploiter
+        that does no better than the baseline found no weakness the baseline
+        doesn't already reach."""
+
+        targets = {
+            ship: entry
+            for ship in SHIP_TYPE_CATALOG_ORDER
+            if (entry := self.pool.newest(ship, ROLE_MAIN)) is not None
+        }
+        if not targets:
+            return None
+        jobs = []
+        for ship, entry in targets.items():
+            opponent = Opponent(pilot_path=str(entry.path(self.pool)), greedy=True)
+            for match in training_matches(self.ship, [ship], ppo_league.PANEL_SEEDS):
+                jobs.append(EvaluationJob(match, None, opponent=opponent))
+                jobs.append(EvaluationJob(match, pilot_path, opponent=opponent))
+        rows = self._fly(pool, evaluate, jobs, "Checking")
+        base, mine = rows[0::2], rows[1::2]
+        difference, half_width = paired_difference([row.net for row in base], [row.net for row in mine])
+        by_opponent = {}
+        for ship in targets:
+            theirs = [row.net for row in base if row.opponent == ship]
+            ours = [row.net for row in mine if row.opponent == ship]
+            by_opponent[ship] = list(paired_difference(theirs, ours))
+        return {
+            "iteration": self.iteration,
+            "created": time.time(),
+            "targets": {ship: entry.name for ship, entry in targets.items()},
+            "exploiter": float(np.mean([row.net for row in mine])),
+            "baseline": float(np.mean([row.net for row in base])),
+            "net_difference": difference,
+            "net_half_width": half_width,
+            "by_opponent": by_opponent,
+        }
+
+    def _keep_exploiter_check(self, check: Mapping[str, Any]) -> None:
+        path = self.pool.ship_directory(self.ship) / EXPLOITER_CHECKS_FILE
+        try:
+            checks = read_json(path) if path.exists() else []
+        except EXPECTED_READ_ERRORS:
+            checks = []
+        if not isinstance(checks, list):
+            checks = []
+        checks.append(dict(check))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(path, checks)
 
     def end_turn(self, pool) -> dict[str, Any] | None:
         """After a main pilot's turn: snapshot it into the opponent pool if it
@@ -694,6 +755,23 @@ class ShipTraining:
         self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         return summary
+
+
+def _exploiter_check_line(ship: str, check: Mapping[str, Any]) -> str:
+    difference, half = check["net_difference"], check["net_half_width"]
+    if difference - half > 0:
+        verdict = "found an edge"
+    elif difference + half < 0:
+        verdict = "did worse than the baseline"
+    else:
+        verdict = "no clear edge"
+    gains = sorted(check["by_opponent"].items(), key=lambda item: -item[1][0])[:EXPLOITER_GAINS_SHOWN]
+    return (
+        f"{ship} exploiter check vs {len(check['targets'])} main pilots: net harm "
+        f"{check['exploiter']:+.3f} vs the baseline's {check['baseline']:+.3f}: "
+        f"{difference:+.3f} ±{half:.3f}, {verdict}; most gained vs "
+        + ", ".join(f"{opponent} {gain:+.2f}" for opponent, (gain, _half) in gains)
+    )
 
 
 def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:

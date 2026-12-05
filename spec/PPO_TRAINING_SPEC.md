@@ -300,12 +300,28 @@ How these are built (`src/training/ppo/league.py`):
   turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
   Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
   the time.)
-- Exploiter turns wait until every scheduled ship has a main pilot in the pool,
-  after the first round of turns; ship turns before then don't count towards
-  the 5. (Decided 2026-12-05: an exploiter hunts the other ships' pilots, and
-  in the first round most ships have none yet, so it would only learn to beat
-  baselines, which the main pilots already do. The first run spent its first
-  exploiter turn that way.)
+- Exploiter turns wait until every scheduled ship's main pilot has 30
+  iterations (or the target, if lower) and a version in the pool, two or three
+  rounds in; ship turns before then don't count towards the 5. (Decided
+  2026-12-05: an exploiter hunts the other ships' pilots. In the first round
+  most ships have none yet, so it would only learn to beat baselines, which the
+  main pilots already do; the first run spent its first exploiter turn that
+  way. Waiting until 30 iterations matches the exploiter's own training, so it
+  isn't hopelessly outmatched, and leaves most of the run for the main pilots
+  to answer what it finds. Waiting until halfway was considered and rejected:
+  a 30-iteration exploiter would mostly lose to 100-iteration pilots, half the
+  ships would get none, and late ones leave little time to respond. The
+  established practice, AlphaStar's league, runs exploiters all through
+  training.)
+- A finished exploiter is checked before it joins the pool: it and its ship's
+  baseline fly the same fights (the panel's seeds) against every ship's newest
+  main pilot. The log gives the difference in net harm (an edge, no clear edge
+  or worse than the baseline) and the opponents it gained most against; each
+  check is kept in `exploiter_checks.json` in the ship's pool folder. An
+  exploiter no better than the baseline found no weakness the baseline doesn't
+  already reach. If that is the usual outcome, the next step is to train each
+  exploiter until it shows an edge or reaches a cap, as AlphaStar did, instead
+  of a fixed 30 iterations.
 - The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
   20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
   already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than

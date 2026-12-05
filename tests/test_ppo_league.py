@@ -1,5 +1,6 @@
 """The opponent pool and the training schedule (spec D7, D8)."""
 
+import json
 import os
 import random
 import tempfile
@@ -166,6 +167,19 @@ class FakeWorkers:
         return [fight(rng.normal(0, 1, 8), [0] * 7 + [1]) for _job in jobs]
 
 
+class ExploiterWorkers(FakeWorkers):
+    """Evaluations where the pilot deals 0.5 and the baseline 0.1."""
+
+    def map(self, function, jobs, chunksize=1):
+        jobs = list(jobs)
+        self.jobs.extend(jobs)
+        return [
+            Evaluation(job.match.opponent, job.match.seed, "", dealt=0.5 if job.pilot_path else 0.1,
+                       taken=0.0, frames=60, longest_gap=0)
+            for job in jobs
+        ]
+
+
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class TrainerLeagueTests(unittest.TestCase):
     def setUp(self):
@@ -297,14 +311,29 @@ class TrainerLeagueTests(unittest.TestCase):
         self.assertEqual(names, {vux.name, league.baseline_name("Spathi")})
         self.assertFalse(exploiter.done())
 
+        yehat = self.pool.add("Yehat", random_pilot(width=8), kind=league.MAIN, iteration=12)
         exploiter.state["iteration"] = trainer.EXPLOITER_ITERATIONS
-        exploiter.run(FakeWorkers())
+        workers = ExploiterWorkers()
+        exploiter.run(workers)
 
         self.assertTrue(exploiter.done())
         self.assertEqual(self.pool.newest("Yehat", league.EXPLOITER).iteration, trainer.EXPLOITER_ITERATIONS)
         self.assertFalse(exploiter.state_path.exists())
         # The main pilot's slot is untouched.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, main.iteration)
+        # Its check flew it and the baseline in the same fights against the
+        # pilots it hunted, and was kept.
+        checked = [job for job in workers.jobs if job.opponent.pilot_path is not None]
+        self.assertEqual(len(checked), 2 * 2 * len(league.PANEL_SEEDS) * 4)
+        self.assertEqual({job.opponent.pilot_path for job in checked},
+                         {str(vux.path(self.pool)), str(yehat.path(self.pool))})
+        checks = json.loads((self.pool.ship_directory("Yehat") / trainer.EXPLOITER_CHECKS_FILE).read_text())
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(set(checks[0]["targets"]), {"Yehat", "Vux"})
+        self.assertAlmostEqual(checks[0]["exploiter"], 0.5)
+        self.assertAlmostEqual(checks[0]["baseline"], 0.1)
+        self.assertAlmostEqual(checks[0]["net_difference"], 0.4)
+        self.assertIn("found an edge", trainer._exploiter_check_line("Yehat", checks[0]))
 
 
 class PaceTests(unittest.TestCase):
@@ -393,6 +422,18 @@ class ScheduleTests(unittest.TestCase):
         for _ in range(EXPLOITER_EVERY_TURNS):
             _ship, schedule = schedule.next_ship({}, exploiters_ready=True)
         self.assertEqual(schedule.next_exploiter_ship(ready=True)[0], "Yehat")
+
+    def test_exploiters_wait_for_main_pilots_that_have_trained_a_while(self):
+        from src.training.ppo.schedule import EXPLOITERS_FROM_ITERATION, exploiters_ready
+
+        schedule = Schedule(ships=("Yehat", "Vux"))
+        enough = {"Yehat": EXPLOITERS_FROM_ITERATION, "Vux": EXPLOITERS_FROM_ITERATION}
+        self.assertTrue(exploiters_ready(schedule, enough, lambda ship: True))
+        self.assertFalse(exploiters_ready(schedule, {**enough, "Vux": EXPLOITERS_FROM_ITERATION - 1}, lambda ship: True))
+        self.assertFalse(exploiters_ready(schedule, enough, lambda ship: ship != "Vux"))
+        # A target below the threshold is enough.
+        low = Schedule(ships=("Yehat",), target_iterations=10)
+        self.assertTrue(exploiters_ready(low, {"Yehat": 10}, lambda ship: True))
 
     def test_changing_the_ships_keeps_the_next_ship_in_turn(self):
         schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), next_index=1)
