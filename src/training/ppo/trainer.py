@@ -644,18 +644,18 @@ class ShipTraining:
         should_pause: Callable[[], bool] | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
-        step.
+        step. An exploiter trains to ``target_iterations`` or its own 30,
+        whichever is lower.
 
         The copy isn't saved part-way, so only ``should_pause`` (the player's
-        pause; ``should_stop`` if not given) cuts it short: a turn's clock
-        waits for it rather than throw it away.
+        pause; ``should_stop`` if not given) cuts it short.
         """
 
         if self.stage == STAGE_COPY:
             if not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
         if self.role == ROLE_EXPLOITER:
-            target_iterations = EXPLOITER_ITERATIONS
+            target_iterations = min(int(target_iterations), EXPLOITER_ITERATIONS)
         while self.iteration < int(target_iterations) and not should_stop():
             self.iterate(pool)
         if self.role == ROLE_EXPLOITER and self.iteration >= EXPLOITER_ITERATIONS:

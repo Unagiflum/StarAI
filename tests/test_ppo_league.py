@@ -20,7 +20,13 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import TrainingModelRepository
 from src.training.ppo import league, rollout
 from src.training.ppo.rollout import BASELINE, Evaluation
-from src.training.ppo.schedule import Schedule, load_schedule, read_progress, save_schedule
+from src.training.ppo.schedule import (
+    DEFAULT_TURN_ITERATIONS,
+    Schedule,
+    load_schedule,
+    read_progress,
+    save_schedule,
+)
 
 from test_pilot_network import random_pilot
 from test_ppo_training import fight
@@ -312,6 +318,12 @@ class TrainerLeagueTests(unittest.TestCase):
         self.assertFalse(exploiter.done())
 
         yehat = self.pool.add("Yehat", random_pilot(width=8), kind=league.MAIN, iteration=12)
+        # A turn's end below its 30 stops it there, unfinished.
+        exploiter.state["iteration"] = 20
+        exploiter.run(ExploiterWorkers(), target_iterations=20)
+        self.assertEqual(exploiter.iteration, 20)
+        self.assertFalse(exploiter.done())
+        self.assertIsNone(self.pool.newest("Yehat", league.EXPLOITER))
         exploiter.state["iteration"] = trainer.EXPLOITER_ITERATIONS
         workers = ExploiterWorkers()
         exploiter.run(workers)
@@ -369,15 +381,41 @@ class PaceTests(unittest.TestCase):
 
 class ScheduleTests(unittest.TestCase):
     def test_ships_take_turns_and_skip_finished_ones(self):
-        schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), exploiters=False)
+        schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), exploiters=False, target_iterations=50)
+        iterations = {"Yehat": 0, "Vux": 50, "Spathi": 0}
         order = []
         for _ in range(5):
-            ship, schedule = schedule.next_ship({"Vux": True})
+            ship, schedule = schedule.next_ship(iterations)
+            iterations[ship] = schedule.turn_end(iterations[ship])
             order.append(ship)
 
         self.assertEqual(order, ["Yehat", "Spathi", "Yehat", "Spathi", "Yehat"])
         self.assertEqual(schedule.rounds, 2)
-        self.assertEqual(Schedule(ships=("Yehat",)).next_ship({"Yehat": True})[0], None)
+        self.assertEqual(Schedule(ships=("Yehat",)).next_ship({"Yehat": 200})[0], None)
+
+    def test_a_ship_behind_the_others_trains_until_it_is_level(self):
+        # Turns used to be minutes, so a slow ship fell behind (2026-12-05).
+        schedule = Schedule(ships=("Yehat", "KzerZa", "Spathi"), exploiters=False, next_index=0)
+        iterations = {"Yehat": 15, "KzerZa": 5, "Spathi": 12}
+        order = []
+        for _ in range(5):
+            ship, schedule = schedule.next_ship(iterations)
+            iterations[ship] = schedule.turn_end(iterations[ship])
+            order.append(ship)
+
+        self.assertEqual(order, ["KzerZa", "KzerZa", "Spathi", "Yehat", "KzerZa"])
+        self.assertEqual(iterations, {"Yehat": 20, "KzerZa": 30, "Spathi": 20})
+
+    def test_a_turn_trains_to_the_next_multiple_of_its_iterations(self):
+        schedule = Schedule(turn_iterations=10, target_iterations=45)
+
+        self.assertEqual(schedule.turn_end(0), 10)
+        self.assertEqual(schedule.turn_end(10), 20)
+        # A turn cut short by a pause finishes where it would have.
+        self.assertEqual(schedule.turn_end(17), 20)
+        self.assertEqual(schedule.turn_end(40), 45)
+        # An exploiter's turn stops at its own end.
+        self.assertEqual(schedule.turn_end(25, 30), 30)
 
     def test_an_exploiter_turn_is_due_after_every_few_ship_turns(self):
         from src.training.ppo.schedule import EXPLOITER_EVERY_TURNS
@@ -448,18 +486,21 @@ class ScheduleTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "pilot_training.json"
         schedule = Schedule(
-            ships=("Yehat", "Vux"), turn_minutes=5.0, next_index=1, rounds=3, exploiter_due=True,
+            ships=("Yehat", "Vux"), turn_iterations=5, next_index=1, rounds=3, exploiter_due=True,
             turns_since_exploiter=2,
         )
 
         save_schedule(schedule, path)
         self.assertEqual(load_schedule(path), schedule)
 
-        path.write_text('{"ships": ["Yehat", 7], "turn_minutes": 9999, "next_index": "x"}', encoding="utf-8")
+        path.write_text('{"ships": ["Yehat", 7], "turn_iterations": 9999, "next_index": "x"}', encoding="utf-8")
         loaded = load_schedule(path)
         self.assertEqual(loaded.ships, ("Yehat",))
-        self.assertEqual(loaded.turn_minutes, 60.0)
+        self.assertEqual(loaded.turn_iterations, 50)
         self.assertEqual(loaded.next_index, 0)
+        # A schedule saved when turns were minutes gets the default turn.
+        path.write_text('{"ships": ["Yehat"], "turn_minutes": 5.0}', encoding="utf-8")
+        self.assertEqual(load_schedule(path).turn_iterations, DEFAULT_TURN_ITERATIONS)
         path.write_text("not json", encoding="utf-8")
         self.assertEqual(load_schedule(path), Schedule())
 
