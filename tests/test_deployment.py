@@ -245,6 +245,35 @@ class ObserverTests(unittest.TestCase):
                 observer.on_step(sim)
                 self.assertEqual(observer.pace.pressure, expected)
 
+    def test_a_watch_keeps_either_sides_quiet_clock_on_its_ship(self):
+        from src.training.observation import QUIET_CLOCK_ATTRIBUTE
+
+        me, enemy = ship(), ship(position=(5000.0, 5000.0))
+        sim = self.sim(me, enemy)
+        watch = deployment.PressureWatch(2)
+        watch.on_step(sim)
+        self.assertEqual(getattr(enemy, QUIET_CLOCK_ATTRIBUTE), 0)
+        for _ in range(5):
+            watch.on_step(sim)
+        self.assertTrue(watch.quiet_frame)
+        self.assertEqual(getattr(enemy, QUIET_CLOCK_ATTRIBUTE), 5)
+        self.assertFalse(hasattr(me, QUIET_CLOCK_ATTRIBUTE))
+        # Its regeneration is pressure for the side it watches.
+        enemy.name = "Mycon"
+        enemy.current_hp += 1
+        watch.on_step(sim)
+        self.assertFalse(watch.quiet_frame)
+        self.assertEqual(getattr(enemy, QUIET_CLOCK_ATTRIBUTE), 0)
+        watch.on_step(sim)
+        # A new ship starts its clock afresh; the battle's gap between ships
+        # is nothing to watch.
+        sim.player2 = None
+        watch.on_step(sim)
+        sim.player2 = replacement = ship(position=(5000.0, 5000.0))
+        watch.on_step(sim)
+        watch.on_step(sim)
+        self.assertEqual(getattr(replacement, QUIET_CLOCK_ATTRIBUTE), 1)
+
     def test_quiet_clock_pauses_while_a_side_is_out_of_play(self):
         me, enemy = ship(), ship(position=(5000.0, 5000.0))
         sim = self.sim(me, enemy)
@@ -390,16 +419,25 @@ class StatisticsTests(unittest.TestCase):
         # Against an incumbent that meets the limit, pace gains do not count.
         quick = block(1.0, 0.3, limit)
         self.assertEqual(deployment.decide(quick, block(1.0, 0.25, 10, noise=0.4)), "keep")
-        # The gain is a share of the ship's own limit: a third of the Mycon's 30 s.
-        mycon_limit = deployment.pace_limit("Mycon")
-        mycon = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=mycon_limit + 400, ship_name="Mycon")
-                 for s in range(10)]
-        self.assertEqual(deployment.decide(mycon, [replace_gap(r, r.longest_gap - gain) for r in mycon]), "keep")
-        enough = [replace_gap(r, r.longest_gap - round(deployment.PACE_GAIN_SHARE * mycon_limit)) for r in mycon]
-        self.assertGreater(enough[0].longest_gap, mycon_limit)
-        self.assertEqual(deployment.decide(mycon, enough), "promote")
+        # The gain is a share of the ship's own limit: a third of a 30 s one.
+        with mock.patch.dict(deployment.PACE_LIMITS, {"Mycon": 30 * const.FPS}):
+            mycon_limit = deployment.pace_limit("Mycon")
+            mycon = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=mycon_limit + 400, ship_name="Mycon")
+                     for s in range(10)]
+            self.assertEqual(deployment.decide(mycon, [replace_gap(r, r.longest_gap - gain) for r in mycon]), "keep")
+            enough = [replace_gap(r, r.longest_gap - round(deployment.PACE_GAIN_SHARE * mycon_limit)) for r in mycon]
+            self.assertGreater(enough[0].longest_gap, mycon_limit)
+            self.assertEqual(deployment.decide(mycon, enough), "promote")
 
-    def test_the_mycon_has_a_longer_window(self):
+    def test_every_ship_has_the_same_window(self):
+        # The Mycon's longer one ended on 2026-12-05.
+        for name in ("Spathi", "Mycon"):
+            self.assertEqual(deployment.pace_limit(name), deployment.PACE_LIMIT)
+            self.assertEqual(deployment.deployment_frames(name), arena.DEFAULT_FRAMES)
+
+    @mock.patch.dict(deployment.PACE_LIMITS, {"Mycon": 30 * const.FPS})
+    @mock.patch.dict(deployment.DEPLOYMENT_FRAMES, {"Mycon": 2 * arena.DEFAULT_FRAMES})
+    def test_a_ship_can_have_a_longer_window(self):
         self.assertEqual(deployment.pace_limit("Spathi"), deployment.PACE_LIMIT)
         self.assertGreater(deployment.pace_limit("Mycon"), deployment.PACE_LIMIT)
         self.assertEqual(deployment.deployment_frames("Spathi"), arena.DEFAULT_FRAMES)

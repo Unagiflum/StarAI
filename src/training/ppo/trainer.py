@@ -34,7 +34,7 @@ import src.const as const
 from src.persistence import atomic_write_json
 from src.training import torch_backend
 from src.training.baseline import arena, deployment
-from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.contracts import OBSERVATION_INPUT_SIZE, SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import (
     TrainingModelRepository,
     TrainingModelSlot,
@@ -84,6 +84,10 @@ PILOT_DESCRIPTION = "PPO pilot"
 EXPLOITER_ITERATIONS = 30
 ROLE_MAIN = ppo_league.MAIN
 ROLE_EXPLOITER = ppo_league.EXPLOITER
+# The fewest seconds between progress reports while fights are flown.
+STATUS_EVERY_SECONDS = 1.0
+# Opponents named in the pace summary's longest quiet spells.
+LONGEST_SHOWN = 5
 
 
 def pilot_arrays(pilot: PilotWeights) -> dict[str, Any]:
@@ -192,6 +196,17 @@ def pace_summary(ship: str, base, rows) -> dict[str, Any]:
         if mine_over > theirs_over:
             quieter.append([opponent, mine_over, theirs_over, len(mine)])
     quieter.sort(key=lambda item: item[2] - item[1])
+    longest = []
+    for opponent in SHIP_TYPE_CATALOG_ORDER:
+        mine = [row.longest_gap for row in rows if row.opponent == opponent]
+        theirs = [row.longest_gap for row in base if row.opponent == opponent]
+        if mine:
+            longest.append([
+                opponent,
+                float(np.mean(mine)) / const.FPS,
+                float(np.mean(theirs)) / const.FPS if theirs else None,
+            ])
+    longest.sort(key=lambda item: -item[1])
     return {
         "limit": limit / const.FPS,
         "pilot_p90": deployment.p90_gap(rows) / const.FPS,
@@ -199,6 +214,9 @@ def pace_summary(ship: str, base, rows) -> dict[str, Any]:
         "pilot_over": deployment.cell_share(rows, over),
         "baseline_over": deployment.cell_share(base, over),
         "quieter": quieter,
+        # The opponents the pilot is quiet against longest: the mean of each
+        # fight's longest quiet spell, the pilot's and the baseline's.
+        "longest": longest[:LONGEST_SHOWN],
     }
 
 
@@ -218,6 +236,10 @@ class ShipTraining:
     started from the main pilot's copy and trained only against the other
     ships' current pilots, which joins the opponent pool when done. An
     exploiter has no slot; its state lives in the pool folder.
+
+    ``status`` hears what it is doing, for the training screen: a word and,
+    where there are steps, how many are done of how many (``"Panel", 340,
+    1200``).
     """
 
     def __init__(
@@ -231,6 +253,7 @@ class ShipTraining:
         replace_existing: bool = False,
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
+        status: Callable[[str, int | None, int | None], None] | None = None,
     ):
         if ship not in SHIP_TYPE_CATALOG_ORDER:
             raise ValueError(f"unknown ship {ship!r}")
@@ -242,6 +265,7 @@ class ShipTraining:
         torch = torch_backend.require_torch()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.log = log
+        self.status = status or (lambda text, done=None, total=None: None)
         self.pool = pool
         self.role = role
         self.model_path, self.metadata_path = model_paths(
@@ -256,6 +280,7 @@ class ShipTraining:
             self.state_path = main_state_path
             self._check_slot(replace_existing)
         self.state = self._load_state()
+        self._check_inputs()
         if role == ROLE_EXPLOITER and self.state["copy"] is None:
             # Start from the main pilot's copy of the baseline.
             main = _read_state(main_state_path) if main_state_path.exists() else None
@@ -300,8 +325,24 @@ class ShipTraining:
             "panels": [],
             "opponent_scores": {},
             "last_snapshot": None,
+            # Time spent on this ship: in all, and on its copy.
             "seconds": 0.0,
+            "copy_seconds": 0.0,
         }
+
+    def _check_inputs(self) -> None:
+        """Refuse training state made for other observation inputs: its
+        pilot learned without the inputs added since (spec D11)."""
+
+        copy = self.state.get("copy")
+        if copy is None:
+            return
+        size = int(np.asarray(copy["mean"]).shape[0])
+        if size != OBSERVATION_INPUT_SIZE:
+            raise RuntimeError(
+                f"{self.state_path.name} was made for {size} observation inputs, not "
+                f"{OBSERVATION_INPUT_SIZE}; delete it to start {self.ship} afresh"
+            )
 
     @property
     def stage(self) -> str:
@@ -324,7 +365,12 @@ class ShipTraining:
         from src.training.checkpoint import save_training_checkpoint
         from src.training.model_persistence import rotate_previous_model_save
 
-        progress = {"completed_batches": self.iteration, "stage": self.stage}
+        progress = {
+            "completed_batches": self.iteration,
+            "stage": self.stage,
+            "seconds": float(self.state.get("seconds", 0.0)),
+            "copy_seconds": float(self.state.get("copy_seconds", 0.0)),
+        }
         latest = self.state["evaluations"][-1] if self.state["evaluations"] else None
         panel = None
         if self.state["panels"]:
@@ -370,13 +416,36 @@ class ShipTraining:
     def close(self) -> None:
         shutil.rmtree(self._work, ignore_errors=True)
 
+    def _fly(self, pool, function, jobs, label: str, *, done: int = 0, total: int | None = None) -> list:
+        """``pool.map(function, jobs)``, telling ``status`` how many fights
+        of ``label`` are done."""
+
+        total = len(jobs) + done if total is None else total
+        results = []
+        reported = 0.0
+        self.status(label, done, total)
+        for result in pool.map(function, jobs, chunksize=1):
+            results.append(result)
+            now = time.time()
+            if now - reported >= STATUS_EVERY_SECONDS:
+                reported = now
+                self.status(label, done + len(results), total)
+        self.status(label, done + len(results), total)
+        return results
+
+    def _spent(self, began: float) -> None:
+        self.state["seconds"] = float(self.state.get("seconds", 0.0)) + time.time() - began
+
     # ----- evaluation -----------------------------------------------------
 
-    def baseline_rows(self, pool, seeds=EVALUATION_SEEDS):
+    def baseline_rows(self, pool, seeds=EVALUATION_SEEDS, *, label="Checking", total=None):
         if seeds == EVALUATION_SEEDS and self._baseline_rows is not None:
             return self._baseline_rows
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        rows = list(pool.map(evaluate, [EvaluationJob(m, None) for m in matches], chunksize=1))
+        rows = self._fly(
+            pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
+            total=total or 2 * len(matches),
+        )
         if seeds == EVALUATION_SEEDS:
             self._baseline_rows = rows
         return rows
@@ -385,10 +454,13 @@ class ShipTraining:
         """The pilot against every baseline on ``seeds``, paired with the
         baseline flying the same fights."""
 
-        base = self.baseline_rows(pool, seeds)
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        rows = list(
-            pool.map(evaluate, [EvaluationJob(m, pilot_path, greedy) for m in matches], chunksize=1)
+        fresh = not (seeds == EVALUATION_SEEDS and self._baseline_rows is not None)
+        total = len(matches) * (2 if fresh else 1)
+        base = self.baseline_rows(pool, seeds, total=total)
+        rows = self._fly(
+            pool, evaluate, [EvaluationJob(m, pilot_path, greedy) for m in matches], "Checking",
+            done=total - len(matches), total=total,
         )
         difference, half_width = paired_difference(
             [row.net for row in base], [row.net for row in rows]
@@ -442,9 +514,11 @@ class ShipTraining:
 
         began = time.time()
         jobs = [CopyJob(m) for m in training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, COPY_FIRST_SEEDS)]
+        self.status("Copying", 1, COPY_ROUNDS)
         observations, labels = self._copy_data(pool, jobs)
         pilot = None
         for round_index in range(COPY_ROUNDS):
+            self.status("Copying", round_index + 1, COPY_ROUNDS)
             pilot, loss = ppo_learner.fit_copy(observations, labels, device=self.device, seed=round_index)
             self.log(
                 f"{self.ship} copy round {round_index + 1}/{COPY_ROUNDS}: {len(labels)} frames, "
@@ -469,12 +543,13 @@ class ShipTraining:
         self.state["copy"] = pilot_arrays(pilot)
         self.state["stage"] = STAGE_PPO
         self.state["iteration"] = 0
-        self.state["seconds"] += time.time() - began
         self.learner = ppo_learner.PPOLearner(pilot, device=self.device)
         result = self.evaluate_pilot(pool, self._pilot_file(pilot, "copy"))
         result["iteration"] = 0
         self.state["evaluations"].append(result)
         self._report(result, "copy")
+        self.state["copy_seconds"] = float(self.state.get("copy_seconds", 0.0)) + time.time() - began
+        self._spent(began)
         self._save(pilot, note="copy of the baseline")
         return True
 
@@ -521,7 +596,12 @@ class ShipTraining:
             RolloutJob(match, pilot_path, opponent)
             for match, (opponent, _name) in zip(matches, opponents)
         ]
-        fights = list(pool.map(rollout, jobs, chunksize=1))
+        if self.role == ROLE_EXPLOITER:
+            # An exploiter's turn reports its iterations, not its fights.
+            self.status("Exploiter", iteration + 1, EXPLOITER_ITERATIONS)
+            fights = list(pool.map(rollout, jobs, chunksize=1))
+        else:
+            fights = self._fly(pool, rollout, jobs, "Training")
         flown = time.time() - began
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
@@ -531,9 +611,9 @@ class ShipTraining:
         record = {"iteration": iteration + 1, **asdict(stats), "fly_seconds": flown,
                   "learn_seconds": time.time() - began - flown}
         self.state["history"].append(record)
-        self.state["seconds"] += time.time() - began
         self.log(
-            f"{self.ship} iteration {iteration + 1}: net harm per life {stats.reward_per_life:+.3f}, "
+            f"{self.ship} iteration {iteration + 1}: net harm per life {stats.net_harm_per_life:+.3f}, "
+            f"quiet cost per fight {stats.quiet_cost_per_fight:.3f}, "
             f"{stats.samples} samples, explained {stats.explained_variance:.2f}, "
             f"entropy {stats.entropy:.3f}, kl {stats.approximate_kl:.4f}, "
             f"stray weight {stats.stray_weight:.3f} [{flown:.0f}s + {record['learn_seconds']:.0f}s]"
@@ -543,6 +623,7 @@ class ShipTraining:
             result = self.evaluate_pilot(pool, self._pilot_file(pilot, f"evaluate_{self.iteration:04d}"))
             self.state["evaluations"].append(result)
             self._report(result, f"iteration {self.iteration}")
+        self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         for old in self._work.glob("policy_*.npz"):
             if old.name != Path(pilot_path).name:
@@ -595,6 +676,7 @@ class ShipTraining:
 
         if self.role != ROLE_MAIN or self.pool is None or self.stage != STAGE_PPO:
             return None
+        began = time.time()
         self._ensure_learner()
         pilot = self.learner.pilot()
         last = self.state.get("last_snapshot")
@@ -604,11 +686,12 @@ class ShipTraining:
         path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
         include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
         jobs = ppo_league.panel_jobs(self.ship, path, self.pool, include_kept=include_kept)
-        rows = list(pool.map(evaluate, [job for job, _name in jobs], chunksize=1))
+        rows = self._fly(pool, evaluate, [job for job, _name in jobs], "Panel")
         summary = ppo_league.summarize_panel([name for _job, name in jobs], rows, self.pool)
         summary["iteration"] = self.iteration
         self.state["panels"].append(summary)
         self.log(_panel_line(self.ship, summary))
+        self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         return summary
 
@@ -634,7 +717,9 @@ def _read_state(path: Path) -> dict[str, Any]:
     state = torch.load(path, map_location="cpu", weights_only=False)
     if state.get("format") != STATE_FORMAT or int(state.get("version", 0)) != STATE_VERSION:
         raise RuntimeError(f"{path} isn't a pilot training state this game reads")
-    for key, default in (("panels", []), ("opponent_scores", {}), ("last_snapshot", None)):
+    for key, default in (
+        ("panels", []), ("opponent_scores", {}), ("last_snapshot", None), ("copy_seconds", 0.0),
+    ):
         state.setdefault(key, default)
     return state
 

@@ -67,9 +67,48 @@ class RewardTests(unittest.TestCase):
         self.assertTrue(np.all(np.abs(recorded.observations.astype(np.float32)) <= INPUT_CLIP))
         self.assertTrue(set(recorded.ends.tolist()) <= {0.0, 1.0})
         if not recorded.ends.any():
+            self.assertAlmostEqual(recorded.net_harm, net_harm(recorder.watch.harm.totals), places=4)
             self.assertAlmostEqual(
-                float(recorded.rewards.sum()), net_harm(recorder.harm.totals), places=4
+                float(recorded.rewards.sum()), recorded.net_harm - recorded.quiet_cost, places=4
             )
+
+
+class QuietCostTests(unittest.TestCase):
+    def test_staying_quiet_past_the_pace_limit_costs_each_frame(self):
+        from types import SimpleNamespace
+
+        from src.training.baseline import deployment
+
+        def ship(position):
+            return SimpleNamespace(name="Spathi", position=position, velocity=(0.0, 0.0), size=(20, 20),
+                                   currently_alive=True, current_hp=10, limpets_attached=0)
+
+        sim = SimpleNamespace(player1=ship((100.0, 100.0)), player2=ship((5000.0, 5000.0)),
+                              world=SimpleNamespace(objects=[]), training_event_ledger=SimpleNamespace(events=[]),
+                              entry=None, training_episode_deaths=(), training_episode_kills=())
+        recorder = RecordingPilot(random_pilot(width=16), seed=0)
+        recorder.on_step(sim)
+        extra = 30
+        for _ in range(deployment.PACE_LIMIT + extra):
+            recorder.rewards.append(0.0)
+            recorder.ends.append(0)
+            recorder.on_step(sim)
+        recorded = recorder.fight()
+
+        self.assertAlmostEqual(recorded.quiet_cost, extra * rollout.QUIET_COST_PER_FRAME, places=6)
+        self.assertAlmostEqual(float(recorded.rewards.sum()), -recorded.quiet_cost, places=5)
+        self.assertAlmostEqual(recorded.net_harm, 0.0, places=5)
+        # The cost starts after the limit: nothing before it.
+        self.assertEqual(float(recorded.rewards[: deployment.PACE_LIMIT].sum()), 0.0)
+
+    def test_opponent_scores_count_harm_without_the_quiet_cost(self):
+        from src.training.ppo import league
+
+        scores = {}
+        quiet = Fight(np.zeros((1, OBSERVATION_INPUT_SIZE), np.float16), np.zeros(1, np.int64),
+                      np.asarray([0.5 - 0.2], np.float32), np.zeros(1, np.float32), quiet_cost=0.2)
+        league.update_scores(scores, ["Vux"], [quiet])
+        self.assertAlmostEqual(scores["Vux"], 0.5, places=6)
 
 
 class AdvantageTests(unittest.TestCase):
@@ -275,6 +314,31 @@ class SlotTests(unittest.TestCase):
         np.testing.assert_array_equal(
             trainer.pilot_from_arrays(resumed.state["copy"]).layers[0][0], copy.layers[0][0]
         )
+
+    def test_training_state_for_other_inputs_is_refused_by_name(self):
+        from src.training.ppo import trainer
+
+        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        training.state["copy"] = trainer.pilot_arrays(random_pilot(input_size=OBSERVATION_INPUT_SIZE - 1, width=8))
+        training.state["stage"] = trainer.STAGE_PPO
+        trainer._write_state(training.state_path, training.state)
+
+        with self.assertRaisesRegex(RuntimeError, "delete it to start Yehat afresh"):
+            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+
+    def test_the_time_spent_on_a_ship_reaches_the_training_screen(self):
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import read_progress
+
+        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        training.state.update(stage=trainer.STAGE_PPO, iteration=4, seconds=900.0, copy_seconds=500.0)
+        training._save(random_pilot(width=8), note="test")
+
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertEqual((progress.seconds, progress.copy_seconds), (900.0, 500.0))
+        self.assertEqual(progress.seconds_per_iteration, 100.0)
 
     def test_a_prototype_pilot_installs_with_the_delay_input(self):
         from src.training.model_loader import load_inference_model

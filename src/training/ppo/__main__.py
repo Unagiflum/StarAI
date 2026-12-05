@@ -16,6 +16,7 @@ import sys
 import time
 
 from src.training.baseline import arena
+from src.training.contracts import OBSERVATION_INPUT_SIZE
 from src.training.ppo import trainer
 from src.training.windows_qos import request_current_process_below_normal_priority
 
@@ -77,7 +78,11 @@ def main(argv=None) -> int:
                     training.repository.slot_for(arguments.ship, arguments.slot),
                     device_choice="cpu",
                 )
-                path = training._pilot_file(PilotWeights.from_network(loaded.model), "evaluate")
+                # A pilot of an older schema comes wrapped to read its first
+                # inputs; it flies here with zero weights on the newer ones.
+                network = getattr(loaded.model, "inner", loaded.model)
+                pilot = PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
+                path = training._pilot_file(pilot, "evaluate")
                 seeds = trainer.FINAL_SEEDS if arguments.final else trainer.EVALUATION_SEEDS
                 result = training.evaluate_pilot(pool, path, seeds)
                 training._report(result, "final test" if arguments.final else "evaluation")

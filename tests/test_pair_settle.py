@@ -8,7 +8,8 @@ import unittest
 from unittest import mock
 
 from src.training.baseline import deployment_screen as screen
-from src.training.baseline import pair_settle
+import src.const as const
+from src.training.baseline import deployment, pair_settle
 
 
 def fake_candidates(ship, opponent, current=None):
@@ -118,8 +119,9 @@ class PairSettleTests(unittest.TestCase):
         self.assertEqual(state.status, pair_settle.CAP)
         self.assertEqual(state.profiles[-1], {"chosen": 1})
 
+    @mock.patch.dict(deployment.PACE_LIMITS, {"Mycon": 30 * const.FPS})
     def test_each_side_is_held_to_its_own_pace_limit(self):
-        # The Mycon may take 30 s: profile 1's 20 s is within its limit.
+        # A Mycon given 30 s: profile 1's 20 s is within its limit.
         paces, harms = [4.0, 20.0, 5.0, 6.0, 7.0], [1.0, 3.0, 2.0, 1.0, 1.0]
         profile = fake_profile(paces, harms, slow="Mycon")
         state, _ = self.settle({"Mycon": ["up"] * 10, "Spathi": []}, profile, ship="Mycon")

@@ -60,6 +60,11 @@ class TrainingScreenTests(unittest.TestCase):
     def click(self, screen, position):
         screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position))
 
+    def drag(self, screen, start, end):
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=start))
+        screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=end, rel=(0, 0), buttons=(1, 0, 0)))
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=end))
+
     def test_ticking_and_ordering_ships_is_saved_on_leaving(self):
         save_schedule(Schedule(ships=("Vux",), turn_minutes=5.0))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -69,15 +74,42 @@ class TrainingScreenTests(unittest.TestCase):
 
         yehat = screen.order.index("Yehat")
         self.click(screen, screen._check_rect(yehat).center)
-        self.click(screen, screen._move_rects(yehat)[0].center)
+        # Dragged by its handle to the top.
+        self.drag(screen, screen._handle_rect(yehat).center, screen._row_rect(0).center)
+        self.assertIsNone(screen.dragging)
         screen._back()
 
         self.assertTrue(screen.finished)
         saved = load_schedule()
         self.assertGreater(yehat, 1)
-        self.assertEqual(saved.ships, ("Vux", "Yehat"))
-        self.assertEqual(screen.order[yehat - 1], "Yehat")
+        self.assertEqual(saved.ships, ("Yehat", "Vux"))
+        self.assertEqual(screen.order[:2], ["Yehat", "Vux"])
         self.assertEqual(saved.turn_minutes, 5.0)
+
+    def test_a_drag_moves_a_ship_to_the_row_under_the_mouse_and_not_while_training(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        first = screen.order[0]
+        self.drag(screen, screen._handle_rect(0).center, screen._row_rect(3).center)
+        self.assertEqual(screen.order.index(first), 3)
+        # Past the last row it goes last.
+        self.drag(screen, screen._handle_rect(3).center, (10, 10_000))
+        self.assertEqual(screen.order[-1], first)
+        self.assertEqual(sorted(screen.order), sorted(SHIP_TYPE_CATALOG_ORDER))
+
+        screen.process = FakeProcess()
+        before = list(screen.order)
+        self.drag(screen, screen._handle_rect(0).center, screen._row_rect(5).center)
+        self.assertEqual(screen.order, before)
+        screen.process = None
+
+    def test_the_box_above_the_ticks_ticks_every_ship_or_none(self):
+        save_schedule(Schedule(ships=("Vux",)))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.click(screen, screen._check_all_rect().center)
+        self.assertTrue(all(screen.included.values()))
+        screen.draw()
+        self.click(screen, screen._check_all_rect().center)
+        self.assertFalse(any(screen.included.values()))
 
     def test_clicking_the_ship_header_sorts_the_turn_order_by_name_ticked_ships_first(self):
         save_schedule(Schedule(ships=("Vux", "Arilou", "Yehat")))
@@ -101,26 +133,24 @@ class TrainingScreenTests(unittest.TestCase):
         screen._back()
         self.assertEqual(load_schedule().ships, ("Yehat", "Vux", "Arilou"))
 
-    def test_a_long_path_in_the_log_is_split_to_fit(self):
+    def test_the_status_line_fits_the_latest_log_line_to_its_width(self):
         font = pygame.font.SysFont(None, 20)
 
         def measure(text):
             return font.size(text)[0]
 
         width = measure("x" * 30)
-        path = r"C:\Users\Someone\AppData\Local\StarAI\models_backup\Yehat-01_20261205-021337"
-        lines = train_pilots.wrap_line(f"21:00 Moved the old Yehat-01 to {path}", width, measure)
+        self.assertEqual(train_pilots.fit_text("short", width, measure), "short")
+        cut = train_pilots.fit_text("y" * 100, width, measure)
+        self.assertTrue(cut.endswith("..."))
+        self.assertLessEqual(measure(cut), width)
+        self.assertGreater(len(cut), 10)
 
-        self.assertTrue(all(measure(line) <= width for line in lines))
-        start = next(index for index, line in enumerate(lines) if line.startswith("C:"))
-        self.assertEqual("".join(lines[start:]), path)
-        self.assertTrue(all(line.endswith("\\") for line in lines[start:-1]))
-        # No slash to split at: it fills each line.
-        lines = train_pilots.wrap_line("y" * 100, width, measure)
-        self.assertEqual("".join(lines), "y" * 100)
-        self.assertTrue(all(measure(line) <= width for line in lines))
-        self.assertEqual(train_pilots.wrap_line("short words wrap as before", width, measure), ["short words wrap as before"])
-        self.assertEqual(train_pilots.wrap_line("", width, measure), [""])
+    def test_durations_read_in_the_largest_sensible_units(self):
+        self.assertEqual(train_pilots.format_duration(45), "45s")
+        self.assertEqual(train_pilots.format_duration(12 * 60 + 5), "12m")
+        self.assertEqual(train_pilots.format_duration(3 * 3600 + 5 * 60), "3h 05m")
+        self.assertEqual(train_pilots.format_duration(2 * 86400 + 4 * 3600 + 59), "2d 4h")
 
     def test_nothing_starts_without_ships(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -153,6 +183,62 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(screen.finished)
         self.assertIsNone(screen.process)
         self.assertIn("Training paused.", screen.log_lines)
+
+    def test_the_state_shows_the_step_and_its_progress(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        process = screen.process = FakeProcess()
+        process.messages = [
+            {"kind": "turn", "ship": "Yehat", "role": "main"},
+            {"kind": "status", "ship": "Yehat", "text": "Panel", "done": 340, "total": 1200},
+        ]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Panel 340/1,200")
+        process.messages = [{"kind": "status", "ship": "Yehat", "text": "Copying", "done": 2, "total": 4}]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Copying 2/4")
+        # A new turn forgets the last one's status.
+        process.messages = [{"kind": "turn", "ship": "Vux", "role": "exploiter"}]
+        screen._poll()
+        self.assertEqual(screen._state_label("Vux")[0], "Exploiter")
+        screen.draw()
+        screen.process = None
+
+    def test_the_totals_count_ticked_ships_and_the_whole_runs_time(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        save_schedule(Schedule(ships=("Yehat", "Vux"), target_iterations=100, elapsed_seconds=3 * 3600))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.exploiter_box.is_checked = False
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 40, seconds=40 * 60 + 600, copy_seconds=600)
+        screen.progress["Vux"] = ShipProgress("Vux", "copy", 0)
+        screen.progress["Spathi"] = ShipProgress("Spathi", "ppo", 30, seconds=1800, copy_seconds=0)
+        screen.draw()
+
+        totals = screen._totals()
+        self.assertEqual(totals["iterations"], "40/200")
+        self.assertEqual(totals["time"], "3h 00m")
+        # Yehat: 60 iterations at its 60 s; Vux: a copy at Yehat's 600 s
+        # and 100 iterations at the average 60 s.
+        self.assertEqual(totals["remaining"], train_pilots.format_duration(60 * 60 + 600 + 100 * 60))
+        self.assertEqual(screen._iterations_label("Yehat"), "40/100")
+        self.assertEqual(screen._iterations_label("Vux"), "0/100")
+
+    def test_hovering_a_pace_names_the_opponents_it_is_quiet_against(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        progress = ShipProgress(
+            "Vux", "ppo", 10, pace_p90=18.4, baseline_pace_p90=11.0, pace_limit=15.0,
+            pace_longest=(("Arilou", 19.0, 9.5),), pace_quieter=(("Arilou", 3, 1, 8),),
+        )
+        details = train_pilots.pace_details(progress)
+        self.assertIn("Arilou 19.0s (9.5)", details)
+        self.assertIn("Arilou 3/8 (1)", details)
+        self.assertEqual(train_pilots.pace_details(ShipProgress("Vux")), "")
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Vux"] = progress
+        cell = screen._cell_rect(screen.order.index("Vux"), "pace")
+        with mock.patch("pygame.mouse.get_pos", return_value=cell.center):
+            screen.draw()
 
 
     def test_pace_shows_pilot_and_baseline_and_turns_red_only_when_fleeing(self):
@@ -193,6 +279,11 @@ class ServiceTests(unittest.TestCase):
             found.append(messages.get())
         self.assertIn("No ships are scheduled.", found[0]["text"])
         self.assertEqual(found[-1], {"kind": "stopped", "error": None})
+        # The log is also a file, and the time spent adds up in the schedule.
+        from src.training.ppo.schedule import log_path
+
+        self.assertIn("No ships are scheduled.", log_path(schedule_file).read_text(encoding="utf-8"))
+        self.assertGreater(load_schedule(schedule_file).elapsed_seconds, 0.0)
 
 
 if __name__ == "__main__":

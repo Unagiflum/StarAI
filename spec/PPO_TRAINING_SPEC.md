@@ -25,7 +25,8 @@ The prototype is `work/ppo/ppo_prototype.py` on the `ppo-prototype` branch
 - **Copy:** a network trained to choose the baseline's actions.
 - **Pilot:** a copy improved with PPO.
 - **Harm:** the deployment score (`src/training/baseline/deployment.py`): harm
-  dealt before the ship is destroyed, capped at 50 s (100 s for the Mycon).
+  dealt before the ship is destroyed, capped at 50 s. (The Mycon had 100 s
+  until 2026-12-05; see D11.)
 - **Iteration:** one PPO round: 300 fights, then one update.
 
 ## Why PPO
@@ -86,9 +87,10 @@ Remove the Ship Directions setting. 64 becomes the only value.
 - The baseline's guess at shots it can't see yet reads its own delay from that
   input (`ObservationView.perception_delay`). Observations from before the
   input existed fall back to the slider's value.
-- The input is observation schema 8 (622 inputs). Older models (schemas 5–7,
-  621 inputs) still play, reading only their first 621 inputs, but can't be
-  trained further.
+- The input is observation schema 8 (622 inputs). Schema 9 (623 inputs)
+  added the quiet clock after it (D11). Older models still play, reading only
+  their own schema's first inputs (621 for schemas 5–7, 622 for schema 8), but
+  can't be trained further.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -201,15 +203,36 @@ to free the CPU, and resumes where it stopped.
   installed by hand) to `models_backup`, then makes a fresh copy of its
   baseline. The Yehat prototype is retrained this way, with the new reward
   (D10), rather than continued.
-- The screen shows each ship's state (waiting, copying, training, exploiter,
-  paused, done), iterations, net harm against its baseline, pace against its
-  baseline (D11), and net harm against the newer pool versions (D8). The
-  column headers explain these when hovered.
-- The rows are the turn order: ticked ships train top to bottom. Arrows move
-  a ship; clicking the Ship header sorts by name, ticked ships first, and
-  clicking again reverses. The order can't change while training runs.
-- The log names files from the game's data folder, and splits a word too
-  long for its box after a path separator.
+- The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
+  Iterations, vs Baseline, vs Pool, Pace, Time and Remaining. The headings are
+  bright yellow on a dark band and explain themselves when hovered.
+  - **State**: waiting, paused, done, or what the ship is doing now, with its
+    steps: copying (round of 4), training (fights of the iteration's 300),
+    checking against the baseline (fights), the panel (fights), or an
+    exploiter (iteration of 30).
+  - **Iterations**: done of the target, such as 40/200.
+  - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
+    against the newer pool versions (D8), side by side.
+  - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
+    over it lists the opponents the pilot is quiet against longest, and those
+    where it goes over the limit in more fights than the baseline.
+  - **Time** and **Remaining**: time spent on the ship (its copy, iterations,
+    checks and panels) and an estimate of the time left, from the ship's own
+    time per iteration, or the other ships' average until it has one.
+- A totals row under the ships gives the ticked ships' iterations, the whole
+  run's training time (exploiters included, kept in the schedule as
+  `elapsed_seconds`) and its estimated time left (with the exploiter turns'
+  share).
+- The rows are the turn order: ticked ships train top to bottom. A ship is
+  dragged by the handle left of its tick box. Clicking the Ship header sorts
+  by name, ticked ships first, and clicking again reverses. The box above the
+  ticks ticks every ship, or none. The order can't change while training
+  runs.
+- The controls sit in a strip along the bottom: turn length, iterations per
+  ship, Train exploiters, Start and Back.
+- The training log is a file, `pilot_training.log` beside the schedule. The
+  screen shows its latest line above the controls; clicking that line opens
+  the file. (The log box showed only the last few lines, so it went.)
 - This replaces Start All and the coordinated scheduler, which exist to batch
   many ships on the GPU.
 
@@ -293,7 +316,7 @@ How these are built (`src/training/ppo/league.py`):
 Harm against scripts doesn't show whether a pilot is fun or hard for a person to
 beat.
 
-### D10. The reward is harm dealt minus harm taken
+### D10. The reward is harm dealt minus harm taken, less a quiet cost
 
 The prototype rewarded only harm dealt, so harm taken cost the pilot nothing
 directly. In play-testing, the Yehat let Vux limpets stick to it and lost:
@@ -306,8 +329,14 @@ cost (staying slow for the rest of the battle, and dying sooner) went unseen.
   its next fight in a fleet battle.
 - The prototype's Yehat was trained without this. Its later training uses the
   new reward.
+- Crew a ship wins back counts. Its harm taken follows its crew, so Mycon
+  regeneration and Syreen pods it picks up give back harm taken. Damage to the
+  opponent counts only when it takes the opponent's crew to a new low, so crew
+  the opponent wins back must be taken again before it counts.
+- Staying quiet costs a little (D11). The cost is training only: every score
+  the screen shows is net harm without it.
 
-### D11. Watch for pilots that flee
+### D11. Pilots must keep pressing their opponent
 
 Under D10 a pilot that loses its trades can score better by running than by
 fighting: running scores about 0, fighting below 0. In a real battle running
@@ -316,27 +345,48 @@ a fight stops after 50 s and harm far ahead counts little (γ 0.998: harm 20 s
 away counts 38%, 50 s away 9%). It would show where a ship can outrun an
 opponent it can't beat, such as a Skiff or Arilou against a Kohr-Ah.
 Hit-and-run that keeps dealing harm is good play; running without engaging
-isn't. Nothing in the reward guards against it, and the "vs baseline" check
-would score it well.
+isn't.
 
-Decided 2026-12-05: measure it first, change the reward only if it appears.
+Decided 2026-12-05 (first "measure it first", then, the same day, build the
+rule into training rather than rely on checks):
 
-- Every check against the baseline (after the copy and every 10 iterations)
-  also compares pace: each fight's longest spell without pressure on the
-  opponent, as the baselines are measured (`deployment.Pace`: a hit, a hit a
-  shield took, a shot on its way, or closing in), against the ship's pace
-  limit (15 s; Mycon 30 s).
-- The training screen's **Pace P90** column shows the pilot's 90th percentile
-  and the baseline's, in brackets, from the same fights. It is red when the
-  pilot is over the limit and quieter than the baseline.
-- P90 can miss running from only a few opponents (2 of 25 is 8% of fights),
-  so the log also gives the share of fights over the limit, pilot against
-  baseline, and names the opponents where the pilot goes over it in more of
-  their 8 fights than the baseline does.
-- Each panel's log line gives the P90 across all its fights.
-- **If a ship goes red** (fallback, not built): add a pace rule to the reward,
-  such as a small cost for each frame past the pace limit without pressure, the
-  rule the baselines already follow.
+- **Pressure** is what the baselines are measured by (`deployment.py`): a hit,
+  a hit a shield took, a shot on its way, closing in to ram, Mycon
+  regeneration, or a crew pickup from Syreen pods by either ship.
+- **Every ship has a 15 s pace limit and a 50 s deployment, the Mycon too.**
+  Its regeneration counts as pressure, so it needs no longer window.
+- **The quiet cost.** Each frame a pilot spends in play past 15 s without
+  pressure costs it `QUIET_COST_PER_SECOND` / 50 of reward
+  (`src/training/ppo/rollout.py`). The clock pauses while either side is out of
+  play, and a new ship starts afresh. The cost is 0.025 harm per second,
+  sized so the baselines would pay little (`work/ppo/quiet_cost.py`, 2,500
+  baseline training fights, every pairing and cell). The baselines go over
+  15 s in 18% of training fights (Vux 45%, Ilwrath 39%, Arilou 36%; Orz 2%),
+  1.85 s past it per fight on average, so they would pay 0.046 harm a fight
+  (Vux, the most, 0.11). Quiet from 15 s to the end of a 50 s fight costs
+  0.875, about a lost trade. Watching pressure added nothing measurable to
+  a fight's time (1.51 s per fight without, 1.45 s with).
+- **The quiet clock is an input** (observation schema 9), so the pilot can
+  see the cost coming: seconds since its last pressure, over 15, up to 2.
+  `deployment.PressureWatch` keeps it on the ship, in training fights, checks
+  and panels for every side a pilot flies, and in battles. In a battle, a ship
+  flown by a pilot gets the training's event ledger and a watch
+  (`battle_ai.PilotPressure`); the watch drops the events it has read. Baseline
+  and older models don't read the clock, and get no watch.
+- **The checks stay.** Every check against the baseline (after the copy and
+  every 10 iterations) compares pace: each fight's longest spell without
+  pressure, against the 15 s limit.
+  - The training screen's **Pace** column shows the pilot's 90th percentile
+    and the baseline's, in brackets, from the same fights. It is red when the
+    pilot is over the limit and quieter than the baseline. Hovering lists the
+    opponents it is quiet against longest, and those where it goes over the
+    limit in more fights than the baseline.
+  - P90 can miss running from only a few opponents (2 of 25 is 8% of fights),
+    so the log also gives the share of fights over the limit, pilot against
+    baseline, and names the opponents where the pilot goes over it in more of
+    their 8 fights than the baseline does.
+  - Each iteration's log line gives the quiet cost paid per fight, and each
+    panel's line the P90 across all its fights.
 
 ## Suggestions (not decided)
 
@@ -370,8 +420,8 @@ retraining it, so settle them first:
 1. 64 directions (D1)
 2. The delay range and its observation input (D2)
 3. The repeat-key delay (D3)
-4. The reward (D10)
-5. Any other observation or action change
+4. The reward (D10) and its quiet cost (D11)
+5. Any other observation or action change (the quiet clock is schema 9)
 6. The opponent pool (D8) and turn length (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships
@@ -384,7 +434,7 @@ involved.
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
 | 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
-| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked |
+| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, and the screen's new layout, added 2026-12-05 |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 

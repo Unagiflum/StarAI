@@ -76,13 +76,15 @@ from src.toroidal import wrapped_delta
 from src.training.baseline import arena
 from src.training.event_ledger import EVENT_CREW_CHANGED
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
+from src.training.observation import QUIET_CLOCK_ATTRIBUTE
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
 PACE_LIMIT = 15 * const.FPS
-# Ships flown to a long strategy: a longer deployment cap and pace limit.
-# The Mycon breaks off to regenerate and makes the opponent press it.
-DEPLOYMENT_FRAMES = {"Mycon": 2 * arena.DEFAULT_FRAMES}
-PACE_LIMITS = {"Mycon": 30 * const.FPS}
+# Ships with their own deployment cap or pace limit. None now: the Mycon
+# had 100 s and 30 s until 2026-12-05, when the user put it on 50 s and
+# 15 s like every ship, since its regeneration counts as pressure.
+DEPLOYMENT_FRAMES: dict[str, int] = {}
+PACE_LIMITS: dict[str, int] = {}
 # Ships whose own regeneration counts as pressure: it makes the opponent
 # press the attack.
 REGENERATING_SHIPS = frozenset({"Mycon"})
@@ -342,12 +344,22 @@ def _in_play(simulation, ship, player) -> bool:
     return getattr(simulation, "entry", None) is None
 
 
-class Deployment:
-    """Follow the initial player-1 ship, through its rebirths, until an
-    ordinary replacement takes its place. Pass ``on_step`` to
-    ``arena.run_match``."""
+class PressureWatch:
+    """Whether one side presses its opponent, frame by frame, and how long
+    it has gone without (the module's credible attack).
 
-    def __init__(self):
+    Call ``on_step`` with the simulation before the first frame and after
+    every frame, as ``arena.run_match`` calls ``on_step``; ``observe`` and
+    ``snapshot`` are its halves, for a caller that acts between them. The
+    simulation needs an event ledger. The quiet clock (``pace.quiet``:
+    frames since the last pressure, paused while either side is out of
+    play) is written to the watched ship, where its observation reads it
+    (``observation.QUIET_CLOCK_ATTRIBUTE``). A new ship starts it afresh;
+    a rebirth is the same ship.
+    """
+
+    def __init__(self, player: int = 1):
+        self.player = int(player)
         self.harm = HarmTracker()
         self.pace = Pace()
         self.ship = None
@@ -356,20 +368,27 @@ class Deployment:
         self.can_fight = False
         self.ram = False
         self.defended = False
-        self.lost = False
         self.frames = 0
-        self.kills = 0
         self.attempts = 0
-        self.lingering = 0
         # The last step an attempt in flight covers.
         self.pressure_until = 0
-        self._start_rebirths = 0
+        # The frame last judged: whether it was in play without pressure,
+        # and the harm it dealt and took (``HarmTracker.contributions``).
+        self.quiet_frame = False
+        self.effects = ()
         self._guarded = {}
         self._seen = ()
 
-    @property
-    def rebirths(self) -> int:
-        return int(getattr(self.ship, "rebirth_count", 0) or 0) - self._start_rebirths
+    def ships(self, simulation):
+        """The watched ship and its opponent."""
+
+        if self.player == 1:
+            return simulation.player1, simulation.player2
+        return simulation.player2, simulation.player1
+
+    def on_step(self, simulation) -> None:
+        self.observe(simulation)
+        self.snapshot(simulation)
 
     def _from_ship(self, source) -> bool:
         return source is not None and (source is self.ship or root_owner(source) is self.ship)
@@ -409,30 +428,107 @@ class Deployment:
                 self.attempts += 1
                 self.pressure_until = max(self.pressure_until, step + frames)
 
+    def observe(self, simulation) -> bool:
+        """Judge the frame flown since the last snapshot; False if there
+        was none to judge."""
+
+        if self.before is None:
+            return False
+        ledger = simulation.training_event_ledger
+        step = self.frames + 1
+        events = ledger.events[self.event_offset:]
+        effects = self.harm.contributions(self.before, SimpleNamespace(events=events))
+        dealt = any(effect.component in (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY) for effect in effects)
+        if self.can_fight:
+            self._judge_launches(simulation, step)
+        attempting = step <= self.pressure_until
+        ship = self.before.self_ship
+        regenerated = (
+            self.ships(simulation)[0] is ship
+            and getattr(ship, "name", None) in REGENERATING_SHIPS
+            and ship.current_hp > self.before.self_crew
+        )
+        picked_up = crew_picked_up(events, (ship, self.before.enemy_ship))
+        pressed = dealt or self.defended or self.ram or attempting or regenerated or picked_up
+        self.pace.step(self.can_fight, pressed)
+        self.quiet_frame = self.can_fight and not pressed
+        self.effects = effects
+        self.frames = step
+        return True
+
+    def snapshot(self, simulation) -> None:
+        """Note the state the next frame starts from."""
+
+        ship, enemy = self.ships(simulation)
+        if ship is None or enemy is None:
+            # Between ships in a battle: nothing to watch.
+            self.before = None
+            self.can_fight = False
+            return
+        if ship is not self.ship:
+            if self.ship is not None:
+                self.pace.quiet = 0
+                self.pressure_until = 0
+            self.ship = ship
+        self._guard(enemy)
+        self._seen = tuple(simulation.world.objects)
+        self.defended = False
+        self.event_offset = len(simulation.training_event_ledger.events)
+        self.before = SimpleNamespace(
+            self_ship=ship, enemy_ship=enemy,
+            self_crew=ship.current_hp, enemy_crew=enemy.current_hp,
+            self_limpets=ship.limpets_attached, enemy_limpets=enemy.limpets_attached,
+        )
+        self.can_fight = _in_play(simulation, ship, self.player) and _in_play(simulation, enemy, 3 - self.player)
+        self.ram = self.can_fight and rams(simulation.world, ship, enemy)
+        try:
+            setattr(ship, QUIET_CLOCK_ATTRIBUTE, self.pace.quiet)
+        except AttributeError:
+            pass
+
+    def events_trimmed(self, count: int) -> None:
+        """The ledger dropped its first ``count`` events."""
+
+        self.event_offset = max(0, self.event_offset - int(count))
+
+
+class Deployment:
+    """Follow the initial player-1 ship, through its rebirths, until an
+    ordinary replacement takes its place. Pass ``on_step`` to
+    ``arena.run_match``."""
+
+    def __init__(self):
+        self.watch = PressureWatch(1)
+        self.ship = None
+        self.lost = False
+        self.kills = 0
+        self.lingering = 0
+        self._start_rebirths = 0
+
+    @property
+    def harm(self) -> HarmTracker:
+        return self.watch.harm
+
+    @property
+    def pace(self) -> Pace:
+        return self.watch.pace
+
+    @property
+    def frames(self) -> int:
+        return self.watch.frames
+
+    @property
+    def attempts(self) -> int:
+        return self.watch.attempts
+
+    @property
+    def rebirths(self) -> int:
+        return int(getattr(self.ship, "rebirth_count", 0) or 0) - self._start_rebirths
+
     def on_step(self, simulation):
         if self.lost:
             return
-        ledger = simulation.training_event_ledger
-        if self.before is not None:
-            step = self.frames + 1
-            events = ledger.events[self.event_offset:]
-            effects = self.harm.contributions(self.before, SimpleNamespace(events=events))
-            dealt = any(effect.component in (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY) for effect in effects)
-            if self.can_fight:
-                self._judge_launches(simulation, step)
-            attempting = step <= self.pressure_until
-            ship = self.before.self_ship
-            regenerated = (
-                simulation.player1 is ship
-                and getattr(ship, "name", None) in REGENERATING_SHIPS
-                and ship.current_hp > self.before.self_crew
-            )
-            picked_up = crew_picked_up(events, (ship, self.before.enemy_ship))
-            self.pace.step(
-                self.can_fight,
-                dealt or self.defended or self.ram or attempting or regenerated or picked_up,
-            )
-            self.frames = step
+        if self.watch.observe(simulation):
             if 2 in simulation.training_episode_deaths and 1 in simulation.training_episode_kills:
                 self.kills += 1
             if simulation.player1 is not self.ship:
@@ -442,22 +538,10 @@ class Deployment:
                     if obj is self.ship or root_owner(obj) is self.ship
                 )
                 return
-
-        ship, enemy = simulation.player1, simulation.player2
         if self.ship is None:
-            self.ship = ship
-            self._start_rebirths = int(getattr(ship, "rebirth_count", 0) or 0)
-        self._guard(enemy)
-        self._seen = tuple(simulation.world.objects)
-        self.defended = False
-        self.event_offset = len(ledger.events)
-        self.before = SimpleNamespace(
-            self_ship=ship, enemy_ship=enemy,
-            self_crew=ship.current_hp, enemy_crew=enemy.current_hp,
-            self_limpets=ship.limpets_attached, enemy_limpets=enemy.limpets_attached,
-        )
-        self.can_fight = _in_play(simulation, ship, 1) and _in_play(simulation, enemy, 2)
-        self.ram = self.can_fight and rams(simulation.world, ship, enemy)
+            self.ship = simulation.player1
+            self._start_rebirths = int(getattr(self.ship, "rebirth_count", 0) or 0)
+        self.watch.snapshot(simulation)
 
 
 @dataclass(frozen=True)

@@ -13,8 +13,7 @@ from src.training import torch_backend
 from src.training.contracts import (
     ACTION_SCHEMA_METADATA,
     ACTION_SCHEMA_VERSION,
-    LEGACY_OBSERVATION_INPUT_SIZE,
-    LEGACY_OBSERVATION_SCHEMA_VERSIONS,
+    OBSERVATION_INPUT_SIZES,
     PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
     VALUE_HEAD_STANDARD,
     OBSERVATION_INPUT_SIZE,
@@ -186,12 +185,14 @@ def load_inference_model(
         if is_pilot_architecture(architecture):
             model = build_pilot_network(architecture, device=device)
             load_training_checkpoint(slot.pth_path, model, map_location=device)
+            input_size = int(architecture["input_size"])
         else:
             config = value_network_config_from_architecture(architecture)
             model = build_value_network(config, device=device)
             load_training_checkpoint(slot.pth_path, model, map_location=device)
-            if config.input_size != OBSERVATION_INPUT_SIZE:
-                model = _reading_first_inputs(model, config.input_size)
+            input_size = config.input_size
+        if input_size != OBSERVATION_INPUT_SIZE:
+            model = _reading_first_inputs(model, input_size)
         model.eval()
     except Exception as exc:
         raise InferenceModelLoadError(str(exc)) from exc
@@ -252,13 +253,11 @@ def validate_schema_metadata(metadata: Mapping[str, Any]) -> None:
         not in PLAYABLE_OBSERVATION_SCHEMA_VERSIONS
     ):
         raise InferenceModelLoadError("incompatible observation_schema_version")
-    legacy = (
-        observation_version is not None
-        and int(observation_version) in LEGACY_OBSERVATION_SCHEMA_VERSIONS
-    )
     expected = {
         "observation_input_size": (
-            LEGACY_OBSERVATION_INPUT_SIZE if legacy else OBSERVATION_INPUT_SIZE
+            OBSERVATION_INPUT_SIZES[int(observation_version)]
+            if observation_version is not None
+            else OBSERVATION_INPUT_SIZE
         ),
         "action_schema_version": ACTION_SCHEMA_VERSION,
     }

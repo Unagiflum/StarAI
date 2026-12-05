@@ -13,7 +13,7 @@ from src.training.contracts import (
     ACTION_SCHEMA_METADATA,
     ACTION_SCHEMA_VERSION,
     DEFAULT_NEW_MODEL_VALUE_HEAD,
-    LEGACY_OBSERVATION_INPUT_SIZE,
+    PLAYABLE_OBSERVATION_INPUT_SIZES,
     OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
     SHIP_TYPE_CATALOG_ORDER,
@@ -133,7 +133,7 @@ def normalize_architecture_metadata(architecture: Mapping[str, Any]) -> dict[str
     if head not in VALUE_HEADS:
         head = VALUE_HEAD_STANDARD
     input_size = int(architecture.get("input_size", OBSERVATION_INPUT_SIZE))
-    if input_size not in (OBSERVATION_INPUT_SIZE, LEGACY_OBSERVATION_INPUT_SIZE):
+    if input_size not in PLAYABLE_OBSERVATION_INPUT_SIZES:
         input_size = OBSERVATION_INPUT_SIZE
     return model_architecture_metadata(
         int(width),

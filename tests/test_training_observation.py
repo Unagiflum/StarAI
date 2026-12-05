@@ -152,7 +152,7 @@ class TrainingObservationTests(unittest.TestCase):
             all(value == 0.0 for value in observation[OBJECT_SLOT_OFFSET:CONTEXT_OFFSET])
         )
 
-    def test_the_last_input_is_the_viewers_perception_delay(self):
+    def test_the_context_inputs_are_the_viewers_perception_delay_then_quiet_clock(self):
         trainee = _ship("Earthling")
         enemy = _ship("Mycon")
 
@@ -163,10 +163,27 @@ class TrainingObservationTests(unittest.TestCase):
             trainee.perception_delay_frames = 0
             none = encode_observation(trainee, enemy, frame_id=100)
 
-        self.assertEqual(PERCEPTION_DELAY_INDEX, OBSERVATION_INPUT_SIZE - 1)
+        self.assertEqual(PERCEPTION_DELAY_INDEX, OBSERVATION_INPUT_SIZE - 2)
         self.assertEqual(setting[PERCEPTION_DELAY_INDEX], 0.5)
         self.assertEqual(own[PERCEPTION_DELAY_INDEX], 1.0)
         self.assertEqual(none[PERCEPTION_DELAY_INDEX], 0.0)
+
+    def test_the_quiet_clock_is_the_last_input_in_units_of_the_pace_limit(self):
+        from src.training.contracts import QUIET_CLOCK_INDEX
+        from src.training.observation import QUIET_CLOCK_ATTRIBUTE, QUIET_CLOCK_CAP, QUIET_CLOCK_UNIT_FRAMES
+
+        trainee = _ship("Earthling")
+        enemy = _ship("Mycon")
+        self.assertEqual(QUIET_CLOCK_INDEX, OBSERVATION_INPUT_SIZE - 1)
+        # No watch keeps a clock: 0.
+        self.assertEqual(encode_observation(trainee, enemy, frame_id=100)[QUIET_CLOCK_INDEX], 0.0)
+        for frames, expected in (
+            (QUIET_CLOCK_UNIT_FRAMES // 2, 0.5),
+            (QUIET_CLOCK_UNIT_FRAMES, 1.0),
+            (10 * QUIET_CLOCK_UNIT_FRAMES, QUIET_CLOCK_CAP),
+        ):
+            setattr(trainee, QUIET_CLOCK_ATTRIBUTE, frames)
+            self.assertEqual(encode_observation(trainee, enemy, frame_id=100)[QUIET_CLOCK_INDEX], expected)
 
     def test_ship_block_encodes_general_runtime_values(self):
         trainee = _ship(
