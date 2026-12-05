@@ -187,7 +187,7 @@ The user chooses which ships to train and in what order. Ships take turns of
 about 10 minutes each, so all of them improve early. The schedule can be paused
 to free the CPU, and resumes where it stopped.
 
-- One ship already uses all 24 threads. Each iteration takes about 46 s: 44 s
+- One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
   would share the CPU and finish no sooner.
 - Pausing finishes the current iteration (under a minute), saves, and closes
@@ -207,7 +207,12 @@ to free the CPU, and resumes where it stopped.
   many ships on the GPU.
 
 Time: about 10 minutes to make a copy and 3 hours for 200 iterations, so about
-3 days for all 25 ships on this PC.
+3 days for all 25 ships on this PC. That needs the GPU build
+(`buildgpu.cmd`, `StarAI_Train`): the CPU build (`StarAI_CPUAI`) learns on the
+CPU, and in the first packaged run its copy took 14 minutes and each iteration
+spent about 60 s learning on top of 50 s of fights, so about 6–7 days. The
+fight workers don't use the GPU: the pilot network is a few percent of a
+fight's time, and the rest is the game itself.
 
 ### D8. Pilots train against a pool of opponents, not only baselines
 
