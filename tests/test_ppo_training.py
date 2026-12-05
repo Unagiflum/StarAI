@@ -154,6 +154,44 @@ class LearnerTests(unittest.TestCase):
 
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class LearnerThreadTests(unittest.TestCase):
+    def test_opening_the_fight_workers_leaves_the_learner_every_core(self):
+        """The workers run one thread each; the process that learns must not
+        inherit that, or the copy runs on one core (seen in the packaged game,
+        whose training process opens the workers before it needs torch)."""
+
+        import subprocess
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        code = "\n".join(
+            (
+                "import sys",
+                "from src.training.ppo import trainer",
+                "assert 'torch' not in sys.modules",
+                "with trainer.open_pool(1):",
+                "    pass",
+                "import torch",
+                "print(torch.get_num_threads())",
+            )
+        )
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+        }
+        expected = subprocess.run(
+            [sys.executable, "-c", "import torch; print(torch.get_num_threads())"],
+            cwd=root, env=environment, capture_output=True, text=True, check=True,
+        )
+        found = subprocess.run(
+            [sys.executable, "-c", code], cwd=root, env=environment, capture_output=True, text=True, check=True
+        )
+
+        self.assertEqual(found.stdout.split()[-1], expected.stdout.split()[-1])
+
+
 class SlotTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

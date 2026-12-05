@@ -191,6 +191,22 @@ class TrainerLeagueTests(unittest.TestCase):
         vux_pilots = {job.opponent.pilot_path for job in workers.jobs if job.match.opponent == "Vux"}
         self.assertEqual(vux_pilots, {None, str(self.pool.newest("Vux").path(self.pool))})
 
+    def test_only_a_pause_cuts_the_copy_short_not_the_turn_clock(self):
+        stops_seen = []
+
+        def copy(_pool, should_stop):
+            stops_seen.append(should_stop())
+            return False
+
+        training = self.training()
+        training.make_copy = copy
+        training.run(FakeWorkers(), should_stop=lambda: True, should_pause=lambda: False)
+        training.run(FakeWorkers(), should_stop=lambda: True, should_pause=lambda: True)
+        # Run from the command line, without a separate pause, it stops as told.
+        training.run(FakeWorkers(), should_stop=lambda: True)
+
+        self.assertEqual(stops_seen, [False, True, True])
+
     def test_an_exploiter_starts_from_the_copy_meets_current_pilots_and_joins_the_pool(self):
         from src.training.ppo import trainer
 

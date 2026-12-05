@@ -113,6 +113,7 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers) -> None:
                     pool,
                     target_iterations=schedule.target_iterations,
                     should_stop=lambda: stopping() or time.time() >= turn_end,
+                    should_pause=stopping,
                 )
                 _post(
                     messages,

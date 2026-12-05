@@ -139,6 +139,9 @@ def back_up_slot(repository: TrainingModelRepository, ship: str, slot: int) -> P
 def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
     """Worker processes for fights, below normal priority (``arena``)."""
 
+    # Load torch first: it sizes its thread pool from OMP_NUM_THREADS when it
+    # loads, and the learner in this process should keep every core.
+    torch_backend.require_torch()
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         # One thread per worker: they share the CPUs.
         os.environ.setdefault(name, "1")
@@ -497,12 +500,18 @@ class ShipTraining:
         *,
         target_iterations: int = DEFAULT_TARGET_ITERATIONS,
         should_stop: Callable[[], bool] = lambda: False,
+        should_pause: Callable[[], bool] | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
-        step."""
+        step.
+
+        The copy isn't saved part-way, so only ``should_pause`` (the player's
+        pause; ``should_stop`` if not given) cuts it short: a turn's clock
+        waits for it rather than throw it away.
+        """
 
         if self.stage == STAGE_COPY:
-            if not self.make_copy(pool, should_stop) or should_stop():
+            if not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
         if self.role == ROLE_EXPLOITER:
             target_iterations = EXPLOITER_ITERATIONS
