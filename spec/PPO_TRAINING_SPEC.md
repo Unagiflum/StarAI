@@ -186,8 +186,23 @@ ordinary game model. The old network is in
 ### D7. The training screen trains one ship at a time, on a schedule
 
 The user chooses which ships to train and in what order. Ships take turns of
-about 10 minutes each, so all of them improve early. The schedule can be paused
-to free the CPU, and resumes where it stopped.
+10 iterations each (about 10 minutes on most ships), so all of them improve
+early. The schedule can be paused to free the CPU, and resumes where it stopped.
+
+- A turn is a number of iterations, not minutes (decided 2026-12-05). With
+  10-minute turns, a slow ship fell behind: in the first full run some ships
+  reached 15 iterations while the KzerZa had 5. Every ship needs the same
+  iterations in the end, so minutes saved nothing. They only left the slow
+  ships training alone at the end, against opponents that had stopped
+  changing, and held back the exploiters, which wait for every ship (D8).
+  A slow ship's turns now take longer instead.
+- A turn trains a ship to the next multiple of the turn's iterations (10, 20,
+  30, ...), or its target if lower. A turn cut short by a pause finishes at the
+  same multiple. A ship's first turn also makes its copy.
+- The ship with the fewest iterations goes next; among equals, the next in
+  turn order. Level ships go top to bottom, and a ship that falls behind (one
+  ticked later, or one from a run with time-limited turns) takes the next turns until it
+  is level.
 
 - One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
@@ -228,8 +243,8 @@ to free the CPU, and resumes where it stopped.
   by name, ticked ships first, and clicking again reverses. The box above the
   ticks ticks every ship, or none. The order can't change while training
   runs.
-- The controls sit in a strip along the bottom: turn length, iterations per
-  ship, Train exploiters, Start and Back.
+- The controls sit in a strip along the bottom: iterations per turn,
+  iterations per ship, Train exploiters, Start and Back.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
@@ -295,8 +310,9 @@ How these are built (`src/training/ppo/league.py`):
 - After every 5 ship turns, one ship (in turn) trains an exploiter for a turn:
   30 iterations from the main pilot's copy, against the newest snapshot of
   every other ship's main pilot (or the baseline where there is none). It then
-  joins its ship's pool. An exploiter that doesn't finish in one turn
-  continues at the next exploiter turn. (Decided 2026-12-05: one exploiter
+  joins its ship's pool. An exploiter turn is a turn's iterations, like a ship
+  turn (D7), so an exploiter takes 3 exploiter turns at 10 per turn; one that
+  isn't finished continues at the next exploiter turn. (Decided 2026-12-05: one exploiter
   turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
   Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
   the time.)
@@ -325,7 +341,7 @@ How these are built (`src/training/ppo/league.py`):
 - The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
   20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
   already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than
-  the 10-minute turn itself. Single pairings are noisy at 8 fights; the
+  a turn of 10 iterations itself. Single pairings are noisy at 8 fights; the
   averages the screen and log show (all baselines, the older half and the newer
   half of the newest pool versions) pool hundreds of fights each.
 - The kept older versions join the panel in every third of a ship's panels
@@ -444,7 +460,7 @@ retraining it, so settle them first:
 3. The repeat-key delay (D3)
 4. The reward (D10) and its quiet cost (D11)
 5. Any other observation or action change (the quiet clock is schema 9)
-6. The opponent pool (D8) and turn length (D7)
+6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships
 involved.
@@ -456,7 +472,7 @@ involved.
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
 | 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
-| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, and the screen's new layout, added 2026-12-05 |
+| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, the screen's new layout, and turns of iterations (slow ships keep level), added 2026-12-05 |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 

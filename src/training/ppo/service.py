@@ -1,8 +1,9 @@
 """The training process behind the training screen (spec D7).
 
 The screen starts ``run_schedule`` in its own process. It trains the
-schedule's ships one at a time, each for a turn, using every CPU thread for
-fights and the GPU for learning. Setting ``stop`` pauses it: the step in
+schedule's ships one at a time, each for a turn of a few iterations (the
+ship furthest behind first), using every CPU thread for fights and the GPU
+for learning. Setting ``stop`` pauses it: the step in
 progress finishes (under a minute), everything is saved, the worker
 processes close, and the process ends. Starting again continues where it
 stopped.
@@ -136,9 +137,7 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
                 save_schedule(schedule, schedule_file)
                 record_time()
                 continue
-            ship, after = schedule.next_ship(
-                {ship: count >= schedule.target_iterations for ship, count in done.items()}, ready
-            )
+            ship, after = schedule.next_ship(done, ready)
             if ship is None:
                 log("Every scheduled ship has reached its target.")
                 _post(messages, kind="finished")
@@ -154,15 +153,10 @@ def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log, rec
                 pool=opponent_pool,
                 status=_status(messages, ship),
             )
-            turn_end = time.time() + 60.0 * schedule.turn_minutes
+            turn_end = schedule.turn_end(training.iteration)
             try:
-                log(f"{ship}'s turn: {training.stage}, iteration {training.iteration}")
-                training.run(
-                    pool,
-                    target_iterations=schedule.target_iterations,
-                    should_stop=lambda: stopping() or time.time() >= turn_end,
-                    should_pause=stopping,
-                )
+                log(f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {turn_end}")
+                training.run(pool, target_iterations=turn_end, should_stop=stopping)
                 _post(
                     messages,
                     kind="progress",
@@ -192,10 +186,13 @@ def _exploiter_turn(ship, schedule, repository, opponent_pool, pool, log, messag
         # The ship hasn't been copied yet: its exploiter waits.
         log(f"{ship} exploiter skipped: {error}")
         return schedule.exploiter_finished()
-    turn_end = time.time() + 60.0 * schedule.turn_minutes
+    turn_end = schedule.turn_end(training.iteration, trainer.EXPLOITER_ITERATIONS)
     try:
-        log(f"{ship} exploiter's turn: iteration {training.iteration} of {trainer.EXPLOITER_ITERATIONS}")
-        training.run(pool, should_stop=lambda: stopping() or time.time() >= turn_end)
+        log(
+            f"{ship} exploiter's turn: iteration {training.iteration} to {turn_end}"
+            f" of {trainer.EXPLOITER_ITERATIONS}"
+        )
+        training.run(pool, target_iterations=turn_end, should_stop=stopping)
         if training.done():
             return schedule.exploiter_finished()
         return schedule if stopping() else schedule.exploiter_paused()

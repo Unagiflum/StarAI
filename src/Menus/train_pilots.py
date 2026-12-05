@@ -1,6 +1,7 @@
 """The training screen (spec D7): schedule ships' pilot training, one at a time.
 
-Ships train in turns, in the order shown. Training runs in its own process
+Ships train in turns of a few iterations, in the order shown; a ship that
+falls behind takes the next turns until it is level again. Training runs in its own process
 and uses the whole CPU; Pause finishes the step in progress, saves and frees
 the CPU. The schedule and every ship's progress survive closing the game.
 The training log is a file (``pilot_training.log``); the screen shows its
@@ -21,7 +22,7 @@ from src.frame_timing import PresentationClock
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo.schedule import (
     TARGET_ITERATIONS_RANGE,
-    TURN_MINUTES_RANGE,
+    TURN_ITERATIONS_RANGE,
     estimates,
     load_schedule,
     log_path,
@@ -43,7 +44,8 @@ HEADERS = (
 )
 HEADER_TOOLTIPS = {
     "ship": (
-        "Ticked ships train in turns, top to bottom; drag a ship by its handle to move it. "
+        "Ticked ships train in turns, top to bottom; a ship with fewer iterations than the "
+        "others goes first, until it is level. Drag a ship by its handle to move it. "
         "Click to sort by name, ticked ships first; click again to reverse. The box above "
         "the ticks ticks every ship, or none."
     ),
@@ -227,8 +229,8 @@ class TrainingScreen:
         x = self.table_left
         self.turn_slider = ui_slider.Slider(
             x, strip_y, slider_width,
-            TURN_MINUTES_RANGE[0], TURN_MINUTES_RANGE[1], self.schedule.turn_minutes,
-            "Turn length (minutes)", is_int=True, height=strip_height,
+            TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
+            "Iterations per turn", is_int=True, height=strip_height,
         )
         x += slider_width + gap
         self.target_slider = ui_slider.Slider(
@@ -302,7 +304,7 @@ class TrainingScreen:
         schedule = self.schedule.with_ships(self._scheduled_ships())
         self.schedule = replace(
             schedule,
-            turn_minutes=float(int(self.turn_slider.value)),
+            turn_iterations=int(self.turn_slider.value),
             target_iterations=int(self.target_slider.value),
             exploiters=bool(self.exploiter_box.value),
         )

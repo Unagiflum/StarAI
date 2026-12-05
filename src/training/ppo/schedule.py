@@ -1,7 +1,9 @@
 """The training schedule (spec D7): which ships train, in what order, and
-how long each turn lasts.
+how many iterations each turn trains.
 
-Ships take turns, so every ship improves early. After every
+Ships take turns, so every ship improves early. A turn is a number of
+iterations, not minutes, and the ship with the fewest iterations goes next,
+so slow ships keep level with fast ones. After every
 ``EXPLOITER_EVERY_TURNS`` ship turns one ship, in rotation, trains an
 exploiter for a turn (spec D8), once every scheduled ship's main pilot has
 trained about as long as an exploiter does. The schedule and its place survive
@@ -23,8 +25,10 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 
 SCHEDULE_FILE_NAME = "pilot_training.json"
 LOG_FILE_NAME = "pilot_training.log"
-DEFAULT_TURN_MINUTES = 10.0
-TURN_MINUTES_RANGE = (2.0, 60.0)
+# A turn trains a ship up to the next multiple of this many iterations:
+# about 10 minutes on most ships, longer on slow ones (spec D7).
+DEFAULT_TURN_ITERATIONS = 10
+TURN_ITERATIONS_RANGE = (2, 50)
 DEFAULT_TARGET_ITERATIONS = 200
 TARGET_ITERATIONS_RANGE = (10, 1000)
 # An exploiter turn comes after this many ship turns: about a fifth of the
@@ -54,7 +58,7 @@ def log_path(schedule_file: Path | None = None) -> Path:
 class Schedule:
     # The ships to train, in turn order.
     ships: tuple[str, ...] = ()
-    turn_minutes: float = DEFAULT_TURN_MINUTES
+    turn_iterations: int = DEFAULT_TURN_ITERATIONS
     target_iterations: int = DEFAULT_TARGET_ITERATIONS
     exploiters: bool = True
     # Where the rotation stands: the next ship's place in ``ships``.
@@ -75,34 +79,50 @@ class Schedule:
         return replace(self, ships=ships, next_index=next_index, next_exploiter=0)
 
     def next_ship(
-        self, finished: Mapping[str, bool], exploiters_ready: bool = True
+        self, iterations: Mapping[str, int], exploiters_ready: bool = True
     ) -> tuple[str | None, "Schedule"]:
         """The next ship to train and the schedule after its turn starts.
 
-        Ships at their target are skipped; ``None`` when every ship is done.
-        Until ``exploiters_ready`` (``exploiters_ready()``) turns don't count
+        The ship with the fewest ``iterations`` goes next, so slow ships keep
+        level with fast ones; among equals, the next in turn order. Ships at
+        their target are skipped; ``None`` when every ship is done. Until
+        ``exploiters_ready`` (``exploiters_ready()``) turns don't count
         towards an exploiter turn.
         """
 
         count = len(self.ships)
+        chosen = None
         for step in range(count):
             index = (self.next_index + step) % count
-            ship = self.ships[index]
-            if finished.get(ship):
+            done = int(iterations.get(self.ships[index], 0))
+            if done >= self.target_iterations:
                 continue
-            following = index + 1
-            wrapped = following >= count
-            counting = self.exploiters and exploiters_ready
-            turns = self.turns_since_exploiter + int(counting)
-            due = counting and turns >= EXPLOITER_EVERY_TURNS
-            return ship, replace(
-                self,
-                next_index=following % count,
-                rounds=self.rounds + int(wrapped),
-                exploiter_due=self.exploiter_due or due,
-                turns_since_exploiter=0 if due else turns,
-            )
-        return None, self
+            if chosen is None or done < chosen[1]:
+                chosen = (index, done)
+        if chosen is None:
+            return None, self
+        index = chosen[0]
+        following = index + 1
+        counting = self.exploiters and exploiters_ready
+        turns = self.turns_since_exploiter + int(counting)
+        due = counting and turns >= EXPLOITER_EVERY_TURNS
+        return self.ships[index], replace(
+            self,
+            next_index=following % count,
+            rounds=self.rounds + int(following >= count),
+            exploiter_due=self.exploiter_due or due,
+            turns_since_exploiter=0 if due else turns,
+        )
+
+    def turn_end(self, iteration: int, target: int | None = None) -> int:
+        """The iteration a turn starting at ``iteration`` trains to: the next
+        multiple of ``turn_iterations``, or ``target`` (the schedule's, if not
+        given) if lower. A turn cut short by a pause finishes at the same
+        multiple."""
+
+        step = max(1, int(self.turn_iterations))
+        limit = self.target_iterations if target is None else int(target)
+        return min(int(limit), (max(0, int(iteration)) // step + 1) * step)
 
     def next_exploiter_ship(self, ready: bool = True) -> tuple[str | None, "Schedule"]:
         """The ship whose exploiter trains now, if one is due and ``ready``
@@ -151,7 +171,9 @@ class Schedule:
         count = max(1, len(ships))
         return cls(
             ships=ships,
-            turn_minutes=number("turn_minutes", float, *TURN_MINUTES_RANGE),
+            # Schedules from before turns were iterations hold turn_minutes:
+            # they get the default.
+            turn_iterations=number("turn_iterations", int, *TURN_ITERATIONS_RANGE),
             target_iterations=number("target_iterations", int, *TARGET_ITERATIONS_RANGE),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
             next_index=number("next_index", int) % count,

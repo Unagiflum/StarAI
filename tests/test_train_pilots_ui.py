@@ -66,7 +66,7 @@ class TrainingScreenTests(unittest.TestCase):
         screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=end))
 
     def test_ticking_and_ordering_ships_is_saved_on_leaving(self):
-        save_schedule(Schedule(ships=("Vux",), turn_minutes=5.0))
+        save_schedule(Schedule(ships=("Vux",), turn_iterations=5))
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertEqual(screen.order[0], "Vux")
         self.assertEqual(len(screen.order), len(SHIP_TYPE_CATALOG_ORDER))
@@ -84,7 +84,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertGreater(yehat, 1)
         self.assertEqual(saved.ships, ("Yehat", "Vux"))
         self.assertEqual(screen.order[:2], ["Yehat", "Vux"])
-        self.assertEqual(saved.turn_minutes, 5.0)
+        self.assertEqual(saved.turn_iterations, 5)
 
     def test_a_drag_moves_a_ship_to_the_row_under_the_mouse_and_not_while_training(self):
         screen = train_pilots.TrainingScreen(self.surface)
