@@ -35,6 +35,10 @@ HEADERS = (
     ("harm", "vs baseline"), ("pace", "Pace P90"), ("panel", "vs pool"), ("move", "Order"),
 )
 HEADER_TOOLTIPS = {
+    "ship": (
+        "Ticked ships train in turns, top to bottom. Click to sort by name, ticked ships "
+        "first; click again to reverse. Use the arrows to move a ship."
+    ),
     "harm": (
         "Net harm (harm dealt minus harm taken) of the pilot minus the baseline's, flying "
         "this ship in the same 200 held-out fights, with a 95% margin. Green: clearly "
@@ -57,6 +61,52 @@ HEADER_TOOLTIPS = {
 
 def _background():
     return ui.load_background(const.MENU_BG_PATH, const.SCREEN_WIDTH, const.SCREEN_HEIGHT)
+
+
+def sorted_by_name(order, included, *, reverse=False):
+    """``order`` with ticked ships first, then the rest, each by name."""
+
+    def by_name(ships):
+        return sorted(ships, key=str.lower, reverse=reverse)
+
+    return by_name([ship for ship in order if included[ship]]) + by_name(
+        [ship for ship in order if not included[ship]]
+    )
+
+
+def wrap_line(line, width, measure):
+    """``line`` in pieces no wider than ``width`` (``measure`` gives a
+    text's width), broken at spaces. A word too wide on its own, such as a
+    path, is split after its last fitting slash, or else where it fills
+    the width."""
+
+    pieces = []
+    current = ""
+    for word in line.split(" "):
+        trial = f"{current} {word}".strip()
+        if not current or measure(trial) <= width:
+            current = trial
+            if measure(current) <= width:
+                continue
+            word, current = current, ""
+        else:
+            pieces.append(current)
+            current = word
+            if measure(word) <= width:
+                continue
+            current = ""
+        while measure(word) > width:
+            fit = 1
+            while fit < len(word) and measure(word[: fit + 1]) <= width:
+                fit += 1
+            cut = max(word.rfind("\\", 0, fit), word.rfind("/", 0, fit)) + 1
+            # A slash near the start would leave a scrap of a line.
+            cut = cut if cut > fit // 2 else fit
+            pieces.append(word[:cut])
+            word = word[cut:]
+        current = word
+    pieces.append(current)
+    return pieces
 
 
 class TrainingScreen:
@@ -250,6 +300,9 @@ class TrainingScreen:
         self.start_button.handle_event(event, self.sounds)
         self.back_button.handle_event(event, self.sounds)
         if editable and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self._header_rect("ship").collidepoint(event.pos):
+                self._sort_by_name()
+                return
             for index, ship in enumerate(self.order):
                 if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
                     self.included[ship] = not self.included[ship]
@@ -261,6 +314,14 @@ class TrainingScreen:
                 if down.collidepoint(event.pos) and index < len(self.order) - 1:
                     self.order[index + 1], self.order[index] = ship, self.order[index + 1]
                     return
+
+    def _sort_by_name(self):
+        """Sort the turn order by name; sorting a sorted order reverses it."""
+
+        order = sorted_by_name(self.order, self.included)
+        if order == self.order:
+            order = sorted_by_name(self.order, self.included, reverse=True)
+        self.order = order
 
     def _header_rect(self, column):
         text = dict(HEADERS)[column]
@@ -380,16 +441,7 @@ class TrainingScreen:
         capacity = max(1, (self.log_rect.height - 12) // self.small.get_linesize())
         wrapped = []
         for line in self.log_lines[-60:]:
-            words = line.split(" ")
-            current = ""
-            for word in words:
-                trial = f"{current} {word}".strip()
-                if current and self.small.size(trial)[0] > width:
-                    wrapped.append(current)
-                    current = word
-                else:
-                    current = trial
-            wrapped.append(current)
+            wrapped.extend(wrap_line(line, width, lambda text: self.small.size(text)[0]))
         return wrapped[-capacity:]
 
     def run(self):

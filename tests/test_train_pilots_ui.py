@@ -79,6 +79,49 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen.order[yehat - 1], "Yehat")
         self.assertEqual(saved.turn_minutes, 5.0)
 
+    def test_clicking_the_ship_header_sorts_the_turn_order_by_name_ticked_ships_first(self):
+        save_schedule(Schedule(ships=("Vux", "Arilou", "Yehat")))
+        screen = train_pilots.TrainingScreen(self.surface)
+        unticked = [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in ("Vux", "Arilou", "Yehat")]
+        header = screen._header_rect("ship").center
+
+        self.click(screen, header)
+        self.assertEqual(screen.order, ["Arilou", "Vux", "Yehat", *sorted(unticked, key=str.lower)])
+        self.assertLess(screen.order.index("Melnorme"), screen.order.index("Mmrnmrhm"))
+
+        self.click(screen, header)
+        self.assertEqual(screen.order, ["Yehat", "Vux", "Arilou", *sorted(unticked, key=str.lower, reverse=True)])
+
+        # Not while training runs, like the arrows.
+        screen.process = FakeProcess()
+        self.click(screen, header)
+        self.assertEqual(screen.order[0], "Yehat")
+        screen.process = None
+
+        screen._back()
+        self.assertEqual(load_schedule().ships, ("Yehat", "Vux", "Arilou"))
+
+    def test_a_long_path_in_the_log_is_split_to_fit(self):
+        font = pygame.font.SysFont(None, 20)
+
+        def measure(text):
+            return font.size(text)[0]
+
+        width = measure("x" * 30)
+        path = r"C:\Users\Someone\AppData\Local\StarAI\models_backup\Yehat-01_20261205-021337"
+        lines = train_pilots.wrap_line(f"21:00 Moved the old Yehat-01 to {path}", width, measure)
+
+        self.assertTrue(all(measure(line) <= width for line in lines))
+        start = next(index for index, line in enumerate(lines) if line.startswith("C:"))
+        self.assertEqual("".join(lines[start:]), path)
+        self.assertTrue(all(line.endswith("\\") for line in lines[start:-1]))
+        # No slash to split at: it fills each line.
+        lines = train_pilots.wrap_line("y" * 100, width, measure)
+        self.assertEqual("".join(lines), "y" * 100)
+        self.assertTrue(all(measure(line) <= width for line in lines))
+        self.assertEqual(train_pilots.wrap_line("short words wrap as before", width, measure), ["short words wrap as before"])
+        self.assertEqual(train_pilots.wrap_line("", width, measure), [""])
+
     def test_nothing_starts_without_ships(self):
         screen = train_pilots.TrainingScreen(self.surface)
         with mock.patch.object(service, "TrainingProcess") as process:

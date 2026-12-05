@@ -205,6 +205,11 @@ to free the CPU, and resumes where it stopped.
   paused, done), iterations, net harm against its baseline, pace against its
   baseline (D11), and net harm against the newer pool versions (D8). The
   column headers explain these when hovered.
+- The rows are the turn order: ticked ships train top to bottom. Arrows move
+  a ship; clicking the Ship header sorts by name, ticked ships first, and
+  clicking again reverses. The order can't change while training runs.
+- The log names files from the game's data folder, and splits a word too
+  long for its box after a path separator.
 - This replaces Start All and the coordinated scheduler, which exist to batch
   many ships on the GPU.
 
