@@ -5,9 +5,7 @@ import pygame
 import src.const as const
 from src.UI import ui, ui_button, ui_slider
 from src.UI.key_display import draw_pressed_keys
-from src.UI.loading_screen import preload_assets
 from src.configuration import GameSettings, GameSettingsRepository
-from src.resources import default_assets
 from src.frame_timing import PresentationClock
 from src.persistence import PersistenceValidationError
 
@@ -205,7 +203,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
             panel_width,
             panel_height,
         )
-        for index in range(4)
+        for index in range(3)
     )
     panel_surfaces = []
     for panel_rect in panel_rects:
@@ -232,22 +230,9 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         bg_color=ui.MENU_BUTTON_COLOR,
         hover_color=ui.MENU_BUTTON_COLOR_HI,
     )
-    ship_directions = ui_slider.Slider(
-        control_left,
-        panel_rects[1].y + int(const.SCREEN_HEIGHT * 0.02),
-        control_width,
-        16,
-        64,
-        settings.ship_directions,
-        "Ship Directions",
-        is_int=True,
-        bg_color=ui.MENU_BUTTON_COLOR,
-        hover_color=ui.MENU_BUTTON_COLOR_HI,
-        values=(16, 32, 64),
-    )
     repeat_key_delay = ui_slider.Slider(
         control_left,
-        panel_rects[2].y + int(const.SCREEN_HEIGHT * 0.02),
+        panel_rects[1].y + int(const.SCREEN_HEIGHT * 0.02),
         control_width,
         0,
         10,
@@ -259,12 +244,12 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
     )
     perception_delay = ui_slider.Slider(
         control_left,
-        panel_rects[3].y + int(const.SCREEN_HEIGHT * 0.02),
+        panel_rects[2].y + int(const.SCREEN_HEIGHT * 0.02),
         control_width,
         0,
         const.PERCEPTION_DELAY_MAX_FRAMES,
         settings.perception_delay_frames,
-        "Perception delay (frames)",
+        "AI Perception Delay (frames)",
         is_int=True,
         bg_color=ui.MENU_BUTTON_COLOR,
         hover_color=ui.MENU_BUTTON_COLOR_HI,
@@ -274,7 +259,6 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         new_settings = GameSettings(
             settings.bindings,
             asteroid_count=int(asteroid_count.value),
-            ship_directions=int(ship_directions.value),
             repeat_key_delay=int(repeat_key_delay.value),
             perception_delay_frames=int(perception_delay.value),
         )
@@ -283,10 +267,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         except (OSError, PersistenceValidationError) as error:
             print(f"Error saving game-play settings: {error}")
             return
-        directions_changed = const.apply_game_settings(new_settings)
-        if directions_changed:
-            default_assets().invalidate_interpolated_graphics()
-            preload_assets(screen, default_assets())
+        const.apply_game_settings(new_settings)
         finished[0] = True
 
     save_button = ui_button.Button(
@@ -315,7 +296,6 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         for event in pygame.event.get():
             _exit_on_quit(event)
             asteroid_count.handle_event(event, menu_sound_manager)
-            ship_directions.handle_event(event, menu_sound_manager)
             repeat_key_delay.handle_event(event, menu_sound_manager)
             perception_delay.handle_event(event, menu_sound_manager)
             save_button.handle_event(event, menu_sound_manager)
@@ -328,7 +308,6 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         for panel_rect, panel_surface in zip(panel_rects, panel_surfaces):
             screen.blit(panel_surface, panel_rect)
         asteroid_count.draw(screen, font)
-        ship_directions.draw(screen, font)
         repeat_key_delay.draw(screen, font)
         perception_delay.draw(screen, font)
         save_button.draw(screen, font)

@@ -150,7 +150,7 @@ class TrainingCombatAdapterTests(unittest.TestCase):
 
         orz = ship("Orz", position=(500, 500), rotation=0)
         orz.heading = 0
-        orz.turret_heading = 8
+        orz.turret_heading = const.SHIP_DIRECTIONS // 2
         orz.sprites = [TestSprite()]
         gun_location = ABILITY_DEFINITIONS["OrzA1"].gun_locations[0]
         muzzle = gun_world_position(

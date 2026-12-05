@@ -111,6 +111,19 @@ class EnemyObjectDelayTests(unittest.TestCase):
 
         self.assertEqual(seen, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0])
 
+    def test_a_ships_own_delay_replaces_the_setting(self):
+        duel = _Duel()
+        duel.add(_obj("MyconA1", parent=duel.enemy, player=2, position=[300.0, 100.0]), 10)
+
+        with _delay(5):
+            duel.me.perception_delay_frames = 0
+            at_once = _present(duel.observe(10), "enemy_a1")
+            duel.me.perception_delay_frames = 8
+            seen = [_present(duel.observe(frame), "enemy_a1") for frame in (17, 18)]
+
+        self.assertEqual(at_once, 1.0)
+        self.assertEqual(seen, [0.0, 1.0])
+
     def test_ships_own_objects_and_neutral_objects_are_seen_at_once(self):
         duel = _Duel()
         frame = 20
@@ -315,11 +328,24 @@ class PerceptionDelaySettingTests(unittest.TestCase):
         self.assertEqual(const.DEFAULT_GAMEPLAY["perception_delay_frames"], 5)
         self.assertEqual(self.repository.default().perception_delay_frames, 5)
 
-    def test_values_from_zero_to_twenty_four_are_saved_and_loaded(self):
-        for frames in (0, 24):
+    def test_values_from_zero_to_ten_are_saved_and_loaded(self):
+        for frames in (0, 10):
             settings = self.repository.codec.decode({"perception_delay_frames": frames})
             self.repository.save(settings)
             self.assertEqual(self.repository.load().perception_delay_frames, frames)
+
+    def test_a_value_saved_when_the_slider_went_to_24_becomes_ten(self):
+        for frames in (11, 24):
+            self.path.write_text(
+                json.dumps({"perception_delay_frames": frames}), encoding="utf-8"
+            )
+            self.assertEqual(self.repository.load().perception_delay_frames, 10)
+            with self.assertRaises(PersistenceValidationError):
+                self.repository.save(
+                    dataclasses.replace(
+                        self.repository.default(), perception_delay_frames=frames
+                    )
+                )
 
     def test_values_outside_the_range_are_rejected(self):
         for frames in (-1, 25):
@@ -343,15 +369,13 @@ class PerceptionDelaySettingTests(unittest.TestCase):
     def test_applying_settings_sets_the_runtime_delay(self):
         settings = self.repository.codec.decode({"perception_delay_frames": 8})
         with _delay(5):
-            with mock.patch.object(const, "_recompute_direction_constants"):
-                with mock.patch.multiple(
-                    const,
-                    ASTEROID_COUNT=const.ASTEROID_COUNT,
-                    DIRECTIONS_MULTIPLIER=const.DIRECTIONS_MULTIPLIER,
-                    INPUT_REPEAT_DELAY_FRAMES=const.INPUT_REPEAT_DELAY_FRAMES,
-                ):
-                    const.apply_game_settings(settings)
-                    self.assertEqual(const.PERCEPTION_DELAY_FRAMES, 8)
+            with mock.patch.multiple(
+                const,
+                ASTEROID_COUNT=const.ASTEROID_COUNT,
+                INPUT_REPEAT_DELAY_FRAMES=const.INPUT_REPEAT_DELAY_FRAMES,
+            ):
+                const.apply_game_settings(settings)
+                self.assertEqual(const.PERCEPTION_DELAY_FRAMES, 8)
 
 
 class PerceptionDelayModelTests(unittest.TestCase):
@@ -380,7 +404,6 @@ class PerceptionDelayModelTests(unittest.TestCase):
 
 _PLAYER_SETTINGS = {
     "asteroid_count": 9,
-    "ship_directions": 32,
     "repeat_key_delay": 2,
     "perception_delay_frames": 8,
 }
@@ -398,7 +421,6 @@ class SpawnedProcessSettingsTests(unittest.TestCase):
         const.apply_runtime_game_settings(_PLAYER_SETTINGS)
 
         self.assertEqual(const.runtime_game_settings(), _PLAYER_SETTINGS)
-        self.assertEqual(const.SHIP_DIRECTIONS, 32)
 
     def test_the_start_command_carries_the_settings_in_force(self):
         const.apply_runtime_game_settings(_PLAYER_SETTINGS)
@@ -417,14 +439,10 @@ class SpawnedProcessSettingsTests(unittest.TestCase):
             game_settings=_PLAYER_SETTINGS,
         )
 
-        with mock.patch.object(
-            worker._resources, "invalidate_interpolated_graphics"
-        ) as invalidate:
-            worker.handle(command)
+        worker.handle(command)
 
         self.assertEqual(const.runtime_game_settings(), _PLAYER_SETTINGS)
-        self.assertEqual(current_game_settings_metadata()["ship_directions"], 32)
-        invalidate.assert_called_once()
+        self.assertEqual(current_game_settings_metadata()["perception_delay_frames"], 8)
 
     def test_the_independent_training_process_applies_them_before_training(self):
         from src.training import process_session
@@ -477,17 +495,16 @@ class PerceptionDelayProcessTests(unittest.TestCase):
         )
         with mock.patch("sys.stderr"):
             with self.assertRaises(SystemExit):
-                arena.parse_arguments(["--perception-delay", "25"])
+                arena.parse_arguments(["--perception-delay", "11"])
 
     def test_arena_settings_apply_the_delay(self):
-        with _delay(5), mock.patch.object(const, "_recompute_direction_constants"):
+        with _delay(5):
             with mock.patch.multiple(
                 const,
                 ASTEROID_COUNT=const.ASTEROID_COUNT,
-                DIRECTIONS_MULTIPLIER=const.DIRECTIONS_MULTIPLIER,
                 INPUT_REPEAT_DELAY_FRAMES=const.INPUT_REPEAT_DELAY_FRAMES,
             ):
-                arena.apply_arena_settings(const.SHIP_DIRECTIONS, 3)
+                arena.apply_arena_settings(3)
                 self.assertEqual(const.PERCEPTION_DELAY_FRAMES, 3)
 
 

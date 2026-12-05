@@ -144,12 +144,13 @@ def _context_for_viewer(
     """Leave out enemy objects ``self_ship`` hasn't yet had time to see.
 
     An object owned by the enemy side is absent from the slots and from the
-    enemy's object counts until it has been in the world for
-    ``const.PERCEPTION_DELAY_FRAMES``. Ships, own objects and neutral objects
-    are never held back. With no delay the shared context is returned as is.
+    enemy's object counts until it has been in the world for the viewer's
+    perception delay (``const.perception_delay_for``). Ships, own objects and
+    neutral objects are never held back. With no delay the shared context is
+    returned as is.
     """
 
-    delay = int(const.PERCEPTION_DELAY_FRAMES)
+    delay = const.perception_delay_for(self_ship)
     now = context.frame_id if context.frame_id is not None else frame_id
     if delay <= 0 or now is None:
         return context
@@ -763,7 +764,7 @@ def _repeat_countdown(ship, control_name: str, *, frame_id: int | None) -> float
     if frame_id is None or pressed_frame is None:
         return 0.0
     elapsed = max(0, int(frame_id) - int(pressed_frame))
-    return float(max(0, const.INPUT_REPEAT_DELAY_FRAMES - elapsed))
+    return float(max(0, const.input_repeat_delay_for(ship) - elapsed))
 
 
 def _is_androsynth_blazer(ship) -> bool:

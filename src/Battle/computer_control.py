@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.Objects.Ships.launch_geometry import gun_world_position
 from src.toroidal import wrapped_distance
@@ -13,8 +14,13 @@ _A2_MASK = 16
 
 
 def prepare_computer_controlled_ship(ship) -> None:
-    """Apply computer-only round initialization without changing human ships."""
+    """Apply computer-only round initialization without changing human ships.
 
+    Computer-controlled ships ignore the player's repeat-key delay: AI pilots
+    are trained with ``const.AI_INPUT_REPEAT_DELAY_FRAMES``.
+    """
+
+    ship.input_repeat_delay_frames = const.AI_INPUT_REPEAT_DELAY_FRAMES
     if getattr(ship, "name", None) == "Shofixti":
         ship.shofixti_arming_stage = getattr(ship, "ARMED", 2)
 

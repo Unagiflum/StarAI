@@ -19,12 +19,16 @@ from src.persistence import (
     require_object,
 )
 
+# The perception delay slider's range (``const.PERCEPTION_DELAY_MAX_FRAMES``),
+# and its earlier top.
+PERCEPTION_DELAY_MAX_FRAMES = 10
+LEGACY_PERCEPTION_DELAY_MAX_FRAMES = 24
+
 
 @dataclass(frozen=True)
 class GameSettings:
     bindings: Mapping[str, int]
     asteroid_count: int = 5
-    ship_directions: int = 16
     repeat_key_delay: int = 3
     perception_delay_frames: int = 5
 
@@ -41,7 +45,6 @@ class GameSettings:
 class GameSettingsCodec:
     DEFAULT_GAMEPLAY = {
         "asteroid_count": 5,
-        "ship_directions": 16,
         "repeat_key_delay": 3,
         "perception_delay_frames": 5,
     }
@@ -66,9 +69,24 @@ class GameSettingsCodec:
         loaded = require_object(value, "Game settings")
         bindings = merge_validated_defaults(self.defaults, loaded, self._key_code)
         gameplay = merge_validated_defaults(
-            self.gameplay_defaults, loaded, self._gameplay_value
+            self.gameplay_defaults, self._upgraded(loaded), self._gameplay_value
         )
         return GameSettings(bindings, **gameplay)
+
+    @staticmethod
+    def _upgraded(loaded: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Saved settings brought up to date: a perception delay saved when
+        the slider went to 24 becomes the new top of the range. (A saved
+        ``ship_directions`` is ignored: ships always have 64 directions.)"""
+
+        delay = loaded.get("perception_delay_frames")
+        if (
+            isinstance(delay, int)
+            and not isinstance(delay, bool)
+            and PERCEPTION_DELAY_MAX_FRAMES < delay <= LEGACY_PERCEPTION_DELAY_MAX_FRAMES
+        ):
+            return {**loaded, "perception_delay_frames": PERCEPTION_DELAY_MAX_FRAMES}
+        return loaded
 
     @staticmethod
     def _gameplay_value(name: str, value: Any) -> int:
@@ -76,23 +94,17 @@ class GameSettingsCodec:
             raise PersistenceValidationError(f"{name} must be an integer")
         if name == "asteroid_count" and 1 <= value <= 20:
             return value
-        if name == "ship_directions" and value in (16, 32, 64):
-            return value
         if name == "repeat_key_delay" and 0 <= value <= 10:
             return value
-        if name == "perception_delay_frames" and 0 <= value <= 24:
+        if name == "perception_delay_frames" and 0 <= value <= PERCEPTION_DELAY_MAX_FRAMES:
             return value
         if name == "asteroid_count":
             raise PersistenceValidationError("asteroid_count must be from 1 to 20")
-        if name == "ship_directions":
-            raise PersistenceValidationError(
-                "ship_directions must be one of 16, 32, or 64"
-            )
         if name == "repeat_key_delay":
             raise PersistenceValidationError("repeat_key_delay must be from 0 to 10")
         if name == "perception_delay_frames":
             raise PersistenceValidationError(
-                "perception_delay_frames must be from 0 to 24"
+                f"perception_delay_frames must be from 0 to {PERCEPTION_DELAY_MAX_FRAMES}"
             )
         raise PersistenceValidationError(f"Unknown game setting {name}")
 
@@ -117,7 +129,6 @@ class GameSettingsCodec:
         return GameSettings(
             bindings,
             asteroid_count=current.asteroid_count,
-            ship_directions=current.ship_directions,
             repeat_key_delay=current.repeat_key_delay,
             perception_delay_frames=current.perception_delay_frames,
         )
@@ -131,9 +142,6 @@ class GameSettingsCodec:
             encoded[label] = self._key_code(label, loaded[label])
         encoded["asteroid_count"] = self._gameplay_value(
             "asteroid_count", settings.asteroid_count
-        )
-        encoded["ship_directions"] = self._gameplay_value(
-            "ship_directions", settings.ship_directions
         )
         encoded["repeat_key_delay"] = self._gameplay_value(
             "repeat_key_delay", settings.repeat_key_delay

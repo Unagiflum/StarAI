@@ -192,20 +192,22 @@ class OrzAbilityTests(unittest.TestCase):
         self.assertEqual(self.ship.turret.relative_heading, 0)
         self.assertEqual(self.ship.turret_heading, self.ship.heading)
 
+        # The turret turns through 16 facings, each several fine ship
+        # directions.
         self.ship.set_control_state("turn_right", True)
-        for _ in range(const.SHIP_DIRECTIONS + 1):
+        for _ in range(const.ASSET_SPRITE_DIRECTIONS + 1):
             self.ship.action2_timer = 0
             self.ship.perform_action2()
 
         self.assertEqual(self.ship.turret.relative_heading, 1)
         self.assertEqual(
             self.ship.turret_heading,
-            (self.ship.heading + 1) % const.SHIP_DIRECTIONS,
+            (self.ship.heading + const.DIRECTIONS_MULTIPLIER) % const.SHIP_DIRECTIONS,
         )
 
         self.ship.heading = 7
         self.ship.rotation = self.ship.heading * const.TURN_ANGLE
-        self.assertEqual(self.ship.turret_heading, 8)
+        self.assertEqual(self.ship.turret_heading, 7 + const.DIRECTIONS_MULTIPLIER)
 
     def test_a2_requires_one_direction_and_turns_each_way(self):
         self.assertIsNone(self.ship.perform_action2())
@@ -216,7 +218,7 @@ class OrzAbilityTests(unittest.TestCase):
         self.ship.perform_action2()
         self.assertEqual(
             self.ship.turret.relative_heading,
-            const.SHIP_DIRECTIONS - 1,
+            const.ASSET_SPRITE_DIRECTIONS - 1,
         )
 
         self.ship.action2_timer = 0
@@ -224,7 +226,7 @@ class OrzAbilityTests(unittest.TestCase):
         self.assertIsNone(self.ship.perform_action2())
         self.assertEqual(
             self.ship.turret.relative_heading,
-            const.SHIP_DIRECTIONS - 1,
+            const.ASSET_SPRITE_DIRECTIONS - 1,
         )
 
     def test_a2_direction_controls_turret_without_turning_hull(self):
@@ -242,7 +244,9 @@ class OrzAbilityTests(unittest.TestCase):
         self.ship.velocity = [5, -7]
 
         projectile = self.ship.perform_action1()
-        expected_heading = (self.ship.heading + 3) % const.SHIP_DIRECTIONS
+        expected_heading = (
+            self.ship.heading + 3 * const.DIRECTIONS_MULTIPLIER
+        ) % const.SHIP_DIRECTIONS
         angle = math.radians(expected_heading * const.TURN_ANGLE)
 
         self.assertEqual(projectile.heading, expected_heading)

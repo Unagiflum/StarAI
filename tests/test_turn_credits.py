@@ -13,31 +13,17 @@ if pygame.display.get_surface() is None:
     pygame.display.set_mode((1, 1))
 
 import src.const as const
-from src.configuration import GameSettings
 from src.Objects.Ships.registry import create_ability, create_ship
 from src.resources import AssetManager
 
 
 class TurnCreditTests(unittest.TestCase):
     def setUp(self):
-        self.original_settings = GameSettings(
-            const.DEFAULT_KEYS,
-            asteroid_count=const.ASTEROID_COUNT,
-            ship_directions=const.SHIP_DIRECTIONS,
-            repeat_key_delay=const.INPUT_REPEAT_DELAY_FRAMES,
-        )
-        const.apply_game_settings(
-            GameSettings(
-                const.DEFAULT_KEYS,
-                asteroid_count=const.ASTEROID_COUNT,
-                ship_directions=64,
-                repeat_key_delay=const.INPUT_REPEAT_DELAY_FRAMES,
-            )
-        )
         self.resources = AssetManager()
 
-    def tearDown(self):
-        const.apply_game_settings(self.original_settings)
+    def test_ships_always_have_64_directions(self):
+        self.assertEqual(const.SHIP_DIRECTIONS, 64)
+        self.assertEqual(const.DIRECTIONS_MULTIPLIER, 4)
 
     def make_ship(self, name="Earthling"):
         ship = create_ship(name, 1, resources=self.resources)

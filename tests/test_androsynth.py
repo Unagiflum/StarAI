@@ -12,6 +12,7 @@ import pygame
 pygame.init()
 pygame.display.set_mode((1, 1))
 
+import src.const as const
 from src.Battle.collisions import handle_collisions
 from src.Battle.effects import BattleEffect
 from src.Objects.Space.space_obj import Asteroid
@@ -44,7 +45,10 @@ class AndrosynthTests(unittest.TestCase):
         self.assertEqual(definition.forms["A2"].collision_damage, 3)
         self.assertEqual(ABILITY_DEFINITIONS["AndrosynthA1"].frames, 2)
         self.assertEqual(len(self.resources.ability("AndrosynthA1").sprites[0]), 2)
-        self.assertEqual(len(self.resources.ship_form("Androsynth", "A2").sprites), 80)
+        self.assertEqual(
+            len(self.resources.ship_form("Androsynth", "A2").sprites),
+            const.TOTAL_SPRITE_DIRECTIONS,
+        )
         self.assertFalse(self.resources._asset_errors)
 
     def test_bubble_uses_uqm_facing_bias_toward_target(self):
@@ -59,9 +63,9 @@ class AndrosynthTests(unittest.TestCase):
 
         # Starting north with a target to the east, TrackShip first turns one
         # facing clockwise, then applies the selected three-facing offset.
-        self.assertEqual(bubble.rotation, 4 * 22.5)
+        self.assertEqual(bubble.rotation, 4 * const.TURN_ANGLE)
         self.assertAlmostEqual(math.hypot(*bubble.velocity), 32.0)
-        self.ship.rng.randrange.assert_called_once_with(8)
+        self.ship.rng.randrange.assert_called_once_with(const.SHIP_DIRECTIONS // 2)
 
     def test_bubble_chooses_a_random_facing_without_a_visible_target(self):
         self.ship.rng = mock.Mock()
@@ -70,8 +74,8 @@ class AndrosynthTests(unittest.TestCase):
 
         bubble.update_heading()
 
-        self.assertEqual(bubble.rotation, 247.5)
-        self.ship.rng.randrange.assert_called_once_with(16)
+        self.assertEqual(bubble.rotation, 11 * const.TURN_ANGLE)
+        self.ship.rng.randrange.assert_called_once_with(const.SHIP_DIRECTIONS)
 
     def test_bubble_steers_on_first_update_then_every_three_updates(self):
         self.ship.rng = mock.Mock()
@@ -99,7 +103,9 @@ class AndrosynthTests(unittest.TestCase):
 
         self.assertNotEqual(bubble.current_frame, starting_frame)
         self.assertEqual(bubble.frame_timer, 3)
-        self.ship.rng.randrange.assert_has_calls([mock.call(16), mock.call(4)])
+        self.ship.rng.randrange.assert_has_calls(
+            [mock.call(const.SHIP_DIRECTIONS), mock.call(4)]
+        )
 
     def test_bubble_animation_tolerates_single_size_entry(self):
         self.ship.rng = mock.Mock()
