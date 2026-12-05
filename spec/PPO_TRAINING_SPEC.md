@@ -244,7 +244,7 @@ early. The schedule can be paused to free the CPU, and resumes where it stopped.
   ticks ticks every ship, or none. The order can't change while training
   runs.
 - The controls sit in a strip along the bottom: Iterations per Turn,
-  Total Iterations (each ship's target), Train exploiters, Start and Back.
+  Total Iterations (each ship's target), Train Exploiters, Start and Back.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
