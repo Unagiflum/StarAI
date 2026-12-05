@@ -241,7 +241,7 @@ class TrainingScreen:
         x += slider_width + gap
         self.exploiter_box = ui_button.Checkbox(
             x, strip_y, int(0.17 * width), strip_height,
-            "Train exploiters", self.schedule.exploiters, text_offset=(15, 0),
+            "Train Exploiters", self.schedule.exploiters, text_offset=(15, 0),
         )
         button_width = int(0.12 * width)
         self.back_button = ui_button.Button(
