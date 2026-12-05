@@ -156,12 +156,12 @@ class EnemyObjectDelayTests(unittest.TestCase):
             _obj("EarthlingA1", parent=me, player=1, position=[150.0, 100.0]),
         ]
         # Objects that never entered a World carry no age, as before.
-        today = encode_observation(me, enemy, frame_id=3, game_objects=list(objects))
         world = World()
         world.frame_id = 3
         world.add_all(objects)
 
         with _delay(0):
+            today = encode_observation(me, enemy, frame_id=3, game_objects=list(objects))
             delayed = encode_observation(me, enemy, frame_id=3, game_objects=world)
 
         self.assertEqual(delayed, today)
@@ -179,8 +179,8 @@ class EnemyObjectDelayTests(unittest.TestCase):
             young = duel.observe(33)
             old = duel.observe(35)
 
-        empty_slots = [0.0] * (len(young) - _field("object.planet.0.present"))
-        self.assertEqual(young[_field("object.planet.0.present"):], empty_slots)
+        first, end = _field("object.planet.0.present"), _field("context.perception_delay")
+        self.assertEqual(young[first:end], [0.0] * (end - first))
         for count in ("chmmr_satellites", "ur_quan_fighters", "orz_marines_floating"):
             self.assertEqual(young[_field(f"enemy.{count}")], 0.0, count)
             self.assertGreater(old[_field(f"enemy.{count}")], 0.0, count)

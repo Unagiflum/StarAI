@@ -12,6 +12,7 @@ from src.training import torch_backend
 from src.training.contracts import (
     ACTION_OUTPUT_SIZE,
     DEFAULT_NEW_MODEL_VALUE_HEAD,
+    LEGACY_OBSERVATION_INPUT_SIZE,
     OBSERVATION_INPUT_SIZE,
     TRAINING_LOSS,
     VALUE_HEAD_DUELING,
@@ -36,7 +37,7 @@ class ValueNetworkConfig:
     head: str = DEFAULT_NEW_MODEL_VALUE_HEAD
 
     def validate(self) -> None:
-        if self.input_size != OBSERVATION_INPUT_SIZE:
+        if self.input_size not in (OBSERVATION_INPUT_SIZE, LEGACY_OBSERVATION_INPUT_SIZE):
             raise ValueError(f"input_size must be {OBSERVATION_INPUT_SIZE}")
         if self.output_count != ACTION_OUTPUT_SIZE:
             raise ValueError(f"output_count must be {ACTION_OUTPUT_SIZE}")
@@ -124,6 +125,7 @@ def value_network_config_from_architecture(
     return ValueNetworkConfig(
         hidden_layer_width=int(architecture["hidden_layer_width"]),
         hidden_layer_count=int(architecture["hidden_layer_count"]),
+        input_size=int(architecture.get("input_size", OBSERVATION_INPUT_SIZE)),
         head=str(architecture.get("head", VALUE_HEAD_STANDARD)),
     )
 

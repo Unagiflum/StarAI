@@ -619,7 +619,7 @@ class TrainingMetricsTests(unittest.TestCase):
 
 
 class TrainingCompatibilityTests(unittest.TestCase):
-    def test_previous_observation_schema_remains_compatible(self):
+    def test_training_cannot_continue_from_the_previous_observation_schema(self):
         metadata = metadata_from_state(
             ship="Earthling",
             slot=1,
@@ -631,11 +631,10 @@ class TrainingCompatibilityTests(unittest.TestCase):
 
         report = validate_model_metadata(metadata)
 
-        self.assertTrue(report.ok)
-        self.assertEqual(
-            report.warnings,
-            ("observation schema 6 uses compatible legacy semantics",),
-        )
+        # Schema 8 appended the perception delay input; the model can still
+        # play but must be reset to train.
+        self.assertFalse(report.ok)
+        self.assertIn("observation schema is incompatible", report.errors)
 
     def test_incompatible_schema_is_an_error(self):
         metadata = metadata_from_state(

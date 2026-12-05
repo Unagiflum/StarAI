@@ -78,8 +78,12 @@ Remove the Ship Directions setting. 64 becomes the only value.
   `const.perception_delay_for`); without one it follows the slider. Arena
   fights set each side's (`ArenaMatch.ship_perception_delay` and
   `opponent_perception_delay`).
-- The baseline's guess at shots it can't see yet still uses the slider's
-  value (`engine.py`). Phase 3 moves it to the observation input.
+- The baseline's guess at shots it can't see yet reads its own delay from that
+  input (`ObservationView.perception_delay`). Observations from before the
+  input existed fall back to the slider's value.
+- The input is observation schema 8 (622 inputs). Older models (schemas 5–7,
+  621 inputs) still play, reading only their first 621 inputs, but can't be
+  trained further.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -182,8 +186,16 @@ to free the CPU, and resumes where it stopped.
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
   would share the CPU and finish no sooner.
 - Pausing finishes the current iteration (under a minute), saves, and closes
-  the worker processes.
-- The schedule, and each ship's progress, survive closing the game.
+  the worker processes. Training runs in its own process
+  (`src/training/ppo/service.py`); the screen is `src/Menus/train_pilots.py`,
+  under "Train AI" in the main menu.
+- The schedule, and each ship's progress, survive closing the game. The
+  schedule is `pilot_training.json` in the user's data; a ship's training
+  state is `<Ship>-01.ppo.pth` beside its model.
+- A ship's first turn moves whatever its slot holds (an old network, or a pilot
+  installed by hand) to `models_backup`, then makes a fresh copy of its
+  baseline. The Yehat prototype is retrained this way, with the new reward
+  (D10), rather than continued.
 - The screen shows each ship's state (waiting, copying, training, paused,
   done), iterations, and harm against its baseline.
 - This replaces Start All and the coordinated scheduler, which exist to batch
@@ -217,10 +229,32 @@ rules address both:
    anchor sensible play and stop pilots drifting into strategies that only work
    against other pilots.
 5. **A fixed panel to measure progress.** After each turn, fly the pilot
-   against every pool member and every baseline (about 20–40 fights per
-   pairing) and keep the results. A pilot that beats recent opponents but
-   loses to older ones is going in circles. Real progress is a gain across the
-   whole panel. The training screen shows this.
+   against every pool member and every baseline and keep the results. A pilot
+   that beats recent opponents but loses to older ones is going in circles.
+   Real progress is a gain across the whole panel. The training screen shows
+   this.
+
+How these are built (`src/training/ppo/league.py`):
+
+- The pool keeps each ship's last 5 saved pilots in
+  `<models>/pilot_pool/<Ship>/`. A main pilot is saved into it at the end of a
+  turn, if at least 10 iterations have passed since its last snapshot.
+- Each training fight meets the baseline with probability 0.5, or else a pool
+  version of the opponent ship. A quarter of pool picks are uniform; the rest
+  are weighted by a softmax of minus the pilot's recent net harm against each
+  version (temperature 0.5, an exponential average with weight 0.2 per fight).
+  Ships with no pool versions yet are always met as baselines.
+- After every full round of turns, one ship (in turn) trains an exploiter: 30
+  iterations from the main pilot's copy, against the newest snapshot of every
+  other ship's main pilot (or the baseline where there is none). It then joins
+  its ship's pool. An exploiter that doesn't finish in one turn continues after
+  the next round.
+- The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
+  20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
+  already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than
+  the 10-minute turn itself. Single pairings are noisy at 8 fights; the
+  averages the screen and log show (all baselines, the older half and the newer
+  half of the pool) pool hundreds of fights each.
 
 ### D9. The user plays against the Yehat before the other 24 ships train
 
@@ -285,11 +319,16 @@ involved.
 | Phase | Work | Depends on | Status |
 |---|---|---|---|
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
-| 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done, except the delay input and the baseline reading its own delay, which come with phase 3 |
-| 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Not started |
-| 4 | Training schedule and screen, opponent pool and panel (D7, D8) | 3 | Not started |
+| 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
+| 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
+| 4 | Training schedule and screen, opponent pool and panel (D7, D8) | 3 | Done; not yet run for a full turn |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Not started |
+
+A smoke run of phase 3 (the Yehat, in a scratch models folder) made a copy in
+4 minutes (4 rounds, 94.5% agreement with the baseline on its latest training
+frames) that scored −0.24 ± 0.22 net harm against the baseline, like the
+prototype's copy (−0.19 ± 0.18). Two PPO iterations then took 45 s each.
 
 Check at the next scheduled packaging run: `StarAI_Train.spec` excludes numpy,
 but the training code imports it.

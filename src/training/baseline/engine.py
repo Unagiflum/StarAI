@@ -1258,7 +1258,7 @@ class BaselineContext:
         enemy_forward = enemy.velocity_forward + own_forward
         enemy_right = enemy.velocity_right + own_right
         nose = self.enemy_block.heading - self.me.heading
-        delay = max(0, int(const.PERCEPTION_DELAY_FRAMES))
+        delay = max(0, self.view.perception_delay)
         shots = []
         for gun in sorted(set(weapon.gun_directions)):
             radians = math.radians(nose + gun)

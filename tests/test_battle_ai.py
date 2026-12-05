@@ -27,8 +27,10 @@ from src.training.model_loader import (
     validate_schema_metadata,
 )
 from src.training.contracts import (
-    COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS,
+    LEGACY_OBSERVATION_INPUT_SIZE,
+    OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
+    PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
 )
 from src.training.model_registry import (
     TrainingModelRepository,
@@ -130,6 +132,13 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
         validate_schema_metadata(
             {
                 "observation_schema_version": OBSERVATION_SCHEMA_VERSION - 1,
+                "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE,
+            }
+        )
+        validate_schema_metadata(
+            {
+                "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
+                "observation_input_size": OBSERVATION_INPUT_SIZE,
             }
         )
 
@@ -137,8 +146,15 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
             validate_schema_metadata(
                 {
                     "observation_schema_version": (
-                        min(COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS) - 1
+                        min(PLAYABLE_OBSERVATION_SCHEMA_VERSIONS) - 1
                     ),
+                }
+            )
+        with self.assertRaises(InferenceModelLoadError):
+            validate_schema_metadata(
+                {
+                    "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
+                    "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE,
                 }
             )
 

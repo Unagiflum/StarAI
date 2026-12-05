@@ -7,9 +7,18 @@ from dataclasses import dataclass
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 
 
-OBSERVATION_SCHEMA_VERSION = 7
-COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (5, 6, OBSERVATION_SCHEMA_VERSION)
-OBSERVATION_INPUT_SIZE = 621
+# Schema 8 appended the viewer's perception delay. Training continues only
+# from the current schema; a model saved with a legacy schema can still play,
+# reading only the first LEGACY_OBSERVATION_INPUT_SIZE inputs.
+OBSERVATION_SCHEMA_VERSION = 8
+COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7)
+PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
+    *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
+    OBSERVATION_SCHEMA_VERSION,
+)
+OBSERVATION_INPUT_SIZE = 622
+LEGACY_OBSERVATION_INPUT_SIZE = 621
 
 ACTION_SCHEMA_VERSION = 1
 ACTION_OUTPUT_SIZE = 24
@@ -39,6 +48,7 @@ ENEMY_SHIP_TYPE_OFFSET = 0
 SELF_SHIP_BLOCK_OFFSET = SHIP_TYPE_COUNT
 ENEMY_SHIP_BLOCK_OFFSET = SELF_SHIP_BLOCK_OFFSET + SHIP_BLOCK_SIZE
 OBJECT_SLOT_OFFSET = ENEMY_SHIP_BLOCK_OFFSET + SHIP_BLOCK_SIZE
+CONTEXT_OFFSET = OBJECT_SLOT_OFFSET + OBJECT_SLOT_COUNT * OBJECT_SLOT_SIZE
 
 SHIP_BLOCK_FIELDS = (
     "maximum_crew",
@@ -110,6 +120,11 @@ OBJECT_SLOT_FIELDS = (
     "current_hit_points",
 )
 
+# Facts about the viewer's controller rather than the battle: its perception
+# delay, as a share of const.PERCEPTION_DELAY_MAX_FRAMES.
+CONTEXT_FIELDS = ("perception_delay",)
+PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
+
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),
     ("planet", 1),
@@ -134,6 +149,7 @@ def _observation_field_names() -> tuple[str, ...]:
                 f"object.{group_name}.{slot_index}.{field_name}"
                 for field_name in OBJECT_SLOT_FIELDS
             )
+    names.extend(f"context.{field_name}" for field_name in CONTEXT_FIELDS)
     return tuple(names)
 
 

@@ -1,0 +1,324 @@
+"""PPO learning on the GPU (or CPU): the copy, the critic and the policy update.
+
+Settings are the prototype's (spec D5). They are constants, not player
+settings.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+import numpy as np
+
+from src.training import torch_backend
+from src.training.pilot_network import (
+    PILOT_HIDDEN_WIDTH,
+    PilotWeights,
+    build_pilot_network,
+    pilot_architecture_metadata,
+)
+from src.training.ppo.rollout import Fight
+
+
+# Discount per frame and GAE lambda.
+GAMMA = 0.998
+LAMBDA = 0.97
+POLICY_LEARNING_RATE = 2e-4
+CRITIC_LEARNING_RATE = 3e-4
+MINIBATCH = 8192
+EPOCHS = 4
+CLIP_LOW, CLIP_HIGH = 0.85, 1.15
+# An update stops early once the policy has moved this far (approximate KL).
+KL_STOP = 0.02
+ENTROPY_WEIGHT = 1e-3
+POLICY_GRADIENT_CLIP = 0.5
+CRITIC_GRADIENT_CLIP = 1.0
+# The first iterations train only the critic.
+WARMUP_ITERATIONS = 3
+# The penalty for straying from the copy: its weight, halving every
+# STRAY_HALF_LIFE iterations after the warmup, and off after STRAY_HALF_LIVES.
+STRAY_WEIGHT = 0.3
+STRAY_HALF_LIFE = 15
+STRAY_HALF_LIVES = 6
+# Copying: rescaling spreads get this floor, so constant inputs stay finite.
+SCALE_FLOOR = 1e-2
+COPY_EPOCHS = 12
+COPY_BATCH = 2048
+COPY_LEARNING_RATE = 1e-3
+COPY_WEIGHT_DECAY = 1e-4
+
+
+def stray_weight(iteration: int) -> float:
+    """The straying penalty's weight for the update at ``iteration`` (from 0)."""
+
+    after = int(iteration) - WARMUP_ITERATIONS
+    if after > STRAY_HALF_LIVES * STRAY_HALF_LIFE:
+        return 0.0
+    return STRAY_WEIGHT * 0.5 ** (max(0, after) / STRAY_HALF_LIFE)
+
+
+def advantages(fights: Sequence[Fight], values: np.ndarray) -> np.ndarray:
+    """GAE for every sample, fight by fight.
+
+    A life's end is terminal; a fight cut off at its length bootstraps from
+    the critic, so its last sample's advantage is left at 0 (and the sample
+    is not trained on, ``trainable_samples``).
+    """
+
+    out_all = []
+    start = 0
+    for fight in fights:
+        rewards, ends = fight.rewards, fight.ends
+        count = len(rewards)
+        value = values[start:start + count]
+        start += count
+        out = np.zeros(count, np.float32)
+        if count == 0:
+            out_all.append(out)
+            continue
+        last = out[-1] = rewards[-1] - value[-1] if ends[-1] else 0.0
+        for t in range(count - 2, -1, -1):
+            if ends[t]:
+                last = rewards[t] - value[t]
+            else:
+                last = rewards[t] + GAMMA * value[t + 1] - value[t] + GAMMA * LAMBDA * last
+            out[t] = last
+        out_all.append(out)
+    return np.concatenate(out_all) if out_all else np.zeros(0, np.float32)
+
+
+def trainable_samples(fights: Sequence[Fight]) -> np.ndarray:
+    """Indices of samples with a known successor: all but a fight's last,
+    unless its life ended there."""
+
+    keep = []
+    start = 0
+    for fight in fights:
+        count = len(fight)
+        if count:
+            keep.append(np.arange(start, start + count - 1))
+            if fight.ends[-1]:
+                keep.append(np.array([start + count - 1]))
+        start += count
+    return np.concatenate(keep) if keep else np.zeros(0, np.int64)
+
+
+def _critic(torch, input_size: int, device):
+    width = PILOT_HIDDEN_WIDTH
+    return torch.nn.Sequential(
+        torch.nn.Linear(input_size, width),
+        torch.nn.ReLU(),
+        torch.nn.Linear(width, width),
+        torch.nn.ReLU(),
+        torch.nn.Linear(width, 1),
+    ).to(device)
+
+
+def input_rescaling(observations: np.ndarray, chunk: int = 65536):
+    """Each input's mean and spread (plus ``SCALE_FLOOR``), in float64."""
+
+    total = np.zeros(observations.shape[1])
+    squares = np.zeros(observations.shape[1])
+    for start in range(0, len(observations), chunk):
+        part = np.asarray(observations[start:start + chunk], dtype=np.float64)
+        total += part.sum(0)
+        squares += (part * part).sum(0)
+    count = max(1, len(observations))
+    mean = total / count
+    spread = np.sqrt(np.maximum(squares / count - mean * mean, 0.0))
+    return mean.astype(np.float32), (spread + SCALE_FLOOR).astype(np.float32)
+
+
+def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int = 0) -> tuple[PilotWeights, float]:
+    """Train a pilot to choose the baseline's actions; return it and its last
+    loss. Rescaling comes from these observations."""
+
+    torch = torch_backend.require_torch()
+    torch.manual_seed(int(seed))
+    mean, scale = input_rescaling(observations)
+    network = build_pilot_network(
+        pilot_architecture_metadata(input_size=observations.shape[1]), device=device
+    )
+    with torch.no_grad():
+        network.input_mean.copy_(torch.as_tensor(mean))
+        network.input_scale.copy_(torch.as_tensor(scale))
+    # Kept as stored (float16) and widened a batch at a time.
+    inputs = torch.from_numpy(np.asarray(observations))
+    targets = torch.from_numpy(np.asarray(labels, np.int64))
+    count = len(inputs)
+    steps = max(1, COPY_EPOCHS * (count // COPY_BATCH))
+    optimizer = torch.optim.AdamW(
+        network.parameters(), COPY_LEARNING_RATE, weight_decay=COPY_WEIGHT_DECAY
+    )
+    schedule = torch.optim.lr_scheduler.OneCycleLR(
+        optimizer, COPY_LEARNING_RATE, total_steps=steps + 1
+    )
+    loss = torch.zeros(())
+    network.train()
+    for _ in range(steps):
+        rows = torch.randint(0, count, (min(COPY_BATCH, count),))
+        logits = network(inputs[rows].to(device).float())
+        loss = torch.nn.functional.cross_entropy(logits, targets[rows].to(device))
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        schedule.step()
+    network.eval()
+    return PilotWeights.from_network(network), float(loss)
+
+
+def agreement(pilot: PilotWeights, observations: np.ndarray, labels: np.ndarray) -> float:
+    """Share of observations where the pilot's likeliest action is the label."""
+
+    if len(labels) == 0:
+        return 0.0
+    choices = pilot.logits(np.asarray(observations, np.float32)).argmax(1)
+    return float(np.mean(choices == np.asarray(labels)))
+
+
+@dataclass(frozen=True)
+class UpdateStats:
+    samples: int
+    lives: int
+    fights: int
+    reward: float
+    explained_variance: float
+    entropy: float
+    approximate_kl: float
+    strayed: float
+    stray_weight: float
+    policy_updated: bool
+
+    @property
+    def reward_per_life(self) -> float:
+        return self.reward / max(1, self.lives)
+
+
+class PPOLearner:
+    """The policy, its copy (to stray from), the critic, and their optimizers."""
+
+    def __init__(self, copy: PilotWeights, *, device, policy: PilotWeights | None = None):
+        torch = self.torch = torch_backend.require_torch()
+        self.device = device
+        self.policy = (policy or copy).to_network(device)
+        self.teacher = copy.to_network(device)
+        self.teacher.eval()
+        for parameter in self.teacher.parameters():
+            parameter.requires_grad_(False)
+        self.critic = _critic(torch, copy.input_size, device)
+        self.policy_optimizer = torch.optim.Adam(
+            self.policy.parameters(), POLICY_LEARNING_RATE, eps=1e-5
+        )
+        self.critic_optimizer = torch.optim.Adam(
+            self.critic.parameters(), CRITIC_LEARNING_RATE, eps=1e-5
+        )
+
+    # ----- persistence ----------------------------------------------------
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "policy": self.policy.state_dict(),
+            "teacher": self.teacher.state_dict(),
+            "critic": self.critic.state_dict(),
+            "policy_optimizer": self.policy_optimizer.state_dict(),
+            "critic_optimizer": self.critic_optimizer.state_dict(),
+        }
+
+    def load_state_dict(self, state) -> None:
+        self.policy.load_state_dict(state["policy"])
+        self.teacher.load_state_dict(state["teacher"])
+        self.critic.load_state_dict(state["critic"])
+        self.policy_optimizer.load_state_dict(state["policy_optimizer"])
+        self.critic_optimizer.load_state_dict(state["critic_optimizer"])
+
+    def pilot(self) -> PilotWeights:
+        return PilotWeights.from_network(self.policy)
+
+    # ----- the update -----------------------------------------------------
+
+    def update(self, fights: Sequence[Fight], iteration: int, *, generator=None) -> UpdateStats:
+        torch = self.torch
+        functional = torch.nn.functional
+        device = self.device
+        fights = [fight for fight in fights if len(fight)]
+        inputs = torch.from_numpy(np.concatenate([f.observations for f in fights])).to(device)
+        actions = torch.from_numpy(np.concatenate([f.actions for f in fights])).to(device)
+        count = len(inputs)
+        with torch.no_grad():
+            values = torch.cat(
+                [self.critic(chunk.float()).squeeze(1) for chunk in inputs.split(65536)]
+            )
+            old_log = torch.cat(
+                [
+                    functional.log_softmax(self.policy.logits_from_standardized(chunk.float()), 1)
+                    for chunk in inputs.split(65536)
+                ]
+            )
+            old_log_prob = old_log.gather(1, actions[:, None]).squeeze(1)
+            entropy = float(-(old_log.exp() * old_log).sum(1).mean())
+            del old_log
+        value_array = values.cpu().numpy()
+        advantage = advantages(fights, value_array)
+        returns = torch.from_numpy(advantage + value_array).to(device)
+        explained = float(1 - np.var(advantage) / max(1e-8, np.var(advantage + value_array)))
+        normalized = torch.from_numpy(
+            (advantage - advantage.mean()) / (advantage.std() + 1e-8)
+        ).to(device)
+        keep = torch.from_numpy(trainable_samples(fights)).to(device)
+        stray = stray_weight(iteration)
+        approximate_kl = strayed = 0.0
+        stopped = iteration < WARMUP_ITERATIONS
+        policy_updated = False
+        for _ in range(EPOCHS):
+            order = keep[torch.randperm(len(keep), device=device, generator=generator)]
+            kls = []
+            for rows in order.split(MINIBATCH):
+                standardized = inputs[rows].float()
+                critic_loss = functional.mse_loss(self.critic(standardized).squeeze(1), returns[rows])
+                self.critic_optimizer.zero_grad()
+                critic_loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.critic.parameters(), CRITIC_GRADIENT_CLIP)
+                self.critic_optimizer.step()
+                if stopped:
+                    continue
+                log_prob_all = functional.log_softmax(
+                    self.policy.logits_from_standardized(standardized), 1
+                )
+                log_prob = log_prob_all.gather(1, actions[rows, None]).squeeze(1)
+                ratio = (log_prob - old_log_prob[rows]).exp()
+                gain = torch.min(
+                    ratio * normalized[rows],
+                    ratio.clamp(CLIP_LOW, CLIP_HIGH) * normalized[rows],
+                ).mean()
+                with torch.no_grad():
+                    teacher_log = functional.log_softmax(
+                        self.teacher.logits_from_standardized(standardized), 1
+                    )
+                distance = (teacher_log.exp() * (teacher_log - log_prob_all)).sum(1).mean()
+                policy_entropy = -(log_prob_all.exp() * log_prob_all).sum(1).mean()
+                loss = -gain + stray * distance - ENTROPY_WEIGHT * policy_entropy
+                self.policy_optimizer.zero_grad()
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.policy.parameters(), POLICY_GRADIENT_CLIP)
+                self.policy_optimizer.step()
+                policy_updated = True
+                kls.append(float((ratio - 1 - (log_prob - old_log_prob[rows])).mean()))
+                strayed = float(distance)
+            if kls:
+                approximate_kl = float(np.mean(kls))
+                stopped = stopped or approximate_kl > KL_STOP
+        lives = int(sum(float(f.ends.sum()) for f in fights)) + len(fights)
+        return UpdateStats(
+            samples=count,
+            lives=lives,
+            fights=len(fights),
+            reward=float(sum(float(f.rewards.sum()) for f in fights)),
+            explained_variance=explained,
+            entropy=entropy,
+            approximate_kl=approximate_kl,
+            strayed=strayed,
+            stray_weight=stray,
+            policy_updated=policy_updated,
+        )
+

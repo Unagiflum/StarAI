@@ -128,7 +128,7 @@ class ReplayBufferSizeHintTests(unittest.TestCase):
     def test_hint_uses_packed_replay_payload_size(self):
         self.assertEqual(_format_replay_buffer_size(20_000), "~50MB")
         self.assertEqual(_format_replay_buffer_size(30_000), "~75MB")
-        self.assertEqual(_format_replay_buffer_size(250_000), "~622MB")
+        self.assertEqual(_format_replay_buffer_size(250_000), "~623MB")
 
 
 class TrainingUIStateTests(unittest.TestCase):

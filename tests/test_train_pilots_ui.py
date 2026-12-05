@@ -1,0 +1,135 @@
+"""The pilot-training screen (spec D7) without starting training."""
+
+import os
+import queue
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+
+import src.const as const
+from src.Menus import train_pilots
+from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.ppo import service
+from src.training.ppo.schedule import Schedule, load_schedule, save_schedule
+
+
+class FakeProcess:
+    def __init__(self):
+        self.messages = []
+        self.alive = True
+        self.stop_requested = False
+
+    @property
+    def running(self):
+        return self.alive
+
+    @property
+    def pausing(self):
+        return self.stop_requested and self.alive
+
+    def pause(self):
+        self.stop_requested = True
+
+    def poll(self):
+        found, self.messages = self.messages, []
+        return found
+
+    def join(self, timeout=None):
+        pass
+
+
+class TrainingScreenTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        for name, value in (("USER_DATA_ROOT", root), ("MODELS_PATH", root / "models")):
+            patcher = mock.patch.object(const, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # Other test modules set pygame up when imported: leave it running.
+        pygame.init()
+        self.surface = pygame.display.set_mode((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+
+    def click(self, screen, position):
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position))
+
+    def test_ticking_and_ordering_ships_is_saved_on_leaving(self):
+        save_schedule(Schedule(ships=("Vux",), turn_minutes=5.0))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(screen.order[0], "Vux")
+        self.assertEqual(len(screen.order), len(SHIP_TYPE_CATALOG_ORDER))
+        screen.draw()
+
+        yehat = screen.order.index("Yehat")
+        self.click(screen, screen._check_rect(yehat).center)
+        self.click(screen, screen._move_rects(yehat)[0].center)
+        screen._back()
+
+        self.assertTrue(screen.finished)
+        saved = load_schedule()
+        self.assertGreater(yehat, 1)
+        self.assertEqual(saved.ships, ("Vux", "Yehat"))
+        self.assertEqual(screen.order[yehat - 1], "Yehat")
+        self.assertEqual(saved.turn_minutes, 5.0)
+
+    def test_nothing_starts_without_ships(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        with mock.patch.object(service, "TrainingProcess") as process:
+            screen._start_or_pause()
+
+        process.assert_not_called()
+        self.assertIn("Tick the ships", screen.log_lines[-1])
+
+    def test_leaving_while_training_pauses_first_and_leaves_once_stopped(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        process = screen.process = FakeProcess()
+        process.messages = [
+            {"kind": "turn", "ship": "Yehat", "role": "main"},
+            {"kind": "log", "text": "21:00 Yehat's turn: copy, iteration 0"},
+        ]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Copying")
+        screen.draw()
+
+        screen._back()
+        self.assertTrue(process.stop_requested)
+        self.assertFalse(screen.finished)
+        self.assertEqual(screen._state_label("Yehat")[0], "Copying...")
+
+        process.messages = [{"kind": "stopped", "error": None}]
+        process.alive = False
+        screen._poll()
+
+        self.assertTrue(screen.finished)
+        self.assertIsNone(screen.process)
+        self.assertIn("Training paused.", screen.log_lines)
+
+
+class ServiceTests(unittest.TestCase):
+    def test_an_empty_schedule_reports_and_stops(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        schedule_file = root / "pilot_training.json"
+        save_schedule(Schedule(), schedule_file)
+        messages = queue.Queue()
+
+        with mock.patch("src.training.windows_qos.request_current_process_below_normal_priority"):
+            service.run_schedule(str(schedule_file), str(root / "bundled"), str(root / "models"), messages, None, 1)
+
+        found = []
+        while not messages.empty():
+            found.append(messages.get())
+        self.assertIn("No ships are scheduled.", found[0]["text"])
+        self.assertEqual(found[-1], {"kind": "stopped", "error": None})
+
+
+if __name__ == "__main__":
+    unittest.main()

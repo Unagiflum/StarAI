@@ -13,11 +13,14 @@ from src.training import torch_backend
 from src.training.contracts import (
     ACTION_SCHEMA_METADATA,
     ACTION_SCHEMA_VERSION,
-    COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS,
+    LEGACY_OBSERVATION_INPUT_SIZE,
+    LEGACY_OBSERVATION_SCHEMA_VERSIONS,
+    PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
     VALUE_HEAD_STANDARD,
     OBSERVATION_INPUT_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
 )
+from src.training.pilot_network import build_pilot_network, is_pilot_architecture
 from src.training.model_registry import (
     MODEL_SLOT_COUNT,
     SLOT_EMPTY,
@@ -179,10 +182,16 @@ def load_inference_model(
         )
     )
     try:
-        config = value_network_config_from_architecture(architecture)
         device = torch_backend.training_device(device_choice)
-        model = build_value_network(config, device=device)
-        load_training_checkpoint(slot.pth_path, model, map_location=device)
+        if is_pilot_architecture(architecture):
+            model = build_pilot_network(architecture, device=device)
+            load_training_checkpoint(slot.pth_path, model, map_location=device)
+        else:
+            config = value_network_config_from_architecture(architecture)
+            model = build_value_network(config, device=device)
+            load_training_checkpoint(slot.pth_path, model, map_location=device)
+            if config.input_size != OBSERVATION_INPUT_SIZE:
+                model = _reading_first_inputs(model, config.input_size)
         model.eval()
     except Exception as exc:
         raise InferenceModelLoadError(str(exc)) from exc
@@ -203,6 +212,24 @@ def load_inference_model(
     )
 
 
+def _reading_first_inputs(model, input_size: int):
+    """``model`` fed only the first ``input_size`` observation inputs: a
+    model saved before later inputs were appended."""
+
+    torch = torch_backend.require_torch()
+
+    class FirstInputs(torch.nn.Module):
+        def __init__(self, inner, size):
+            super().__init__()
+            self.inner = inner
+            self.size = int(size)
+
+        def forward(self, observations):
+            return self.inner(observations[..., : self.size])
+
+    return FirstInputs(model, input_size)
+
+
 def metadata_for_slot(slot: TrainingModelSlot) -> Mapping[str, Any]:
     if isinstance(slot.metadata, Mapping):
         return slot.metadata
@@ -218,17 +245,23 @@ def metadata_for_slot(slot: TrainingModelSlot) -> Mapping[str, Any]:
 def validate_schema_metadata(metadata: Mapping[str, Any]) -> None:
     if not metadata:
         return
-    expected = {
-        "observation_input_size": OBSERVATION_INPUT_SIZE,
-        "action_schema_version": ACTION_SCHEMA_VERSION,
-    }
     observation_version = metadata.get("observation_schema_version")
     if (
         observation_version is not None
         and int(observation_version)
-        not in COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS
+        not in PLAYABLE_OBSERVATION_SCHEMA_VERSIONS
     ):
         raise InferenceModelLoadError("incompatible observation_schema_version")
+    legacy = (
+        observation_version is not None
+        and int(observation_version) in LEGACY_OBSERVATION_SCHEMA_VERSIONS
+    )
+    expected = {
+        "observation_input_size": (
+            LEGACY_OBSERVATION_INPUT_SIZE if legacy else OBSERVATION_INPUT_SIZE
+        ),
+        "action_schema_version": ACTION_SCHEMA_VERSION,
+    }
     for key, value in expected.items():
         if key in metadata and int(metadata[key]) != int(value):
             raise InferenceModelLoadError(f"incompatible {key}")

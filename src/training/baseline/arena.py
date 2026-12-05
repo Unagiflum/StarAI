@@ -389,6 +389,7 @@ def run_match(
     on_step=None,
     rebirth: bool = False,
     stop=None,
+    controllers: Mapping[int, object] | None = None,
 ) -> ArenaResult:
     """Fly one fixed-length fight between two baseline-controlled ships.
 
@@ -397,7 +398,9 @@ def run_match(
     ``rebirth`` lets Pkunk be reborn (``new_arena_battle``). ``stop``, if
     given, is called after every frame's ``on_step``; when it returns true
     the fight ends there, and the result's ``frames`` counts the frames
-    flown.
+    flown. ``controllers`` flies a side (1 or 2) with something other than
+    its baseline: anything with ``decide(observation) -> action index`` and
+    ``reset()``, such as a PPO pilot.
     """
 
     from src.Battle.computer_control import guard_computer_controls
@@ -416,9 +419,10 @@ def run_match(
     from src.training.observation import build_observation_context, encode_observation
 
     simulation, ledger = new_arena_battle(match, rebirth=rebirth)
+    given = dict(controllers or {})
     controllers = {
-        1: BaselineController(match.ship, match.variant, entry=match.entry),
-        2: BaselineController(match.opponent, entry=match.opponent_entry),
+        1: given.get(1) or BaselineController(match.ship, match.variant, entry=match.entry),
+        2: given.get(2) or BaselineController(match.opponent, entry=match.opponent_entry),
     }
     flown = {1: simulation.player1, 2: simulation.player2}
     tracker = HarmTracker()

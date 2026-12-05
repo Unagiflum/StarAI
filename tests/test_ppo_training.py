@@ -1,0 +1,257 @@
+"""PPO training pieces (spec D2, D5, D6, D10), without long runs."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import numpy as np
+
+import src.const as const
+from src.training import torch_backend
+from src.training.baseline import arena
+from src.training.contracts import OBSERVATION_INPUT_SIZE
+from src.training.harm import HARM_DAMAGE_ENEMY, HARM_DAMAGE_TAKEN, HARM_KILL_ENEMY, HARM_OWN_DEATH
+from src.training.model_registry import (
+    TrainingModelRepository,
+    metadata_from_state,
+    model_architecture_metadata,
+    pilot_training_state_path,
+)
+from src.training.pilot_network import INPUT_CLIP
+from src.training.ppo import rollout
+from src.training.ppo.rollout import Fight, RecordingPilot, net_harm, with_training_delays
+
+from test_pilot_network import random_pilot
+
+
+def fight(rewards, ends):
+    count = len(rewards)
+    return Fight(
+        observations=np.zeros((count, OBSERVATION_INPUT_SIZE), np.float16),
+        actions=np.zeros(count, np.int64),
+        rewards=np.asarray(rewards, np.float32),
+        ends=np.asarray(ends, np.float32),
+    )
+
+
+class RewardTests(unittest.TestCase):
+    def test_net_harm_is_dealt_minus_taken(self):
+        totals = {HARM_DAMAGE_ENEMY: 1.0, HARM_KILL_ENEMY: 0.5, HARM_DAMAGE_TAKEN: 0.25, HARM_OWN_DEATH: 1.0}
+        self.assertAlmostEqual(net_harm(totals), 0.25)
+
+    def test_training_delays_are_drawn_per_fight_within_the_range(self):
+        matches = arena.build_matches(["Yehat"], ["Spathi", "Vux"], [100_000, 100_001])
+        drawn = [with_training_delays(match) for match in matches]
+
+        delays = {d.ship_perception_delay for d in drawn} | {d.opponent_perception_delay for d in drawn}
+        self.assertTrue(delays <= set(range(0, const.PERCEPTION_DELAY_MAX_FRAMES + 1)))
+        self.assertGreater(len(delays), 1)
+        # The same fight always draws the same delays.
+        self.assertEqual(drawn, [with_training_delays(match) for match in matches])
+
+    def test_a_recorded_fight_credits_its_net_harm(self):
+        arena.apply_arena_settings()
+        pilot = random_pilot(width=32)
+        match = with_training_delays(arena.ArenaMatch("Yehat", "Spathi", 100_000))
+        recorder = RecordingPilot(pilot, seed=match.seed)
+
+        arena.run_match(match, frames=240, on_step=recorder.on_step, rebirth=True, controllers={1: recorder})
+        recorded = recorder.fight()
+
+        self.assertGreater(len(recorded), 0)
+        self.assertEqual(recorded.observations.shape, (len(recorded), OBSERVATION_INPUT_SIZE))
+        self.assertTrue(np.all(np.abs(recorded.observations.astype(np.float32)) <= INPUT_CLIP))
+        self.assertTrue(set(recorded.ends.tolist()) <= {0.0, 1.0})
+        if not recorded.ends.any():
+            self.assertAlmostEqual(
+                float(recorded.rewards.sum()), net_harm(recorder.harm.totals), places=4
+            )
+
+
+class AdvantageTests(unittest.TestCase):
+    def test_a_life_that_ends_is_terminal_and_a_cut_off_fight_bootstraps(self):
+        from src.training.ppo.learner import GAMMA, LAMBDA, advantages, trainable_samples
+
+        ended = fight([0.0, 1.0], [0, 1])
+        cut = fight([0.0, 0.0], [0, 0])
+        values = np.array([0.5, 0.25, 0.1, 0.2], np.float32)
+
+        result = advantages([ended, cut], values)
+
+        last = 1.0 - 0.25
+        self.assertAlmostEqual(result[1], last)
+        self.assertAlmostEqual(result[0], 0.0 + GAMMA * 0.25 - 0.5 + GAMMA * LAMBDA * last, places=6)
+        # The cut-off fight's last sample has no successor: not trained on.
+        self.assertEqual(result[3], 0.0)
+        self.assertEqual(trainable_samples([ended, cut]).tolist(), [0, 1, 2])
+
+    def test_the_straying_penalty_halves_then_stops(self):
+        from src.training.ppo import learner
+
+        self.assertEqual(learner.stray_weight(0), learner.STRAY_WEIGHT)
+        self.assertEqual(learner.stray_weight(learner.WARMUP_ITERATIONS), learner.STRAY_WEIGHT)
+        self.assertAlmostEqual(
+            learner.stray_weight(learner.WARMUP_ITERATIONS + learner.STRAY_HALF_LIFE),
+            learner.STRAY_WEIGHT / 2,
+        )
+        last = learner.WARMUP_ITERATIONS + learner.STRAY_HALF_LIVES * learner.STRAY_HALF_LIFE
+        self.assertGreater(learner.stray_weight(last), 0.0)
+        self.assertEqual(learner.stray_weight(last + 1), 0.0)
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class LearnerTests(unittest.TestCase):
+    def synthetic_fights(self, count=3, length=40, seed=0):
+        rng = np.random.default_rng(seed)
+        fights = []
+        for _ in range(count):
+            ends = np.zeros(length, np.float32)
+            ends[length // 2] = 1
+            fights.append(
+                Fight(
+                    observations=rng.normal(0, 1, (length, OBSERVATION_INPUT_SIZE)).astype(np.float16),
+                    actions=rng.integers(0, 24, length).astype(np.int64),
+                    rewards=rng.normal(0, 1, length).astype(np.float32),
+                    ends=ends,
+                )
+            )
+        return fights
+
+    def test_the_policy_waits_for_the_critic_then_learns(self):
+        from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
+
+        copy = random_pilot(width=512)
+        learner = PPOLearner(copy, device="cpu")
+        fights = self.synthetic_fights()
+
+        warm = learner.update(fights, 0)
+        np.testing.assert_array_equal(learner.pilot().layers[-1][0], copy.layers[-1][0])
+        trained = learner.update(fights, WARMUP_ITERATIONS)
+
+        self.assertFalse(warm.policy_updated)
+        self.assertTrue(trained.policy_updated)
+        self.assertFalse(np.array_equal(learner.pilot().layers[-1][0], copy.layers[-1][0]))
+        self.assertEqual(trained.fights, 3)
+        self.assertEqual(trained.lives, 6)
+
+    def test_a_copy_learns_the_labels_rescaling(self):
+        from src.training.ppo import learner
+
+        rng = np.random.default_rng(1)
+        observations = rng.normal(3.0, 2.0, (4096, OBSERVATION_INPUT_SIZE)).astype(np.float16)
+        labels = rng.integers(0, 24, 4096)
+
+        pilot, loss = learner.fit_copy(observations, labels, device="cpu")
+
+        self.assertTrue(np.isfinite(loss))
+        self.assertEqual(pilot.input_size, OBSERVATION_INPUT_SIZE)
+        np.testing.assert_allclose(pilot.mean, 3.0, atol=0.2)
+        np.testing.assert_allclose(pilot.scale, 2.0 + learner.SCALE_FLOOR, atol=0.2)
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class SlotTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.repository = TrainingModelRepository(root / "bundled", root / "models")
+
+    def old_network(self, ship="Yehat"):
+        self.repository.create_or_update_user_model(
+            metadata_from_state(
+                ship=ship, slot=1, description="old", architecture=model_architecture_metadata(8, 1), training={}
+            )
+        )
+
+    def test_training_leaves_a_slot_with_another_model_alone_unless_told(self):
+        from src.training.ppo import trainer
+
+        self.old_network()
+        with self.assertRaises(trainer.SlotInUseError):
+            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+
+        training = trainer.ShipTraining(
+            "Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None, replace_existing=True
+        )
+        self.addCleanup(training.close)
+
+        backups = list((self.repository.user_dir.parent / "models_backup").glob("Yehat-01_*/Yehat-01.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertFalse(self.repository.slot_for("Yehat", 1).exists)
+
+    def test_training_moves_a_hand_installed_pilot_aside_rather_than_overwrite_it(self):
+        from src.training.ppo import trainer
+
+        trainer.install_pilot("Yehat", random_pilot(width=16), 1, repository=self.repository)
+        with self.assertRaises(trainer.SlotInUseError):
+            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+
+        training = trainer.ShipTraining(
+            "Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None, replace_existing=True
+        )
+        self.addCleanup(training.close)
+
+        backups = list((self.repository.user_dir.parent / "models_backup").glob("Yehat-01_*/Yehat-01.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(training.stage, trainer.STAGE_COPY)
+
+    def test_a_saved_pilot_plays_in_the_game_and_training_resumes_where_it_stopped(self):
+        from src.training.model_loader import load_inference_model
+        from src.training.ppo import learner as ppo_learner
+        from src.training.ppo import trainer
+        from src.training.pilot_network import PilotWeights
+
+        copy = random_pilot(width=512)
+        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        training.state["copy"] = trainer.pilot_arrays(copy)
+        training.state["stage"] = trainer.STAGE_PPO
+        training.learner = ppo_learner.PPOLearner(copy, device="cpu")
+        training.learner.update(LearnerTests().synthetic_fights(), ppo_learner.WARMUP_ITERATIONS)
+        training.state["iteration"] = 7
+        pilot = training.learner.pilot()
+        training._save(pilot, note="test")
+
+        slot = self.repository.slot_for("Yehat", 1)
+        self.assertTrue(trainer.is_pilot_slot(slot))
+        self.assertTrue(pilot_training_state_path(slot.pth_path).exists())
+        loaded = load_inference_model(slot, device_choice="cpu")
+        played = PilotWeights.from_network(loaded.model)
+        np.testing.assert_array_equal(played.layers[-1][0], pilot.layers[-1][0])
+
+        resumed = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(resumed.close)
+        resumed._ensure_learner()
+        self.assertEqual(resumed.iteration, 7)
+        self.assertEqual(resumed.stage, trainer.STAGE_PPO)
+        np.testing.assert_array_equal(resumed.learner.pilot().layers[0][0], pilot.layers[0][0])
+        np.testing.assert_array_equal(
+            trainer.pilot_from_arrays(resumed.state["copy"]).layers[0][0], copy.layers[0][0]
+        )
+
+    def test_a_prototype_pilot_installs_with_the_delay_input(self):
+        from src.training.model_loader import load_inference_model
+        from src.training.ppo import trainer
+        from src.training.pilot_network import PilotWeights
+
+        old = random_pilot(input_size=OBSERVATION_INPUT_SIZE - 1, width=16)
+        self.old_network()
+        with self.assertRaises(trainer.SlotInUseError):
+            trainer.install_pilot("Yehat", old, 1, repository=self.repository)
+        trainer.install_pilot("Yehat", old, 1, repository=self.repository, replace_existing=True, log=lambda _: None)
+
+        loaded = load_inference_model(self.repository.slot_for("Yehat", 1), device_choice="cpu")
+        played = PilotWeights.from_network(loaded.model)
+        observation = np.random.default_rng(2).normal(0, 1, OBSERVATION_INPUT_SIZE - 1)
+        np.testing.assert_allclose(
+            played.logits(np.append(observation, 0.5)), old.logits(observation), rtol=1e-5, atol=1e-6
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -46,6 +46,7 @@ class UnseenShotTests(unittest.TestCase):
     def context(self, *, nose=180.0, distance=500.0, closing=10.0):
         context = _rule_context("Spathi", enemy=_seen(0.0, distance, closing=closing), enemy_name="Yehat")
         context.view.enemy_block.heading = nose
+        context.view.perception_delay = const.PERCEPTION_DELAY_FRAMES
         return context
 
     def test_shots_along_a_nose_pointed_at_me_come_at_me(self):

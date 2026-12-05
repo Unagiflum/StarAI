@@ -23,6 +23,7 @@ from src.training.contracts import (
     OBJECT_SLOT_GROUPS,
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
+    PERCEPTION_DELAY_INDEX,
     SELF_SHIP_BLOCK_OFFSET,
     SHIP_BLOCK_FIELDS,
     SHIP_TYPE_CATALOG_ORDER,
@@ -275,6 +276,16 @@ class ObservationView:
         self.me = ShipBlock(values, SELF_SHIP_BLOCK_OFFSET)
         self.enemy_block = ShipBlock(values, ENEMY_SHIP_BLOCK_OFFSET)
         self._groups: dict[str, tuple[ObservedObject, ...]] = {}
+
+    @property
+    def perception_delay(self) -> int:
+        """My perception delay in frames, from its observation input."""
+
+        if len(self.values) <= PERCEPTION_DELAY_INDEX:
+            return int(const.PERCEPTION_DELAY_FRAMES)
+        return int(
+            round(float(self.values[PERCEPTION_DELAY_INDEX]) * const.PERCEPTION_DELAY_MAX_FRAMES)
+        )
 
     @property
     def enemy_ship_type(self) -> str | None:

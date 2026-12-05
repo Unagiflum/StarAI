@@ -487,14 +487,26 @@ class DeploymentResult:
     attempts: int = 0
 
 
-def measure(match, full=True):
+def measure(match, full=True, *, controllers=None, on_step=None):
     """Fly one fight with rebirth on; with ``full`` False, stop when the
-    deployment ends."""
+    deployment ends. ``controllers`` is passed to ``arena.run_match``;
+    ``on_step``, if given, follows the fight after the deployment does."""
 
     deployment = Deployment()
     stop = None if full else (lambda: deployment.lost)
+
+    def step(simulation):
+        deployment.on_step(simulation)
+        if on_step is not None:
+            on_step(simulation)
+
     legacy = arena.run_match(
-        match, frames=deployment_frames(match.ship), on_step=deployment.on_step, rebirth=True, stop=stop
+        match,
+        frames=deployment_frames(match.ship),
+        on_step=step,
+        rebirth=True,
+        stop=stop,
+        controllers=controllers,
     )
     totals = deployment.harm.totals
     full_fight = full or not deployment.lost

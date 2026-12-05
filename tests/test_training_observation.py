@@ -1,5 +1,6 @@
 import math
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,7 +10,9 @@ from src.training.contracts import (
     ENEMY_SHIP_BLOCK_OFFSET,
     OBJECT_SLOT_FIELDS,
     OBJECT_SLOT_GROUPS,
+    CONTEXT_OFFSET,
     OBJECT_SLOT_OFFSET,
+    PERCEPTION_DELAY_INDEX,
     OBSERVATION_FIELD_NAMES,
     OBSERVATION_INPUT_SIZE,
     SELF_SHIP_BLOCK_OFFSET,
@@ -250,7 +253,25 @@ class TrainingObservationTests(unittest.TestCase):
             1.0,
         )
         self.assertEqual(sum(observation[: len(SHIP_TYPE_CATALOG_ORDER)]), 1.0)
-        self.assertTrue(all(value == 0.0 for value in observation[OBJECT_SLOT_OFFSET:]))
+        self.assertTrue(
+            all(value == 0.0 for value in observation[OBJECT_SLOT_OFFSET:CONTEXT_OFFSET])
+        )
+
+    def test_the_last_input_is_the_viewers_perception_delay(self):
+        trainee = _ship("Earthling")
+        enemy = _ship("Mycon")
+
+        with mock.patch.object(const, "PERCEPTION_DELAY_FRAMES", 5):
+            setting = encode_observation(trainee, enemy, frame_id=100)
+            trainee.perception_delay_frames = 10
+            own = encode_observation(trainee, enemy, frame_id=100)
+            trainee.perception_delay_frames = 0
+            none = encode_observation(trainee, enemy, frame_id=100)
+
+        self.assertEqual(PERCEPTION_DELAY_INDEX, OBSERVATION_INPUT_SIZE - 1)
+        self.assertEqual(setting[PERCEPTION_DELAY_INDEX], 0.5)
+        self.assertEqual(own[PERCEPTION_DELAY_INDEX], 1.0)
+        self.assertEqual(none[PERCEPTION_DELAY_INDEX], 0.0)
 
     def test_ship_block_encodes_general_runtime_values(self):
         trainee = _ship(
