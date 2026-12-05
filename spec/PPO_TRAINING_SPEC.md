@@ -300,6 +300,12 @@ How these are built (`src/training/ppo/league.py`):
   turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
   Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
   the time.)
+- Exploiter turns wait until every scheduled ship has a main pilot in the pool,
+  after the first round of turns; ship turns before then don't count towards
+  the 5. (Decided 2026-12-05: an exploiter hunts the other ships' pilots, and
+  in the first round most ships have none yet, so it would only learn to beat
+  baselines, which the main pilots already do. The first run spent its first
+  exploiter turn that way.)
 - The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
   20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
   already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than

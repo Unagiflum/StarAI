@@ -3,7 +3,8 @@ how long each turn lasts.
 
 Ships take turns, so every ship improves early. After every
 ``EXPLOITER_EVERY_TURNS`` ship turns one ship, in rotation, trains an
-exploiter for a turn (spec D8). The schedule and its place survive
+exploiter for a turn (spec D8), once every scheduled ship has a main pilot
+in the opponent pool for exploiters to hunt. The schedule and its place survive
 closing the game: it lives in ``pilot_training.json`` in the user's data,
 and the training log in ``pilot_training.log`` beside it.
 """
@@ -69,10 +70,14 @@ class Schedule:
         next_index = ships.index(current) if current in ships else 0
         return replace(self, ships=ships, next_index=next_index, next_exploiter=0)
 
-    def next_ship(self, finished: Mapping[str, bool]) -> tuple[str | None, "Schedule"]:
+    def next_ship(
+        self, finished: Mapping[str, bool], exploiters_ready: bool = True
+    ) -> tuple[str | None, "Schedule"]:
         """The next ship to train and the schedule after its turn starts.
 
         Ships at their target are skipped; ``None`` when every ship is done.
+        Until ``exploiters_ready`` (every scheduled ship has a main pilot in
+        the pool) turns don't count towards an exploiter turn.
         """
 
         count = len(self.ships)
@@ -83,8 +88,9 @@ class Schedule:
                 continue
             following = index + 1
             wrapped = following >= count
-            turns = self.turns_since_exploiter + 1
-            due = self.exploiters and turns >= EXPLOITER_EVERY_TURNS
+            counting = self.exploiters and exploiters_ready
+            turns = self.turns_since_exploiter + int(counting)
+            due = counting and turns >= EXPLOITER_EVERY_TURNS
             return ship, replace(
                 self,
                 next_index=following % count,
@@ -94,10 +100,11 @@ class Schedule:
             )
         return None, self
 
-    def next_exploiter_ship(self) -> tuple[str | None, "Schedule"]:
-        """The ship whose exploiter trains now, if one is due."""
+    def next_exploiter_ship(self, ready: bool = True) -> tuple[str | None, "Schedule"]:
+        """The ship whose exploiter trains now, if one is due and ``ready``
+        (every scheduled ship has a main pilot in the pool)."""
 
-        if not (self.exploiters and self.exploiter_due and self.ships):
+        if not (ready and self.exploiters and self.exploiter_due and self.ships):
             return None, self
         index = self.next_exploiter % len(self.ships)
         return self.ships[index], self
