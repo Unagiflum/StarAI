@@ -230,13 +230,13 @@ class TrainingScreen:
         self.turn_slider = ui_slider.Slider(
             x, strip_y, slider_width,
             TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
-            "Iterations per turn", is_int=True, height=strip_height,
+            "Iterations per Turn", is_int=True, height=strip_height,
         )
         x += slider_width + gap
         self.target_slider = ui_slider.Slider(
             x, strip_y, slider_width,
             TARGET_ITERATIONS_RANGE[0], 400, min(400, self.schedule.target_iterations),
-            "Iterations per ship", is_int=True, step=10, height=strip_height,
+            "Total Iterations", is_int=True, step=10, height=strip_height,
         )
         x += slider_width + gap
         self.exploiter_box = ui_button.Checkbox(
