@@ -30,6 +30,29 @@ from src.UI import ui, ui_button, ui_slider
 TITLE = "Train AI Pilots"
 LOG_LINES = 7
 PROGRESS_REFRESH_SECONDS = 5.0
+HEADERS = (
+    ("ship", "Ship (turn order)"), ("state", "State"), ("iterations", "Iterations"),
+    ("harm", "vs baseline"), ("pace", "Pace P90"), ("panel", "vs pool"), ("move", "Order"),
+)
+HEADER_TOOLTIPS = {
+    "harm": (
+        "Net harm (harm dealt minus harm taken) of the pilot minus the baseline's, flying "
+        "this ship in the same 200 held-out fights, with a 95% margin. Green: clearly "
+        "better than the baseline; red: clearly worse. Checked after the copy and every "
+        "10 iterations."
+    ),
+    "pace": (
+        "From the same check: the 90th percentile of the pilot's longest spell without "
+        "pressuring the opponent, in seconds, with the baseline's in brackets. Red: over "
+        "the ship's pace limit (15 s; Mycon 30 s) and quieter than the baseline, a sign "
+        "of fleeing. The log names the opponents it runs from."
+    ),
+    "panel": (
+        "Net harm per fight against the newer half of the opponent pool (every ship's "
+        "recent pilots), from the panel flown at the end of the ship's last turn. "
+        "Positive: it does more harm than it takes against current pilots."
+    ),
+}
 
 
 def _background():
@@ -73,8 +96,9 @@ class TrainingScreen:
             "state": self.table_left + int(0.15 * width),
             "iterations": self.table_left + int(0.25 * width),
             "harm": self.table_left + int(0.32 * width),
-            "panel": self.table_left + int(0.43 * width),
-            "move": self.table_left + int(0.53 * width),
+            "pace": self.table_left + int(0.42 * width),
+            "panel": self.table_left + int(0.50 * width),
+            "move": self.table_left + int(0.57 * width),
         }
         right = int(0.68 * width)
         control_width = int(0.27 * width)
@@ -109,7 +133,7 @@ class TrainingScreen:
         return pygame.Rect(
             self.table_left,
             self.table_top + (index + 1) * self.row_height,
-            self.columns["move"] + int(0.06 * const.SCREEN_WIDTH) - self.table_left,
+            self.columns["move"] + int(0.045 * const.SCREEN_WIDTH) - self.table_left,
             self.row_height - 2,
         )
 
@@ -238,6 +262,22 @@ class TrainingScreen:
                     self.order[index + 1], self.order[index] = ship, self.order[index + 1]
                     return
 
+    def _header_rect(self, column):
+        text = dict(HEADERS)[column]
+        width, height = self.small.size(text)
+        return pygame.Rect(self.columns[column], self.table_top + 4, width, height)
+
+    def _pace_label(self, progress):
+        """The pilot's pace P90 and the baseline's, red when the pilot is
+        over the ship's limit and quieter than the baseline."""
+
+        if progress.pace_p90 is None or progress.baseline_pace_p90 is None:
+            return None
+        pilot, baseline = float(progress.pace_p90), float(progress.baseline_pace_p90)
+        limit = float(progress.pace_limit) if progress.pace_limit is not None else None
+        fleeing = limit is not None and pilot > limit and pilot > baseline
+        return f"{pilot:.1f}s ({baseline:.1f})", (ui.RED if fleeing else ui.WHITE)
+
     def _state_label(self, ship):
         progress = self.progress[ship]
         if self.current and self.current[0] == ship:
@@ -262,13 +302,8 @@ class TrainingScreen:
         else:
             self.screen.fill(ui.BG_COLOR)
         ui.draw_title(self.screen, TITLE, self.title_font_size, int(0.06 * const.SCREEN_HEIGHT))
-        header_y = self.table_top + 4
-        headers = (
-            ("ship", "Ship (turn order)"), ("state", "State"), ("iterations", "Iterations"),
-            ("harm", "vs baseline"), ("panel", "vs pool"), ("move", "Order"),
-        )
-        for column, text in headers:
-            self.screen.blit(self.small.render(text, True, ui.LIGHT_GREY), (self.columns[column], header_y))
+        for column, text in HEADERS:
+            self.screen.blit(self.small.render(text, True, ui.LIGHT_GREY), self._header_rect(column).topleft)
         mouse = pygame.mouse.get_pos()
         turn = 0
         for index, ship in enumerate(self.order):
@@ -299,6 +334,9 @@ class TrainingScreen:
                     self.font.render(f"{difference:+.2f} ±{half:.2f}", True, color),
                     (self.columns["harm"], row.y + 3),
                 )
+            pace = self._pace_label(progress)
+            if pace is not None:
+                self.screen.blit(self.font.render(pace[0], True, pace[1]), (self.columns["pace"], row.y + 3))
             pool_net = progress.panel.get("pool_newer") if progress.panel else None
             if pool_net is not None:
                 self.screen.blit(
@@ -331,6 +369,10 @@ class TrainingScreen:
         for line in lines:
             self.screen.blit(self.small.render(line, True, ui.LIGHT_GREY), (self.log_rect.x + 6, y))
             y += self.small.get_linesize()
+        for column, tooltip in HEADER_TOOLTIPS.items():
+            anchor = self._header_rect(column)
+            if anchor.collidepoint(mouse):
+                ui.draw_tooltip(self.screen, self.small, tooltip, mouse, anchor)
         pygame.display.flip()
 
     def _wrapped_log(self):

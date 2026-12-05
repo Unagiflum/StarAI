@@ -1,8 +1,9 @@
 """The training schedule (spec D7): which ships train, in what order, and
 how long each turn lasts.
 
-Ships take turns, so every ship improves early. After every full round one
-ship also trains an exploiter (spec D8). The schedule and its place survive
+Ships take turns, so every ship improves early. After every
+``EXPLOITER_EVERY_TURNS`` ship turns one ship, in rotation, trains an
+exploiter for a turn (spec D8). The schedule and its place survive
 closing the game: it lives in ``pilot_training.json`` in the user's data.
 """
 
@@ -23,6 +24,9 @@ DEFAULT_TURN_MINUTES = 10.0
 TURN_MINUTES_RANGE = (2.0, 60.0)
 DEFAULT_TARGET_ITERATIONS = 200
 TARGET_ITERATIONS_RANGE = (10, 1000)
+# An exploiter turn comes after this many ship turns: about a fifth of the
+# time, so most ships get an exploiter in a full run.
+EXPLOITER_EVERY_TURNS = 5
 
 
 def schedule_path() -> Path:
@@ -39,10 +43,11 @@ class Schedule:
     # Where the rotation stands: the next ship's place in ``ships``.
     next_index: int = 0
     rounds: int = 0
-    # The next ship (place in ``ships``) to train an exploiter, and whether
-    # the round's exploiter is still due.
+    # The next ship (place in ``ships``) to train an exploiter, whether an
+    # exploiter turn is due, and ship turns since the last one was due.
     next_exploiter: int = 0
     exploiter_due: bool = False
+    turns_since_exploiter: int = 0
 
     def with_ships(self, ships: Sequence[str]) -> "Schedule":
         ships = tuple(ship for ship in dict.fromkeys(ships) if ship in SHIP_TYPE_CATALOG_ORDER)
@@ -64,11 +69,14 @@ class Schedule:
                 continue
             following = index + 1
             wrapped = following >= count
+            turns = self.turns_since_exploiter + 1
+            due = self.exploiters and turns >= EXPLOITER_EVERY_TURNS
             return ship, replace(
                 self,
                 next_index=following % count,
                 rounds=self.rounds + int(wrapped),
-                exploiter_due=self.exploiter_due or (wrapped and self.exploiters),
+                exploiter_due=self.exploiter_due or due,
+                turns_since_exploiter=0 if due else turns,
             )
         return None, self
 
@@ -85,7 +93,7 @@ class Schedule:
         return replace(self, next_exploiter=(self.next_exploiter + 1) % count, exploiter_due=False)
 
     def exploiter_paused(self) -> "Schedule":
-        """An unfinished exploiter waits for the next round."""
+        """An unfinished exploiter waits for the next exploiter turn."""
 
         return replace(self, exploiter_due=False)
 
@@ -125,6 +133,7 @@ class Schedule:
             rounds=max(0, number("rounds", int)),
             next_exploiter=number("next_exploiter", int) % count,
             exploiter_due=bool(data.get("exploiter_due", False)),
+            turns_since_exploiter=max(0, number("turns_since_exploiter", int)),
         )
 
 
@@ -151,6 +160,10 @@ class ShipProgress:
     iteration: int = 0
     net_difference: float | None = None
     net_half_width: float | None = None
+    # From the same check: P90s of the longest quiet spells, in seconds.
+    pace_p90: float | None = None
+    baseline_pace_p90: float | None = None
+    pace_limit: float | None = None
     panel: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -173,11 +186,15 @@ def read_progress(ship: str, user_dir: Path, slot: int = 1) -> ShipProgress:
     training = metadata.get("training", {}) if isinstance(metadata.get("training"), Mapping) else {}
     latest = training.get("latest_evaluation") if isinstance(training.get("latest_evaluation"), Mapping) else {}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
+    pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
     return ShipProgress(
         ship=ship,
         stage=str(progress.get("stage", "ppo")),
         iteration=int(progress.get("completed_batches", 0) or 0),
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),
+        pace_p90=pace.get("pilot_p90"),
+        baseline_pace_p90=pace.get("baseline_p90"),
+        pace_limit=pace.get("limit"),
         panel=panel,
     )

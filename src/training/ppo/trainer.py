@@ -33,7 +33,7 @@ import numpy as np
 import src.const as const
 from src.persistence import atomic_write_json
 from src.training import torch_backend
-from src.training.baseline import arena
+from src.training.baseline import arena, deployment
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import (
     TrainingModelRepository,
@@ -158,6 +158,35 @@ def paired_difference(base: Sequence[float], other: Sequence[float]) -> tuple[fl
     if len(differences) < 2:
         return float(differences.mean()) if len(differences) else 0.0, math.inf
     return float(differences.mean()), float(1.96 * differences.std(ddof=1) / math.sqrt(len(differences)))
+
+
+def pace_summary(ship: str, base, rows) -> dict[str, Any]:
+    """How the pilot's longest quiet spells (``deployment.Pace``) compare
+    with the baseline's in the same fights: P90s and shares over the ship's
+    pace limit, in seconds, and the opponents where the pilot goes over the
+    limit in more fights than the baseline, most first."""
+
+    limit = deployment.pace_limit(ship)
+
+    def over(row) -> bool:
+        return row.longest_gap > limit
+
+    quieter = []
+    for opponent in SHIP_TYPE_CATALOG_ORDER:
+        mine = [row for row in rows if row.opponent == opponent]
+        theirs = [row for row in base if row.opponent == opponent]
+        mine_over, theirs_over = sum(map(over, mine)), sum(map(over, theirs))
+        if mine_over > theirs_over:
+            quieter.append([opponent, mine_over, theirs_over, len(mine)])
+    quieter.sort(key=lambda item: item[2] - item[1])
+    return {
+        "limit": limit / const.FPS,
+        "pilot_p90": deployment.p90_gap(rows) / const.FPS,
+        "baseline_p90": deployment.p90_gap(base) / const.FPS,
+        "pilot_over": deployment.cell_share(rows, over),
+        "baseline_over": deployment.cell_share(base, over),
+        "quieter": quieter,
+    }
 
 
 def summarize(rows) -> dict[str, float]:
@@ -369,6 +398,7 @@ class ShipTraining:
             "dealt_difference": dealt_difference,
             "dealt_half_width": dealt_half,
             "by_opponent": by_opponent,
+            "pace": pace_summary(self.ship, base, rows),
         }
 
     def _report(self, result: Mapping[str, Any], tag: str) -> None:
@@ -379,6 +409,18 @@ class ShipTraining:
             f"{base['dealt']:.3f}, taken {base['taken']:.3f}): "
             f"{result['net_difference']:+.3f} ±{result['net_half_width']:.3f}"
         )
+        pace = result["pace"]
+        line = (
+            f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
+            f"{pace['baseline_p90']:.1f}s, limit {pace['limit']:.0f}s); over the limit in "
+            f"{pace['pilot_over']:.0%} of fights (baseline {pace['baseline_over']:.0%})"
+        )
+        if pace["quieter"]:
+            line += "; over it more often than the baseline vs " + ", ".join(
+                f"{opponent} {mine}/{count} (baseline {theirs})"
+                for opponent, mine, theirs, count in pace["quieter"]
+            )
+        self.log(line)
 
     # ----- stages ---------------------------------------------------------
 
@@ -547,21 +589,31 @@ class ShipTraining:
             self.pool.add(self.ship, pilot, kind=ROLE_MAIN, iteration=self.iteration)
             self.state["last_snapshot"] = self.iteration
         path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
-        jobs = ppo_league.panel_jobs(self.ship, path, self.pool)
+        include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
+        jobs = ppo_league.panel_jobs(self.ship, path, self.pool, include_kept=include_kept)
         rows = list(pool.map(evaluate, [job for job, _name in jobs], chunksize=1))
         summary = ppo_league.summarize_panel([name for _job, name in jobs], rows, self.pool)
         summary["iteration"] = self.iteration
         self.state["panels"].append(summary)
-        def shown(value):
-            return "-" if value is None else f"{value:+.3f}"
-
-        self.log(
-            f"{self.ship} panel at iteration {self.iteration}: net harm vs baselines "
-            f"{shown(summary['baselines'])}, vs older pool versions {shown(summary['pool_older'])}, "
-            f"vs newer {shown(summary['pool_newer'])} ({summary['pool_versions']} versions)"
-        )
+        self.log(_panel_line(self.ship, summary))
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         return summary
+
+
+def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:
+    def shown(value):
+        return "-" if value is None else f"{value:+.3f}"
+
+    kept = summary.get("pool_kept")
+    pace = summary.get("pace_p90")
+    return (
+        f"{ship} panel at iteration {summary['iteration']}: net harm vs baselines "
+        f"{shown(summary['baselines'])}; vs the newest pool versions, older half "
+        f"{shown(summary['pool_older'])}, newer half {shown(summary['pool_newer'])}"
+        + ("" if kept is None else f"; vs kept older versions {shown(kept)}")
+        + f" ({summary['pool_versions']} versions); P90 quiet spell "
+        + ("-" if pace is None else f"{pace:.1f}s")
+    )
 
 
 def _read_state(path: Path) -> dict[str, Any]:

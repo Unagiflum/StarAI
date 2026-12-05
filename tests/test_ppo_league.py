@@ -11,6 +11,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import numpy as np
 
+import src.const as const
 from src.training import torch_backend
 from src.training.baseline import arena
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
@@ -29,17 +30,31 @@ class PoolTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.pool = league.OpponentPool.beside(Path(directory.name))
 
-    def test_the_pool_keeps_the_newest_versions_and_deletes_the_rest(self):
+    def test_the_pool_keeps_the_newest_versions_and_a_few_spaced_out_older_ones(self):
         pilot = random_pilot(width=8)
-        for iteration in range(league.POOL_VERSIONS + 2):
+        for iteration in range(0, 130, 10):
             self.pool.add("Vux", pilot, kind=league.MAIN, iteration=iteration)
 
-        entries = self.pool.entries("Vux")
-        self.assertEqual([entry.iteration for entry in entries], list(range(2, league.POOL_VERSIONS + 2)))
-        self.assertEqual(len(list(self.pool.ship_directory("Vux").glob("*.npz"))), league.POOL_VERSIONS)
-        self.assertEqual(self.pool.newest("Vux").iteration, league.POOL_VERSIONS + 1)
+        def iterations():
+            return [(entry.iteration, entry.kept) for entry in self.pool.entries("Vux")]
+
+        # Leaving the newest five: 0 is kept, 50 is the next 50 iterations on.
+        newest = [(iteration, False) for iteration in range(80, 130, 10)]
+        self.assertEqual(iterations(), [(0, True), (50, True), *newest])
+        self.assertEqual(len(list(self.pool.ship_directory("Vux").glob("*.npz"))), 7)
+        self.assertEqual(self.pool.newest("Vux").iteration, 120)
         self.assertIsNone(self.pool.newest("Vux", league.EXPLOITER))
         self.assertEqual(self.pool.entries("Spathi"), [])
+
+        # An exploiter leaving the newest isn't kept; 100 replaces 0.
+        self.pool.add("Vux", pilot, kind=league.EXPLOITER, iteration=30)
+        for iteration in (130, 140):
+            self.pool.add("Vux", pilot, kind=league.MAIN, iteration=iteration)
+        self.assertEqual(iterations()[:2], [(50, True), (100, True)])
+        self.assertEqual(len(self.pool.entries("Vux")), league.KEPT_VERSIONS + league.POOL_VERSIONS)
+        self.assertEqual(
+            len(list(self.pool.ship_directory("Vux").glob("*.npz"))), league.KEPT_VERSIONS + league.POOL_VERSIONS
+        )
 
     def test_about_half_the_fights_meet_baselines_and_the_hardest_version_most(self):
         pilot = random_pilot(width=8)
@@ -100,7 +115,34 @@ class PoolTests(unittest.TestCase):
         self.assertAlmostEqual(summary["baselines"], 0.5)
         self.assertAlmostEqual(summary["pool_older"], -1.0)
         self.assertAlmostEqual(summary["pool_newer"], 1.0)
+        self.assertIsNone(summary["pool_kept"])
+        self.assertEqual(summary["pace_p90"], 0.0)
         self.assertEqual(summary["results"][older.name], [-1.0, per_pairing])
+
+    def test_the_panel_flies_kept_older_versions_when_asked_and_reports_them_apart(self):
+        pilot = random_pilot(width=8)
+        for iteration in range(0, 60, 10):
+            self.pool.add("Vux", pilot, kind=league.MAIN, iteration=iteration)
+        kept = self.pool.entries("Vux")[0]
+        self.assertTrue(kept.kept)
+
+        without = [name for _job, name in league.panel_jobs("Yehat", "p.npz", self.pool, include_kept=False)]
+        names = [name for _job, name in league.panel_jobs("Yehat", "p.npz", self.pool)]
+        self.assertNotIn(kept.name, without)
+        self.assertIn(kept.name, names)
+
+        def row(name):
+            net = -2.0 if name == kept.name else 1.0
+            gap = 30 * const.FPS if name == kept.name else const.FPS
+            return Evaluation("", 0, "", dealt=max(net, 0), taken=max(-net, 0), frames=1, longest_gap=gap)
+
+        summary = league.summarize_panel(names, [row(name) for name in names], self.pool)
+        self.assertAlmostEqual(summary["pool_kept"], -2.0)
+        self.assertAlmostEqual(summary["pool_older"], 1.0)
+        self.assertAlmostEqual(summary["pool_newer"], 1.0)
+        self.assertEqual(summary["pool_versions"], league.POOL_VERSIONS + 1)
+        # 8 of 248 fights were 30 s quiet: the P90 is the rest's 1 s.
+        self.assertAlmostEqual(summary["pace_p90"], 1.0)
 
 
 class FakeWorkers:
@@ -191,6 +233,34 @@ class TrainerLeagueTests(unittest.TestCase):
         vux_pilots = {job.opponent.pilot_path for job in workers.jobs if job.match.opponent == "Vux"}
         self.assertEqual(vux_pilots, {None, str(self.pool.newest("Vux").path(self.pool))})
 
+    def test_the_screen_reads_the_latest_checks_pace(self):
+        training = self.trained()
+        training.state["evaluations"].append(
+            {"net_difference": 0.1, "net_half_width": 0.2,
+             "pace": {"limit": 15.0, "pilot_p90": 7.9, "baseline_p90": 6.2}}
+        )
+        training._save(training.learner.pilot(), note="test")
+
+        progress = read_progress("Yehat", self.repository.user_dir)
+
+        self.assertEqual((progress.pace_p90, progress.baseline_pace_p90, progress.pace_limit), (7.9, 6.2, 15.0))
+
+    def test_every_few_panels_also_fly_the_kept_older_versions(self):
+        pilot = random_pilot(width=8)
+        for iteration in range(0, 60, 10):
+            self.pool.add("Vux", pilot, kind=league.MAIN, iteration=iteration)
+        kept = self.pool.entries("Vux")[0].path(self.pool)
+        training = self.trained(iteration=100)
+        flew_kept = []
+        for _ in range(league.PANEL_KEPT_EVERY + 1):
+            workers = FakeWorkers()
+            training.end_turn(workers)
+            flew_kept.append(any(job.opponent.pilot_path == str(kept) for job in workers.jobs))
+
+        self.assertEqual(flew_kept, [True] + [False] * (league.PANEL_KEPT_EVERY - 1) + [True])
+        self.assertIsNotNone(training.state["panels"][0]["pool_kept"])
+        self.assertIsNone(training.state["panels"][1]["pool_kept"])
+
     def test_only_a_pause_cuts_the_copy_short_not_the_turn_clock(self):
         stops_seen = []
 
@@ -236,6 +306,32 @@ class TrainerLeagueTests(unittest.TestCase):
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, main.iteration)
 
 
+class PaceTests(unittest.TestCase):
+    def test_pace_compares_quiet_spells_with_the_baseline_and_names_the_opponents_run_from(self):
+        from src.training.ppo import trainer
+
+        def rows(gaps_by_opponent):
+            return [
+                Evaluation(opponent, seed, "SS", dealt=0.0, taken=0.0, frames=1, longest_gap=int(gap * const.FPS))
+                for opponent, gaps in gaps_by_opponent.items()
+                for seed, gap in enumerate(gaps)
+            ]
+
+        calm = [2.0] * 8
+        base = rows({"Vux": calm, "KohrAh": calm[:7] + [20.0], "Chmmr": calm})
+        mine = rows({"Vux": calm, "KohrAh": [20.0] * 5 + [2.0] * 3, "Chmmr": [20.0] * 2 + [2.0] * 6})
+
+        pace = trainer.pace_summary("Yehat", base, mine)
+
+        self.assertEqual(pace["limit"], 15.0)
+        self.assertEqual(pace["baseline_p90"], 2.0)
+        self.assertEqual(pace["pilot_p90"], 20.0)
+        self.assertAlmostEqual(pace["pilot_over"], 7 / 24)
+        self.assertAlmostEqual(pace["baseline_over"], 1 / 24)
+        self.assertEqual(pace["quieter"], [["KohrAh", 5, 1, 8], ["Chmmr", 2, 0, 8]])
+        self.assertEqual(trainer.pace_summary("Mycon", base, mine)["limit"], 30.0)
+
+
 class ScheduleTests(unittest.TestCase):
     def test_ships_take_turns_and_skip_finished_ones(self):
         schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), exploiters=False)
@@ -248,21 +344,32 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(schedule.rounds, 2)
         self.assertEqual(Schedule(ships=("Yehat",)).next_ship({"Yehat": True})[0], None)
 
-    def test_an_exploiter_is_due_after_each_full_round(self):
+    def test_an_exploiter_turn_is_due_after_every_few_ship_turns(self):
+        from src.training.ppo.schedule import EXPLOITER_EVERY_TURNS
+
+        def turns(schedule, count):
+            for _ in range(count):
+                _ship, schedule = schedule.next_ship({})
+            return schedule
+
         schedule = Schedule(ships=("Yehat", "Vux"))
         self.assertIsNone(schedule.next_exploiter_ship()[0])
-        _ship, schedule = schedule.next_ship({})
+        schedule = turns(schedule, EXPLOITER_EVERY_TURNS - 1)
         self.assertIsNone(schedule.next_exploiter_ship()[0])
-        _ship, schedule = schedule.next_ship({})
+        schedule = turns(schedule, 1)
 
         self.assertEqual(schedule.next_exploiter_ship()[0], "Yehat")
+        # Unfinished, it waits for the next exploiter turn; finished, the
+        # next ship's exploiter comes next.
         paused = schedule.exploiter_paused()
         self.assertIsNone(paused.next_exploiter_ship()[0])
+        self.assertEqual(turns(paused, EXPLOITER_EVERY_TURNS).next_exploiter_ship()[0], "Yehat")
         finished = schedule.exploiter_finished()
-        self.assertIsNone(finished.next_exploiter_ship()[0])
-        _ship, finished = finished.next_ship({})
-        _ship, finished = finished.next_ship({})
-        self.assertEqual(finished.next_exploiter_ship()[0], "Vux")
+        self.assertIsNone(turns(finished, EXPLOITER_EVERY_TURNS - 1).next_exploiter_ship()[0])
+        self.assertEqual(turns(finished, EXPLOITER_EVERY_TURNS).next_exploiter_ship()[0], "Vux")
+        self.assertIsNone(
+            turns(Schedule(ships=("Yehat",), exploiters=False), 10).next_exploiter_ship()[0]
+        )
 
     def test_changing_the_ships_keeps_the_next_ship_in_turn(self):
         schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), next_index=1)
@@ -276,7 +383,10 @@ class ScheduleTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "pilot_training.json"
-        schedule = Schedule(ships=("Yehat", "Vux"), turn_minutes=5.0, next_index=1, rounds=3, exploiter_due=True)
+        schedule = Schedule(
+            ships=("Yehat", "Vux"), turn_minutes=5.0, next_index=1, rounds=3, exploiter_due=True,
+            turns_since_exploiter=2,
+        )
 
         save_schedule(schedule, path)
         self.assertEqual(load_schedule(path), schedule)
