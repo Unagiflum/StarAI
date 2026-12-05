@@ -17,7 +17,7 @@ from src.training.model_registry import (
     model_paths,
     previous_model_paths,
 )
-from src.training.replay import save_training_checkpoint
+from src.training.checkpoint import save_training_checkpoint
 from src.training.value_network import ValueNetworkConfig, build_value_network
 
 

@@ -16,7 +16,7 @@ from src.training.model_registry import (
     previous_model_paths,
     previous_save_path,
 )
-from src.training.replay import (
+from src.training.checkpoint import (
     TrainingCheckpointError,
     training_checkpoint_extra_state,
 )

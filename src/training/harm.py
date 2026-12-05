@@ -1,6 +1,7 @@
 """The harm reward scheme: lasting harm to the opponent and to the trainee.
 
-Four components replace every classic one:
+Four components; a PPO pilot's reward is the first two minus the last two
+(spec D10):
 
 - ``Damage to enemy`` (D_enemy): crew, limpet and satellite damage the trainee
   causes the opponent.
@@ -19,7 +20,7 @@ for the Pkunk (else 1):
     Kill   = s * (ship_kills + sat_kills / satellite_count) / (1 + has_sats)
 
 where each Pkunk death counts 0.5 and the n-th limpet on a ship adds
-0.25 * 0.5 ** (n - 1) to L. The weights multiply these afterwards.
+0.25 * 0.5 ** (n - 1) to L.
 
 A Chmmr's crew and satellites share the half a crew is worth on any other
 ship, and its hull and satellites share the kill. When a Chmmr dies, its
@@ -61,13 +62,6 @@ HARM_REWARD_COMPONENTS = (
     HARM_DAMAGE_TAKEN,
     HARM_OWN_DEATH,
 )
-DEFAULT_HARM_REWARD_WEIGHTS = {
-    HARM_DAMAGE_ENEMY: 1.024,
-    HARM_KILL_ENEMY: 1.024,
-    HARM_DAMAGE_TAKEN: 0.0,
-    HARM_OWN_DEATH: 0.0,
-}
-
 CREW_DAMAGE_WEIGHT = 0.5
 SATELLITE_DAMAGE_WEIGHT = 0.5
 FIRST_LIMPET_WEIGHT = 0.25

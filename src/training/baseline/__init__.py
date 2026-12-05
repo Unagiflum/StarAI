@@ -8,16 +8,12 @@ observation vector.
 from src.training.baseline.controller import (
     BaselineController,
     BaselineOpponentController,
-    BaselinePhaseMixer,
-    baseline_frames_per_phase,
 )
 from src.training.baseline.strategies import STRATEGIES, strategy_for
 
 __all__ = (
     "BaselineController",
     "BaselineOpponentController",
-    "BaselinePhaseMixer",
     "STRATEGIES",
-    "baseline_frames_per_phase",
     "strategy_for",
 )

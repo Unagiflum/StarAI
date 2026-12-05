@@ -2,7 +2,6 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from src.training.causal_credit import full_weight_credit
 from src.training.event_ledger import (
     DEBUFF_LIMPET,
     EVENT_CREW_CHANGED,
@@ -23,14 +22,6 @@ from src.training.harm import (
     HarmTracker,
     harm_profile_for_name,
 )
-from src.training.rewards import (
-    REWARD_COMPONENTS,
-    RewardDecisionFrame,
-    RewardFrameOutcome,
-    StagedTrajectoryPipeline,
-)
-
-OBSERVATION = (0.0,)
 
 
 def ship(name, crew, *, limpets=0):
@@ -114,10 +105,9 @@ class Fight:
 
     def frame_of(self, *events):
         self.frame += 1
-        decision = RewardDecisionFrame(
-            self.frame,
-            OBSERVATION,
-            0,
+        # The tracker reads these attributes, as the arena supplies them.
+        decision = SimpleNamespace(
+            frame_id=self.frame,
             self_ship=self.trainee,
             enemy_ship=self.enemy,
             self_crew=self.trainee.current_hp,
@@ -128,10 +118,7 @@ class Fight:
         for event in events:
             if event.event_type == EVENT_CREW_CHANGED:
                 event.target.current_hp += event.magnitude
-        return self.tracker.contributions(
-            decision,
-            RewardFrameOutcome(self.frame, events=tuple(events)),
-        )
+        return self.tracker.contributions(decision, SimpleNamespace(events=tuple(events)))
 
     def total(self, component):
         return self.tracker.totals[component]
@@ -484,136 +471,6 @@ class TraineeCrewLevelTests(unittest.TestCase):
         self.assertEqual(
             deaths[0].metadata[SURVIVING_SATELLITE_HP_KEY], (7.0, 10.0)
         )
-
-
-class HarmPipelineTests(unittest.TestCase):
-    WEIGHTS = {
-        HARM_DAMAGE_ENEMY: 1.024,
-        HARM_KILL_ENEMY: 1.024,
-        HARM_DAMAGE_TAKEN: -0.512,
-        HARM_OWN_DEATH: -0.512,
-    }
-
-    def _decision(self, frame, trainee, enemy):
-        return RewardDecisionFrame(
-            frame,
-            OBSERVATION,
-            0,
-            self_ship=trainee,
-            enemy_ship=enemy,
-            self_crew=trainee.current_hp,
-            enemy_crew=enemy.current_hp,
-            self_limpets=0,
-            enemy_limpets=0,
-        )
-
-    def test_per_frame_rewards_sum_to_the_formula_totals(self):
-        trainee = ship("Earthling", 18)
-        enemy = ship("Spathi", 30)
-        shot = weapon(trainee)
-        hit = weapon(enemy)
-        pipeline = StagedTrajectoryPipeline(gamma=0.99, reward_weights=self.WEIGHTS)
-        frames = (
-            (crew_event(enemy, -10, shot),),
-            (crew_event(trainee, -4, hit),),
-            (crew_event(enemy, -20, shot), died(enemy, shot)),
-        )
-        totals = {component: 0.0 for component in REWARD_COMPONENTS}
-        for frame, events in enumerate(frames, start=1):
-            decision = self._decision(frame, trainee, enemy)
-            for event in events:
-                if event.event_type == EVENT_CREW_CHANGED:
-                    event.target.current_hp += event.magnitude
-            pipeline.add_frame(
-                decision, RewardFrameOutcome(frame, events=events)
-            )
-            for component, value in pipeline.immediate_components_for_frame(
-                frame
-            ).items():
-                totals[component] += value
-        spathi = harm_profile_for_name("Spathi").scale
-        earthling = harm_profile_for_name("Earthling").scale
-        self.assertAlmostEqual(totals[HARM_DAMAGE_ENEMY], 0.5 * spathi)
-        self.assertAlmostEqual(totals[HARM_KILL_ENEMY], spathi)
-        self.assertAlmostEqual(totals[HARM_DAMAGE_TAKEN], 0.5 * earthling * 4 / 18)
-        self.assertEqual(totals["Kill enemy"], 0.0)
-
-    def test_causal_placement_moves_damage_to_its_origin_and_keeps_penalties(self):
-        trainee = ship("Earthling", 18)
-        enemy = ship("Spathi", 30)
-        ledger = BattleEventLedger()
-        ledger.start_reward_trajectory(trainee, trajectory_id="trajectory")
-        pipeline = StagedTrajectoryPipeline(
-            gamma=0.99, reward_weights=self.WEIGHTS, mode="causal"
-        )
-        shot = weapon(trainee)
-        credit = full_weight_credit("trajectory", 1)
-        hit = weapon(enemy)
-
-        ledger.begin_decision(trainee, 1, 0, reward_mode="causal")
-        pipeline.add_frame(
-            self._decision(1, trainee, enemy),
-            RewardFrameOutcome(1),
-            ledger=ledger,
-        )
-        ledger.begin_decision(trainee, 2, 0, reward_mode="causal")
-        damage = crew_event(enemy, -6, shot, reward_credit=credit)
-        taken = crew_event(trainee, -3, hit)
-        enemy.current_hp -= 6
-        trainee.current_hp -= 3
-        pipeline.add_frame(
-            self._decision(2, trainee, enemy),
-            RewardFrameOutcome(2, events=(damage, taken)),
-            ledger=ledger,
-        )
-
-        origin = pipeline.immediate_components_for_frame(1)
-        effect = pipeline.immediate_components_for_frame(2)
-        spathi = harm_profile_for_name("Spathi").scale
-        self.assertAlmostEqual(origin[HARM_DAMAGE_ENEMY], 0.5 * spathi * 6 / 30)
-        self.assertAlmostEqual(effect[HARM_DAMAGE_ENEMY], 0.0)
-        self.assertGreater(effect[HARM_DAMAGE_TAKEN], 0.0)
-        self.assertEqual(origin[HARM_DAMAGE_TAKEN], 0.0)
-
-    def test_tracking_outlasts_each_trainee_life_trajectory(self):
-        trainee = ship("Earthling", 18)
-        enemy = ship("Mycon", 20)
-        ledger = BattleEventLedger()
-        shot = weapon(trainee)
-        first = StagedTrajectoryPipeline(gamma=0.99, reward_weights=self.WEIGHTS)
-        decision = self._decision(1, trainee, enemy)
-        enemy.current_hp -= 8
-        first.add_frame(
-            decision,
-            RewardFrameOutcome(1, events=(crew_event(enemy, -8, shot),)),
-            ledger=ledger,
-        )
-        # Regeneration, then a new trajectory: the low-water mark carries over.
-        second = StagedTrajectoryPipeline(gamma=0.99, reward_weights=self.WEIGHTS)
-        decision = self._decision(2, trainee, enemy)
-        enemy.current_hp += 6 - 10
-        second.add_frame(
-            decision,
-            RewardFrameOutcome(
-                2,
-                events=(
-                    crew_event(enemy, 6, weapon(enemy, "MyconHeal")),
-                    crew_event(enemy, -10, shot),
-                ),
-            ),
-            ledger=ledger,
-        )
-        scale = harm_profile_for_name("Mycon").scale
-        self.assertAlmostEqual(
-            second.immediate_components_for_frame(2)[HARM_DAMAGE_ENEMY],
-            0.5 * scale * 4 / 20,
-        )
-
-    def test_classic_weights_leave_the_harm_tracker_off(self):
-        pipeline = StagedTrajectoryPipeline(
-            gamma=0.99, reward_weights={"Kill enemy": 1.024}
-        )
-        self.assertFalse(pipeline._harm_enabled)
 
 
 if __name__ == "__main__":

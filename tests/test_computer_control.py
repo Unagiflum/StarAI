@@ -8,14 +8,12 @@ from src.Battle.computer_control import (
     computer_action2_allowed,
     guard_computer_controls,
 )
-from src.training.action_safety import guard_training_selection
 from src.training.baseline import BaselineController, BaselineOpponentController
 from src.training.contracts import (
     ACTION_INDEX_TABLE,
     OBSERVATION_INPUT_SIZE,
     TrainingAction,
 )
-from src.training.replay_contracts import ActionSelection
 
 
 def ship(name, *, position=(1000, 1000), **attributes):
@@ -78,16 +76,6 @@ class ComputerActionSafetyTests(unittest.TestCase):
         self.assertTrue(guarded.turn_right)
         self.assertTrue(guarded.a1)
         self.assertFalse(guarded.a2)
-
-    def test_training_selection_records_the_executed_non_a2_action(self):
-        druuge = ship("Druuge", current_energy=4, a1_cost=4)
-        selection = ActionSelection(23, exploratory=True, action_values=(1.0,))
-
-        guarded = guard_training_selection(selection, druuge, ship("Earthling"))
-
-        self.assertEqual(guarded.action_index, 11)
-        self.assertTrue(guarded.exploratory)
-        self.assertEqual(guarded.action_values, (1.0,))
 
 
 class ComputerShipInitializationTests(unittest.TestCase):

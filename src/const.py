@@ -46,15 +46,7 @@ def cooldown_frames(wait_value):
 P1_COLOR = (50, 200, 200)
 P2_COLOR = (200, 50, 200)
 
-# Tab Button Colors
-TAB_BUTTON_COLOR = (120, 30, 90)
-TAB_BUTTON_NORMAL_ALPHA = 75
-TAB_BUTTON_HOVER_ALPHA = 150
-TAB_BUTTON_SELECTED_ALPHA = 255
-TAB_BUTTON_BORDER_COLOR = (0, 0, 0)
-
 # HUD Colors
-HUD_PANEL_BG = (70, 70, 70)
 HUD_PANEL_ALPHA = 150
 HUD_BAR_BG = (0, 0, 0)
 HUD_BAR_BORDER = (50, 50, 50)
@@ -79,11 +71,6 @@ AI_INPUT_REPEAT_DELAY_FRAMES = 0
 # given its own (``perception_delay_for``).
 PERCEPTION_DELAY_FRAMES = 5
 PERCEPTION_DELAY_MAX_FRAMES = 10
-COORDINATED_TRAINING_YIELD_INTERVAL_FRAMES = 4
-COORDINATED_TRAINING_YIELD_SECONDS = 0 #0.00025
-# Enables detailed training timing in the coordinator and CPU workers and
-# writes the associated CSV output. Keep disabled for normal training runs.
-TRAINING_TIMING_ENABLED = False
 
 # Pre-battle countdown. COUNT_DOWN_TIME is the wall-clock duration, in seconds,
 # for which each number is displayed.

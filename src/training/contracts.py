@@ -31,12 +31,6 @@ VALUE_HEADS = (VALUE_HEAD_STANDARD, VALUE_HEAD_DUELING)
 DEFAULT_NEW_MODEL_VALUE_HEAD = VALUE_HEAD_DUELING
 TRAINING_LOSS = "mse"
 
-# Training regimen key for how many frames each decided action is held.
-ACTION_FRAME_SPAN_METADATA_KEY = "action_frame_span"
-LEGACY_EPSILON_FRAME_SPAN_METADATA_KEY = "epsilon_frame_span"
-
-REFLECTION_AUGMENTATION_METADATA_KEY = "reflection_augmentation"
-REFLECTION_AUGMENTATION_MODE = "original_plus_mirror"
 
 CONTROL_ORDER = ("thrust", "turn_left", "turn_right", "a1", "a2")
 SHIP_TYPE_CATALOG_ORDER = tuple(SHIP_DEFINITIONS.keys())

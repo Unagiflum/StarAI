@@ -15,7 +15,8 @@ datas = [
 # Ship and ability implementations are selected from JSON and imported with
 # importlib at runtime, so static analysis cannot discover them reliably.
 hiddenimports = collect_submodules("src.Objects.Ships") + [
-    "src.training.process_worker",
+    "src.training.ppo.service",
+    "src.training.ppo.trainer",
 ]
 
 a = Analysis(
@@ -27,9 +28,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # Pygame can optionally use NumPy, but StarAI does not use those APIs. Do
-    # not let unrelated packages in the development environment inflate builds.
-    excludes=["numpy"],
+    # Pilot training and play use NumPy, so it stays in this build.
+    excludes=[],
     noarchive=False,
     optimize=0,
 )

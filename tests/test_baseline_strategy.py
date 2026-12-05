@@ -1,13 +1,9 @@
-"""Baseline strategy engine, trainee phase mixing, opponents and battle mode."""
+"""Baseline strategy engine, opponents and battle mode."""
 
 import dataclasses
-import json
 import math
 import random
-import tempfile
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import pygame
@@ -34,7 +30,6 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.training.baseline import (
     BaselineController,
     BaselineOpponentController,
-    BaselinePhaseMixer,
     STRATEGIES,
     strategy_for,
 )
@@ -123,31 +118,7 @@ from src.training.baseline.strategies import (
     _blazer_intercept_bearing as blazer_intercept_bearing,
 )
 from src.training.contracts import ACTION_INDEX_TABLE, SHIP_TYPE_CATALOG_ORDER
-from src.training.coordinated import (
-    CoordinatedActionRequest,
-    CoordinatedExplorationSchedule,
-)
-from src.training.cpu_contracts import (
-    TrainingOrchestrationConfig,
-    advance_baseline_use,
-    initial_baseline_use,
-)
-from src.training.model_registry import (
-    TrainingModelRepository,
-    metadata_from_state,
-    model_architecture_metadata,
-)
 from src.training.observation import encode_observation
-from src.training.orchestration import (
-    TrainingBatchResult,
-    ValueNetworkPolicy,
-    baseline_mixer_for_config,
-)
-from src.training.session import (
-    TrainingSession,
-    baseline_regimen_metadata,
-    evaluation_batch_config,
-)
 
 
 def _simulation(ship_a="Earthling", ship_b="Spathi", seed=3):
@@ -3714,271 +3685,6 @@ class OrzTurretTests(unittest.TestCase):
         self.assertFalse(on_it.plan.a2)
 
 
-class BaselinePhaseMixerTests(unittest.TestCase):
-    def test_phases_last_span_times_multiplier_frames(self):
-        rng = mock.Mock()
-        rng.random.side_effect = [0.1, 0.9, 0.1]
-        mixer = BaselinePhaseMixer(
-            "Earthling",
-            baseline_use=0.5,
-            frames_per_phase=3,
-            rng=rng,
-        )
-
-        phases = [mixer.begin_decision() for _ in range(9)]
-
-        self.assertEqual(phases, [True] * 3 + [False] * 3 + [True] * 3)
-        self.assertEqual(rng.random.call_count, 3)
-        self.assertEqual(mixer.decisions, 9)
-
-    def test_reset_starts_a_new_phase_roll(self):
-        rng = mock.Mock()
-        rng.random.side_effect = [0.1, 0.9]
-        mixer = BaselinePhaseMixer(
-            "Earthling",
-            baseline_use=0.5,
-            frames_per_phase=10,
-            rng=rng,
-        )
-
-        self.assertTrue(mixer.begin_decision())
-        mixer.reset()
-        self.assertFalse(mixer.begin_decision())
-
-    def test_turn_memory_skips_frames_flown_by_exploration(self):
-        mixer = BaselinePhaseMixer("Earthling", baseline_use=1.0, frames_per_phase=10)
-
-        with (
-            mock.patch.object(mixer.controller, "decide", return_value=0),
-            mock.patch.object(mixer.controller, "interrupt") as interrupt,
-        ):
-            mixer.begin_decision()
-            mixer.baseline_action([0.0])
-            mixer.begin_decision()
-            mixer.baseline_action([0.0])
-            interrupt.assert_not_called()
-            mixer.begin_decision()  # An exploratory frame.
-            mixer.begin_decision()
-            mixer.baseline_action([0.0])
-
-        interrupt.assert_called_once()
-        self.assertEqual((mixer.baseline_decisions, mixer.decisions), (3, 4))
-
-    def test_mixer_is_only_built_when_baseline_use_is_positive(self):
-        config = TrainingOrchestrationConfig(trainee_ship="Earthling")
-        self.assertIsNone(baseline_mixer_for_config(config))
-        mixer = baseline_mixer_for_config(
-            TrainingOrchestrationConfig(
-                trainee_ship="Earthling",
-                baseline_use=0.25,
-                action_frame_span=4,
-                frame_span_multiplier=7,
-            )
-        )
-        self.assertEqual(mixer.frames_per_phase, 28)
-        self.assertEqual(mixer.baseline_use, 0.25)
-
-
-class PolicyMixingTests(unittest.TestCase):
-    def _mixer(self, phase):
-        mixer = mock.Mock()
-        mixer.begin_decision.return_value = phase
-        mixer.baseline_action.return_value = 5
-        mixer.baseline_decisions = 1
-        mixer.decisions = 2
-        return mixer
-
-    def test_baseline_phase_decides_every_frame(self):
-        rng = mock.Mock()
-        rng.random.return_value = 0.9
-        mixer = self._mixer(True)
-        policy = ValueNetworkPolicy(
-            object(),
-            epsilon=0.1,
-            action_frame_span=3,
-            rng=rng,
-            baseline_mixer=mixer,
-        )
-
-        selections = [policy.prepare_action_selection([0.0]) for _ in range(4)]
-
-        for selection in selections:
-            self.assertEqual(selection.action_index, 5)
-            self.assertTrue(selection.guided)
-            self.assertFalse(selection.exploratory)
-            self.assertFalse(selection.held)
-        self.assertEqual(mixer.baseline_action.call_count, 4)
-        self.assertEqual(mixer.begin_decision.call_count, 4)
-        # Exploration is rolled once per span window, not every frame.
-        self.assertEqual(rng.random.call_count, 2)
-
-    def test_exploratory_action_is_held_for_the_span_while_phases_advance(self):
-        rng = mock.Mock()
-        rng.random.return_value = 0.0
-        rng.randrange.return_value = 2
-        mixer = self._mixer(True)
-        policy = ValueNetworkPolicy(
-            object(),
-            epsilon=0.5,
-            action_frame_span=3,
-            rng=rng,
-            baseline_mixer=mixer,
-        )
-
-        selections = [policy.prepare_action_selection([0.0]) for _ in range(3)]
-
-        self.assertEqual([s.action_index for s in selections], [2, 2, 2])
-        self.assertEqual([s.held for s in selections], [False, True, True])
-        self.assertTrue(all(s.exploratory for s in selections))
-        self.assertEqual(mixer.begin_decision.call_count, 3)
-        mixer.baseline_action.assert_not_called()
-
-    def test_exploration_applies_during_baseline_phases(self):
-        rng = mock.Mock()
-        rng.random.return_value = 0.0
-        rng.randrange.return_value = 2
-        mixer = self._mixer(True)
-        policy = ValueNetworkPolicy(
-            object(),
-            epsilon=0.5,
-            rng=rng,
-            baseline_mixer=mixer,
-        )
-
-        selection = policy.prepare_action_selection([0.0])
-
-        self.assertTrue(selection.exploratory)
-        self.assertEqual(selection.action_index, 2)
-        mixer.baseline_action.assert_not_called()
-
-    def test_network_phase_defers_to_inference_and_reset_resets_mixer(self):
-        rng = mock.Mock()
-        rng.random.return_value = 0.9
-        mixer = self._mixer(False)
-        policy = ValueNetworkPolicy(object(), epsilon=0.1, rng=rng, baseline_mixer=mixer)
-
-        self.assertIsNone(policy.prepare_action_selection([0.0]))
-        policy.reset_exploration_span()
-        mixer.reset.assert_called_once()
-        self.assertEqual(policy.baseline_counts, (1, 2))
-
-
-class CoordinatedScheduleMixingTests(unittest.TestCase):
-    def test_baseline_phase_records_skip_inference_and_evaluation_records_fly_alone(self):
-        rng = mock.Mock()
-        rng.random.return_value = 0.9
-        training_mixer = mock.Mock()
-        training_mixer.begin_decision.return_value = True
-        training_mixer.baseline_action.return_value = 4
-        evaluation_mixer = mock.Mock()
-        schedule = CoordinatedExplorationSchedule(
-            epsilon=0.1,
-            frame_span=2,
-            rng=rng,
-            greedy_record_ids=(2,),
-            baseline_mixers={1: training_mixer, 2: evaluation_mixer},
-        )
-        requests = (
-            CoordinatedActionRequest(record_id=1, policy=None, observation=[0.0]),
-            CoordinatedActionRequest(record_id=2, policy=None, observation=[0.0]),
-        )
-
-        selections, deciders = schedule.prepare_selections(requests)
-
-        self.assertEqual([request.record_id for request in deciders], [2])
-        self.assertEqual(selections[1].action_index, 4)
-        self.assertTrue(selections[1].guided)
-        evaluation_mixer.begin_decision.assert_not_called()
-        again, _ = schedule.prepare_selections(requests[:1])
-        self.assertFalse(again[1].held)
-        self.assertTrue(again[1].guided)
-        self.assertEqual(training_mixer.baseline_action.call_count, 2)
-
-
-class BaselineUseDecayTests(unittest.TestCase):
-    def test_decay_respects_floor(self):
-        config = TrainingOrchestrationConfig(
-            trainee_ship="Earthling",
-            baseline_use=0.5,
-            baseline_floor=0.2,
-            baseline_decay=0.5,
-        )
-        self.assertEqual(initial_baseline_use(config), 0.5)
-        self.assertEqual(advance_baseline_use(config, 0.5), 0.25)
-        self.assertEqual(advance_baseline_use(config, 0.25), 0.2)
-
-    def test_evaluation_config_turns_baseline_control_off(self):
-        config = evaluation_batch_config(
-            TrainingOrchestrationConfig(trainee_ship="Earthling", baseline_use=0.6)
-        )
-        self.assertEqual(config.baseline_use, 0.0)
-        self.assertEqual(config.epsilon, 0.0)
-        self.assertEqual(config.opponent_mode, "simple")
-
-    def test_session_decays_after_training_batches_only_and_saves_regimen(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            metadata = metadata_from_state(
-                ship="Earthling",
-                slot=1,
-                description="Baseline",
-                architecture=model_architecture_metadata(8, 1),
-                training={"regimen": {}},
-            )
-            slot = repository.create_or_update_user_model(metadata)
-            seen = []
-
-            def batch_runner(**kwargs):
-                seen.append(kwargs["config"])
-                return TrainingBatchResult(
-                    completed_rounds=0,
-                    replay_size=0,
-                    optimization_losses=(),
-                    round_results=(),
-                    baseline_decisions=3,
-                    total_decisions=4,
-                )
-
-            session = TrainingSession(
-                repository=repository,
-                slot=slot,
-                metadata=metadata,
-                config=TrainingOrchestrationConfig(
-                    trainee_ship="Earthling",
-                    opponent_mode="simple",
-                    hidden_layer_width=8,
-                    hidden_layer_count=1,
-                    starting_baseline_use=0.5,
-                    baseline_use=0.5,
-                    baseline_floor=0.1,
-                    baseline_decay=0.8,
-                    frame_span_multiplier=5,
-                ),
-                batch_grouping=2,
-                batch_runner=batch_runner,
-            )
-            session.run_synchronously(max_batches=2)
-            saved = json.loads((root / "user" / "Earthling-01.json").read_text())
-
-        self.assertEqual([config.baseline_use for config in seen], [0.5, 0.0])
-        self.assertAlmostEqual(session.status.current_baseline_use, 0.4)
-        self.assertAlmostEqual(session.status.last_baseline_share, 0.75)
-        regimen = saved["training"]["regimen"]
-        self.assertAlmostEqual(regimen["current_baseline_use"], 0.4)
-        self.assertEqual(regimen["frame_span_multiplier"], 5)
-        self.assertEqual(
-            set(baseline_regimen_metadata(session.config, current_baseline_use=0.4)),
-            {
-                "starting_baseline_use",
-                "current_baseline_use",
-                "baseline_floor",
-                "baseline_decay",
-                "frame_span_multiplier",
-            },
-        )
-
-
 class BaselineOpponentControllerTests(unittest.TestCase):
     def test_decides_every_frame(self):
         simulation = _simulation("Earthling", "Spathi")
@@ -4076,58 +3782,6 @@ class BattleModeBaselineTests(unittest.TestCase):
         ):
             toggle.set_setting(setting)
             self.assertEqual((toggle.value, toggle.text), (setting, text))
-
-
-class TrainAIBaselineSettingsTests(unittest.TestCase):
-    def test_saved_baseline_settings_load_and_old_models_restart_at_starting(self):
-        from src.Menus.train_ai import TrainingUIState, apply_model_conditions_to_state
-
-        state = TrainingUIState()
-        skipped = apply_model_conditions_to_state(
-            state,
-            {
-                "training": {
-                    "opponent": {"mode": "all", "ai_opponent_chance": 65.0},
-                    "regimen": {
-                        "starting_baseline_use": 0.7,
-                        "current_baseline_use": 0.42,
-                        "baseline_floor": 0.05,
-                        "baseline_decay": 0.99,
-                        "frame_span_multiplier": 12,
-                    },
-                }
-            },
-        )
-
-        self.assertFalse(skipped)
-        self.assertEqual(state.baseline_opponent_chance, 35.0)
-        self.assertEqual(state.starting_baseline_use, 0.7)
-        self.assertEqual(state.current_baseline_use, 0.42)
-        self.assertEqual(state.baseline_floor, 0.05)
-        # 0.99 halves in 69 batches; the nearest setting is 100.
-        self.assertEqual(state.baseline_decay_half_life, 100)
-        self.assertEqual(state.frame_span_multiplier, 12)
-
-        legacy = TrainingUIState(starting_baseline_use=0.3, current_baseline_use=0.1)
-        apply_model_conditions_to_state(
-            legacy,
-            {"training": {"regimen": {"epsilon_decay": 0.99}}},
-        )
-        self.assertEqual(legacy.current_baseline_use, 0.3)
-
-    def test_settings_comparison_ignores_progress_and_retired_opponent_keys(self):
-        from src.Menus.train_ai import _training_settings_match
-
-        first = {
-            "opponent": {"mode": "all", "ai_opponent_chance": 50.0, "a1_activity": 25.0},
-            "regimen": {"starting_baseline_use": 0.5, "current_baseline_use": 0.5},
-        }
-        second = {
-            "opponent": {"mode": "all", "ai_opponent_chance": 50.0},
-            "regimen": {"starting_baseline_use": 0.5, "current_baseline_use": 0.31},
-        }
-
-        self.assertTrue(_training_settings_match(first, second))
 
 
 if __name__ == "__main__":
