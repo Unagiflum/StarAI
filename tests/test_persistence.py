@@ -36,7 +36,6 @@ class GameSettingsPersistenceTests(unittest.TestCase):
             settings = self.repository(directory).load()
         self.assertEqual(settings.key_codes(), const.DEFAULT_KEYS)
         self.assertEqual(settings.asteroid_count, 5)
-        self.assertEqual(settings.ship_directions, 16)
         self.assertEqual(settings.repeat_key_delay, 3)
 
     def test_malformed_json_uses_defaults(self):
@@ -76,7 +75,6 @@ class GameSettingsPersistenceTests(unittest.TestCase):
             [
                 *const.DEFAULT_KEYS,
                 "asteroid_count",
-                "ship_directions",
                 "repeat_key_delay",
                 "perception_delay_frames",
             ],
@@ -89,7 +87,6 @@ class GameSettingsPersistenceTests(unittest.TestCase):
             path = repository.path
             path.write_text(json.dumps({
                 "asteroid_count": 20,
-                "ship_directions": 64,
                 "repeat_key_delay": 10,
             }), encoding="utf-8")
             settings = repository.load()
@@ -97,49 +94,63 @@ class GameSettingsPersistenceTests(unittest.TestCase):
             loaded = repository.load()
 
             self.assertEqual(loaded.asteroid_count, 20)
-            self.assertEqual(loaded.ship_directions, 64)
             self.assertEqual(loaded.repeat_key_delay, 10)
 
             path.write_text(json.dumps({
                 "asteroid_count": 0,
-                "ship_directions": 48,
                 "repeat_key_delay": 11,
             }), encoding="utf-8")
             invalid = repository.load()
 
         self.assertEqual(invalid.asteroid_count, 5)
-        self.assertEqual(invalid.ship_directions, 16)
         self.assertEqual(invalid.repeat_key_delay, 3)
+
+    def test_a_saved_ship_directions_value_is_dropped(self):
+        # Ships always have 64 directions; the old setting is ignored and not
+        # written back.
+        with tempfile.TemporaryDirectory() as directory:
+            repository = self.repository(directory)
+            repository.path.write_text(
+                json.dumps({"ship_directions": 16, "asteroid_count": 7}),
+                encoding="utf-8",
+            )
+            settings = repository.load()
+            repository.save(settings)
+            saved = json.loads(repository.path.read_text(encoding="utf-8"))
+
+        self.assertFalse(hasattr(settings, "ship_directions"))
+        self.assertEqual(settings.asteroid_count, 7)
+        self.assertNotIn("ship_directions", saved)
 
     def test_changing_bindings_preserves_gameplay_values(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = self.repository(directory)
             current = repository.codec.decode({
                 "asteroid_count": 12,
-                "ship_directions": 32,
                 "repeat_key_delay": 0,
+                "perception_delay_frames": 9,
             })
             names = current.key_names()
             names["Player 1: Left"] = "z"
             changed = repository.codec.from_key_names(names, current=current)
 
         self.assertEqual(changed.asteroid_count, 12)
-        self.assertEqual(changed.ship_directions, 32)
         self.assertEqual(changed.repeat_key_delay, 0)
+        self.assertEqual(changed.perception_delay_frames, 9)
 
     def test_gameplay_settings_are_applied_to_runtime(self):
         original_count = const.ASTEROID_COUNT
-        original_directions = const.SHIP_DIRECTIONS
         original_repeat_delay = const.INPUT_REPEAT_DELAY_FRAMES
         codec = self.repository(".").codec
         settings = self.repository(".").codec.decode({
             "asteroid_count": 11,
-            "ship_directions": 64,
+            "ship_directions": 16,
             "repeat_key_delay": 7,
         })
         try:
             const.apply_game_settings(settings)
             self.assertEqual(const.ASTEROID_COUNT, 11)
+            # A saved 16 doesn't change the directions.
             self.assertEqual(const.DIRECTIONS_MULTIPLIER, 4)
             self.assertEqual(const.SHIP_DIRECTIONS, 64)
             self.assertEqual(const.TURN_ANGLE, 360 / 64)
@@ -151,7 +162,6 @@ class GameSettingsPersistenceTests(unittest.TestCase):
         finally:
             const.apply_game_settings(codec.decode({
                 "asteroid_count": original_count,
-                "ship_directions": original_directions,
                 "repeat_key_delay": original_repeat_delay,
             }))
 

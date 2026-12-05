@@ -145,7 +145,7 @@ class ArenaFightTests(unittest.TestCase):
         )
         self.assertEqual(replace(both, variant="default"), default)
         held = run_match(
-            ArenaMatch("Spathi", "Shofixti", 2, opponent_entry=replace(theirs, band=Band(0.0, 300.0))), frames=240
+            ArenaMatch("Spathi", "Shofixti", 2, opponent_entry=replace(theirs, band=Band(1500.0, 2500.0))), frames=240
         )
         self.assertNotEqual(held, default)
         # λ is the ship's own, whatever the entry.

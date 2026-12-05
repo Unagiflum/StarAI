@@ -63,7 +63,7 @@ def cross_the_nose(ctx, distance, angle):
 
 
 def init_worker(original_spathi_opponent=False):
-    arena._worker_init(arena.DEFAULT_SHIP_DIRECTIONS, arena.DEFAULT_PERCEPTION_DELAY)
+    arena._worker_init(arena.DEFAULT_PERCEPTION_DELAY)
     if original_spathi_opponent:
         spathi = ship_behaviour("Spathi")
         opponents = {**spathi.opponents, "Utwig": {"band": None}}

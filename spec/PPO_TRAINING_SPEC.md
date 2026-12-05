@@ -2,8 +2,8 @@
 
 ## Status And Authority
 
-Decisions recorded 2026-12-04. **Nothing here is implemented in the source
-yet.** Don't start a phase until the user asks for it.
+Decisions recorded 2026-12-04. The user asked on 2026-12-04 for the phases
+to be implemented in order; the Phases table shows how far that has got.
 
 This document is the source of truth for replacing the Monte Carlo value
 network with PPO, and for the game settings that training depends on. Items
@@ -59,6 +59,10 @@ Remove the Ship Directions setting. 64 becomes the only value.
   finer aiming. Held turns are as fast as before. A tap turns 5.6° instead of
   22.5°.
 - Ignore a saved `ship_directions` value when loading settings.
+- Some weapons pick from the ship's directions (the Androsynth bubble, the
+  Chenjesu DOGI's jitter, Slylandro bounces), so they aim in finer steps at
+  64 than at 16. That was already so for players who chose 64; the Orz
+  turret and Slylandro lightning keep 16 facings.
 - Touches `src/const.py`, `src/configuration.py`, `src/Menus/game_settings.py`,
   model metadata and about 15 test files.
 
@@ -70,9 +74,12 @@ Remove the Ship Directions setting. 64 becomes the only value.
 - The pilot is told its delay through one new observation input, added at the
   end. Existing copies and pilots can gain that input with zero weights, so
   they keep their skill and continue training.
-- The delay is currently one global value for both ships
-  (`const.PERCEPTION_DELAY_FRAMES`). It needs to become a value per ship, so
-  that the pilot's and its opponent's can differ.
+- Each ship can have its own delay (`perception_delay_frames`, read through
+  `const.perception_delay_for`); without one it follows the slider. Arena
+  fights set each side's (`ArenaMatch.ship_perception_delay` and
+  `opponent_perception_delay`).
+- The baseline's guess at shots it can't see yet still uses the slider's
+  value (`engine.py`). Phase 3 moves it to the observation input.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -95,9 +102,10 @@ stays, and no longer affects AI ships.
 - At 3, a held turn moves one 5.6° step, waits 2 frames, then turns at full
   speed. At 0 it reaches full speed 2 frames sooner, and a 1-frame press still
   turns only 5.6°.
-- The delay is currently one global value (`const.INPUT_REPEAT_DELAY_FRAMES`)
-  for every ship. It needs to become a value per ship.
-- Until this is built, AI ships in battle use the player's setting.
+- Each ship can have its own delay (`input_repeat_delay_frames`, read through
+  `const.input_repeat_delay_for`). Battles set computer-controlled ships to
+  `const.AI_INPUT_REPEAT_DELAY_FRAMES` (0) when a round starts, and the arena
+  sets every ship to it.
 
 Checked on 2026-12-04 by flying the same deployments (200 per ship) with only the
 tested ship's delay changed and its opponent at 3:
@@ -277,7 +285,7 @@ involved.
 | Phase | Work | Depends on | Status |
 |---|---|---|---|
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
-| 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Not started |
+| 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done, except the delay input and the baseline reading its own delay, which come with phase 3 |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Not started |
 | 4 | Training schedule and screen, opponent pool and panel (D7, D8) | 3 | Not started |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |

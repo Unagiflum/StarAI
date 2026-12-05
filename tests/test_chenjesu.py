@@ -158,18 +158,22 @@ class ChenjesuTests(unittest.TestCase):
         cloud.update()
         self.assertAlmostEqual(math.hypot(*cloud.velocity), cloud.speed)
         self.assertEqual(cloud.rotation % const.TURN_ANGLE, 0.0)
-        self.assertEqual(cloud.rotation, 45.0)
+        # The target bears 38.7 degrees, which rounds to the nearest of the 64
+        # directions: 7 steps of 5.625.
+        self.assertEqual(cloud.rotation, 39.375)
 
+        # Jitter picks a random angle (31 degrees here) and rounds it to
+        # the nearest direction.
         target.trackable = False
         cloud.update()
         self.assertAlmostEqual(math.hypot(*cloud.velocity), cloud.jitter)
-        self.assertEqual(cloud.rotation, 22.5)
+        self.assertEqual(cloud.rotation, 33.75)
 
         target.trackable = True
         target.current_hp = 0
         cloud.update()
         self.assertAlmostEqual(math.hypot(*cloud.velocity), cloud.jitter)
-        self.assertEqual(cloud.rotation, 22.5)
+        self.assertEqual(cloud.rotation, 33.75)
 
     def test_a2_leaves_enemy_front_arc_perpendicularly(self):
         ship = self.make_ship()

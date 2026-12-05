@@ -122,7 +122,7 @@ def fly(jobs, path: Path, workers: int, done: set):
     rows = []
     with path.open("a", newline="", encoding="utf-8") as out, ProcessPoolExecutor(
         max_workers=workers, initializer=arena._worker_init,
-        initargs=(arena.DEFAULT_SHIP_DIRECTIONS, arena.DEFAULT_PERCEPTION_DELAY),
+        initargs=(arena.DEFAULT_PERCEPTION_DELAY,),
     ) as pool:
         writer = csv.DictWriter(out, fieldnames=[f.name for f in fields(deployment.DeploymentResult)])
         if new_file:

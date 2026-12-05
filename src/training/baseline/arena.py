@@ -58,7 +58,6 @@ from src.training.windows_qos import (
 
 DEFAULT_OPPONENTS = ("Spathi", "Earthling", "KzerZa")
 DEFAULT_FRAMES = 1200
-DEFAULT_SHIP_DIRECTIONS = 64
 # The game's default, fixed here rather than read from the settings file so
 # runs repeat.
 DEFAULT_PERCEPTION_DELAY = const.DEFAULT_GAMEPLAY["perception_delay_frames"]
@@ -99,6 +98,11 @@ class ArenaMatch:
     own table entry, so every setting is measured alike. With
     ``opponent_entry``, the opponent likewise flies that entry in place of
     its own rule against the ship.
+
+    ``ship_perception_delay`` and ``opponent_perception_delay`` give a side
+    its own perception delay; None leaves it at the process's setting
+    (``apply_arena_settings``). Every ship flies with the computer's
+    repeat-key delay.
     """
 
     ship: str
@@ -109,6 +113,8 @@ class ArenaMatch:
     opponent_condition: str = STRONG
     entry: ShipBehaviour | None = field(default=None, compare=False)
     opponent_entry: ShipBehaviour | None = field(default=None, compare=False)
+    ship_perception_delay: int | None = None
+    opponent_perception_delay: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,17 +168,13 @@ class ArenaResult:
         return (self.ship, self.opponent, self.seed, self.ship_condition, self.opponent_condition)
 
 
-def apply_arena_settings(
-    ship_directions: int = DEFAULT_SHIP_DIRECTIONS,
-    perception_delay: int = DEFAULT_PERCEPTION_DELAY,
-) -> None:
+def apply_arena_settings(perception_delay: int = DEFAULT_PERCEPTION_DELAY) -> None:
     """Apply the gameplay settings fights run under (once per process)."""
 
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     const.apply_game_settings(
         SimpleNamespace(
             asteroid_count=const.DEFAULT_GAMEPLAY["asteroid_count"],
-            ship_directions=int(ship_directions),
             repeat_key_delay=const.DEFAULT_GAMEPLAY["repeat_key_delay"],
             perception_delay_frames=int(perception_delay),
         )
@@ -281,8 +283,16 @@ def _arena_simulation_class():
     from src.Battle.battle import BattleSimulation
 
     class ArenaSimulation(BattleSimulation):
-        def __init__(self, *args, conditions: Mapping[int, str], spawn_key: str, **kwargs):
+        def __init__(
+            self,
+            *args,
+            conditions: Mapping[int, str],
+            spawn_key: str,
+            perception_delays: Mapping[int, int | None] | None = None,
+            **kwargs,
+        ):
             self.arena_conditions = dict(conditions)
+            self.arena_perception_delays = dict(perception_delays or {})
             self._arena_spawn_key = str(spawn_key)
             self._arena_lives = {1: 0, 2: 0}
             super().__init__(*args, **kwargs)
@@ -295,6 +305,9 @@ def _arena_simulation_class():
             rng = random.Random(f"{self._arena_spawn_key}|{player}|{life}")
             ship.current_hp = spawn_crew(ship, condition)
             ship.currently_alive = True
+            # Every arena ship is computer-controlled.
+            ship.input_repeat_delay_frames = const.AI_INPUT_REPEAT_DELAY_FRAMES
+            ship.perception_delay_frames = self.arena_perception_delays.get(player)
             if getattr(ship, "name", None) == "Shofixti":
                 ship.shofixti_arming_stage = getattr(ship, "ARMED", 2)
             spawn_satellites = getattr(ship, "spawn_satellites", None)
@@ -357,6 +370,10 @@ def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
         training_event_ledger=ledger,
         conditions={1: match.ship_condition, 2: match.opponent_condition},
         spawn_key=_battle_key(match),
+        perception_delays={
+            1: match.ship_perception_delay,
+            2: match.opponent_perception_delay,
+        },
     )
     # Explosions and the like are visual only.
     simulation.visual_effects_enabled = False
@@ -512,14 +529,14 @@ def build_matches(
     return matches
 
 
-def _worker_init(ship_directions: int, perception_delay: int) -> None:
+def _worker_init(perception_delay: int = DEFAULT_PERCEPTION_DELAY) -> None:
     # Arena sweeps use every CPU for hours: run below normal, as training
     # workers do, so the desktop stays responsive, and opt out of Eco QoS so
     # Windows doesn't throttle the workers to efficiency cores. Neither
     # changes a fight's result.
     request_current_process_below_normal_priority()
     request_current_process_high_qos()
-    apply_arena_settings(ship_directions, perception_delay)
+    apply_arena_settings(perception_delay)
 
 
 def _run_one(arguments: tuple[ArenaMatch, int]) -> ArenaResult:
@@ -532,21 +549,20 @@ def run_arena(
     *,
     frames: int = DEFAULT_FRAMES,
     workers: int = DEFAULT_WORKERS,
-    ship_directions: int = DEFAULT_SHIP_DIRECTIONS,
     perception_delay: int = DEFAULT_PERCEPTION_DELAY,
 ) -> Iterable[ArenaResult]:
     """Yield results in ``matches`` order, using worker processes if asked."""
 
     work = [(match, int(frames)) for match in matches]
     if int(workers) <= 1:
-        apply_arena_settings(ship_directions, perception_delay)
+        apply_arena_settings(perception_delay)
         for item in work:
             yield _run_one(item)
         return
     with ProcessPoolExecutor(
         max_workers=int(workers),
         initializer=_worker_init,
-        initargs=(int(ship_directions), int(perception_delay)),
+        initargs=(int(perception_delay),),
     ) as pool:
         yield from pool.map(_run_one, work, chunksize=1)
 
@@ -574,7 +590,6 @@ def run_with_progress(
     *,
     frames: int = DEFAULT_FRAMES,
     workers: int = DEFAULT_WORKERS,
-    ship_directions: int = DEFAULT_SHIP_DIRECTIONS,
     perception_delay: int = DEFAULT_PERCEPTION_DELAY,
     stream=None,
 ) -> list[ArenaResult]:
@@ -597,7 +612,6 @@ def run_with_progress(
         matches,
         frames=frames,
         workers=workers,
-        ship_directions=ship_directions,
         perception_delay=perception_delay,
     ):
         flown.append(result)
@@ -1052,13 +1066,6 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--workers", type=int, default=DEFAULT_WORKERS, help="Worker processes."
     )
     parser.add_argument(
-        "--directions",
-        type=int,
-        default=DEFAULT_SHIP_DIRECTIONS,
-        choices=(16, 32, 64),
-        help="Ship heading directions.",
-    )
-    parser.add_argument(
         "--perception-delay",
         type=_perception_delay,
         default=DEFAULT_PERCEPTION_DELAY,
@@ -1098,7 +1105,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             matches,
             frames=arguments.frames,
             workers=arguments.workers,
-            ship_directions=arguments.directions,
             perception_delay=arguments.perception_delay,
         )
 

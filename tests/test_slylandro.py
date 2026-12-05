@@ -208,9 +208,10 @@ class SlylandroTests(unittest.TestCase):
 
         self.ship.update_physics()
 
-        self.assertEqual(self.ship.heading, 1)
+        # 31 degrees rounds to the nearest of the 64 directions.
+        self.assertEqual(self.ship.heading * const.TURN_ANGLE, 33.75)
         self.assertAlmostEqual(math.hypot(*self.ship.velocity), 60)
-        self.assertEqual(self.ship.rotation, const.TURN_ANGLE)
+        self.assertEqual(self.ship.rotation, 33.75)
 
     def test_ship_and_asteroid_bounces_immediately_adopt_a_new_heading(self):
         asteroid = Asteroid(rng=random.Random(5))
@@ -241,12 +242,13 @@ class SlylandroTests(unittest.TestCase):
                 [],
             )
 
-        self.assertEqual(self.ship.heading, 4)
+        east = const.SHIP_DIRECTIONS // 4
+        self.assertEqual(self.ship.heading, east)
         self.assertAlmostEqual(self.ship.velocity[0], 60.0)
         self.assertAlmostEqual(self.ship.velocity[1], 0.0)
 
         self.ship.process_controls(frame_id=1)
-        self.assertEqual(self.ship.heading, 4)
+        self.assertEqual(self.ship.heading, east)
         self.assertAlmostEqual(self.ship.velocity[0], 60.0)
         self.assertAlmostEqual(self.ship.velocity[1], 0.0)
 

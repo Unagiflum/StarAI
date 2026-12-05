@@ -10,6 +10,7 @@ import pygame
 pygame.init()
 pygame.display.set_mode((1, 1))
 
+import src.const as const
 from src.Battle import collision_responses, collisions
 from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
@@ -209,7 +210,8 @@ class MelnormeTests(unittest.TestCase):
         target.set_control_state("action2", True, frame_id=1)
         energy = target.current_energy
         spawned = target.process_controls(frame_id=1)
-        self.assertEqual(target.heading, 15)
+        # One fine step to the left of north.
+        self.assertEqual(target.heading, const.SHIP_DIRECTIONS - 1)
         self.assertEqual(spawned, [])
         self.assertEqual(target.current_energy, energy)
 

@@ -1041,7 +1041,8 @@ class ShipActionCharacterizationTests(unittest.TestCase):
         ):
             result = ship.perform_action1()
         self.assertIs(result, flame)
-        self.assertEqual(ship.heading, 4)
+        # Due east.
+        self.assertEqual(ship.heading * const.TURN_ANGLE, 90.0)
         self.assertFalse(ship.cloaked)
         self.assertTrue(ship.trackable)
         self.assertEqual(ship.fade_timer, ship.FADE_DURATION)
@@ -1059,7 +1060,7 @@ class ShipActionCharacterizationTests(unittest.TestCase):
 
         heading, _ = ship._opponent_facing()
 
-        self.assertEqual(heading, 7)
+        self.assertEqual(heading * const.TURN_ANGLE, 168.75)
 
     def test_ilwrath_cloak_fade_renders_a_blended_sprite(self):
         ship = create_ship("Ilwrath", 1)

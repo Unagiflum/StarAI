@@ -68,11 +68,17 @@ SCREEN_HEIGHT = 960
 SCREEN_WIDTH = int(SCREEN_HEIGHT * 1.6)
 SCREEN_LEFT = int((SCREEN_WIDTH - SCREEN_HEIGHT) / 2)
 FPS = 24
+# The player's repeat-key delay: a held control waits this many frames after
+# its first press before it repeats. Computer-controlled ships use
+# ``AI_INPUT_REPEAT_DELAY_FRAMES`` instead (``input_repeat_delay_for``).
 INPUT_REPEAT_DELAY_FRAMES = 3
+AI_INPUT_REPEAT_DELAY_FRAMES = 0
 # Computer controllers see an enemy-owned object only once it has been in the
-# world this many frames (about a human's reaction time at 5).
+# world this many frames (about a human's reaction time at 5). It is the
+# difficulty setting, from 0 to PERCEPTION_DELAY_MAX_FRAMES; a ship can be
+# given its own (``perception_delay_for``).
 PERCEPTION_DELAY_FRAMES = 5
-PERCEPTION_DELAY_MAX_FRAMES = 24
+PERCEPTION_DELAY_MAX_FRAMES = 10
 COORDINATED_TRAINING_YIELD_INTERVAL_FRAMES = 4
 COORDINATED_TRAINING_YIELD_SECONDS = 0 #0.00025
 # Enables detailed training timing in the coordinator and CPU workers and
@@ -151,7 +157,8 @@ ASTEROID_MASS = 3
 
 # Ships
 ASSET_SPRITE_DIRECTIONS = 16
-DIRECTIONS_MULTIPLIER = 1
+# Ships always have 64 directions: AI pilots are trained for them.
+DIRECTIONS_MULTIPLIER = 4
 SHIP_DIRECTIONS = ASSET_SPRITE_DIRECTIONS * DIRECTIONS_MULTIPLIER
 TURN_ANGLE = 360 / SHIP_DIRECTIONS
 
@@ -262,7 +269,6 @@ DEFAULT_DISPLAY = {
 
 DEFAULT_GAMEPLAY = {
     "asteroid_count": 5,
-    "ship_directions": 16,
     "repeat_key_delay": 3,
     "perception_delay_frames": PERCEPTION_DELAY_FRAMES,
 }
@@ -270,18 +276,36 @@ DEFAULT_GAMEPLAY = {
 
 def apply_game_settings(settings):
     """Apply game settings that currently affect runtime behavior."""
-    global ASTEROID_COUNT, DIRECTIONS_MULTIPLIER, INPUT_REPEAT_DELAY_FRAMES
+    global ASTEROID_COUNT, INPUT_REPEAT_DELAY_FRAMES
     global PERCEPTION_DELAY_FRAMES
 
-    previous_multiplier = DIRECTIONS_MULTIPLIER
     ASTEROID_COUNT = settings.asteroid_count
-    DIRECTIONS_MULTIPLIER = settings.ship_directions // ASSET_SPRITE_DIRECTIONS
     INPUT_REPEAT_DELAY_FRAMES = settings.repeat_key_delay
     PERCEPTION_DELAY_FRAMES = int(
         getattr(settings, "perception_delay_frames", PERCEPTION_DELAY_FRAMES)
     )
-    _recompute_direction_constants()
-    return DIRECTIONS_MULTIPLIER != previous_multiplier
+
+
+def input_repeat_delay_for(ship):
+    """The repeat-key delay ``ship``'s held controls wait for.
+
+    A ship's own ``input_repeat_delay_frames`` (set on computer-controlled
+    ships) wins; otherwise the player's setting applies.
+    """
+
+    value = getattr(ship, "input_repeat_delay_frames", None)
+    return INPUT_REPEAT_DELAY_FRAMES if value is None else int(value)
+
+
+def perception_delay_for(ship):
+    """How many frames ``ship``'s controller waits to see enemy objects.
+
+    A ship's own ``perception_delay_frames`` wins; otherwise the difficulty
+    setting applies.
+    """
+
+    value = getattr(ship, "perception_delay_frames", None)
+    return PERCEPTION_DELAY_FRAMES if value is None else int(value)
 
 
 def runtime_game_settings():
@@ -292,16 +316,14 @@ def runtime_game_settings():
     """
     return {
         "asteroid_count": ASTEROID_COUNT,
-        "ship_directions": SHIP_DIRECTIONS,
         "repeat_key_delay": INPUT_REPEAT_DELAY_FRAMES,
         "perception_delay_frames": PERCEPTION_DELAY_FRAMES,
     }
 
 
 def apply_runtime_game_settings(values):
-    """Apply ``runtime_game_settings()`` from another process; return
-    whether the ship directions changed."""
-    return apply_game_settings(SimpleNamespace(**dict(values)))
+    """Apply ``runtime_game_settings()`` from another process."""
+    apply_game_settings(SimpleNamespace(**dict(values)))
 
 
 def apply_display_settings(settings):

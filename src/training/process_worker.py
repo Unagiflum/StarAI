@@ -310,9 +310,7 @@ class CoordinatedSimulationWorker:
         self._timing_enabled = bool(command.timing_enabled)
         const.VIDEO_FPS_MULTIPLIER = max(1, int(command.video_fps_multiplier))
         const.VIDEO_FPS = const.FPS * const.VIDEO_FPS_MULTIPLIER
-        if const.apply_runtime_game_settings(command.game_settings):
-            # Sprite rotations depend on the ship directions.
-            self._resources.invalidate_interpolated_graphics()
+        const.apply_runtime_game_settings(command.game_settings)
         return WorkerReadyResult(
             worker_id=self.worker_id,
             record_id=self.record_id,

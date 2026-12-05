@@ -55,6 +55,11 @@ class SpaceShip(PlayerObject):
         # A battle composition root may bind this after fleet construction.
         # None preserves legacy constructors and their Ability.sound_enabled fallback.
         self.audio_service = audio_service
+        # None follows the player's settings (``const.input_repeat_delay_for``
+        # and ``const.perception_delay_for``); computer-controlled ships get
+        # their own.
+        self.input_repeat_delay_frames = None
+        self.perception_delay_frames = None
         self.collision_capabilities = CollisionCapabilities(CollisionRole.SHIP)
         self.area_damage_capabilities = AreaDamageCapabilities(targetable=True)
         self.physical_collision_capabilities = PhysicalCollisionCapabilities(bounces_on_immovable=True)
@@ -416,7 +421,7 @@ class SpaceShip(PlayerObject):
         if pressed_frame is None:
             return True
 
-        return frame_id - pressed_frame >= const.INPUT_REPEAT_DELAY_FRAMES
+        return frame_id - pressed_frame >= const.input_repeat_delay_for(self)
 
     def _turn_steps_for_input(self, control_name):
         """Return the fine-angle steps requested by this input state."""

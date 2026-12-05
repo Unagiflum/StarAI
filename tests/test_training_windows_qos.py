@@ -85,11 +85,11 @@ class WindowsTrainingQosTests(unittest.TestCase):
             mock.patch.object(arena, "request_current_process_high_qos") as high_qos,
             mock.patch.object(arena, "apply_arena_settings") as settings,
         ):
-            arena._worker_init(64, 5)
+            arena._worker_init(5)
 
         lower.assert_called_once_with()
         high_qos.assert_called_once_with()
-        settings.assert_called_once_with(64, 5)
+        settings.assert_called_once_with(5)
 
     def test_nested_training_runs_share_and_restore_process_policy(self):
         with (

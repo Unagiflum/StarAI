@@ -118,7 +118,7 @@ def main():
         for name, entry in settings.items()
         for mine, theirs in arena.CELLS
     ]
-    settings = (arena.DEFAULT_SHIP_DIRECTIONS, arena.DEFAULT_PERCEPTION_DELAY)
+    settings = (arena.DEFAULT_PERCEPTION_DELAY,)
     rows = []
     with ProcessPoolExecutor(
         max_workers=args.workers, initializer=arena._worker_init, initargs=settings,

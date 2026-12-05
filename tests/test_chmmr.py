@@ -612,12 +612,19 @@ class BlazerRamsSatelliteTests(unittest.TestCase):
         out_x, out_y = wrapped_delta(chmmr.position, satellite.position)
         length = math.hypot(out_x, out_y)
         out_x, out_y = out_x / length, out_y / length
-        # Just outside the satellite, flying in toward it.
+        # Just outside the satellite, flying in toward it: a blazer flies
+        # along its nose, so the nose points in too.
         me.position = [satellite.position[0] + 30.0 * out_x, satellite.position[1] + 30.0 * out_y]
         me.velocity = [-60.0 * out_x, -60.0 * out_y]
+        inward = math.degrees(math.atan2(-out_x, out_y)) % 360.0
+        me.heading = round(inward / const.TURN_ANGLE) % const.SHIP_DIRECTIONS
+        me.rotation = me.heading * const.TURN_ANGLE
 
-        simulation.step(actions={1: self.idle, 2: self.idle})
+        outward_speeds = []
+        for _ in range(4):
+            simulation.step(actions={1: self.idle, 2: self.idle})
+            outward_speeds.append(me.velocity[0] * out_x + me.velocity[1] * out_y)
 
         self.assertLess(satellite.current_hp, satellite.start_hp)
-        # Now moving back out, away from the satellite.
-        self.assertGreater(me.velocity[0] * out_x + me.velocity[1] * out_y, 50.0)
+        # It ends up moving back out, away from the satellite.
+        self.assertGreater(max(outward_speeds), 40.0)

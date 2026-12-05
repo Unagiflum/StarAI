@@ -243,18 +243,17 @@ def measure(
     *,
     frames: int = arena.DEFAULT_FRAMES,
     workers: int = arena.DEFAULT_WORKERS,
-    ship_directions: int = arena.DEFAULT_SHIP_DIRECTIONS,
     perception_delay: int = arena.DEFAULT_PERCEPTION_DELAY,
 ) -> dict[tuple[str, str, str], ShotTally]:
     work = [(match, int(frames)) for match in matches]
     if int(workers) <= 1:
-        arena.apply_arena_settings(ship_directions, perception_delay)
+        arena.apply_arena_settings(perception_delay)
         results = [_measure(item) for item in work]
     else:
         with ProcessPoolExecutor(
             max_workers=int(workers),
             initializer=arena._worker_init,
-            initargs=(int(ship_directions), int(perception_delay)),
+            initargs=(int(perception_delay),),
         ) as pool:
             results = list(pool.map(_measure, work, chunksize=1))
     tallies: dict[tuple[str, str, str], ShotTally] = {}

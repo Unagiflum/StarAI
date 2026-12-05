@@ -170,7 +170,7 @@ def main(argv=None):
     ]
     with args.csv.open("x", newline="", encoding="utf-8") as out, ProcessPoolExecutor(
         max_workers=args.workers, initializer=arena._worker_init,
-        initargs=(arena.DEFAULT_SHIP_DIRECTIONS, arena.DEFAULT_PERCEPTION_DELAY),
+        initargs=(arena.DEFAULT_PERCEPTION_DELAY,),
     ) as pool:
         writer = csv.DictWriter(out, fieldnames=[f.name for f in fields(ProbeResult)])
         writer.writeheader()
