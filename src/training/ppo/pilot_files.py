@@ -1,0 +1,85 @@
+"""Deleting trained pilots from the training screen (spec D7).
+
+A ship's trained pilot is its slot-1 files in the user's models (the pilot,
+its metadata, its training state and the previous save the game falls back
+to) and its folder in the opponent pool (its snapshots, its exploiter and
+the exploiters' checks). Deleting them sends the ship back to its bundled
+pilot, and its next training starts again from a copy of the baseline.
+Pilots installed by hand, which have no training state, are left alone.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import shutil
+
+from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.model_registry import model_basename, model_paths, pilot_training_state_path
+from src.training.ppo.league import OpponentPool
+
+SLOT = 1
+
+
+def _slot_files(user_dir: Path, ship: str) -> list[Path]:
+    base = model_basename(ship, SLOT)
+    directory = Path(user_dir)
+    if not directory.is_dir():
+        return []
+    return [
+        path
+        for path in directory.iterdir()
+        if path.is_file() and (path.name.startswith(base + ".") or path.name.startswith("_" + base + "."))
+    ]
+
+
+def is_trained(user_dir: Path, ship: str) -> bool:
+    """Whether ``ship`` has training of its own: a training state, or a
+    folder in the opponent pool."""
+
+    model_path, _metadata = model_paths(Path(user_dir), ship, SLOT)
+    return pilot_training_state_path(model_path).exists() or OpponentPool.beside(user_dir).ship_directory(ship).exists()
+
+
+def delete_pilot(user_dir: Path, ship: str) -> None:
+    """Delete ``ship``'s trained pilot, its training and its pool folder."""
+
+    if not is_trained(user_dir, ship):
+        return
+    model_path, _metadata = model_paths(Path(user_dir), ship, SLOT)
+    if pilot_training_state_path(model_path).exists():
+        for path in _slot_files(user_dir, ship):
+            path.unlink(missing_ok=True)
+    shutil.rmtree(OpponentPool.beside(user_dir).ship_directory(ship), ignore_errors=True)
+
+
+def delete_all_pilots(user_dir: Path) -> None:
+    """Delete every ship's trained pilot and the whole opponent pool."""
+
+    for ship in SHIP_TYPE_CATALOG_ORDER:
+        delete_pilot(user_dir, ship)
+    shutil.rmtree(OpponentPool.beside(user_dir).directory, ignore_errors=True)
+
+
+def latest_exploiter_check(user_dir: Path) -> tuple[str, dict] | None:
+    """The newest finished exploiter's check and its ship, if any."""
+
+    from src.persistence import EXPECTED_READ_ERRORS, read_json
+    from src.training.ppo.league import EXPLOITER_CHECKS_FILE
+
+    newest = None
+    pool = OpponentPool.beside(user_dir)
+    for ship in SHIP_TYPE_CATALOG_ORDER:
+        path = pool.ship_directory(ship) / EXPLOITER_CHECKS_FILE
+        if not path.exists():
+            continue
+        try:
+            checks = read_json(path)
+        except EXPECTED_READ_ERRORS:
+            continue
+        for check in checks if isinstance(checks, list) else ():
+            if not isinstance(check, dict):
+                continue
+            created = float(check.get("created", 0.0) or 0.0)
+            if newest is None or created > newest[0]:
+                newest = (created, ship, check)
+    return None if newest is None else (newest[1], newest[2])

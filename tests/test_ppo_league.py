@@ -412,12 +412,23 @@ class PlayablePilotTests(TrainerTestCase):
         # The schedule still reads the training's own progress.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, training.iteration)
 
+    def test_a_turn_is_checked_once_at_its_end(self):
+        # Checks used to come every 10 iterations, whatever the turn (2026-12-05).
+        training = self.trained(iteration=3)
+        before = len(training.state["evaluations"])
+
+        training.run(FakeWorkers(net=0.25), target_iterations=5)
+
+        self.assertEqual(training.iteration, 5)
+        self.assertEqual(len(training.state["evaluations"]) - before, 1)
+
     def test_a_check_keeps_each_fight_but_the_slot_metadata_does_not(self):
         training = self.trained(iteration=9)
         training.state["champion"] = None
         workers = FakeWorkers(net=0.25)
 
-        training.iterate(workers)
+        # The last iteration of a turn is checked.
+        training.iterate(workers, check=True)
 
         latest = training.state["evaluations"][-1]
         self.assertEqual(len(latest["nets"]), len(latest["baseline_nets"]))
@@ -486,145 +497,235 @@ class PaceTests(unittest.TestCase):
 
 
 class ScheduleTests(unittest.TestCase):
-    def test_ships_take_turns_and_skip_finished_ones(self):
-        schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), exploiters=False, target_iterations=50)
-        iterations = {"Yehat": 0, "Vux": 50, "Spathi": 0}
-        order = []
-        for _ in range(5):
-            ship, schedule = schedule.next_ship(iterations)
-            iterations[ship] = schedule.turn_end(iterations[ship])
-            order.append(ship)
+    def steps_of(self, schedule, iterations, *, limit=10_000):
+        """Every step of the run, as (kind, ship, end), with ``iterations``
+        moved on as if each step trained fully."""
 
-        self.assertEqual(order, ["Yehat", "Spathi", "Yehat", "Spathi", "Yehat"])
-        self.assertEqual(schedule.rounds, 2)
-        self.assertEqual(Schedule(ships=("Yehat",)).next_ship({"Yehat": 200})[0], None)
+        from src.training.ppo.schedule import EXPLOITER, EXPLOITER_ITERATIONS
 
-    def test_a_ship_behind_the_others_trains_until_it_is_level(self):
-        # Turns used to be minutes, so a slow ship fell behind (2026-12-05).
-        schedule = Schedule(ships=("Yehat", "KzerZa", "Spathi"), exploiters=False, next_index=0)
-        iterations = {"Yehat": 15, "KzerZa": 5, "Spathi": 12}
-        order = []
-        for _ in range(5):
-            ship, schedule = schedule.next_ship(iterations)
-            iterations[ship] = schedule.turn_end(iterations[ship])
-            order.append(ship)
+        steps = []
+        for _ in range(limit):
+            step, schedule = schedule.next_step(iterations)
+            if step is None:
+                return steps, schedule
+            steps.append((step.kind, step.ship, step.end))
+            if step.kind == EXPLOITER:
+                self.assertEqual(step.end, EXPLOITER_ITERATIONS)
+                schedule = schedule.exploiter_done()
+            else:
+                iterations[step.ship] = step.end
+                schedule = schedule.turn_done()
+        self.fail("the run never finished")
 
-        self.assertEqual(order, ["KzerZa", "KzerZa", "Spathi", "Yehat", "KzerZa"])
-        self.assertEqual(iterations, {"Yehat": 20, "KzerZa": 30, "Spathi": 20})
+    def test_a_run_brings_ships_to_a_multiple_then_gives_each_the_same_turns(self):
+        # Ships of a run advance together: one ahead stays ahead (2026-12-05).
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=300, exploiters=False)
+        iterations = {"Yehat": 47, "Vux": 200}
+        schedule = schedule.start_run(iterations)
+        self.assertEqual((schedule.target("Yehat"), schedule.target("Vux")), (350, 500))
 
-    def test_a_turn_trains_to_the_next_multiple_of_its_iterations(self):
-        schedule = Schedule(turn_iterations=10, target_iterations=45)
+        steps, finished = self.steps_of(schedule, iterations)
 
-        self.assertEqual(schedule.turn_end(0), 10)
-        self.assertEqual(schedule.turn_end(10), 20)
-        # A turn cut short by a pause finishes where it would have.
-        self.assertEqual(schedule.turn_end(17), 20)
-        self.assertEqual(schedule.turn_end(40), 45)
-        # An exploiter's turn stops at its own end.
-        self.assertEqual(schedule.turn_end(25, 30), 30)
+        # The first round only brings the Yehat to 50; then turns alternate.
+        self.assertEqual(steps[:5], [
+            ("main", "Yehat", 50), ("main", "Yehat", 60), ("main", "Vux", 210),
+            ("main", "Yehat", 70), ("main", "Vux", 220),
+        ])
+        self.assertEqual(iterations, {"Yehat": 350, "Vux": 500})
+        self.assertEqual(sum(ship == "Vux" for _kind, ship, _end in steps), 30)
+        self.assertTrue(finished.finished)
+        self.assertFalse(finished.in_run)
+        self.assertEqual(finished.next_step(iterations)[0], None)
 
-    def test_an_exploiter_turn_is_due_after_every_few_ship_turns(self):
-        from src.training.ppo.schedule import EXPLOITER_EVERY_TURNS
+    def test_a_run_rounds_up_to_whole_turns_so_every_ship_has_the_same_left(self):
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=7, run_iterations=300, exploiters=False)
+        schedule = schedule.start_run({"Yehat": 1, "Vux": 0})
+        # 300 is 43 turns of 7: 301 each, from 7 and from 0.
+        self.assertEqual((schedule.target("Yehat"), schedule.target("Vux")), (308, 301))
+        # Before a run, the target is a preview from where the ship stands.
+        self.assertEqual(Schedule(run_iterations=300).target("Yehat", 47), 350)
+        self.assertEqual(schedule.target("Yehat", 120), 308)
 
-        def turns(schedule, count):
-            for _ in range(count):
-                _ship, schedule = schedule.next_ship({})
-            return schedule
+    def test_a_turn_cut_short_by_a_pause_finishes_first(self):
+        schedule = Schedule(ships=("Yehat", "Vux"), exploiters=False).start_run({"Yehat": 0, "Vux": 0})
+        step, schedule = schedule.next_step({"Yehat": 0, "Vux": 0})
+        self.assertEqual((step.ship, step.end), ("Yehat", 10))
 
-        schedule = Schedule(ships=("Yehat", "Vux"))
-        self.assertIsNone(schedule.next_exploiter_ship()[0])
-        schedule = turns(schedule, EXPLOITER_EVERY_TURNS - 1)
-        self.assertIsNone(schedule.next_exploiter_ship()[0])
-        schedule = turns(schedule, 1)
+        # Paused at 4, and again at 10 before its panel: still the Yehat's turn.
+        step, schedule = schedule.next_step({"Yehat": 4, "Vux": 0})
+        self.assertEqual((step.ship, step.end), ("Yehat", 10))
+        step, schedule = schedule.next_step({"Yehat": 10, "Vux": 0})
+        self.assertEqual((step.ship, step.end), ("Yehat", 10))
+        step, _schedule = schedule.turn_done().next_step({"Yehat": 10, "Vux": 0})
+        self.assertEqual((step.ship, step.end), ("Vux", 10))
 
-        self.assertEqual(schedule.next_exploiter_ship()[0], "Yehat")
-        # Unfinished, it waits for the next exploiter turn; finished, the
-        # next ship's exploiter comes next.
-        paused = schedule.exploiter_paused()
-        self.assertIsNone(paused.next_exploiter_ship()[0])
-        self.assertEqual(turns(paused, EXPLOITER_EVERY_TURNS).next_exploiter_ship()[0], "Yehat")
-        finished = schedule.exploiter_finished()
-        self.assertIsNone(turns(finished, EXPLOITER_EVERY_TURNS - 1).next_exploiter_ship()[0])
-        self.assertEqual(turns(finished, EXPLOITER_EVERY_TURNS).next_exploiter_ship()[0], "Vux")
-        self.assertIsNone(
-            turns(Schedule(ships=("Yehat",), exploiters=False), 10).next_exploiter_ship()[0]
-        )
+    def test_exploiters_train_at_30_iterations_then_every_150_but_not_after_the_last_round(self):
+        def phases(turn, run):
+            return Schedule(ships=("Yehat",), turn_iterations=turn, run_iterations=run).exploiter_phases()
 
-    def test_exploiter_turns_wait_until_every_ship_has_a_pilot(self):
-        from src.training.ppo.schedule import EXPLOITER_EVERY_TURNS
+        # After rounds reaching 30 and 180.
+        self.assertEqual(phases(10, 200), 2)
+        self.assertEqual(phases(10, 180), 1)
+        # A turn of 20 reaches 40, then 180; one of 40 reaches 40, but 200 is the last round.
+        self.assertEqual(phases(20, 200), 2)
+        self.assertEqual(phases(40, 200), 1)
+        self.assertEqual(phases(10, 30), 0)
+        self.assertEqual(Schedule(ships=("Yehat",), exploiters=False).exploiter_phases(), 0)
 
-        schedule = Schedule(ships=("Yehat", "Vux"))
-        for _ in range(3 * EXPLOITER_EVERY_TURNS):
-            _ship, schedule = schedule.next_ship({}, exploiters_ready=False)
-        # Turns before then don't count.
-        self.assertEqual(schedule.turns_since_exploiter, 0)
-        self.assertFalse(schedule.exploiter_due)
-        # One already due waits too.
-        due = replace(schedule, exploiter_due=True)
-        self.assertIsNone(due.next_exploiter_ship(ready=False)[0])
-        self.assertEqual(due.next_exploiter_ship(ready=True)[0], "Yehat")
-        for _ in range(EXPLOITER_EVERY_TURNS):
-            _ship, schedule = schedule.next_ship({}, exploiters_ready=True)
-        self.assertEqual(schedule.next_exploiter_ship(ready=True)[0], "Yehat")
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        steps, _finished = self.steps_of(schedule.start_run({}), {"Yehat": 0, "Vux": 0})
+        exploiters = [index for index, step in enumerate(steps) if step[0] == "exploiter"]
+        self.assertEqual([steps[index][1] for index in exploiters], ["Yehat", "Vux", "Yehat", "Vux"])
+        # The first phase follows the round that reaches 30, every ship's exploiter in turn.
+        self.assertEqual(steps[exploiters[0] - 1], ("main", "Vux", 30))
+        self.assertEqual(steps[exploiters[2] - 1], ("main", "Vux", 180))
 
-    def test_exploiters_wait_for_main_pilots_that_have_trained_a_while(self):
-        from src.training.ppo.schedule import EXPLOITERS_FROM_ITERATION, exploiters_ready
+    def test_an_exploiter_cut_short_continues_and_the_phase_reaches_every_ship(self):
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        schedule = replace(schedule.start_run({}), round=4, phase=True)
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 30)
 
-        schedule = Schedule(ships=("Yehat", "Vux"))
-        enough = {"Yehat": EXPLOITERS_FROM_ITERATION, "Vux": EXPLOITERS_FROM_ITERATION}
-        self.assertTrue(exploiters_ready(schedule, enough, lambda ship: True))
-        self.assertFalse(exploiters_ready(schedule, {**enough, "Vux": EXPLOITERS_FROM_ITERATION - 1}, lambda ship: True))
-        self.assertFalse(exploiters_ready(schedule, enough, lambda ship: ship != "Vux"))
-        # A target below the threshold is enough.
-        low = Schedule(ships=("Yehat",), target_iterations=10)
-        self.assertTrue(exploiters_ready(low, {"Yehat": 10}, lambda ship: True))
+        step, schedule = schedule.next_step({"Yehat": 30, "Vux": 30})
+        self.assertEqual((step.kind, step.ship), ("exploiter", "Yehat"))
+        schedule = schedule.exploiter_paused(12)
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 30 - 12)
+        step, schedule = schedule.next_step({"Yehat": 30, "Vux": 30})
+        self.assertEqual((step.kind, step.ship), ("exploiter", "Yehat"))
+        step, schedule = schedule.exploiter_done().next_step({"Yehat": 30, "Vux": 30})
+        self.assertEqual((step.kind, step.ship), ("exploiter", "Vux"))
+        step, schedule = schedule.exploiter_done().next_step({"Yehat": 30, "Vux": 30})
+        self.assertEqual((step.kind, step.ship, step.end), ("main", "Yehat", 40))
+        self.assertEqual(schedule.phases, 1)
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 30)
 
-    def test_changing_the_ships_keeps_the_next_ship_in_turn(self):
-        schedule = Schedule(ships=("Yehat", "Vux", "Spathi"), next_index=1)
+    def test_clearing_ends_the_run_and_keeps_the_settings(self):
+        schedule = Schedule(ships=("Yehat",), turn_iterations=5, run_iterations=50, exploiters=False)
+        schedule = schedule.start_run({"Yehat": 3}).add_seconds("Yehat", 90).add_exploiter_seconds(30, 2)
+        self.assertTrue(schedule.in_run)
+        self.assertEqual(schedule.seconds, {"Yehat": 90.0})
 
-        changed = schedule.with_ships(["Spathi", "Vux", "Nowhere"])
+        cleared = schedule.cleared()
 
-        self.assertEqual(changed.ships, ("Spathi", "Vux"))
-        self.assertEqual(changed.ships[changed.next_index], "Vux")
-
-    def test_saving_the_same_ships_keeps_the_exploiter_rotation(self):
-        # The screen saves the schedule at every start: a pause used to send
-        # the rotation back to the first ship (2026-12-05).
-        ships = ("Androsynth", "Arilou", "Chenjesu", "Chmmr")
-        schedule = Schedule(ships=ships, next_exploiter=2)
-
-        kept = schedule.with_ships(ships)
-        self.assertEqual(kept.next_exploiter, 2)
-        self.assertEqual(replace(kept, exploiter_due=True).next_exploiter_ship()[0], "Chenjesu")
-        # Reordered, it is still Chenjesu's turn.
-        reordered = schedule.with_ships(("Chmmr", "Chenjesu", "Arilou", "Androsynth"))
-        self.assertEqual(replace(reordered, exploiter_due=True).next_exploiter_ship()[0], "Chenjesu")
-        # Without Chenjesu, the next ship after it in the rotation.
-        dropped = schedule.with_ships(("Androsynth", "Arilou", "Chmmr"))
-        self.assertEqual(replace(dropped, exploiter_due=True).next_exploiter_ship()[0], "Chmmr")
+        self.assertEqual(cleared, Schedule(turn_iterations=5, run_iterations=50, exploiters=False))
+        self.assertFalse(cleared.in_run)
+        self.assertEqual(schedule.without("Yehat").seconds, {})
 
     def test_the_schedule_survives_saving_and_bad_files(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "pilot_training.json"
-        schedule = Schedule(
-            ships=("Yehat", "Vux"), turn_iterations=5, next_index=1, rounds=3, exploiter_due=True,
-            turns_since_exploiter=2,
-        )
+        schedule = replace(
+            Schedule(ships=("Yehat", "Vux"), turn_iterations=5).start_run({"Yehat": 3, "Vux": 0}),
+            round=2, next_index=1, current="Vux", phase=True, exploiter_index=1, exploiter_iteration=4,
+        ).add_seconds("Vux", 12.5).add_exploiter_seconds(40.0, 3)
 
         save_schedule(schedule, path)
         self.assertEqual(load_schedule(path), schedule)
 
-        path.write_text('{"ships": ["Yehat", 7], "turn_iterations": 9999, "next_index": "x"}', encoding="utf-8")
+        path.write_text(
+            '{"version": 2, "ships": ["Yehat", 7], "turn_iterations": 9999, "next_index": "x",'
+            ' "starts": {"Yehat": 4, "Nowhere": 1}, "current": "Vux"}',
+            encoding="utf-8",
+        )
         loaded = load_schedule(path)
         self.assertEqual(loaded.ships, ("Yehat",))
         self.assertEqual(loaded.turn_iterations, 50)
         self.assertEqual(loaded.next_index, 0)
-        # A schedule saved when turns were minutes gets the default turn.
+        self.assertEqual(loaded.starts, {"Yehat": 4})
+        self.assertIsNone(loaded.current)
+        # A schedule from before runs keeps its ships and settings, not its place.
+        path.write_text(
+            '{"ships": ["Yehat"], "turn_iterations": 2, "next_index": 3, "elapsed_seconds": 50.0}',
+            encoding="utf-8",
+        )
+        self.assertEqual(load_schedule(path), Schedule(ships=("Yehat",), turn_iterations=5))
+        # One saved when turns were minutes gets the default turn.
         path.write_text('{"ships": ["Yehat"], "turn_minutes": 5.0}', encoding="utf-8")
         self.assertEqual(load_schedule(path).turn_iterations, DEFAULT_TURN_ITERATIONS)
         path.write_text("not json", encoding="utf-8")
         self.assertEqual(load_schedule(path), Schedule())
+
+    def test_estimates_count_down_to_each_ships_target_and_the_exploiters(self):
+        from src.training.ppo.schedule import ShipProgress, estimates, exploiter_estimate
+
+        progress = {
+            "Yehat": ShipProgress("Yehat", "ppo", 40, seconds=40 * 60 + 600, copy_seconds=600),
+            "Vux": ShipProgress("Vux", "copy", 0),
+        }
+        found = estimates(progress, {"Yehat": 100, "Vux": 100})
+        # The Yehat at its own 60 s; the Vux's copy at the Yehat's 600 s first.
+        self.assertEqual((found["Yehat"].remaining, found["Yehat"].step), (60 * 60, 60))
+        self.assertEqual((found["Vux"].remaining, found["Vux"].step), (600 + 100 * 60, 600))
+        done = estimates(progress, {"Yehat": 40})["Yehat"]
+        self.assertEqual((done.remaining, done.step), (0, 0.0))
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        # Two phases of two exploiters, at the ships' 60 s until they have their own time.
+        self.assertEqual(exploiter_estimate(schedule, progress).remaining, 2 * 2 * 30 * 60)
+        timed = schedule.start_run({}).add_exploiter_seconds(300, 10)
+        self.assertEqual(exploiter_estimate(timed, progress).step, 30)
+
+    def test_clock_times_count_hours_past_a_day(self):
+        from src.training.ppo.schedule import format_clock
+
+        self.assertEqual(format_clock(0), "00:00:00")
+        self.assertEqual(format_clock(5.9), "00:00:05")
+        self.assertEqual(format_clock(3 * 3600 + 5 * 60 + 7), "03:05:07")
+        self.assertEqual(format_clock(131 * 3600 + 20 * 60 + 5), "131:20:05")
+
+    def test_deleting_a_pilot_removes_its_training_and_pool_folder_only(self):
+        from src.training.model_registry import model_paths, pilot_training_state_path
+        from src.training.ppo import pilot_files
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        models = Path(directory.name) / "models"
+        models.mkdir()
+        pool = league.OpponentPool.beside(models)
+
+        def make(ship, *, trained=True):
+            model, metadata = model_paths(models, ship, 1)
+            files = [model, metadata, model.with_name("_" + model.name)]
+            if trained:
+                files.append(pilot_training_state_path(model))
+                (pool.ship_directory(ship)).mkdir(parents=True, exist_ok=True)
+                (pool.ship_directory(ship) / "index.json").write_text("[]", encoding="utf-8")
+            for path in files:
+                path.write_text("x", encoding="utf-8")
+            return files
+
+        yehat, vux = make("Yehat"), make("Vux")
+        by_hand = make("Spathi", trained=False)
+        self.assertTrue(pilot_files.is_trained(models, "Yehat"))
+        self.assertFalse(pilot_files.is_trained(models, "Spathi"))
+
+        pilot_files.delete_pilot(models, "Yehat")
+
+        self.assertFalse(any(path.exists() for path in yehat))
+        self.assertFalse(pool.ship_directory("Yehat").exists())
+        self.assertTrue(all(path.exists() for path in vux + by_hand))
+
+        pilot_files.delete_all_pilots(models)
+        self.assertFalse(any(path.exists() for path in vux))
+        self.assertFalse(pool.directory.exists())
+        # A pilot installed by hand, without training, stays.
+        self.assertTrue(all(path.exists() for path in by_hand))
+
+    def test_the_newest_exploiter_check_is_found_across_ships(self):
+        from src.training.ppo import pilot_files
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        models = Path(directory.name)
+        pool = league.OpponentPool.beside(models)
+        self.assertIsNone(pilot_files.latest_exploiter_check(models))
+        for ship, created in (("Yehat", 5.0), ("Vux", 9.0)):
+            pool.ship_directory(ship).mkdir(parents=True)
+            (pool.ship_directory(ship) / league.EXPLOITER_CHECKS_FILE).write_text(
+                json.dumps([{"created": created, "net_difference": created}]), encoding="utf-8"
+            )
+
+        self.assertEqual(pilot_files.latest_exploiter_check(models), ("Vux", {"created": 9.0, "net_difference": 9.0}))
 
     def test_a_ship_without_a_pilot_is_waiting(self):
         directory = tempfile.TemporaryDirectory()

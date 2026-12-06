@@ -4,6 +4,7 @@ import os
 import queue
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -146,11 +147,15 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertLessEqual(measure(cut), width)
         self.assertGreater(len(cut), 10)
 
-    def test_durations_read_in_the_largest_sensible_units(self):
-        self.assertEqual(train_pilots.format_duration(45), "45s")
-        self.assertEqual(train_pilots.format_duration(12 * 60 + 5), "12m")
-        self.assertEqual(train_pilots.format_duration(3 * 3600 + 5 * 60), "3h 05m")
-        self.assertEqual(train_pilots.format_duration(2 * 86400 + 4 * 3600 + 59), "2d 4h")
+    def test_time_left_counts_down_but_waits_for_the_next_save(self):
+        from src.training.ppo.schedule import Estimate
+
+        estimate = Estimate(remaining=600.0, step=60.0)
+        self.assertEqual(train_pilots.counted_down(estimate, 0), 600.0)
+        self.assertEqual(train_pilots.counted_down(estimate, 45), 555.0)
+        # A step that runs over its estimate holds at what follows it.
+        self.assertEqual(train_pilots.counted_down(estimate, 90), 540.0)
+        self.assertEqual(train_pilots.counted_down(Estimate(0.0, 0.0), 10), 0.0)
 
     def test_nothing_starts_without_ships(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -196,32 +201,197 @@ class TrainingScreenTests(unittest.TestCase):
         process.messages = [{"kind": "status", "ship": "Yehat", "text": "Copying", "done": 2, "total": 4}]
         screen._poll()
         self.assertEqual(screen._state_label("Yehat")[0], "Copying 2/4")
-        # A new turn forgets the last one's status.
-        process.messages = [{"kind": "turn", "ship": "Vux", "role": "exploiter"}]
+        # An exploiter trains on the exploiters' row, not its ship's.
+        process.messages = [
+            {"kind": "turn", "ship": "Vux", "role": "exploiter", "seconds": 0.0},
+            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 30},
+        ]
         screen._poll()
-        self.assertEqual(screen._state_label("Vux")[0], "Exploiter")
+        self.assertEqual(screen._state_label("Vux")[0], "-")
+        (name, _color), (state, _state_color), iterations = screen._exploiter_labels()
+        self.assertEqual((name, state, iterations), ("Exploiter (Vux)", "Training", "4/30"))
         screen.draw()
         screen.process = None
+        self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter (Waiting)")
 
-    def test_the_totals_count_ticked_ships_and_the_whole_runs_time(self):
+    def test_the_totals_add_the_run_ships_and_exploiters_times_and_time_left(self):
         from src.training.ppo.schedule import ShipProgress
 
-        save_schedule(Schedule(ships=("Yehat", "Vux"), target_iterations=100, elapsed_seconds=3 * 3600))
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=100, exploiters=False)
+        schedule = schedule.start_run({"Yehat": 40, "Vux": 0}).add_seconds("Yehat", 3600).add_seconds("Vux", 5)
+        save_schedule(schedule.add_exploiter_seconds(60, 2))
         screen = train_pilots.TrainingScreen(self.surface)
-        screen.exploiter_box.is_checked = False
         screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 40, seconds=40 * 60 + 600, copy_seconds=600)
         screen.progress["Vux"] = ShipProgress("Vux", "copy", 0)
         screen.progress["Spathi"] = ShipProgress("Spathi", "ppo", 30, seconds=1800, copy_seconds=0)
         screen.draw()
 
         totals = screen._totals()
-        self.assertEqual(totals["iterations"], "40/200")
-        self.assertEqual(totals["time"], "3h 00m")
-        # Yehat: 60 iterations at its 60 s; Vux: a copy at Yehat's 600 s
+        self.assertEqual(totals["iterations"], "40/240")
+        self.assertEqual(totals["time"], "01:01:05")
+        # Yehat: 100 iterations at its 60 s; Vux: a copy at Yehat's 600 s
         # and 100 iterations at the average 60 s.
-        self.assertEqual(totals["remaining"], train_pilots.format_duration(60 * 60 + 600 + 100 * 60))
-        self.assertEqual(screen._iterations_label("Yehat"), "40/100")
+        self.assertEqual(totals["remaining"], train_pilots.format_clock(100 * 60 + 600 + 100 * 60))
+        self.assertEqual(screen._iterations_label("Yehat"), "40/140")
         self.assertEqual(screen._iterations_label("Vux"), "0/100")
+        # A ship with a pilot but not in the run shows its iterations alone, and no time.
+        self.assertEqual(screen._iterations_label("Spathi"), "30")
+        self.assertIsNone(screen.ship_time("Spathi"))
+        self.assertEqual(screen.ship_time("Yehat"), 3600.0)
+
+    def test_a_turn_under_way_counts_its_ships_time_every_second(self):
+        schedule = Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 100)
+        save_schedule(schedule)
+        screen = train_pilots.TrainingScreen(self.surface)
+        process = screen.process = FakeProcess()
+        process.messages = [{"kind": "turn", "ship": "Yehat", "role": "main", "seconds": 100.0}]
+        with mock.patch.object(train_pilots.time, "time", return_value=1000.0):
+            screen._poll()
+        with mock.patch.object(train_pilots.time, "time", return_value=1007.0):
+            self.assertEqual(screen.ship_time("Yehat"), 107.0)
+            # The run has started, so the exploiters' row shows its time, none yet.
+            self.assertEqual(screen.exploiter_time(), 0.0)
+            screen.draw()
+        screen.process = None
+        # Not running, it shows the saved time.
+        self.assertEqual(screen.ship_time("Yehat"), 100.0)
+
+    def test_start_begins_a_run_from_where_each_ship_stands(self):
+        save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=50))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertFalse(screen.locked)
+        with mock.patch.object(service, "TrainingProcess") as process:
+            screen._start_or_pause()
+
+        process.assert_called_once()
+        saved = load_schedule()
+        self.assertTrue(saved.in_run)
+        self.assertEqual(saved.starts, {"Yehat": 0, "Vux": 0})
+        self.assertEqual(saved.run_iterations, 50)
+
+    def test_a_run_fixes_its_ships_and_settings_until_it_is_cleared(self):
+        save_schedule(Schedule(ships=("Yehat",), exploiters=True).start_run({"Yehat": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertTrue(screen.locked)
+        vux = screen.order.index("Vux")
+        self.click(screen, screen._check_rect(vux).center)
+        self.click(screen, screen._exploiter_check_rect().center)
+        self.click(screen, screen._check_all_rect().center)
+        screen.draw()
+        self.assertFalse(screen.included["Vux"])
+        self.assertTrue(screen.exploiters)
+        self.assertFalse(screen.turn_slider.enabled)
+        self.assertTrue(screen.clear_button.enabled)
+        with mock.patch("pygame.mouse.get_pos", return_value=screen.turn_slider.rect.center):
+            screen.draw()
+
+        self.click(screen, screen.clear_button.rect.center)
+        self.assertIsNotNone(screen.dialog)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+
+        self.assertIsNone(screen.dialog)
+        self.assertFalse(screen.locked)
+        self.assertFalse(any(screen.included.values()))
+        self.assertEqual(load_schedule().starts, {})
+        self.click(screen, screen._exploiter_check_rect().center)
+        self.assertFalse(screen.exploiters)
+
+    def test_a_finished_run_unlocks_but_keeps_its_times_until_start(self):
+        schedule = Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 42)
+        save_schedule(replace(schedule, finished=True))
+        screen = train_pilots.TrainingScreen(self.surface)
+
+        self.assertFalse(screen.locked)
+        self.click(screen, screen._check_rect(screen.order.index("Vux")).center)
+        self.assertTrue(screen.included["Vux"])
+        self.assertEqual(screen.ship_time("Yehat"), 42.0)
+        self.assertIsNone(screen.ship_time("Vux"))
+        screen.draw()
+        with mock.patch.object(service, "TrainingProcess"):
+            screen._start_or_pause()
+        self.assertEqual(load_schedule().seconds, {})
+        self.assertEqual(set(load_schedule().starts), {"Yehat", "Vux"})
+
+    def make_trained(self, ship):
+        from src.training.model_registry import model_paths, pilot_training_state_path
+
+        model, metadata = model_paths(const.MODELS_PATH, ship, 1)
+        model.parent.mkdir(parents=True, exist_ok=True)
+        for path in (model, metadata, pilot_training_state_path(model)):
+            path.write_text("x", encoding="utf-8")
+        return model
+
+    def test_the_red_x_deletes_a_pilot_after_asking(self):
+        model = self.make_trained("Yehat")
+        screen = train_pilots.TrainingScreen(self.surface)
+        yehat = screen.order.index("Yehat")
+        self.assertTrue(screen.trained["Yehat"])
+        self.assertFalse(screen.trained["Vux"])
+        screen.draw()
+
+        self.click(screen, screen._delete_rect(yehat).center)
+        self.assertIn("Yehat", screen.dialog.message)
+        screen.draw()
+        self.click(screen, screen.dialog.cancel_button.rect.center)
+        self.assertIsNone(screen.dialog)
+        self.assertTrue(model.exists())
+
+        self.click(screen, screen._delete_rect(yehat).center)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertFalse(model.exists())
+        self.assertFalse(screen.trained["Yehat"])
+        # No x for a ship without training, nor while a run is under way.
+        self.click(screen, screen._delete_rect(screen.order.index("Vux")).center)
+        self.assertIsNone(screen.dialog)
+
+    def test_delete_all_wants_yes_typed(self):
+        models = [self.make_trained(ship) for ship in ("Yehat", "Vux")]
+        save_schedule(Schedule(ships=("Yehat",)))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        self.assertTrue(screen.delete_all_button.enabled)
+
+        self.click(screen, screen.delete_all_button.rect.center)
+        dialog = screen.dialog
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"))
+        self.click(screen, dialog.confirm_button.rect.center)
+        self.assertTrue(all(model.exists() for model in models))
+        screen.handle_event(pygame.event.Event(pygame.TEXTINPUT, text="yes"))
+        screen.draw()
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"))
+
+        self.assertIsNone(screen.dialog)
+        self.assertFalse(any(model.exists() for model in models))
+        self.assertEqual(load_schedule().ships, ())
+        self.assertFalse(any(screen.trained.values()))
+        screen.draw()
+        self.assertFalse(screen.delete_all_button.enabled)
+
+    def test_bands_touch_and_text_sits_in_their_middle(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        for index in range(-1, len(SHIP_TYPE_CATALOG_ORDER) + 1):
+            self.assertEqual(screen._row_rect(index).bottom, screen._row_rect(index + 1).top)
+        row = screen._row_rect(3)
+        top = screen._text_top(screen.font, row)
+        cap = screen.font.metrics("H")[0][3]
+        middle = top + screen.font.get_ascent() - cap / 2
+        self.assertLessEqual(abs(middle - row.centery), 1)
+        # The clock columns end at the same place and leave room for the widest time.
+        width = screen.font.size(train_pilots.WIDEST_TIME)[0]
+        self.assertLess(screen.columns["time"] + width, screen.right_edges["time"])
+        self.assertLess(screen.columns["remaining"] + width, screen.right_edges["remaining"])
+
+    def test_the_exploiters_row_shows_the_newest_exploiters_find(self):
+        check = {"net_difference": 0.42, "net_half_width": 0.2, "by_opponent": {"Spathi": [1.1, 0.4], "Vux": [-0.2, 0.3]}}
+        found, color, weakest = train_pilots.exploiter_found(check)
+        self.assertEqual((found, weakest), ("Found +0.42 ±0.20", "Weakest Spathi +1.10"))
+        from src.UI import ui
+
+        self.assertEqual(color, ui.BRIGHT_GREEN)
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.exploiter_check = ("Orz", check)
+        with mock.patch("pygame.mouse.get_pos", return_value=screen._exploiter_rect().midleft):
+            screen.draw()
 
     def test_hovering_a_pace_names_the_opponents_it_is_quiet_against(self):
         from src.training.ppo.schedule import ShipProgress
@@ -283,7 +453,17 @@ class ServiceTests(unittest.TestCase):
         from src.training.ppo.schedule import log_path
 
         self.assertIn("No ships are scheduled.", log_path(schedule_file).read_text(encoding="utf-8"))
-        self.assertGreater(load_schedule(schedule_file).elapsed_seconds, 0.0)
+
+    def test_a_finished_run_is_summed_up_in_the_log(self):
+        schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})
+        schedule = schedule.add_seconds("Yehat", 3600).add_seconds("Vux", 7200).add_exploiter_seconds(600, 30)
+
+        line = service.run_summary(schedule, {"Yehat": 240, "Vux": 200})
+
+        self.assertEqual(
+            line,
+            "Run finished: Yehat +200 in 01:00:00, Vux +200 in 02:00:00, exploiters 00:10:00; total 03:10:00",
+        )
 
 
 if __name__ == "__main__":

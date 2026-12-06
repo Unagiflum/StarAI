@@ -14,7 +14,7 @@ A ship moves through two stages:
    baselines and updates the pilot on them (``learner.PPOLearner``).
 
 The slot holds the playable pilot, not the newest: the copy at first, then
-each checked pilot (every ``EVALUATE_EVERY`` iterations) that does at least
+each checked pilot (at the end of every turn) that does at least
 as well as it on the same fights (``consider_playable``). The newest lives in
 the training state.
 """
@@ -51,6 +51,9 @@ from src.training.model_registry import (
 from src.training.pilot_network import PilotWeights, is_pilot_architecture
 from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
+# An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
+# joins the opponent pool (spec D8).
+from src.training.ppo.schedule import EXPLOITER_ITERATIONS
 from src.training.ppo.rollout import (
     CopyJob,
     EvaluationJob,
@@ -82,7 +85,6 @@ EXPLOITER_SEED_STRIDE = 1_000
 EXPLOITER_SEED_STARTS = 1_000_000
 EVALUATION_SEEDS = (1000, 1001)
 FINAL_SEEDS = tuple(range(2000, 2010))
-EVALUATE_EVERY = 10
 # Copy rounds: the baseline alone on COPY_FIRST_SEEDS, then rounds where the
 # copy flies COPY_STUDENT_SHARE of the stretches.
 COPY_FIRST_SEEDS = (0, 1, 2)
@@ -90,12 +92,9 @@ COPY_ROUNDS = 4
 COPY_SEEDS_PER_ROUND = 2
 COPY_STUDENT_SHARE = 0.8
 PILOT_DESCRIPTION = "PPO pilot"
-# An exploiter trains this many iterations against the current pilots, then
-# joins the opponent pool (spec D8).
-EXPLOITER_ITERATIONS = 30
 # A finished exploiter's check (``exploiter_check``) is kept in this file in
 # its ship's pool folder, one record per exploiter.
-EXPLOITER_CHECKS_FILE = "exploiter_checks.json"
+EXPLOITER_CHECKS_FILE = ppo_league.EXPLOITER_CHECKS_FILE
 # Opponents named in the check's line in the log, most gained first.
 EXPLOITER_GAINS_SHOWN = 3
 ROLE_MAIN = ppo_league.MAIN
@@ -801,8 +800,10 @@ class ShipTraining:
             matches, self.pool, self.state["opponent_scores"], rng, only=only
         )
 
-    def iterate(self, pool) -> ppo_learner.UpdateStats:
-        """Fly one iteration's fights and update the pilot on them."""
+    def iterate(self, pool, *, check: bool = False) -> ppo_learner.UpdateStats:
+        """Fly one iteration's fights and update the pilot on them; with
+        ``check`` (a main pilot's turn ends here), check it against the
+        baseline afterwards."""
 
         self._ensure_learner()
         began = time.time()
@@ -839,7 +840,7 @@ class ShipTraining:
             f"stray weight {stats.stray_weight:.3f} [{flown:.0f}s + {record['learn_seconds']:.0f}s]"
         )
         pilot = self.learner.pilot()
-        if self.role == ROLE_MAIN and self.iteration % EVALUATE_EVERY == 0:
+        if self.role == ROLE_MAIN and check:
             self._check_copy_for_play(pool)
             result = self.evaluate_pilot(pool, self._pilot_file(pilot, f"evaluate_{self.iteration:04d}"))
             self.state["evaluations"].append(result)
@@ -859,10 +860,12 @@ class ShipTraining:
         target_iterations: int = DEFAULT_TARGET_ITERATIONS,
         should_stop: Callable[[], bool] = lambda: False,
         should_pause: Callable[[], bool] | None = None,
+        check_every: int | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
         step. An exploiter trains to ``target_iterations`` or its own 30,
-        whichever is lower.
+        whichever is lower. A main pilot is checked at the target (the end of
+        a turn) and, with ``check_every``, at its multiples on the way.
 
         The copy isn't saved part-way, so only ``should_pause`` (the player's
         pause; ``should_stop`` if not given) cuts it short.
@@ -874,7 +877,11 @@ class ShipTraining:
         if self.role == ROLE_EXPLOITER:
             target_iterations = min(int(target_iterations), EXPLOITER_ITERATIONS)
         while self.iteration < int(target_iterations) and not should_stop():
-            self.iterate(pool)
+            # A turn ends with a check, so the screen and the playable
+            # pilot keep up with every turn (spec D7).
+            following = self.iteration + 1
+            check = following >= int(target_iterations) or bool(check_every and following % int(check_every) == 0)
+            self.iterate(pool, check=check)
         if self.role == ROLE_EXPLOITER and self.iteration >= EXPLOITER_ITERATIONS:
             self.finish_exploiter(pool)
 
