@@ -1,7 +1,7 @@
 import pygame
-import sys
 
 from src.UI import ui, ui_button, ui_box
+from src.UI.training_cue import draw_training_cue, quit_game
 from src.UI.ship_sprites import (
     fit_ship_sprites,
     load_menu_ship_sprites,
@@ -711,8 +711,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                quit_game(screen, menu_sound_manager)
+                continue
 
             if ship_picker is not None:
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -850,4 +850,5 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 pygame.draw.rect(screen, dark_border, fleet.rect, 3)
             ship_picker.draw(screen, picker_title_font, picker_tooltip_font)
 
+        draw_training_cue(screen)
         pygame.display.flip()

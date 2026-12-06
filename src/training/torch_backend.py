@@ -41,6 +41,22 @@ def get_torch():
     return _torch
 
 
+_game_threads: int | None = None
+
+
+def share_cpu_with_training(training: bool) -> None:
+    """Run the game's pilots on one thread while training runs in the
+    background, leaving it the rest of the CPU; otherwise on as many as
+    torch chose. For the game's process only: training sets its own."""
+    global _game_threads
+    torch = get_torch()
+    if torch is None:
+        return
+    if _game_threads is None:
+        _game_threads = torch.get_num_threads()
+    torch.set_num_threads(1 if training else _game_threads)
+
+
 def require_torch():
     """Return torch or raise a clear error for optional-training boundaries."""
     torch = get_torch()

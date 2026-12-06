@@ -293,6 +293,29 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   minutes), which is never saved part-way. Training runs in its own process
   (`src/training/ppo/service.py`); the screen is `src/Menus/train_pilots.py`,
   under "Train AI" in the main menu.
+- Training runs on in the background (decided 2026-12-06), to play its
+  pilots while it trains. Back leaves the screen at once, training on, with
+  a notice for a few seconds that it continues and that quitting the game
+  pauses it; coming back shows it as it stands. The game's training session
+  (`src/training/ppo/session.py`) holds the process, not the screen. Every
+  other screen shows a small cue in its lower right, in the screen's light
+  blue: "Currently Training: Orz" (or "Exploiters", "Pausing Training...",
+  and "Training Stopped" after an error until the screen is opened); in
+  battle it sits above "Press Esc to Exit" (`src/UI/training_cue.py`).
+  - A battle loads its pilots as it begins, and keeps them to its end: the
+    game flies the best checked pilot, which a save may change for the next
+    battle. Saves replace files whole, and a replacement is tried again for
+    up to a second while the game holds the file open, as Windows requires.
+    While training runs the game flies its pilots on one thread.
+  - Quitting while training runs (the main menu's Quit, or closing the window
+    on any screen) asks first, then shows "Pausing Training..." until it has
+    stopped. An exit hook pauses it on any other way out, a crash say:
+    otherwise the game would wait, unseen, for the rest of the run.
+  - Fights always have the default 5 asteroids, whatever the player chooses;
+    pilots train over the perception delay's range and with the AI's key
+    repeat of 0, and ships always have 64 directions. A pilot's metadata
+    records those conditions (`training_game_settings`), so the player's
+    Game Settings need no lock while training runs.
 - The schedule, and each ship's progress, survive closing the game. The
   schedule is `pilot_training.json` in the user's data; a ship's training
   state is `<Ship>-01.ppo.pth` beside its model.

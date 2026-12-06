@@ -1,9 +1,8 @@
-import sys
-
 import pygame
 
 import src.const as const
 from src.UI import ui, ui_button
+from src.UI.training_cue import quit_game
 from src.frame_timing import PresentationClock
 
 
@@ -99,8 +98,8 @@ def confirm_end_match(screen, menu_sound_manager=None):
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                quit_game(screen, menu_sound_manager)
+                continue
             decision = dialog.handle_event(event)
             if decision is not None:
                 if menu_sound_manager:

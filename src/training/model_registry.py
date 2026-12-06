@@ -145,12 +145,16 @@ def normalize_architecture_metadata(architecture: Mapping[str, Any]) -> dict[str
     )
 
 
-def current_game_settings_metadata() -> dict[str, int]:
+def training_game_settings() -> dict[str, Any]:
+    """The game settings pilots train under, which their metadata records:
+    the default asteroids (``arena.apply_arena_settings``), the AI's own
+    key-repeat delay and a perception delay that varies over its range,
+    whatever the player has chosen in Game Settings."""
     return {
         "ship_directions": const.SHIP_DIRECTIONS,
-        "asteroid_count": const.ASTEROID_COUNT,
-        "repeat_key_delay": const.INPUT_REPEAT_DELAY_FRAMES,
-        "perception_delay_frames": const.PERCEPTION_DELAY_FRAMES,
+        "asteroid_count": const.DEFAULT_GAMEPLAY["asteroid_count"],
+        "ai_repeat_key_delay": const.AI_INPUT_REPEAT_DELAY_FRAMES,
+        "perception_delay_range": [0, const.PERCEPTION_DELAY_MAX_FRAMES],
         "fps": const.FPS,
     }
 
@@ -180,7 +184,7 @@ def metadata_from_state(
 ) -> dict[str, Any]:
     training_metadata = dict(training)
     game_settings_metadata = (
-        dict(game_settings) if game_settings is not None else current_game_settings_metadata()
+        dict(game_settings) if game_settings is not None else training_game_settings()
     )
     return {
         "schema_version": MODEL_METADATA_VERSION,

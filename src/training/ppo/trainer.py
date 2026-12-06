@@ -647,13 +647,6 @@ class ShipTraining:
                 "latest_panel": panel,
                 "playable": playable,
             },
-            game_settings={
-                "ship_directions": const.SHIP_DIRECTIONS,
-                "asteroid_count": const.DEFAULT_GAMEPLAY["asteroid_count"],
-                "ai_repeat_key_delay": const.AI_INPUT_REPEAT_DELAY_FRAMES,
-                "perception_delay_range": [0, const.PERCEPTION_DELAY_MAX_FRAMES],
-                "fps": const.FPS,
-            },
             progress=progress,
         )
         network = pilot.to_network()

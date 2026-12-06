@@ -1,5 +1,4 @@
 import pygame
-import sys
 import math
 import random
 import time
@@ -35,6 +34,7 @@ from src.resources import use_asset_manager
 from src.frame_timing import PresentationClock
 from src.training.event_ledger import damage_source_owner
 from src.UI.match_dialog import confirm_end_match
+from src.UI.training_cue import quit_game
 import src.const as const
 
 
@@ -102,6 +102,10 @@ def _create_battle_ai_manager(ai_enabled, *, rng=None, model_inference_available
         )
         model_cache = InferenceModelCache()
         if any(bool(value) for value in ai_enabled.values()):
+            from src.training.ppo import session as training_session
+            from src.training.torch_backend import share_cpu_with_training
+
+            share_cpu_with_training(training_session.current().running)
             model_cache.load_initial(repository)
 
     return BattleAIManager(
@@ -1119,8 +1123,16 @@ def run(
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                was_paused = is_paused
+                frozen_battle_frame = screen.copy()
+                if not was_paused:
+                    simulation.audio.pause()
+                quit_game(screen, menu_sound_manager)
+                # Still here: training runs and the player chose not to quit.
+                if not was_paused:
+                    resume_countdown_pending = True
+                    resume_countdown_background = frozen_battle_frame
+                clock.reset()
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_F1:
                     is_paused = not is_paused

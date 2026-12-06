@@ -23,7 +23,7 @@ from src.resources import HeadlessAssetManager
 from src.training.baseline import arena
 from src.training.baseline.engine import ACTION_INDEX_BY_MASK
 from src.training.contracts import ACTION_INDEX_TABLE, OBSERVATION_FIELD_NAMES
-from src.training.model_registry import current_game_settings_metadata
+from src.training.model_registry import metadata_from_state
 from src.training.observation import build_observation_context, encode_observation
 
 pygame.init()
@@ -376,9 +376,16 @@ class PerceptionDelaySettingTests(unittest.TestCase):
 
 
 class PerceptionDelayModelTests(unittest.TestCase):
-    def test_model_metadata_records_the_delay(self):
-        with _delay(3):
-            self.assertEqual(current_game_settings_metadata()["perception_delay_frames"], 3)
+    def test_model_metadata_records_the_training_conditions_not_the_players(self):
+        with _delay(3), mock.patch.multiple(const, ASTEROID_COUNT=17, INPUT_REPEAT_DELAY_FRAMES=9):
+            settings = metadata_from_state(
+                ship="Yehat", slot=1, description="", architecture={}, training={}
+            )["game_settings"]
+        self.assertEqual(settings["asteroid_count"], const.DEFAULT_GAMEPLAY["asteroid_count"])
+        self.assertEqual(settings["ai_repeat_key_delay"], const.AI_INPUT_REPEAT_DELAY_FRAMES)
+        self.assertEqual(settings["perception_delay_range"], [0, const.PERCEPTION_DELAY_MAX_FRAMES])
+        self.assertEqual(settings["ship_directions"], 64)
+        self.assertNotIn("perception_delay_frames", settings)
 
 
 _PLAYER_SETTINGS = {

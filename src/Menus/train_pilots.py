@@ -5,6 +5,9 @@ turns of a few iterations, top to bottom; exploiters train in phases
 between rounds (spec D8). Training runs in its own process and uses the
 whole CPU; Pause stops it within seconds and frees the CPU, dropping the
 step under way (its time isn't counted), which is flown again on resuming.
+Back leaves training running, to play its pilots meanwhile: the game's
+training session (``session``) holds it, and the other screens show a cue
+while it runs. Quitting the game pauses it.
 While a run is under way (running or paused) its ships and settings are
 fixed: Clear Schedule ends it. The schedule and every ship's progress
 survive closing the game. The training log is a file
@@ -20,7 +23,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 import os
-import sys
 import time
 
 import pygame
@@ -29,6 +31,7 @@ import src.const as const
 from src.frame_timing import PresentationClock
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import pilot_files
+from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
     EXPLOITER,
     EXPLOITER_ITERATIONS,
@@ -49,6 +52,7 @@ from src.training.ppo.schedule import (
 )
 from src.UI import ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
+from src.UI.training_cue import LEFT_IN_BACKGROUND, quit_game
 
 
 TITLE = "Train AI Pilots"
@@ -285,8 +289,11 @@ def exploiter_found(check) -> tuple[str, tuple, str | None]:  # (Found, its colo
 
 
 class TrainingScreen:
-    def __init__(self, screen, menu_sound_manager=None):
+    def __init__(self, screen, menu_sound_manager=None, session=None):
         self.screen = screen
+        self.session = session or training_session.current()
+        # The screen shows how training stopped, so the cue needn't.
+        self.session.failed = False
         self.sounds = menu_sound_manager
         self.background = _background()
         height = const.SCREEN_HEIGHT
@@ -303,23 +310,11 @@ class TrainingScreen:
         self.trained = {}
         self.exploiter_check = None
         self.progress_read_at = 0.0
-        self.process = None
-        # The turn under way: its row (role and ship), that row's run time
-        # before it, and when it began.
-        self.current = None
-        self.turn_seconds = 0.0
-        self.turn_began = None
-        # The training's latest status: (ship, text, done, total), and when
-        # the exploiter's iteration last moved on.
-        self.status = None
-        self.exploiter_step_at = None
-        self.log_lines: list[str] = []
-        latest = latest_log_line(log_path(schedule_path()))
-        if latest:
-            self.log_lines.append(latest)
+        if not self.session.log_lines:
+            latest = latest_log_line(log_path(schedule_path()))
+            if latest:
+                self.session.log(latest)
         self.finished = False
-        self.run_finished = False
-        self.leave_when_stopped = False
         self.dragging = None
         self.dialog = None
         self._baselines = {}
@@ -482,7 +477,38 @@ class TrainingScreen:
 
     @property
     def running(self) -> bool:
-        return self.process is not None and self.process.running
+        return self.session.running
+
+    @property
+    def pausing(self) -> bool:
+        return self.session.pausing
+
+    # The turn under way and the training's status, as the session read
+    # them from its messages.
+
+    @property
+    def current(self):
+        return self.session.current
+
+    @property
+    def turn_seconds(self) -> float:
+        return self.session.turn_seconds
+
+    @property
+    def turn_began(self):
+        return self.session.turn_began
+
+    @property
+    def status(self):
+        return self.session.status
+
+    @property
+    def exploiter_step_at(self):
+        return self.session.exploiter_step_at
+
+    @property
+    def log_lines(self) -> list[str]:
+        return self.session.log_lines
 
     @property
     def locked(self) -> bool:
@@ -526,14 +552,11 @@ class TrainingScreen:
         return {ship: self.progress[ship].iteration for ship in SHIP_TYPE_CATALOG_ORDER}
 
     def _log(self, text):
-        for line in str(text).splitlines():
-            self.log_lines.append(line)
-        self.log_lines = self.log_lines[-200:]
+        self.session.log(text)
 
     def _start_or_pause(self):
         if self.running:
-            if not self.process.pausing:
-                self.process.pause()
+            if self.session.pause():
                 self._log("Pausing: finishing the fights under way and dropping the unsaved step...")
             return
         if not self.schedule.in_run:
@@ -543,66 +566,34 @@ class TrainingScreen:
             self._refresh_progress(force=True)
             self.schedule = self._plan().start_run(self._iterations())
         save_schedule(self.schedule)
-        from src.training.ppo.service import TrainingProcess
-
-        self.run_finished = False
-        self.process = TrainingProcess(schedule_path(), const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
+        self.session.start(schedule_path(), const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
         self._log("Training started.")
 
     def _back(self):
+        """Leave the screen. Training running carries on in the background,
+        and saves the schedule itself; otherwise the screen saves its ticks
+        and settings."""
+
         if self.running:
-            if not self.process.pausing:
-                self.process.pause()
-                self._log("Pausing before leaving: finishing the fights under way...")
-            self.leave_when_stopped = True
-            return
-        self._save_schedule()
+            self.session.notify(LEFT_IN_BACKGROUND)
+        else:
+            self._save_schedule()
         self.finished = True
 
-    def _stopped(self):
-        self.current = None
-        self.turn_began = None
-        self.status = None
-        self.exploiter_step_at = None
-        self.schedule = load_schedule()
-
     def _poll(self):
-        if self.process is None:
+        if self.session.process is None:
             return
-        for message in self.process.poll():
+        for message in self.session.poll():
             kind = message.get("kind")
-            if kind == "log":
-                self._log(message.get("text", ""))
-            elif kind == "turn":
+            if kind == "turn":
                 self.schedule = load_schedule()
-                self.current = (message.get("ship"), message.get("role"))
-                self.turn_seconds = float(message.get("seconds") or 0.0)
-                self.turn_began = time.time()
-                self.status = None
-                self.exploiter_step_at = self.turn_began
-            elif kind == "status":
-                status = (message.get("ship"), message.get("text"), message.get("done"), message.get("total"))
-                if self.status is None or status[1:3] != self.status[1:3]:
-                    if status[1] == "Exploiter":
-                        self.exploiter_step_at = time.time()
-                self.status = status
             elif kind == "progress":
                 self._refresh_progress(force=True)
-            elif kind == "finished":
-                self.run_finished = True
-            elif kind == "stopped":
-                if message.get("error"):
-                    self._log("Training stopped.")
-                else:
-                    self._log("Run finished." if self.run_finished else "Training paused.")
-                self._stopped()
-        if not self.process.running:
-            self.process.join(0)
-            self.process = None
-            self._stopped()
+        if self.session.process is None:
+            # It has stopped: the schedule holds where it got to.
+            self.session.failed = False
+            self.schedule = load_schedule()
             self._refresh_progress(force=True)
-            if self.leave_when_stopped:
-                self.finished = True
 
     # ----- deleting and clearing -----------------------------------------
 
@@ -670,15 +661,12 @@ class TrainingScreen:
             self._scheduled_ships() or self.schedule.starts
         )
         self.delete_all_button.enabled = not self.running and any(self.trained.values())
-        self.start_button.enabled = not (self.running and self.process.pausing)
+        self.start_button.enabled = not self.pausing
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
-            if self.running:
-                self.process.pause()
-                self.process.join()
-            pygame.quit()
-            sys.exit()
+            quit_game(self.screen, self.sounds)
+            return
         if self.dialog is not None:
             self.dialog.handle_event(event, self.sounds)
             if self.dialog is not None and self.dialog.closed:
@@ -842,7 +830,7 @@ class TrainingScreen:
                 label = "Training"
             else:
                 label = "Copying"
-            return label + ("..." if self.process and self.process.pausing else ""), ACTIVE_COLOR
+            return label + ("..." if self.pausing else ""), ACTIVE_COLOR
         if not self._in_plan(ship):
             return "-", INACTIVE_COLOR
         if self.schedule.in_run and progress.copied and progress.iteration >= self.schedule.target(ship):
@@ -878,7 +866,7 @@ class TrainingScreen:
                 state = f"{state} {steps}" if self.status[1] == "Exploiter" else f"{self.status[1]} {steps}"
             elif self.status and self.status[1] and self.status[1] != "Exploiter":
                 state = self.status[1]
-            state += "..." if self.process.pausing else ""
+            state += "..." if self.pausing else ""
         elif not plan.exploiters:
             state = "-"
         elif self.schedule.in_run and self.schedule.phase:
@@ -1102,7 +1090,7 @@ class TrainingScreen:
         self.turn_slider.draw(self.screen, self.font)
         self.run_slider.draw(self.screen, self.font)
         if self.running:
-            self.start_button.text = "Pausing..." if self.process.pausing else "Pause"
+            self.start_button.text = "Pausing..." if self.pausing else "Pause"
         else:
             self.start_button.text = "Start"
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):

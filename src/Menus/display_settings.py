@@ -1,10 +1,9 @@
-import sys
-
 import pygame
 
 import src.const as const
 from src.UI import ui, ui_button, ui_slider
 from src.UI.loading_screen import preload_assets
+from src.UI.training_cue import draw_training_cue, quit_game
 from src.configuration import DisplaySettingsRepository
 from src.frame_timing import PresentationClock
 from src.persistence import PersistenceValidationError
@@ -153,8 +152,8 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         clock.tick()
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                quit_game(screen, menu_sound_manager)
+                continue
             frame_rate.handle_event(event, menu_sound_manager)
             for button in radio_buttons:
                 button.handle_event(event, menu_sound_manager)
@@ -184,4 +183,5 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         gravity_marker.draw(screen, font)
         save_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        draw_training_cue(screen)
         pygame.display.flip()

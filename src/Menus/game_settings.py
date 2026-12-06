@@ -1,10 +1,9 @@
-import sys
-
 import pygame
 
 import src.const as const
 from src.UI import ui, ui_button, ui_slider
 from src.UI.key_display import draw_pressed_keys
+from src.UI.training_cue import draw_training_cue, quit_game
 from src.configuration import GameSettings, GameSettingsRepository
 from src.frame_timing import PresentationClock
 from src.persistence import PersistenceValidationError
@@ -51,10 +50,9 @@ def _draw_background(screen, background):
         screen.fill(ui.BG_COLOR)
 
 
-def _exit_on_quit(event):
+def _exit_on_quit(event, screen, menu_sound_manager=None):
     if event.type == pygame.QUIT:
-        pygame.quit()
-        sys.exit()
+        quit_game(screen, menu_sound_manager)
 
 
 def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
@@ -152,7 +150,7 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
     while not finished[0]:
         clock.tick()
         for event in pygame.event.get():
-            _exit_on_quit(event)
+            _exit_on_quit(event, screen, menu_sound_manager)
             if event.type == pygame.KEYDOWN:
                 pressed_keys.setdefault(event.key, None)
             elif event.type == pygame.KEYUP:
@@ -179,6 +177,7 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
         )
         save_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        draw_training_cue(screen)
         pygame.display.flip()
 
 
@@ -294,7 +293,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
     while not finished[0]:
         clock.tick()
         for event in pygame.event.get():
-            _exit_on_quit(event)
+            _exit_on_quit(event, screen, menu_sound_manager)
             asteroid_count.handle_event(event, menu_sound_manager)
             repeat_key_delay.handle_event(event, menu_sound_manager)
             perception_delay.handle_event(event, menu_sound_manager)
@@ -312,6 +311,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         perception_delay.draw(screen, font)
         save_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        draw_training_cue(screen)
         pygame.display.flip()
 
 
@@ -362,7 +362,7 @@ def run(screen, menu_sound_manager=None, audio_service=None):
     while not finished[0]:
         clock.tick()
         for event in pygame.event.get():
-            _exit_on_quit(event)
+            _exit_on_quit(event, screen, menu_sound_manager)
             for button in menu_buttons:
                 button.handle_event(event, menu_sound_manager)
             back_button.handle_event(event, menu_sound_manager)
@@ -374,4 +374,5 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         for button in menu_buttons:
             button.draw(screen, font)
         back_button.draw(screen, font)
+        draw_training_cue(screen)
         pygame.display.flip()

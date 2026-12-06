@@ -15,6 +15,7 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
+from src.persistence import replace_file
 from src.training import torch_backend
 
 
@@ -65,7 +66,7 @@ def _atomic_torch_save(torch, payload: Mapping[str, Any], path: Path) -> None:
             torch.save(payload, file)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary_path, path)
+        replace_file(temporary_path, path)
         temporary_path = None
     finally:
         if temporary_path is not None:

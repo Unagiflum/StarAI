@@ -10,6 +10,7 @@ import pygame
 from src.Menus import display_settings, game_settings, pick_fleet
 from src.UI import ui, ui_button
 from src.UI.loading_screen import preload_assets
+from src.UI.training_cue import draw_training_cue, quit_game
 from src.audio import initialize_pygame_audio
 from src.configuration import DisplaySettingsRepository, GameSettingsRepository
 from src.frame_timing import PresentationClock
@@ -130,8 +131,8 @@ def handle_menu_selection(
 ):
     """Handle the selected menu item."""
     if menu_callable is None:
-        pygame.quit()
-        sys.exit()
+        quit_game(screen, menu_sound_manager)
+        return
     try:
         menu_callable(
             screen=screen,
@@ -223,13 +224,13 @@ def main():
         )
         buttons.append(button)
 
-    running = True
-    while running:
+    while True:
         elapsed_seconds = clock.tick()
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                running = False
+                quit_game(screen, menu_sound_manager)
+                continue
             # Handle button events
             for button in buttons:
                 button.handle_event(event, menu_sound_manager)
@@ -269,10 +270,8 @@ def main():
             screen.blit(overlay, (x, y))
             warning_elapsed_seconds += elapsed_seconds
 
+        draw_training_cue(screen)
         pygame.display.flip()
-
-    pygame.quit()
-    sys.exit()
 
 
 if __name__ == "__main__":

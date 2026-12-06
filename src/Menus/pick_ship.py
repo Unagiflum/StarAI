@@ -1,9 +1,9 @@
 import pygame
-import sys
 import random
 
 from src.UI import ui, ui_button, ui_box
 from src.UI.match_dialog import confirm_end_match
+from src.UI.training_cue import draw_training_cue, quit_game
 from src.UI.ship_sprites import (
     load_menu_ship_sprites,
     populate_fleet_panel,
@@ -63,8 +63,7 @@ def show_battle_countdown(
         while elapsed_seconds < step_time:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
-                    pygame.quit()
-                    sys.exit()
+                    quit_game(screen)
             elapsed_seconds += clock.tick()
 
     pygame.mouse.set_pos((0, screen.get_height() - 1))
@@ -506,8 +505,8 @@ def run(
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
+                quit_game(screen, menu_sound_manager)
+                continue
 
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 request_end_match()
@@ -693,6 +692,7 @@ def run(
             )
             break
 
+        draw_training_cue(screen)
         pygame.display.flip()
 
     return None, None

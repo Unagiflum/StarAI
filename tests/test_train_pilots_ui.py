@@ -17,6 +17,7 @@ import src.const as const
 from src.Menus import train_pilots
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import service
+from src.training.ppo import session as training_session
 from src.training.ppo.schedule import Schedule, load_schedule, save_schedule
 
 
@@ -54,6 +55,14 @@ class TrainingScreenTests(unittest.TestCase):
             patcher = mock.patch.object(const, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Each test has the game's training session to itself.
+        patcher = mock.patch.object(training_session, "_session", training_session.TrainingSession())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Starting with a fake process mustn't leave an exit hook waiting on it.
+        patcher = mock.patch.object(training_session.atexit, "register")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         # Other test modules set pygame up when imported: leave it running.
         pygame.init()
         self.surface = pygame.display.set_mode((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
@@ -97,11 +106,11 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen.order[-1], first)
         self.assertEqual(sorted(screen.order), sorted(SHIP_TYPE_CATALOG_ORDER))
 
-        screen.process = FakeProcess()
+        screen.session.process = FakeProcess()
         before = list(screen.order)
         self.drag(screen, screen._handle_rect(0).center, screen._row_rect(5).center)
         self.assertEqual(screen.order, before)
-        screen.process = None
+        screen.session.process = None
 
     def test_the_box_above_the_ticks_ticks_every_ship_or_none(self):
         save_schedule(Schedule(ships=("Vux",)))
@@ -126,10 +135,10 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen.order, ["Yehat", "Vux", "Arilou", *sorted(unticked, key=str.lower, reverse=True)])
 
         # Not while training runs, like the arrows.
-        screen.process = FakeProcess()
+        screen.session.process = FakeProcess()
         self.click(screen, header)
         self.assertEqual(screen.order[0], "Yehat")
-        screen.process = None
+        screen.session.process = None
 
         screen._back()
         self.assertEqual(load_schedule().ships, ("Yehat", "Vux", "Arilou"))
@@ -165,9 +174,10 @@ class TrainingScreenTests(unittest.TestCase):
         process.assert_not_called()
         self.assertIn("Tick the ships", screen.log_lines[-1])
 
-    def test_leaving_while_training_pauses_first_and_leaves_once_stopped(self):
+    def test_leaving_while_training_leaves_it_running_and_coming_back_finds_it(self):
+        save_schedule(Schedule(ships=("Yehat",)).start_run({"Yehat": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
-        process = screen.process = FakeProcess()
+        process = screen.session.process = FakeProcess()
         process.messages = [
             {"kind": "turn", "ship": "Yehat", "role": "main"},
             {"kind": "log", "text": "21:00 Yehat's turn: copy, iteration 0"},
@@ -176,18 +186,32 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen._state_label("Yehat")[0], "Copying")
         screen.draw()
 
-        screen._back()
+        with mock.patch.object(train_pilots, "save_schedule") as saved:
+            screen._back()
+        # It leaves at once, training on; the training saves the schedule.
+        self.assertTrue(screen.finished)
+        self.assertFalse(process.stop_requested)
+        saved.assert_not_called()
+        session = training_session.current()
+        self.assertEqual(session.notice_text(), train_pilots.LEFT_IN_BACKGROUND)
+        self.assertEqual(session.cue(), "Currently Training: Yehat")
+
+        # Back on the screen, it shows the turn under way and the log so far.
+        again = train_pilots.TrainingScreen(self.surface)
+        self.assertTrue(again.running)
+        self.assertEqual(again._state_label("Yehat")[0], "Copying")
+        self.assertIn("21:00 Yehat's turn: copy, iteration 0", again.log_lines)
+        again._start_or_pause()
         self.assertTrue(process.stop_requested)
-        self.assertFalse(screen.finished)
-        self.assertEqual(screen._state_label("Yehat")[0], "Copying...")
+        self.assertEqual(again._state_label("Yehat")[0], "Copying...")
 
         process.messages = [{"kind": "stopped", "error": None}]
         process.alive = False
-        screen._poll()
-
-        self.assertTrue(screen.finished)
-        self.assertIsNone(screen.process)
-        self.assertIn("Training paused.", screen.log_lines)
+        again._poll()
+        self.assertFalse(again.finished)
+        self.assertIsNone(session.process)
+        self.assertIn("Training paused.", again.log_lines)
+        self.assertIsNone(session.cue())
 
     def test_the_state_shows_the_step_and_its_progress(self):
         # A run of 200 in turns of 10 has exploiter phases after 30 and 180:
@@ -196,7 +220,7 @@ class TrainingScreenTests(unittest.TestCase):
         schedule = replace(schedule.start_run({"Yehat": 0, "Vux": 0}), phase=True, exploiter_index=1)
         save_schedule(schedule)
         screen = train_pilots.TrainingScreen(self.surface)
-        process = screen.process = FakeProcess()
+        process = screen.session.process = FakeProcess()
         process.messages = [
             {"kind": "turn", "ship": "Yehat", "role": "main"},
             {"kind": "status", "ship": "Yehat", "text": "Panel", "done": 340, "total": 1200},
@@ -219,7 +243,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/30", "34/120"))
         self.assertEqual(color, train_pilots.ACTIVE_COLOR)
         screen.draw()
-        screen.process = None
+        screen.session.process = None
         self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
 
     def test_the_totals_add_the_run_ships_and_exploiters_times_and_time_left(self):
@@ -251,7 +275,7 @@ class TrainingScreenTests(unittest.TestCase):
         schedule = Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 100)
         save_schedule(schedule)
         screen = train_pilots.TrainingScreen(self.surface)
-        process = screen.process = FakeProcess()
+        process = screen.session.process = FakeProcess()
         process.messages = [{"kind": "turn", "ship": "Yehat", "role": "main", "seconds": 100.0}]
         with mock.patch.object(train_pilots.time, "time", return_value=1000.0):
             screen._poll()
@@ -260,7 +284,7 @@ class TrainingScreenTests(unittest.TestCase):
             # The run has started, so the exploiters' row shows its time, none yet.
             self.assertEqual(screen.exploiter_time(), 0.0)
             screen.draw()
-        screen.process = None
+        screen.session.process = None
         # Not running, it shows the saved time.
         self.assertEqual(screen.ship_time("Yehat"), 100.0)
 
@@ -531,7 +555,7 @@ class TrainingScreenTests(unittest.TestCase):
         screen.progress["Spathi"] = ShipProgress(
             "Spathi", "ppo", 30, net_difference=-0.5, net_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
         )
-        process = screen.process = FakeProcess()
+        process = screen.session.process = FakeProcess()
         process.messages = [{"kind": "turn", "ship": "Yehat", "role": "main", "seconds": 0.0}]
         screen._poll()
 
@@ -557,7 +581,7 @@ class TrainingScreenTests(unittest.TestCase):
         # The exploiters' row is white while ticked, like the ships'.
         exploiters = rows[screen._exploiter_rect().top]
         self.assertEqual(exploiters["ship"], ("Exploiter", ui.WHITE))
-        screen.process = None
+        screen.session.process = None
 
     def test_unticked_exploiters_are_grey_and_counted_nowhere(self):
         save_schedule(Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=200, exploiters=False))

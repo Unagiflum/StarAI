@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 from typing import Any, TypeVar
 
 
@@ -22,6 +23,26 @@ EXPECTED_READ_ERRORS = (
     OSError,
     PersistenceValidationError,
 )
+
+
+# On Windows a file another process has open can't be replaced until it is
+# closed: training saves a pilot while the game may be loading it for a
+# battle, which takes a moment. Replacing tries again for up to a second.
+REPLACE_ATTEMPTS = 40
+REPLACE_RETRY_SECONDS = 0.025
+
+
+def replace_file(source: Path, destination: Path) -> None:
+    """``os.replace``, tried again for a while if ``destination`` is held
+    open by another process."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS)
 
 
 def read_json(path: Path) -> Any:
@@ -52,7 +73,7 @@ def atomic_write_json(path: Path, value: Any) -> None:
             json.dump(value, file, indent=4)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temporary_path, path)
+        replace_file(temporary_path, path)
         temporary_path = None
     finally:
         if temporary_path is not None:
@@ -80,7 +101,7 @@ def atomic_copy_file(source: Path, destination: Path) -> None:
             shutil.copyfileobj(source_file, destination_file)
             destination_file.flush()
             os.fsync(destination_file.fileno())
-        os.replace(temporary_path, destination)
+        replace_file(temporary_path, destination)
         temporary_path = None
     finally:
         if temporary_path is not None:

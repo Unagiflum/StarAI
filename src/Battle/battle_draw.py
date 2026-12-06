@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.UI import ui
+from src.UI.training_cue import CUE_LINE_GAP, draw_training_cue
 from src.Battle.status_bar import (
     draw_player_status,
     draw_boarded_marine_icons,
@@ -843,6 +844,8 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
 
 
 def _draw_battle_instructions(screen):
+    """How to pause and exit, in the lower corners; above the exit, the cue
+    while training runs in the background."""
     instruction_font = pygame.font.SysFont(None, HUD_INSTRUCTION_FONT_SIZE)
     pause_text = instruction_font.render("Press F1 to Pause", True, ui.WHITE)
     exit_text = instruction_font.render("Press Esc to Exit", True, ui.WHITE)
@@ -855,15 +858,14 @@ def _draw_battle_instructions(screen):
             )
         ),
     )
-    screen.blit(
-        exit_text,
-        exit_text.get_rect(
-            bottomright=(
-                const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN,
-                const.SCREEN_HEIGHT - HUD_INSTRUCTION_MARGIN,
-            )
-        ),
+    exit_rect = exit_text.get_rect(
+        bottomright=(
+            const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN,
+            const.SCREEN_HEIGHT - HUD_INSTRUCTION_MARGIN,
+        )
     )
+    screen.blit(exit_text, exit_rect)
+    draw_training_cue(screen, bottom=exit_rect.top - CUE_LINE_GAP)
 
 
 def _draw_pause_overlay(screen):
