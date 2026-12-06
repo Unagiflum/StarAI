@@ -299,7 +299,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     exploiter (iteration of 30).
   - **Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
-    shows its iterations alone.
+    shows its iterations alone. Counts have no thousands commas and line up
+    on their slash, with room for 4 digits before it.
   - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
     against the newer pool versions (D8), side by side.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
@@ -318,8 +319,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     only feeds the estimates.
 - The exploiters have a row of their own, always last and in their own
   colours, with their own tick box (which replaced a Train Exploiters
-  checkbox): "Exploiter (Waiting)", or "Exploiter (Orz)" with its iterations,
-  such as 5/30, while one trains. In place of the ships' checks it shows the
+  checkbox), named just "Exploiter". While one trains, State names its ship
+  (or the check under way) and Iterations counts its iterations, such as
+  5/30. Otherwise State reads "Waiting (n)", n the ships' training
+  iterations, all told, before the next exploiter phase begins; "Done" once a
+  run has none left; "Paused" in a paused phase. In place of the ships' checks it shows the
   newest finished exploiter's check (D8): **Found**, its net harm minus its
   baseline's with a 95% margin, green when it found a weakness, and
   **Weakest**, the pilot it gained most against. Its Time is all the
@@ -343,6 +347,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The rows' bands touch, with no gaps, and text is centred on them by its
   capitals: the font's line leaves room below for descenders, so centring
   the line put the letters high.
+- The table, headings included, is in the bundled bold monospaced font
+  (DejaVu Sans Mono Bold), so numbers keep their places as they change: the
+  game's proportional font kerns digit pairs, and a right-aligned clock
+  shifted every second. Its size is the largest whose capitals are no taller
+  than the screen's other text and whose columns fit each column's widest
+  expected entry (such as "Weakest Androsynth -9.99"); the room to spare goes
+  between the columns. Right-aligned text is placed by its glyphs' advances,
+  not its drawn width, which a last glyph's overhang changes. An entry wider
+  than its cell is drawn in a smaller size.
 - The controls sit in a slimmer strip along the bottom: Iterations per Turn
   (5–50), Run Iterations (each ship's iterations in a run), Clear Schedule,
   Delete All, Start and Back.

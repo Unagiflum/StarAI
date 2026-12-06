@@ -1,4 +1,5 @@
 DejaVu Sans Mono (DejaVuSansMono.ttf), version 2.37, unmodified.
+DejaVu Sans Mono Bold (DejaVuSansMono-Bold.ttf), version 2.35, unmodified.
 https://dejavu-fonts.github.io/
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.

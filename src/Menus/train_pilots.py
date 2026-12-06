@@ -63,6 +63,26 @@ HEADERS = (
     ("time", "Time"), ("remaining", "Remaining"),
 )
 RIGHT_ALIGNED = ("time", "remaining")
+# The table is in a monospaced font, so numbers keep their places as they
+# change. These are the widest entries each column makes room for (the
+# headings and ship names besides); the font is the largest that fits them
+# and the rows, and an entry wider than its cell is drawn smaller.
+WIDEST_ENTRIES = {
+    "state": ("Checking 9999/9999...",),
+    "iterations": ("9999/9999",),
+    "harm": ("-9.99 ±9.99",),
+    "panel": ("-9.99",),
+    "pace": ("99.9s (99.9)", "Weakest {ship} -9.99"),
+    "time": (WIDEST_TIME,),
+    "remaining": (WIDEST_TIME,),
+}
+# The exploiters' Found runs on over the vs Pool column, which they leave empty.
+WIDEST_FOUND = "Found -9.99 ±9.99 ({ship})"
+# Iteration counts line up on their slash, with room for 4 digits before it.
+ITERATION_DIGITS = 4
+# The least room between columns, in characters.
+COLUMN_GAP = 1.5
+SMALLEST_TABLE_FONT = 6
 HEADER_TOOLTIPS = {
     "ship": (
         "Ticked ships train in turns, top to bottom. Drag a ship by its handle to move it. "
@@ -112,7 +132,8 @@ EXPLOITER_TOOLTIP = (
     "Exploiters: after the round in which the run reaches {first} iterations, then every "
     "{every} more (never after the run's last round), every ticked ship's exploiter trains "
     "{length} iterations to hunt the other ships' current pilots, then joins the opponent "
-    "pool. Tick to train them. Found: the newest finished exploiter's net harm minus its "
+    "pool. Tick to train them. Waiting (n): the ships' training iterations, all told, "
+    "before the next phase. Found: the newest finished exploiter's net harm minus its "
     "baseline's against every ship's newest pilot, with a 95% margin (green: it found a "
     "weakness). Weakest: the pilot it gained most against."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
@@ -183,6 +204,13 @@ def pace_details(progress) -> str:
     elif lines:
         lines.append(f"No opponent where it is over the {limit_text} limit in more fights than the baseline.")
     return "\n".join(lines)
+
+
+def _advance(font, text) -> int:
+    """How far ``text`` moves the pen: its glyphs' advances, without the
+    last glyph's overhang, so right-aligned text never shifts as it changes."""
+
+    return sum(metric[4] for metric in font.metrics(text) if metric)
 
 
 def counted_down(estimate: Estimate, since: float) -> float:
@@ -263,22 +291,12 @@ class TrainingScreen:
         self.table_right = int(0.965 * width)
         self.table_top = int(0.088 * height)
         self.row_height = int(0.0275 * height)
-        self.columns = {
-            "handle": self.table_left,
-            "check": self.table_left + int(0.017 * width),
-            "ship": self.table_left + int(0.043 * width),
-            "state": self.table_left + int(0.16 * width),
-            "iterations": self.table_left + int(0.30 * width),
-            "harm": self.table_left + int(0.38 * width),
-            "panel": self.table_left + int(0.48 * width),
-            "pace": self.table_left + int(0.56 * width),
-            "time": self.table_left + int(0.68 * width),
-            "remaining": self.table_left + int(0.785 * width),
-        }
         size = self.row_height - 6
         self.delete_left = self.table_right - size - 6
         pad = int(0.006 * width)
-        self.right_edges = {"time": self.columns["remaining"] - pad, "remaining": self.delete_left - pad}
+        self._lay_out_columns(self.table_left + int(0.043 * width), self.delete_left - pad)
+        self.columns["handle"] = self.table_left
+        self.columns["check"] = self.table_left + int(0.017 * width)
         totals = self._totals_rect()
         self.status_rect = pygame.Rect(
             self.table_left, totals.bottom + int(0.006 * height),
@@ -317,6 +335,50 @@ class TrainingScreen:
             self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
             "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
+
+    def _column_characters(self):
+        """Each column's width in characters: its heading and its widest
+        entries, with room in vs Pool for the exploiters' Found."""
+
+        longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
+        entries = {column: [text] for column, text in HEADERS}
+        entries["ship"] += [f"{len(SHIP_TYPE_CATALOG_ORDER)}. {longest}", "Exploiter", "Total"]
+        entries["state"].append(f"{longest}...")
+        for column, texts in WIDEST_ENTRIES.items():
+            entries[column] += [text.format(ship=longest) for text in texts]
+        chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
+        found = len(WIDEST_FOUND.format(ship=longest))
+        chars["panel"] = max(chars["panel"], int(found - chars["harm"] - COLUMN_GAP + 0.999))
+        return chars
+
+    def _lay_out_columns(self, left, right):
+        """The table's font and its columns between ``left`` and ``right``:
+        the largest size whose capitals are no taller than the screen's
+        other text and whose columns fit, the room to spare shared out
+        between the columns."""
+
+        chars = self._column_characters()
+        names = [column for column, _text in HEADERS]
+        needed = sum(chars.values()) + COLUMN_GAP * (len(names) - 1)
+        cap = self.font.metrics("H")[0][3]
+        size = max(SMALLEST_TABLE_FONT, self.font.get_height())
+        while size > SMALLEST_TABLE_FONT:
+            font = ui.monospace_font(size, bold=True)
+            if font.metrics("H")[0][3] <= cap and needed * _advance(font, "0") <= right - left:
+                break
+            size -= 1
+        self.table_size = size
+        self.table_font = ui.monospace_font(size, bold=True)
+        advance = _advance(self.table_font, "0")
+        gap = (right - left - sum(chars.values()) * advance) / (len(names) - 1)
+        self.columns, self.right_edges = {}, {}
+        x = float(left)
+        for column in names:
+            self.columns[column] = int(round(x))
+            self.right_edges[column] = int(round(x + chars[column] * advance))
+            x += chars[column] * advance + gap
+        # The slash of an iteration count, with room for its digits before it.
+        self.slash_x = self.columns["iterations"] + ITERATION_DIGITS * advance
 
     def _row_rect(self, index):
         """Row ``index``: -1 the headings, then the ships, the exploiters'
@@ -703,10 +765,11 @@ class TrainingScreen:
 
     def _header_rect(self, column):
         text = dict(HEADERS)[column]
-        width, height = self.font.size(text)
+        font = self.table_font
+        width = _advance(font, text)
         row = self._row_rect(-1)
         left = self.right_edges[column] - width if column in RIGHT_ALIGNED else self.columns[column]
-        return pygame.Rect(left, self._text_top(self.font, row), width, height)
+        return pygame.Rect(left, self._text_top(font, row), width, font.get_height())
 
     def _pace_label(self, progress):
         """The pilot's pace P90 and the baseline's, red when the pilot is
@@ -717,7 +780,7 @@ class TrainingScreen:
         pilot, baseline = float(progress.pace_p90), float(progress.baseline_pace_p90)
         limit = float(progress.pace_limit) if progress.pace_limit is not None else None
         fleeing = limit is not None and pilot > limit and pilot > baseline
-        return f"{pilot:.1f}s ({baseline:.1f})", (ui.RED if fleeing else ui.WHITE)
+        return f"{pilot:4.1f}s ({baseline:.1f})", (ui.RED if fleeing else ui.WHITE)
 
     def _in_plan(self, ship) -> bool:
         return ship in self._plan().ships
@@ -728,7 +791,7 @@ class TrainingScreen:
             if self.status and self.status[0] == ship and self.status[1]:
                 _ship, label, done, total = self.status
                 if total:
-                    label = f"{label} {int(done or 0):,}/{int(total):,}"
+                    label = f"{label} {int(done or 0)}/{int(total)}"
             elif progress.stage == "ppo":
                 label = "Training"
             else:
@@ -753,28 +816,38 @@ class TrainingScreen:
         return f"{progress.iteration}"
 
     def _exploiter_labels(self):
-        """The exploiters' row: its name and colour, state, and iterations."""
+        """The exploiters' row: its name and colour, state, and iterations.
+        Training, the state names the ship whose exploiter it is; waiting,
+        it counts the ships' iterations before the next phase."""
 
         plan = self._plan()
         running = self._live(EXPLOITER) is not None
-        name = f"Exploiter ({self.current[0]})" if running else "Exploiter (Waiting)"
         color = EXPLOITER_COLOR if plan.exploiters else ui.GREY
         if running:
-            state = "Training"
+            state = self.current[0]
             if self.status and self.status[1] and self.status[1] != "Exploiter":
                 state = self.status[1]
                 if self.status[3]:
-                    state = f"{state} {int(self.status[2] or 0):,}/{int(self.status[3]):,}"
+                    state = f"{state} {int(self.status[2] or 0)}/{int(self.status[3])}"
             state, state_color = state + ("..." if self.process.pausing else ""), ui.BRIGHT_GREEN
         elif not plan.exploiters:
             state, state_color = "-", ui.GREY
         elif self.schedule.in_run and self.schedule.phase:
             state, state_color = "Paused", ui.WHITE
         else:
-            state, state_color = "Waiting", ui.WHITE
+            left = plan.iterations_before_exploiters(self._done())
+            if left is None and self.schedule.in_run:
+                state, state_color = "Done", ui.LIGHT_GREY
+            else:
+                state, state_color = "Waiting" if left is None else f"Waiting ({left})", ui.WHITE
         done = self._exploiter_done()
         iterations = None if done is None else f"{done}/{EXPLOITER_ITERATIONS}"
-        return (name, color), (state, state_color), iterations
+        return ("Exploiter", color), (state, state_color), iterations
+
+    def _done(self):
+        """Each ship's iterations, counting none until its copy is made."""
+
+        return {ship: progress.iteration if progress.copied else 0 for ship, progress in self.progress.items()}
 
     def _totals(self):
         """The totals row: iterations done and wanted for the ships shown,
@@ -782,7 +855,7 @@ class TrainingScreen:
 
         plan = self._plan()
         ships = list(plan.ships)
-        done = sum(self.progress[ship].iteration if self.progress[ship].copied else 0 for ship in ships)
+        done = sum(self._done()[ship] for ship in ships)
         wanted = sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
         found = self._estimates(plan)
         remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships)
@@ -792,7 +865,7 @@ class TrainingScreen:
         shown = [value for value in times if value is not None]
         exploiter = self.exploiter_time()
         return {
-            "iterations": f"{done:,}/{wanted:,}",
+            "iterations": f"{done}/{wanted}",
             "time": format_clock(sum(shown) + (exploiter or 0.0)) if self.schedule.starts else "",
             "remaining": format_clock(remaining) if ships else "-",
         }
@@ -815,14 +888,43 @@ class TrainingScreen:
             cached = self._baselines[id(font)] = font.get_ascent() - cap / 2
         return int(round(rect.centery - cached))
 
-    def _text(self, text, column, row, color=ui.WHITE, font=None, *, at=None):
-        font = font or self.font
-        surface = font.render(text, True, color)
-        if column in RIGHT_ALIGNED and at is None:
-            left = self.right_edges[column] - surface.get_width()
-        else:
-            left = self.columns[column] if at is None else at
-        self.screen.blit(surface, (left, self._text_top(font, row)))
+    def _text(self, text, column, row, color=ui.WHITE, *, through=None):
+        """``text`` in ``column`` of ``row``, in the table's font: left-
+        aligned, or right-aligned in the clock columns; iteration counts
+        line up on their slash. Text wider than its cell is drawn smaller.
+        ``through`` is the last column the text may run over."""
+
+        if column == "iterations":
+            self._count(text, row, color)
+            return
+        room = self.right_edges[through or column] - self.columns[column]
+        font = self._fitting(lambda font: _advance(font, text) <= room)
+        left = self.right_edges[column] - _advance(font, text) if column in RIGHT_ALIGNED else self.columns[column]
+        self._blit(font, text, left, row, color)
+
+    def _count(self, text, row, color):
+        """An iteration count, ``done/wanted`` or ``done``, with its slash
+        in the column's place: smaller if its digits overflow their room."""
+
+        before, slash, after = text.partition("/")
+        after = slash + after
+        room_before = self.slash_x - self.columns["iterations"]
+        room_after = self.right_edges["iterations"] - self.slash_x
+        font = self._fitting(lambda font: _advance(font, before) <= room_before and _advance(font, after) <= room_after)
+        self._blit(font, before, self.slash_x - _advance(font, before), row, color)
+        if after:
+            self._blit(font, after, self.slash_x, row, color)
+
+    def _fitting(self, fits):
+        """The table's font, or the largest smaller size that ``fits``."""
+
+        size = self.table_size
+        while size > SMALLEST_TABLE_FONT and not fits(ui.monospace_font(size, bold=True)):
+            size -= 1
+        return ui.monospace_font(size, bold=True)
+
+    def _blit(self, font, text, left, row, color):
+        self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
 
     def _draw_box(self, box, state, enabled=True):
         """A tick box: ``state`` True, False or None (some ticked)."""
@@ -868,7 +970,7 @@ class TrainingScreen:
         found = self._estimates(plan)
         self._shade(self._row_rect(-1), HEADER_BAND)
         for column, text in HEADERS:
-            self.screen.blit(self.font.render(text, True, HEADING_COLOR), self._header_rect(column).topleft)
+            self._blit(self.table_font, text, self._header_rect(column).x, self._row_rect(-1), HEADING_COLOR)
         ticked = sum(self.included.values())
         self._draw_box(
             self._check_all_rect(), True if ticked == len(self.included) else (False if not ticked else None), editable
@@ -966,7 +1068,7 @@ class TrainingScreen:
         if self.exploiter_check is not None:
             ship, check = self.exploiter_check
             found, found_color, weakest = exploiter_found(check)
-            self._text(f"{found} ({ship})", "harm", row, found_color)
+            self._text(f"{found} ({ship})", "harm", row, found_color, through="panel")
             if weakest:
                 self._text(weakest, "pace", row, color)
         spent = self.exploiter_time()

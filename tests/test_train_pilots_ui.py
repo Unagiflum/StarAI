@@ -197,7 +197,7 @@ class TrainingScreenTests(unittest.TestCase):
             {"kind": "status", "ship": "Yehat", "text": "Panel", "done": 340, "total": 1200},
         ]
         screen._poll()
-        self.assertEqual(screen._state_label("Yehat")[0], "Panel 340/1,200")
+        self.assertEqual(screen._state_label("Yehat")[0], "Panel 340/1200")
         process.messages = [{"kind": "status", "ship": "Yehat", "text": "Copying", "done": 2, "total": 4}]
         screen._poll()
         self.assertEqual(screen._state_label("Yehat")[0], "Copying 2/4")
@@ -209,10 +209,10 @@ class TrainingScreenTests(unittest.TestCase):
         screen._poll()
         self.assertEqual(screen._state_label("Vux")[0], "-")
         (name, _color), (state, _state_color), iterations = screen._exploiter_labels()
-        self.assertEqual((name, state, iterations), ("Exploiter (Vux)", "Training", "4/30"))
+        self.assertEqual((name, state, iterations), ("Exploiter", "Vux", "4/30"))
         screen.draw()
         screen.process = None
-        self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter (Waiting)")
+        self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
 
     def test_the_totals_add_the_run_ships_and_exploiters_times_and_time_left(self):
         from src.training.ppo.schedule import ShipProgress
@@ -372,14 +372,74 @@ class TrainingScreenTests(unittest.TestCase):
         for index in range(-1, len(SHIP_TYPE_CATALOG_ORDER) + 1):
             self.assertEqual(screen._row_rect(index).bottom, screen._row_rect(index + 1).top)
         row = screen._row_rect(3)
-        top = screen._text_top(screen.font, row)
-        cap = screen.font.metrics("H")[0][3]
-        middle = top + screen.font.get_ascent() - cap / 2
+        font = screen.table_font
+        top = screen._text_top(font, row)
+        cap = font.metrics("H")[0][3]
+        middle = top + font.get_ascent() - cap / 2
         self.assertLessEqual(abs(middle - row.centery), 1)
-        # The clock columns end at the same place and leave room for the widest time.
-        width = screen.font.size(train_pilots.WIDEST_TIME)[0]
-        self.assertLess(screen.columns["time"] + width, screen.right_edges["time"])
-        self.assertLess(screen.columns["remaining"] + width, screen.right_edges["remaining"])
+
+    def test_the_table_is_monospaced_and_fits_its_widest_entries(self):
+        from src.training.ppo.schedule import format_clock
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        font = screen.table_font
+        # No taller than the screen's other text, and every character as wide.
+        self.assertLessEqual(font.metrics("H")[0][3], screen.font.metrics("H")[0][3])
+        advance = train_pilots._advance(font, "0")
+        for text in ("00:01:11", "00:00:20", "+0.12 ±0.03", "Exploiter (Androsynth)"):
+            self.assertEqual(train_pilots._advance(font, text), len(text) * advance)
+        # Each column holds its widest entries, in order, without touching.
+        names = [column for column, _text in train_pilots.HEADERS]
+        for column, texts in train_pilots.WIDEST_ENTRIES.items():
+            for text in texts:
+                width = train_pilots._advance(font, text.format(ship="Androsynth"))
+                self.assertLessEqual(width, screen.right_edges[column] - screen.columns[column], text)
+        for left, right in zip(names, names[1:]):
+            self.assertLess(screen.right_edges[left], screen.columns[right])
+        found = train_pilots.WIDEST_FOUND.format(ship="Androsynth")
+        self.assertLessEqual(train_pilots._advance(font, found), screen.right_edges["panel"] - screen.columns["harm"])
+        self.assertLessEqual(screen.right_edges["remaining"], screen.delete_left)
+        # Times keep their right edge as the seconds go by.
+        blits = []
+        screen.screen = mock.Mock(blit=lambda surface, place: blits.append((surface.get_width(), place[0])))
+        for seconds in range(60, 80):
+            screen._text(format_clock(seconds), "time", screen._row_rect(0))
+        self.assertEqual(len({left for _width, left in blits}), 1)
+
+    def test_iteration_counts_line_up_on_their_slash_and_shrink_past_4_digits(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        drawn = []
+
+        def blit(surface, place):
+            drawn.append((surface.get_width(), surface.get_height(), place[0]))
+
+        screen.screen = mock.Mock(blit=blit)
+        row = screen._row_rect(0)
+        slashes = []
+        for text in ("9/200", "121/200", "9999/9999", "30"):
+            drawn.clear()
+            screen._text(text, "iterations", row)
+            before = drawn[0]
+            self.assertEqual(before[2] + train_pilots._advance(screen.table_font, text.partition("/")[0]), screen.slash_x)
+            if "/" in text:
+                slashes.append(drawn[1][2])
+                self.assertEqual(drawn[1][1], screen.table_font.get_height())
+        self.assertEqual(set(slashes), {screen.slash_x})
+        drawn.clear()
+        screen._text("12345/20000", "iterations", row)
+        self.assertEqual(drawn[1][2], screen.slash_x)
+        self.assertLess(drawn[0][1], screen.table_font.get_height())
+        self.assertLessEqual(drawn[0][0], screen.slash_x - screen.columns["iterations"])
+
+    def test_waiting_exploiters_count_the_iterations_before_their_phase(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=100))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 4)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 20)
+        # The first phase follows the round that reaches 30: Yehat from 10, Vux from 20.
+        self.assertEqual(screen._exploiter_labels()[1][0], "Waiting (66)")
 
     def test_the_exploiters_row_shows_the_newest_exploiters_find(self):
         check = {"net_difference": 0.42, "net_half_width": 0.2, "by_opponent": {"Spathi": [1.1, 0.4], "Vux": [-0.2, 0.3]}}
@@ -422,7 +482,8 @@ class TrainingScreenTests(unittest.TestCase):
                 ShipProgress("Vux", "ppo", 10, pace_p90=pilot, baseline_pace_p90=baseline, pace_limit=limit)
             )
 
-        self.assertEqual(label(7.9, 6.2), ("7.9s (6.2)", ui.WHITE))
+        # The pilot's pace keeps its decimal point in place.
+        self.assertEqual(label(7.9, 6.2), (" 7.9s (6.2)", ui.WHITE))
         self.assertEqual(label(18.4, 11.0), ("18.4s (11.0)", ui.RED))
         # Over the limit but no quieter than the baseline: the ship is slow.
         self.assertEqual(label(18.0, 19.0)[1], ui.WHITE)
