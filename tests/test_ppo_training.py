@@ -66,11 +66,56 @@ class RewardTests(unittest.TestCase):
         self.assertEqual(recorded.observations.shape, (len(recorded), OBSERVATION_INPUT_SIZE))
         self.assertTrue(np.all(np.abs(recorded.observations.astype(np.float32)) <= INPUT_CLIP))
         self.assertTrue(set(recorded.ends.tolist()) <= {0.0, 1.0})
+        # Cut off at its length, the fight keeps the observation after its
+        # last frame for the learner to bootstrap from.
+        if recorded.ends[-1]:
+            self.assertIsNone(recorded.final_observation)
+        else:
+            self.assertEqual(recorded.final_observation.shape, (OBSERVATION_INPUT_SIZE,))
         if not recorded.ends.any():
             self.assertAlmostEqual(recorded.net_harm, net_harm(recorder.watch.harm.totals), places=4)
             self.assertAlmostEqual(
                 float(recorded.rewards.sum()), recorded.net_harm - recorded.quiet_cost, places=4
             )
+
+
+class RecordingTests(unittest.TestCase):
+    def sim(self, entering=(), pending=()):
+        from types import SimpleNamespace
+
+        player1 = SimpleNamespace(name="Yehat", currently_alive=True)
+        player2 = SimpleNamespace(name="Pkunk", currently_alive=True)
+        ships = {1: player1, 2: player2}
+        entry = SimpleNamespace(entering_ships=tuple(ships[player] for player in entering)) if entering else None
+        return SimpleNamespace(
+            player1=player1, player2=player2, entry=entry,
+            training_ship_absent=lambda player: player in pending or player in entering,
+        )
+
+    def test_a_survivor_is_flown_while_its_opponent_reenters(self):
+        # The battle takes the survivor's controls while a reborn Pkunk
+        # enters, so its decisions are recorded (they used not to be).
+        self.assertTrue(rollout.flies(self.sim(entering=(2,)), 1))
+        self.assertTrue(rollout.flies(self.sim(pending=(2,)), 1))
+        self.assertFalse(rollout.flies(self.sim(entering=(1,)), 1))
+        self.assertFalse(rollout.flies(self.sim(pending=(1,)), 1))
+        dead = self.sim()
+        dead.player1.currently_alive = False
+        self.assertFalse(rollout.flies(dead, 1))
+        # Without the training hook, the entry itself says who enters.
+        plain = self.sim(entering=(2,))
+        del plain.training_ship_absent
+        self.assertTrue(rollout.flies(plain, 1))
+        self.assertFalse(rollout.flies(plain, 2))
+
+    def test_fights_that_share_a_seed_draw_their_own_actions(self):
+        matches = arena.build_matches(["Yehat"], ["Spathi", "Vux"], [100_000])
+        keys = {rollout.battle_key(match) for match in matches}
+        self.assertEqual(len(keys), len(matches))
+
+        pilot = random_pilot(width=16)
+        draws = {rollout.PilotController(pilot, seed=key, greedy=False).rng.random() for key in keys}
+        self.assertEqual(len(draws), len(keys))
 
 
 class QuietCostTests(unittest.TestCase):
@@ -128,6 +173,26 @@ class AdvantageTests(unittest.TestCase):
         self.assertEqual(result[3], 0.0)
         self.assertEqual(trainable_samples([ended, cut]).tolist(), [0, 1, 2])
 
+    def test_a_cut_off_fight_bootstraps_from_the_observation_after_it(self):
+        from dataclasses import replace
+
+        from src.training.ppo.learner import GAMMA, LAMBDA, advantages, trainable_samples
+
+        # The reviewer's case: rewards [0, 1], zero values. The last reward
+        # used to be dropped and neither action credited.
+        cut = replace(fight([0.0, 1.0], [0, 0]), final_observation=np.zeros(OBSERVATION_INPUT_SIZE, np.float16))
+        values = np.zeros(2, np.float32)
+
+        result = advantages([cut], values, [0.5])
+
+        last = 1.0 + GAMMA * 0.5
+        self.assertAlmostEqual(result[1], last, places=6)
+        self.assertAlmostEqual(result[0], GAMMA * LAMBDA * last, places=6)
+        self.assertEqual(trainable_samples([cut]).tolist(), [0, 1])
+        # A life that ended there is terminal whatever was kept.
+        ended = replace(fight([0.0, 1.0], [0, 1]), final_observation=np.zeros(OBSERVATION_INPUT_SIZE, np.float16))
+        self.assertAlmostEqual(advantages([ended], values, [5.0])[1], 1.0)
+
     def test_the_straying_penalty_halves_then_stops(self):
         from src.training.ppo import learner
 
@@ -176,6 +241,51 @@ class LearnerTests(unittest.TestCase):
         self.assertFalse(np.array_equal(learner.pilot().layers[-1][0], copy.layers[-1][0]))
         self.assertEqual(trained.fights, 3)
         self.assertEqual(trained.lives, 6)
+
+    def test_the_critic_values_the_observation_after_a_cut_off_fight(self):
+        from dataclasses import replace
+
+        from src.training.ppo.learner import PPOLearner
+
+        learner = PPOLearner(random_pilot(width=512), device="cpu")
+        rng = np.random.default_rng(3)
+        fights = [
+            replace(fight, ends=np.zeros(len(fight), np.float32),
+                    final_observation=rng.normal(0, 1, OBSERVATION_INPUT_SIZE).astype(np.float16))
+            for fight in self.synthetic_fights()
+        ]
+        fights.append(self.synthetic_fights(count=1, seed=1)[0])
+
+        values = learner._final_values(fights)
+
+        self.assertTrue(all(isinstance(value, float) for value in values[:3]))
+        self.assertIsNone(values[3])
+        self.assertTrue(learner.update(fights, 0).samples > 0)
+
+    def test_copy_agreement_reads_every_opponent_and_the_weapon_frames(self):
+        from src.training.contracts import ACTION_INDEX_TABLE
+        from src.training.ppo import trainer
+
+        self.assertEqual(trainer.sample_evenly(5, 10).tolist(), [0, 1, 2, 3, 4])
+        spread = trainer.sample_evenly(1000, 4)
+        self.assertEqual((spread[0], spread[-1], len(spread)), (0, 999, 4))
+
+        pilot = random_pilot(width=16)
+        observations = np.random.default_rng(4).normal(0, 1, (200, OBSERVATION_INPUT_SIZE)).astype(np.float32)
+        chosen = pilot.logits(observations).argmax(1)
+        firing = next(i for i, action in enumerate(ACTION_INDEX_TABLE) if action.a1)
+        idle = next(i for i, action in enumerate(ACTION_INDEX_TABLE) if not (action.a1 or action.a2))
+        # The baseline agrees everywhere but where it fires.
+        labels = np.where(np.arange(200) < 20, firing, chosen)
+        labels[:20][chosen[:20] == firing] = idle
+
+        every, weapon = trainer.copy_agreement(pilot, observations, labels)
+
+        firing_frames = np.array([ACTION_INDEX_TABLE[label].a1 or ACTION_INDEX_TABLE[label].a2 for label in labels])
+        self.assertAlmostEqual(every, float(np.mean(labels == chosen)))
+        self.assertAlmostEqual(weapon, float(np.mean((labels == chosen)[firing_frames])))
+        # The 20 missed shots weigh far more among the weapon frames.
+        self.assertLess(weapon, every)
 
     def test_a_copy_learns_the_labels_rescaling(self):
         from src.training.ppo import learner

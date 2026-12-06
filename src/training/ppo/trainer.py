@@ -12,6 +12,11 @@ A ship moves through two stages:
    learns what to do after its own mistakes (``COPY_ROUNDS``).
 2. PPO: each iteration flies ``FIGHTS_PER_ITERATION`` fights against the
    baselines and updates the pilot on them (``learner.PPOLearner``).
+
+The slot holds the playable pilot, not the newest: the copy at first, then
+each checked pilot (every ``EVALUATE_EVERY`` iterations) that does at least
+as well as it on the same fights (``consider_playable``). The newest lives in
+the training state.
 """
 
 from __future__ import annotations
@@ -67,8 +72,14 @@ DEFAULT_TARGET_ITERATIONS = 200
 # 25 opponents x 4 starting conditions x 3 seeds.
 SEEDS_PER_ITERATION = 3
 FIGHTS_PER_ITERATION = len(SHIP_TYPE_CATALOG_ORDER) * len(arena.CELLS) * SEEDS_PER_ITERATION
-# Training seeds start here; evaluation seeds are never trained on.
+# Training seeds start here; evaluation seeds are never trained on. An
+# iteration flies seeds base + 10 * iteration + k.
 TRAINING_SEED_BASE = 100_000
+# An exploiter's seeds start past every main pilot's (1,000 iterations at
+# most), each exploiter EXPLOITER_SEED_STRIDE apart (30 iterations use 300).
+EXPLOITER_SEED_BASE = 1_000_000
+EXPLOITER_SEED_STRIDE = 1_000
+EXPLOITER_SEED_STARTS = 1_000_000
 EVALUATION_SEEDS = (1000, 1001)
 FINAL_SEEDS = tuple(range(2000, 2010))
 EVALUATE_EVERY = 10
@@ -91,6 +102,8 @@ ROLE_MAIN = ppo_league.MAIN
 ROLE_EXPLOITER = ppo_league.EXPLOITER
 # The fewest seconds between progress reports while fights are flown.
 STATUS_EVERY_SECONDS = 1.0
+# A copy's agreement with its baseline is measured on this many frames.
+AGREEMENT_FRAMES = 20_000
 # Opponents named in the pace summary's longest quiet spells.
 LONGEST_SHOWN = 5
 
@@ -234,6 +247,185 @@ def summarize(rows) -> dict[str, float]:
     }
 
 
+class PilotChecks:
+    """A ship's pilot against every baseline, paired with the baseline flying
+    the same fights. Needs no slot and no training state, so any pilot the
+    game can play can be checked: bundled, installed by hand or in training.
+
+    ``status`` hears progress as ``ShipTraining``'s does.
+    """
+
+    def __init__(
+        self,
+        ship: str,
+        *,
+        log: Callable[[str], None] = print,
+        status: Callable[[str, int | None, int | None], None] | None = None,
+    ):
+        self.ship = ship
+        self.log = log
+        self.status = status or (lambda text, done=None, total=None: None)
+        self.work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
+        self._baseline_rows = None
+
+    def close(self) -> None:
+        shutil.rmtree(self.work, ignore_errors=True)
+
+    def pilot_file(self, pilot: PilotWeights, name: str) -> str:
+        """Save ``pilot`` where workers can read it; return the path."""
+
+        path = self.work / f"{name}.npz"
+        pilot.save(path)
+        return str(path)
+
+    def fly(self, pool, function, jobs, label: str, *, done: int = 0, total: int | None = None) -> list:
+        """``pool.map(function, jobs)``, telling ``status`` how many fights
+        of ``label`` are done."""
+
+        total = len(jobs) + done if total is None else total
+        results = []
+        reported = 0.0
+        self.status(label, done, total)
+        for result in pool.map(function, jobs, chunksize=1):
+            results.append(result)
+            now = time.time()
+            if now - reported >= STATUS_EVERY_SECONDS:
+                reported = now
+                self.status(label, done + len(results), total)
+        self.status(label, done + len(results), total)
+        return results
+
+    def baseline_rows(self, pool, seeds=EVALUATION_SEEDS, *, label="Checking", total=None):
+        if seeds == EVALUATION_SEEDS and self._baseline_rows is not None:
+            return self._baseline_rows
+        matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
+        rows = self.fly(
+            pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
+            total=total or 2 * len(matches),
+        )
+        if seeds == EVALUATION_SEEDS:
+            self._baseline_rows = rows
+        return rows
+
+    def evaluate_pilot(self, pool, pilot_path: str, seeds=EVALUATION_SEEDS, *, greedy=True, iteration=None):
+        """The pilot against every baseline on ``seeds``, paired with the
+        baseline flying the same fights. ``nets`` and ``baseline_nets`` keep
+        each fight's net harm, in the same order every time, so two checks on
+        the same seeds pair fight by fight."""
+
+        matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
+        fresh = not (seeds == EVALUATION_SEEDS and self._baseline_rows is not None)
+        total = len(matches) * (2 if fresh else 1)
+        base = self.baseline_rows(pool, seeds, total=total)
+        rows = self.fly(
+            pool, evaluate, [EvaluationJob(m, pilot_path, greedy) for m in matches], "Checking",
+            done=total - len(matches), total=total,
+        )
+        difference, half_width = paired_difference(
+            [row.net for row in base], [row.net for row in rows]
+        )
+        dealt_difference, dealt_half = paired_difference(
+            [row.dealt for row in base], [row.dealt for row in rows]
+        )
+        by_opponent = {}
+        for opponent in SHIP_TYPE_CATALOG_ORDER:
+            mine = [row.net for row in rows if row.opponent == opponent]
+            theirs = [row.net for row in base if row.opponent == opponent]
+            by_opponent[opponent] = paired_difference(theirs, mine)
+        return {
+            "iteration": iteration,
+            "seeds": list(seeds),
+            "pilot": summarize(rows),
+            "baseline": summarize(base),
+            "net_difference": difference,
+            "net_half_width": half_width,
+            "dealt_difference": dealt_difference,
+            "dealt_half_width": dealt_half,
+            "by_opponent": by_opponent,
+            "pace": pace_summary(self.ship, base, rows),
+            "nets": [float(row.net) for row in rows],
+            "baseline_nets": [float(row.net) for row in base],
+        }
+
+    def report(self, result: Mapping[str, Any], tag: str) -> None:
+        pilot, base = result["pilot"], result["baseline"]
+        self.log(
+            f"{self.ship} {tag}: net harm {pilot['net']:+.3f} (dealt {pilot['dealt']:.3f}, "
+            f"taken {pilot['taken']:.3f}) vs baseline {base['net']:+.3f} (dealt "
+            f"{base['dealt']:.3f}, taken {base['taken']:.3f}): "
+            f"{result['net_difference']:+.3f} ±{result['net_half_width']:.3f}"
+        )
+        pace = result["pace"]
+        line = (
+            f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
+            f"{pace['baseline_p90']:.1f}s, limit {pace['limit']:.0f}s); over the limit in "
+            f"{pace['pilot_over']:.0%} of fights (baseline {pace['baseline_over']:.0%})"
+        )
+        if pace["quieter"]:
+            line += "; over it more often than the baseline vs " + ", ".join(
+                f"{opponent} {mine}/{count} (baseline {theirs})"
+                for opponent, mine, theirs, count in pace["quieter"]
+            )
+        self.log(line)
+
+
+# Net harm differences this small are ties.
+TIE_TOLERANCE = 1e-9
+# Per-fight results kept in a check, left out of the slot's metadata.
+CHECK_ROW_KEYS = ("nets", "baseline_nets")
+
+
+def without_rows(result: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A check without its per-fight results, for the slot's metadata."""
+
+    if result is None:
+        return None
+    return {key: value for key, value in result.items() if key not in CHECK_ROW_KEYS}
+
+
+def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The paired difference of ``result`` over the playable pilot's check,
+    fight by fight, or None if they didn't fly the same fights."""
+
+    if list(champion.get("seeds", ())) != list(result.get("seeds", ())):
+        return None
+    theirs, mine = champion.get("nets"), result.get("nets")
+    if not theirs or not mine or len(theirs) != len(mine):
+        return None
+    return paired_difference(theirs, mine)
+
+
+def pilot_name(iteration: int) -> str:
+    return "the copy" if int(iteration) == 0 else f"iteration {int(iteration)}"
+
+
+def copy_agreement(pilot: PilotWeights, observations: np.ndarray, labels: np.ndarray) -> tuple[float, float]:
+    """How often ``pilot`` picks the baseline's action: on every frame, and
+    on the frames where the baseline fires a weapon or its special, the rare
+    frames that matter most."""
+
+    from src.training.contracts import action_for_index
+
+    labels = np.asarray(labels)
+    if len(labels) == 0:
+        return 0.0, 0.0
+    weapon = np.array(
+        [action.a1 or action.a2 for action in map(action_for_index, range(int(labels.max()) + 1))]
+    )[labels]
+    choices = pilot.logits(np.asarray(observations, np.float32)).argmax(1)
+    agrees = choices == labels
+    return float(agrees.mean()), float(agrees[weapon].mean()) if weapon.any() else 0.0
+
+
+def sample_evenly(count: int, most: int) -> np.ndarray:
+    """At most ``most`` indices spread evenly over ``count`` frames, so a
+    sample meets every opponent rather than the last few."""
+
+    if count <= most:
+        return np.arange(count)
+    return np.linspace(0, count - 1, most).astype(np.int64)
+
+
 class ShipTraining:
     """One ship's pilot training in one slot.
 
@@ -293,9 +485,15 @@ class ShipTraining:
                 raise RuntimeError(f"{ship} has no copy to start an exploiter from")
             self.state["copy"] = main["copy"]
             self.state["stage"] = STAGE_PPO
+        if role == ROLE_EXPLOITER and "seed_base" not in self.state:
+            # Each exploiter flies fights of its own: none its main pilot
+            # flew, none an earlier exploiter of its ship flew. The minute it
+            # starts tells exploiters apart (the pool drops old ones, so it
+            # can't count them); the state keeps the base from then on.
+            started = int(time.time() // 60) % EXPLOITER_SEED_STARTS
+            self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * started
         self.learner: ppo_learner.PPOLearner | None = None
-        self._work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
-        self._baseline_rows = None
+        self.checks = PilotChecks(ship, log=log, status=self.status)
 
     # ----- slot and state -----------------------------------------------
 
@@ -358,13 +556,23 @@ class ShipTraining:
         return int(self.state["iteration"])
 
     def _save(self, pilot: PilotWeights, *, note: str) -> None:
-        """Write the pilot for the game, then the state to continue from."""
+        """Write the playable pilot for the game, then the state to continue
+        from. ``pilot`` is the newest; the slot gets the playable pilot
+        (``playable_pilot``), which is ``pilot`` until a check has chosen
+        one."""
 
         if self.role == ROLE_MAIN:
-            self._save_model(pilot, note=note)
+            self._save_model(self.playable_pilot(pilot), note=note)
         if self.learner is not None:
             self.state["learner"] = self.learner.state_dict()
         _write_state(self.state_path, self.state)
+
+    def playable_pilot(self, newest: PilotWeights) -> PilotWeights:
+        """The pilot the game flies: the best checked so far (``champion``),
+        or ``newest`` before any check has chosen one."""
+
+        champion = self.state.get("champion")
+        return pilot_from_arrays(champion["pilot"]) if champion else newest
 
     def _save_model(self, pilot: PilotWeights, *, note: str) -> None:
         from src.training.checkpoint import save_training_checkpoint
@@ -380,6 +588,15 @@ class ShipTraining:
         panel = None
         if self.state["panels"]:
             panel = {key: value for key, value in self.state["panels"][-1].items() if key != "results"}
+        champion = self.state.get("champion")
+        playable = None
+        if champion:
+            playable = {
+                "iteration": int(champion["iteration"]),
+                "net_difference": champion.get("net_difference"),
+                "net_half_width": champion.get("net_half_width"),
+            }
+            note = f"{note}; flies {pilot_name(champion['iteration'])}"
         metadata = metadata_from_state(
             ship=self.ship,
             slot=self.slot,
@@ -388,8 +605,9 @@ class ShipTraining:
             training={
                 "method": "ppo",
                 "note": note,
-                "latest_evaluation": latest,
+                "latest_evaluation": without_rows(latest),
                 "latest_panel": panel,
+                "playable": playable,
             },
             game_settings={
                 "ship_directions": const.SHIP_DIRECTIONS,
@@ -411,32 +629,18 @@ class ShipTraining:
         )
         atomic_write_json(self.metadata_path, metadata)
 
-    def _pilot_file(self, pilot: PilotWeights, name: str) -> str:
-        """Save ``pilot`` where workers can read it; return the path."""
+    @property
+    def _work(self) -> Path:
+        return self.checks.work
 
-        path = self._work / f"{name}.npz"
-        pilot.save(path)
-        return str(path)
+    def _pilot_file(self, pilot: PilotWeights, name: str) -> str:
+        return self.checks.pilot_file(pilot, name)
 
     def close(self) -> None:
-        shutil.rmtree(self._work, ignore_errors=True)
+        self.checks.close()
 
     def _fly(self, pool, function, jobs, label: str, *, done: int = 0, total: int | None = None) -> list:
-        """``pool.map(function, jobs)``, telling ``status`` how many fights
-        of ``label`` are done."""
-
-        total = len(jobs) + done if total is None else total
-        results = []
-        reported = 0.0
-        self.status(label, done, total)
-        for result in pool.map(function, jobs, chunksize=1):
-            results.append(result)
-            now = time.time()
-            if now - reported >= STATUS_EVERY_SECONDS:
-                reported = now
-                self.status(label, done + len(results), total)
-        self.status(label, done + len(results), total)
-        return results
+        return self.checks.fly(pool, function, jobs, label, done=done, total=total)
 
     def _spent(self, began: float) -> None:
         self.state["seconds"] = float(self.state.get("seconds", 0.0)) + time.time() - began
@@ -444,73 +648,66 @@ class ShipTraining:
     # ----- evaluation -----------------------------------------------------
 
     def baseline_rows(self, pool, seeds=EVALUATION_SEEDS, *, label="Checking", total=None):
-        if seeds == EVALUATION_SEEDS and self._baseline_rows is not None:
-            return self._baseline_rows
-        matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        rows = self._fly(
-            pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
-            total=total or 2 * len(matches),
-        )
-        if seeds == EVALUATION_SEEDS:
-            self._baseline_rows = rows
-        return rows
+        return self.checks.baseline_rows(pool, seeds, label=label, total=total)
 
     def evaluate_pilot(self, pool, pilot_path: str, seeds=EVALUATION_SEEDS, *, greedy=True):
-        """The pilot against every baseline on ``seeds``, paired with the
-        baseline flying the same fights."""
+        """The pilot against every baseline on ``seeds`` (``PilotChecks``)."""
 
-        matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        fresh = not (seeds == EVALUATION_SEEDS and self._baseline_rows is not None)
-        total = len(matches) * (2 if fresh else 1)
-        base = self.baseline_rows(pool, seeds, total=total)
-        rows = self._fly(
-            pool, evaluate, [EvaluationJob(m, pilot_path, greedy) for m in matches], "Checking",
-            done=total - len(matches), total=total,
-        )
-        difference, half_width = paired_difference(
-            [row.net for row in base], [row.net for row in rows]
-        )
-        dealt_difference, dealt_half = paired_difference(
-            [row.dealt for row in base], [row.dealt for row in rows]
-        )
-        by_opponent = {}
-        for opponent in SHIP_TYPE_CATALOG_ORDER:
-            mine = [row.net for row in rows if row.opponent == opponent]
-            theirs = [row.net for row in base if row.opponent == opponent]
-            by_opponent[opponent] = paired_difference(theirs, mine)
-        return {
-            "iteration": self.iteration,
-            "seeds": list(seeds),
-            "pilot": summarize(rows),
-            "baseline": summarize(base),
-            "net_difference": difference,
-            "net_half_width": half_width,
-            "dealt_difference": dealt_difference,
-            "dealt_half_width": dealt_half,
-            "by_opponent": by_opponent,
-            "pace": pace_summary(self.ship, base, rows),
-        }
+        return self.checks.evaluate_pilot(pool, pilot_path, seeds, greedy=greedy, iteration=self.iteration)
 
     def _report(self, result: Mapping[str, Any], tag: str) -> None:
-        pilot, base = result["pilot"], result["baseline"]
-        self.log(
-            f"{self.ship} {tag}: net harm {pilot['net']:+.3f} (dealt {pilot['dealt']:.3f}, "
-            f"taken {pilot['taken']:.3f}) vs baseline {base['net']:+.3f} (dealt "
-            f"{base['dealt']:.3f}, taken {base['taken']:.3f}): "
-            f"{result['net_difference']:+.3f} ±{result['net_half_width']:.3f}"
-        )
-        pace = result["pace"]
-        line = (
-            f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
-            f"{pace['baseline_p90']:.1f}s, limit {pace['limit']:.0f}s); over the limit in "
-            f"{pace['pilot_over']:.0%} of fights (baseline {pace['baseline_over']:.0%})"
-        )
-        if pace["quieter"]:
-            line += "; over it more often than the baseline vs " + ", ".join(
-                f"{opponent} {mine}/{count} (baseline {theirs})"
-                for opponent, mine, theirs, count in pace["quieter"]
+        self.checks.report(result, tag)
+
+    def consider_playable(self, result: Mapping[str, Any], pilot: PilotWeights) -> bool:
+        """Make the checked ``pilot`` the one the game flies if it did at
+        least as well as the playable pilot on the same fights, fight by
+        fight; the first check makes it playable. Returns whether it did.
+
+        Every check flies the same fights (``EVALUATION_SEEDS``), so picking
+        the best of many flatters the winner: the final test (``FINAL_SEEDS``)
+        is how good the chosen pilot is.
+        """
+
+        iteration = int(result.get("iteration") or 0)
+        champion = self.state.get("champion")
+        compared = playable_comparison(champion, result) if champion else None
+        if champion and compared is None:
+            self.log(
+                f"{self.ship} {pilot_name(iteration)} flew other fights than the playable "
+                f"{pilot_name(champion['iteration'])}; it plays now"
             )
-        self.log(line)
+        elif compared is not None:
+            difference, half = compared
+            # A tie plays the newer pilot; rounding mustn't make it a loss.
+            if difference < -TIE_TOLERANCE:
+                self.log(
+                    f"{self.ship} {pilot_name(iteration)} vs the playable {pilot_name(champion['iteration'])}: "
+                    f"{difference:+.3f} ±{half:.3f}; it stays out of play"
+                )
+                return False
+            self.log(
+                f"{self.ship} {pilot_name(iteration)} vs the playable {pilot_name(champion['iteration'])}: "
+                f"{difference:+.3f} ±{half:.3f}; it plays now"
+            )
+        self.state["champion"] = {
+            "iteration": iteration,
+            "pilot": pilot_arrays(pilot),
+            "seeds": list(result.get("seeds", ())),
+            "nets": list(result.get("nets", ())),
+            "net_difference": result.get("net_difference"),
+            "net_half_width": result.get("net_half_width"),
+        }
+        return True
+
+    def _check_copy_for_play(self, pool) -> None:
+        """Training state from before pilots were chosen by their checks has
+        no playable pilot: check the copy, so the newest must beat it."""
+
+        if self.state.get("champion") or self.state.get("copy") is None:
+            return
+        copy = pilot_from_arrays(self.state["copy"])
+        result = self.checks.evaluate_pilot(pool, self._pilot_file(copy, "copy"), iteration=0)
+        self.consider_playable(result, copy)
 
     # ----- stages ---------------------------------------------------------
 
@@ -525,14 +722,20 @@ class ShipTraining:
         for round_index in range(COPY_ROUNDS):
             self.status("Copying", round_index + 1, COPY_ROUNDS)
             pilot, loss = ppo_learner.fit_copy(observations, labels, device=self.device, seed=round_index)
-            self.log(
+            # Agreement says how often the copy picks the baseline's action,
+            # not how well it fights: the copy's check after the last round
+            # does that. The frames are spread over every opponent.
+            sample = sample_evenly(len(labels), AGREEMENT_FRAMES)
+            learned = copy_agreement(pilot, observations[sample], labels[sample])
+            line = (
                 f"{self.ship} copy round {round_index + 1}/{COPY_ROUNDS}: {len(labels)} frames, "
-                f"loss {loss:.3f}, agrees {ppo_learner.agreement(pilot, observations[-20000:], labels[-20000:]):.1%} "
-                f"[{time.time() - began:.0f}s]"
+                f"loss {loss:.3f}, agrees {learned[0]:.1%} (weapon frames {learned[1]:.1%}) "
+                "on frames it learned from"
             )
-            if round_index == COPY_ROUNDS - 1:
-                break
-            if should_stop():
+            if round_index == COPY_ROUNDS - 1 or should_stop():
+                self.log(f"{line} [{time.time() - began:.0f}s]")
+                if round_index == COPY_ROUNDS - 1:
+                    break
                 return False
             student = self._pilot_file(pilot, f"student_{round_index}")
             first = 10 + COPY_SEEDS_PER_ROUND * round_index
@@ -542,6 +745,14 @@ class ShipTraining:
                 for m in training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
             ]
             more_observations, more_labels = self._copy_data(pool, jobs)
+            # The next round's fights are new to this copy: how it does on
+            # states it reaches itself, which it hasn't learned from.
+            sample = sample_evenly(len(more_labels), AGREEMENT_FRAMES)
+            unseen = copy_agreement(pilot, more_observations[sample], more_labels[sample])
+            self.log(
+                f"{line}, {unseen[0]:.1%} ({unseen[1]:.1%}) on new fights "
+                f"[{time.time() - began:.0f}s]"
+            )
             observations = np.concatenate([observations, more_observations])
             labels = np.concatenate([labels, more_labels])
         del observations, labels
@@ -553,6 +764,7 @@ class ShipTraining:
         result["iteration"] = 0
         self.state["evaluations"].append(result)
         self._report(result, "copy")
+        self.consider_playable(result, pilot)
         self.state["copy_seconds"] = float(self.state.get("copy_seconds", 0.0)) + time.time() - began
         self._spent(began)
         self._save(pilot, note="copy of the baseline")
@@ -575,7 +787,9 @@ class ShipTraining:
     def opponents_for(self, matches) -> list[tuple[Opponent, str]]:
         """Each fight's opponent and its name (spec D8)."""
 
-        rng = random.Random(stable_seed("opponents", self.ship, self.role, self.iteration))
+        rng = random.Random(stable_seed(
+            "opponents", self.ship, self.role, self.state.get("seed_base", TRAINING_SEED_BASE), self.iteration
+        ))
         only = None
         if self.role == ROLE_EXPLOITER:
             only = {
@@ -594,7 +808,8 @@ class ShipTraining:
         began = time.time()
         iteration = self.iteration
         pilot_path = self._pilot_file(self.learner.pilot(), f"policy_{iteration:04d}")
-        seeds = [TRAINING_SEED_BASE + iteration * 10 + k for k in range(SEEDS_PER_ITERATION)]
+        base = int(self.state.get("seed_base", TRAINING_SEED_BASE))
+        seeds = [base + iteration * 10 + k for k in range(SEEDS_PER_ITERATION)]
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         opponents = self.opponents_for(matches)
         jobs = [
@@ -625,9 +840,11 @@ class ShipTraining:
         )
         pilot = self.learner.pilot()
         if self.role == ROLE_MAIN and self.iteration % EVALUATE_EVERY == 0:
+            self._check_copy_for_play(pool)
             result = self.evaluate_pilot(pool, self._pilot_file(pilot, f"evaluate_{self.iteration:04d}"))
             self.state["evaluations"].append(result)
             self._report(result, f"iteration {self.iteration}")
+            self.consider_playable(result, pilot)
         self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         for old in self._work.glob("policy_*.npz"):
@@ -808,6 +1025,84 @@ def _write_state(path: Path, state: Mapping[str, Any]) -> None:
     temporary = path.with_name(f".{path.name}.tmp")
     torch.save(dict(state), temporary)
     os.replace(temporary, path)
+
+
+# The final tests run on a pilot, kept beside the user's models: the final
+# seeds are a fair test only of a pilot chosen without them, so each new use
+# says how often the ship has met them already.
+FINAL_TESTS_FILE = "final_tests.json"
+
+
+def final_tests(repository: TrainingModelRepository) -> list[dict[str, Any]]:
+    path = repository.user_dir / FINAL_TESTS_FILE
+    try:
+        found = read_json(path) if path.exists() else []
+    except EXPECTED_READ_ERRORS:
+        found = []
+    return [item for item in found if isinstance(item, Mapping)] if isinstance(found, list) else []
+
+
+def check_slot(
+    ship: str,
+    slot: int,
+    pool,
+    *,
+    repository: TrainingModelRepository | None = None,
+    final: bool = False,
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    """Check the pilot the game would fly from a slot against every baseline
+    (``PilotChecks``): bundled, installed by hand or in training, with or
+    without training state. With ``final``, on the final-test seeds, and the
+    test is recorded (``FINAL_TESTS_FILE``)."""
+
+    from src.training.model_loader import load_inference_model
+
+    repository = repository or TrainingModelRepository(const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
+    current = repository.slot_for(ship, slot)
+    if not current.exists:
+        raise SlotInUseError(f"{model_basename(ship, slot)} holds no model")
+    loaded = load_inference_model(current, device_choice="cpu")
+    # A pilot of an older schema comes wrapped to read its first inputs; it
+    # flies here with zero weights on the newer ones.
+    network = getattr(loaded.model, "inner", loaded.model)
+    pilot = PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
+    metadata = current.metadata if isinstance(current.metadata, Mapping) else {}
+    progress = metadata.get("progress") if isinstance(metadata.get("progress"), Mapping) else {}
+    training = metadata.get("training") if isinstance(metadata.get("training"), Mapping) else {}
+    playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
+    if final:
+        earlier = [item for item in final_tests(repository) if item.get("ship") == ship]
+        if earlier:
+            log(
+                f"{ship} has met the final seeds {len(earlier)} time(s) before: a pilot chosen "
+                "after seeing them is no longer fairly tested by them"
+            )
+    checks = PilotChecks(ship, log=log)
+    try:
+        seeds = FINAL_SEEDS if final else EVALUATION_SEEDS
+        result = checks.evaluate_pilot(pool, checks.pilot_file(pilot, "evaluate"), seeds)
+        checks.report(result, "final test" if final else "evaluation")
+        for opponent, (difference, half) in result["by_opponent"].items():
+            log(f"  {opponent:<11} {difference:+.2f} ±{half:.2f}")
+    finally:
+        checks.close()
+    if final:
+        tests = final_tests(repository)
+        tests.append({
+            "ship": ship,
+            "slot": int(slot),
+            "source": current.source,
+            "description": current.description,
+            "iteration": progress.get("completed_batches"),
+            "playable_iteration": playable.get("iteration"),
+            "time": time.time(),
+            "net_difference": result["net_difference"],
+            "net_half_width": result["net_half_width"],
+        })
+        repository.user_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(repository.user_dir / FINAL_TESTS_FILE, tests)
+    return result
 
 
 def install_pilot(
