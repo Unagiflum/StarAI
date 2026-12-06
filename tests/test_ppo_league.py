@@ -580,6 +580,46 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(steps[exploiters[0] - 1], ("main", "Vux", 30))
         self.assertEqual(steps[exploiters[2] - 1], ("main", "Vux", 180))
 
+    def test_the_wait_for_exploiters_counts_the_iterations_trained_before_their_phase(self):
+        from src.training.ppo.schedule import EXPLOITER
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        iterations = {"Yehat": 7, "Vux": 20}
+        # Before the run: Yehat to 10, then both three turns, to 40 and 50.
+        self.assertEqual(schedule.iterations_before_exploiters(iterations), 3 + 30 + 30)
+        schedule = schedule.start_run(iterations)
+        # Walk the run: before each main turn, the wait is the iterations of
+        # the turns left until the next phase; during a phase there is none.
+        plan = []
+        walking, moved = schedule, dict(iterations)
+        while True:
+            step, walking = walking.next_step(moved)
+            if step is None:
+                break
+            plan.append((walking, dict(moved), step))
+            if step.kind == EXPLOITER:
+                walking = walking.exploiter_done()
+            else:
+                moved[step.ship] = step.end
+                walking = walking.turn_done()
+        phases_seen = 0
+        for index, (state, before, step) in enumerate(plan):
+            wait = state.iterations_before_exploiters(before)
+            if step.kind == EXPLOITER:
+                self.assertIsNone(wait)
+                continue
+            following = next((i for i in range(index, len(plan)) if plan[i][2].kind == EXPLOITER), None)
+            if following is None:
+                self.assertIsNone(wait)
+                continue
+            expected = sum(
+                plan[i][2].end - plan[i][1][plan[i][2].ship] for i in range(index, following)
+            )
+            self.assertEqual(wait, expected, (index, step))
+            phases_seen += 1
+        self.assertGreater(phases_seen, 0)
+        self.assertIsNone(Schedule(ships=("Yehat",), exploiters=False).iterations_before_exploiters({}))
+
     def test_an_exploiter_cut_short_continues_and_the_phase_reaches_every_ship(self):
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         schedule = replace(schedule.start_run({}), round=4, phase=True)

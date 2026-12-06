@@ -70,13 +70,14 @@ def load_background(path, screen_width, screen_height, resources=None):
 _monospace_fonts = {}
 
 
-def monospace_font(size):
+def monospace_font(size, bold=False):
     """The bundled monospaced font at ``size``, the same on every platform."""
-    size = int(size)
-    font = _monospace_fonts.get(size)
+    key = (int(size), bool(bold))
+    font = _monospace_fonts.get(key)
     if font is None:
-        font = pygame.font.Font(str(Const.MONOSPACE_FONT_PATH), size)
-        _monospace_fonts[size] = font
+        path = Const.MONOSPACE_BOLD_FONT_PATH if bold else Const.MONOSPACE_FONT_PATH
+        font = pygame.font.Font(str(path), key[0])
+        _monospace_fonts[key] = font
     return font
 
 

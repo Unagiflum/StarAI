@@ -228,6 +228,28 @@ class Schedule:
             left -= min(left, self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration)
         return left
 
+    def iterations_before_exploiters(self, iterations: Mapping[str, int]) -> int | None:
+        """The ships' training iterations, all told, before the next
+        exploiter phase begins, given each ship's ``iterations``, in the run
+        under way or the next run; ``None`` when a phase is under way or
+        none is to come."""
+
+        if not self.exploiters or not self.ships or (self.in_run and self.phase):
+            return None
+        counting = self if self.in_run else replace(self, phases=0)
+        first = self.round if self.in_run else 0
+        turn = max(1, int(self.turn_iterations))
+        for round_ in range(first, self.last_round):
+            if counting._phase_after(round_):
+                break
+        else:
+            return None
+        left = 0
+        for ship in self.ships:
+            done = max(0, int(iterations.get(ship, 0)))
+            left += max(0, whole_turns(self.start_of(ship, done), turn) + round_ * turn - done)
+        return left
+
     @property
     def exploiter_ship(self) -> str | None:
         """The ship whose exploiter trains in the phase under way."""
