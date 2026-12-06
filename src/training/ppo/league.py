@@ -37,6 +37,8 @@ from src.training.ppo.rollout import BASELINE, Fight, Opponent
 
 
 POOL_DIRECTORY_NAME = "pilot_pool"
+# Each finished exploiter's check, in its ship's folder (spec D8).
+EXPLOITER_CHECKS_FILE = "exploiter_checks.json"
 POOL_VERSIONS = 5
 # Older main snapshots kept beyond the newest versions: a version leaving the
 # newest is kept if it is at least KEPT_SPACING iterations past the last one

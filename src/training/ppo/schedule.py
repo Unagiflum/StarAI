@@ -1,19 +1,27 @@
 """The training schedule (spec D7): which ships train, in what order, and
-how many iterations each turn trains.
+how far.
 
-Ships take turns, so every ship improves early. A turn is a number of
-iterations, not minutes, and the ship with the fewest iterations goes next,
-so slow ships keep level with fast ones. After every
-``EXPLOITER_EVERY_TURNS`` ship turns one ship, in rotation, trains an
-exploiter for a turn (spec D8), once every scheduled ship's main pilot has
-trained about as long as an exploiter does. The schedule and its place survive
-closing the game: it lives in ``pilot_training.json`` in the user's data,
-and the training log in ``pilot_training.log`` beside it.
+Training goes in runs. Start begins one: each ticked ship gets the run's
+iterations (``run_iterations``) more, rounded up to whole turns, from
+wherever it stands. Ships take turns of ``turn_iterations`` in the order
+shown, so the ships of a run advance together and one that was ahead stays
+ahead. The first round only brings each ship to a multiple of the turn, so
+after it every ship has the same iterations left and they all finish in the
+same round.
+
+Exploiter phases (spec D8) come after the round in which the run reaches
+``EXPLOITERS_FIRST_AT`` iterations, then after every ``EXPLOITERS_EVERY``
+more, but never after the last round: every ticked ship's exploiter trains
+its whole ``EXPLOITER_ITERATIONS`` in turn.
+
+The schedule and its place survive closing the game: it lives in
+``pilot_training.json`` in the user's data, and the training log in
+``pilot_training.log`` beside it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -25,23 +33,30 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 
 SCHEDULE_FILE_NAME = "pilot_training.json"
 LOG_FILE_NAME = "pilot_training.log"
-# A turn trains a ship up to the next multiple of this many iterations:
-# about 10 minutes on most ships, longer on slow ones (spec D7).
+# Schedules from before runs (version 1) keep their ships and settings; their
+# place in the old rotation means nothing now.
+SCHEDULE_VERSION = 2
+# A turn trains a ship this many iterations: about 10 minutes on most ships,
+# longer on slow ones. Every turn ends with a check against the baseline, so
+# short turns cost more checks (spec D7).
 DEFAULT_TURN_ITERATIONS = 10
-TURN_ITERATIONS_RANGE = (2, 50)
-DEFAULT_TARGET_ITERATIONS = 200
-TARGET_ITERATIONS_RANGE = (10, 1000)
-# An exploiter turn comes after this many ship turns: about a fifth of the
-# time, so most ships get an exploiter in a full run.
-EXPLOITER_EVERY_TURNS = 5
-# Exploiter turns wait until every scheduled ship's main pilot has this many
-# iterations (or the target, if lower) and a version in the pool: about as
-# long as an exploiter trains, so it hunts pilots that have learned something.
-EXPLOITERS_FROM_ITERATION = 30
+TURN_ITERATIONS_RANGE = (5, 50)
+# The iterations each ship gets in a run.
+DEFAULT_RUN_ITERATIONS = 200
+RUN_ITERATIONS_RANGE = (10, 1000)
+# An exploiter trains this many iterations, then joins the opponent pool.
+EXPLOITER_ITERATIONS = 30
+# Exploiter phases come after the round in which the run reaches this many
+# iterations, then every EXPLOITERS_EVERY more: a sixth of the time, from
+# early in the run (spec D8).
+EXPLOITERS_FIRST_AT = 30
+EXPLOITERS_EVERY = 150
 # Time estimates before a ship has measured its own (spec D7): a copy, and
 # an iteration with its share of checks and panels.
 DEFAULT_COPY_SECONDS = 600.0
 DEFAULT_ITERATION_SECONDS = 65.0
+MAIN = "main"
+EXPLOITER = "exploiter"
 
 
 def schedule_path() -> Path:
@@ -54,111 +69,242 @@ def log_path(schedule_file: Path | None = None) -> Path:
     return Path(schedule_file or schedule_path()).with_name(LOG_FILE_NAME)
 
 
+def format_clock(seconds) -> str:
+    """A duration as hours, minutes and seconds: 00:00:05, 131:20:05."""
+
+    seconds = max(0, int(float(seconds)))
+    hours, rest = divmod(seconds, 3600)
+    return f"{hours:02d}:{rest // 60:02d}:{rest % 60:02d}"
+
+
+def whole_turns(iterations: int, turn: int) -> int:
+    """``iterations`` rounded up to a multiple of ``turn``."""
+
+    turn = max(1, int(turn))
+    return -(-max(0, int(iterations)) // turn) * turn
+
+
+@dataclass(frozen=True)
+class Step:
+    """What trains next: a ship's turn (``MAIN``) to iteration ``end``, or
+    an exploiter (``EXPLOITER``) to its ``EXPLOITER_ITERATIONS``."""
+
+    kind: str
+    ship: str
+    end: int
+
+
 @dataclass(frozen=True)
 class Schedule:
     # The ships to train, in turn order.
     ships: tuple[str, ...] = ()
     turn_iterations: int = DEFAULT_TURN_ITERATIONS
-    target_iterations: int = DEFAULT_TARGET_ITERATIONS
+    run_iterations: int = DEFAULT_RUN_ITERATIONS
     exploiters: bool = True
-    # Where the rotation stands: the next ship's place in ``ships``.
+    # The run: each ship's iterations when it began (empty before the first
+    # run and after a clear), and whether every ship has reached its target.
+    starts: Mapping[str, int] = field(default_factory=dict)
+    finished: bool = False
+    # Where the run stands: the round (round 0 brings ships to a multiple of
+    # the turn), the next ship's place in it, and the ship whose turn began
+    # but hasn't ended because a pause cut it short.
+    round: int = 0
     next_index: int = 0
-    rounds: int = 0
-    # The next ship (place in ``ships``) to train an exploiter, whether an
-    # exploiter turn is due, and ship turns since the last one was due.
-    next_exploiter: int = 0
-    exploiter_due: bool = False
-    turns_since_exploiter: int = 0
-    # Time spent training, in all.
-    elapsed_seconds: float = 0.0
+    current: str | None = None
+    # Exploiter phases finished, whether one is under way, the place in the
+    # ships of the exploiter training in it, and that exploiter's iterations.
+    phases: int = 0
+    phase: bool = False
+    exploiter_index: int = 0
+    exploiter_iteration: int = 0
+    # Training time this run: each ship's, and the exploiters' with the
+    # iterations it bought.
+    seconds: Mapping[str, float] = field(default_factory=dict)
+    exploiter_seconds: float = 0.0
+    exploiter_iterations: int = 0
+
+    # ----- the run --------------------------------------------------------
+
+    @property
+    def in_run(self) -> bool:
+        """A run has started and not finished: its ships and settings are
+        fixed until it is cleared."""
+
+        return bool(self.starts) and not self.finished
+
+    @property
+    def run_length(self) -> int:
+        """The iterations each ship gets after the first round: the run's
+        iterations in whole turns."""
+
+        return whole_turns(self.run_iterations, self.turn_iterations)
+
+    @property
+    def last_round(self) -> int:
+        return self.run_length // max(1, int(self.turn_iterations))
 
     def with_ships(self, ships: Sequence[str]) -> "Schedule":
-        """The schedule for ``ships``, its places kept: the next ship and the
-        next exploiter stay the same ships while they are still scheduled.
-        The screen saves the schedule at every start, so a pause must not
-        send the exploiter rotation back to the first ship."""
-
         ships = tuple(ship for ship in dict.fromkeys(ships) if ship in SHIP_TYPE_CATALOG_ORDER)
-        current = self.ships[self.next_index] if self.ships and self.next_index < len(self.ships) else None
-        next_index = ships.index(current) if current in ships else 0
-        # The exploiter rotation goes on from its ship or, if that ship was
-        # taken off, from the next one after it that is still scheduled.
-        next_exploiter = 0
-        count = len(self.ships)
-        for step in range(count):
-            ship = self.ships[(self.next_exploiter + step) % count]
-            if ship in ships:
-                next_exploiter = ships.index(ship)
-                break
-        return replace(self, ships=ships, next_index=next_index, next_exploiter=next_exploiter)
+        return replace(self, ships=ships)
 
-    def next_ship(
-        self, iterations: Mapping[str, int], exploiters_ready: bool = True
-    ) -> tuple[str | None, "Schedule"]:
-        """The next ship to train and the schedule after its turn starts.
+    def start_run(self, iterations: Mapping[str, int]) -> "Schedule":
+        """A new run for the ticked ships from their ``iterations``."""
 
-        The ship with the fewest ``iterations`` goes next, so slow ships keep
-        level with fast ones; among equals, the next in turn order. Ships at
-        their target are skipped; ``None`` when every ship is done. Until
-        ``exploiters_ready`` (``exploiters_ready()``) turns don't count
-        towards an exploiter turn.
-        """
-
-        count = len(self.ships)
-        chosen = None
-        for step in range(count):
-            index = (self.next_index + step) % count
-            done = int(iterations.get(self.ships[index], 0))
-            if done >= self.target_iterations:
-                continue
-            if chosen is None or done < chosen[1]:
-                chosen = (index, done)
-        if chosen is None:
-            return None, self
-        index = chosen[0]
-        following = index + 1
-        counting = self.exploiters and exploiters_ready
-        turns = self.turns_since_exploiter + int(counting)
-        due = counting and turns >= EXPLOITER_EVERY_TURNS
-        return self.ships[index], replace(
+        return replace(
             self,
-            next_index=following % count,
-            rounds=self.rounds + int(following >= count),
-            exploiter_due=self.exploiter_due or due,
-            turns_since_exploiter=0 if due else turns,
+            starts={ship: max(0, int(iterations.get(ship, 0))) for ship in self.ships},
+            finished=False, round=0, next_index=0, current=None,
+            phases=0, phase=False, exploiter_index=0, exploiter_iteration=0,
+            seconds={}, exploiter_seconds=0.0, exploiter_iterations=0,
         )
 
-    def turn_end(self, iteration: int, target: int | None = None) -> int:
-        """The iteration a turn starting at ``iteration`` trains to: the next
-        multiple of ``turn_iterations``, or ``target`` (the schedule's, if not
-        given) if lower. A turn cut short by a pause finishes at the same
-        multiple."""
+    def cleared(self) -> "Schedule":
+        """No ships and no run; the settings stay."""
 
-        step = max(1, int(self.turn_iterations))
-        limit = self.target_iterations if target is None else int(target)
-        return min(int(limit), (max(0, int(iteration)) // step + 1) * step)
+        return Schedule(
+            turn_iterations=self.turn_iterations,
+            run_iterations=self.run_iterations,
+            exploiters=self.exploiters,
+        )
 
-    def next_exploiter_ship(self, ready: bool = True) -> tuple[str | None, "Schedule"]:
-        """The ship whose exploiter trains now, if one is due and ``ready``
-        (``exploiters_ready()``)."""
+    def without(self, ship: str) -> "Schedule":
+        """The schedule once ``ship``'s pilot is gone: its time in the last
+        run goes with it."""
 
-        if not (ready and self.exploiters and self.exploiter_due and self.ships):
-            return None, self
-        index = self.next_exploiter % len(self.ships)
-        return self.ships[index], self
+        return replace(self, seconds={name: value for name, value in self.seconds.items() if name != ship})
 
-    def exploiter_finished(self) -> "Schedule":
-        count = max(1, len(self.ships))
-        return replace(self, next_exploiter=(self.next_exploiter + 1) % count, exploiter_due=False)
+    def start_of(self, ship: str, iteration: int = 0) -> int:
+        """Where ``ship`` starts: in the run under way, or at ``iteration``
+        in the next run."""
 
-    def exploiter_paused(self) -> "Schedule":
-        """An unfinished exploiter waits for the next exploiter turn."""
+        if self.in_run and ship in self.starts:
+            return int(self.starts[ship])
+        return max(0, int(iteration))
 
-        return replace(self, exploiter_due=False)
+    def target(self, ship: str, iteration: int = 0) -> int:
+        """The iteration ``ship`` trains to: its start brought to a multiple
+        of the turn, plus the run. ``iteration`` is where it stands, for a
+        run not yet started."""
+
+        start = whole_turns(self.start_of(ship, iteration), self.turn_iterations)
+        return start + self.run_length
+
+    def turn_end(self, ship: str) -> int:
+        """The iteration ``ship``'s turn in this round trains to."""
+
+        start = whole_turns(self.start_of(ship), self.turn_iterations)
+        return min(self.target(ship), start + self.round * max(1, int(self.turn_iterations)))
+
+    # ----- exploiters -----------------------------------------------------
+
+    def _phase_after(self, round_: int) -> bool:
+        """Whether an exploiter phase follows round ``round_``."""
+
+        reached = round_ * max(1, int(self.turn_iterations))
+        return (
+            self.exploiters
+            and 0 < round_ < self.last_round
+            and reached >= EXPLOITERS_FIRST_AT + EXPLOITERS_EVERY * self.phases
+        )
+
+    def exploiter_phases(self) -> int:
+        """How many exploiter phases a whole run has."""
+
+        if not self.exploiters:
+            return 0
+        counting = replace(self, phases=0)
+        for round_ in range(1, self.last_round):
+            if counting._phase_after(round_):
+                counting = replace(counting, phases=counting.phases + 1)
+        return counting.phases
+
+    def exploiter_iterations_left(self) -> int:
+        """Exploiter iterations still to train in the run under way, or in
+        the next run."""
+
+        done = self.phases if self.in_run else 0
+        left = max(0, self.exploiter_phases() - done) * len(self.ships) * EXPLOITER_ITERATIONS
+        if self.in_run and self.phase:
+            left -= min(left, self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration)
+        return left
+
+    @property
+    def exploiter_ship(self) -> str | None:
+        """The ship whose exploiter trains in the phase under way."""
+
+        if self.in_run and self.phase and self.exploiter_index < len(self.ships):
+            return self.ships[self.exploiter_index]
+        return None
+
+    # ----- stepping through the run --------------------------------------
+
+    def next_step(self, iterations: Mapping[str, int]) -> tuple[Step | None, "Schedule"]:
+        """What trains next, given each ship's ``iterations``, and the
+        schedule once it has begun; ``None`` once the run is finished.
+
+        A ship already at its turn's end skips the turn, unless it is the
+        one whose turn a pause cut short (it still flies its panel).
+        """
+
+        schedule = self
+        missing = {ship: int(iterations.get(ship, 0)) for ship in self.ships if ship not in self.starts}
+        if missing:
+            schedule = replace(schedule, starts={**schedule.starts, **missing})
+        if not schedule.ships or schedule.finished:
+            return None, replace(schedule, finished=bool(schedule.starts))
+        for _ in range((schedule.last_round + 2) * (len(schedule.ships) + 2) * 2):
+            if schedule.phase:
+                ship = schedule.exploiter_ship
+                if ship is not None:
+                    return Step(EXPLOITER, ship, EXPLOITER_ITERATIONS), schedule
+                schedule = replace(
+                    schedule, phase=False, phases=schedule.phases + 1, exploiter_index=0, exploiter_iteration=0
+                )
+                continue
+            if schedule.next_index >= len(schedule.ships):
+                finished_round = schedule.round
+                if finished_round >= schedule.last_round:
+                    return None, replace(schedule, finished=True, current=None)
+                schedule = replace(schedule, round=finished_round + 1, next_index=0)
+                if schedule._phase_after(finished_round):
+                    schedule = replace(schedule, phase=True, exploiter_index=0, exploiter_iteration=0)
+                continue
+            ship = schedule.ships[schedule.next_index]
+            end = schedule.turn_end(ship)
+            if schedule.current == ship or int(iterations.get(ship, 0)) < end:
+                return Step(MAIN, ship, end), replace(schedule, current=ship)
+            schedule = replace(schedule, next_index=schedule.next_index + 1)
+        return None, replace(schedule, finished=True, current=None)
+
+    def turn_done(self) -> "Schedule":
+        return replace(self, current=None, next_index=self.next_index + 1)
+
+    def exploiter_done(self) -> "Schedule":
+        return replace(self, exploiter_index=self.exploiter_index + 1, exploiter_iteration=0)
+
+    def exploiter_paused(self, iteration: int) -> "Schedule":
+        return replace(self, exploiter_iteration=max(0, int(iteration)))
+
+    def add_seconds(self, ship: str, seconds: float) -> "Schedule":
+        found = dict(self.seconds)
+        found[ship] = float(found.get(ship, 0.0)) + max(0.0, float(seconds))
+        return replace(self, seconds=found)
+
+    def add_exploiter_seconds(self, seconds: float, iterations: int) -> "Schedule":
+        return replace(
+            self,
+            exploiter_seconds=self.exploiter_seconds + max(0.0, float(seconds)),
+            exploiter_iterations=self.exploiter_iterations + max(0, int(iterations)),
+        )
+
+    # ----- saving ---------------------------------------------------------
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
         data["ships"] = list(self.ships)
+        data["starts"] = dict(self.starts)
+        data["seconds"] = dict(self.seconds)
+        data["version"] = SCHEDULE_VERSION
         return data
 
     @classmethod
@@ -177,25 +323,49 @@ class Schedule:
                 value = max(low, min(high, value))
             return value
 
+        def per_ship(key, kind):
+            found = data.get(key)
+            if not isinstance(found, Mapping):
+                return {}
+            kept = {}
+            for ship, value in found.items():
+                if ship in SHIP_TYPE_CATALOG_ORDER:
+                    try:
+                        kept[ship] = max(kind(0), kind(value))
+                    except (TypeError, ValueError):
+                        continue
+            return kept
+
         ships = data.get("ships", ())
         ships = tuple(
             ship for ship in dict.fromkeys(ships if isinstance(ships, (list, tuple)) else ())
             if ship in SHIP_TYPE_CATALOG_ORDER
         )
-        count = max(1, len(ships))
-        return cls(
+        settings = cls(
             ships=ships,
             # Schedules from before turns were iterations hold turn_minutes:
             # they get the default.
             turn_iterations=number("turn_iterations", int, *TURN_ITERATIONS_RANGE),
-            target_iterations=number("target_iterations", int, *TARGET_ITERATIONS_RANGE),
+            run_iterations=number("run_iterations", int, *RUN_ITERATIONS_RANGE),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
-            next_index=number("next_index", int) % count,
-            rounds=max(0, number("rounds", int)),
-            next_exploiter=number("next_exploiter", int) % count,
-            exploiter_due=bool(data.get("exploiter_due", False)),
-            turns_since_exploiter=max(0, number("turns_since_exploiter", int)),
-            elapsed_seconds=max(0.0, number("elapsed_seconds", float)),
+        )
+        if data.get("version") != SCHEDULE_VERSION:
+            return settings
+        current = data.get("current")
+        return replace(
+            settings,
+            starts=per_ship("starts", int),
+            finished=bool(data.get("finished", False)),
+            round=max(0, number("round", int)),
+            next_index=max(0, number("next_index", int)),
+            current=current if current in ships else None,
+            phases=max(0, number("phases", int)),
+            phase=bool(data.get("phase", False)),
+            exploiter_index=max(0, number("exploiter_index", int)),
+            exploiter_iteration=max(0, number("exploiter_iteration", int)),
+            seconds=per_ship("seconds", float),
+            exploiter_seconds=max(0.0, number("exploiter_seconds", float)),
+            exploiter_iterations=max(0, number("exploiter_iterations", int)),
         )
 
 
@@ -211,19 +381,6 @@ def load_schedule(path: Path | None = None) -> Schedule:
 
 def save_schedule(schedule: Schedule, path: Path | None = None) -> None:
     atomic_write_json(Path(path or schedule_path()), schedule.to_json())
-
-
-def add_elapsed(path: Path | None, seconds: float) -> None:
-    """Add ``seconds`` to the saved schedule's training time."""
-
-    try:
-        schedule = load_schedule(path)
-        save_schedule(
-            replace(schedule, elapsed_seconds=schedule.elapsed_seconds + max(0.0, float(seconds))),
-            path,
-        )
-    except OSError:
-        pass
 
 
 @dataclass(frozen=True)
@@ -245,9 +402,12 @@ class ShipProgress:
     pace_longest: tuple = ()
     pace_quieter: tuple = ()
     panel: Mapping[str, Any] = field(default_factory=dict)
-    # Time spent on the ship, in all and on its copy.
+    # Time spent on the ship in all its training, and on its copy: for the
+    # estimates. The screen shows the run's time from the schedule.
     seconds: float = 0.0
     copy_seconds: float = 0.0
+    # When the pilot was last saved (the end of its last step), as time.time().
+    saved_at: float | None = None
 
     @property
     def copied(self) -> bool:
@@ -262,17 +422,6 @@ class ShipProgress:
         return max(0.0, self.seconds - self.copy_seconds) / self.iteration
 
 
-def exploiters_ready(
-    schedule: Schedule, iterations: Mapping[str, int], in_pool: Callable[[str], bool]
-) -> bool:
-    """Whether exploiters have pilots worth hunting: every scheduled ship's
-    main pilot has ``EXPLOITERS_FROM_ITERATION`` iterations (or the target,
-    if lower) and a version in the opponent pool (``in_pool``)."""
-
-    needed = min(EXPLOITERS_FROM_ITERATION, schedule.target_iterations)
-    return all(iterations.get(ship, 0) >= needed and in_pool(ship) for ship in schedule.ships)
-
-
 def read_progress(ship: str, user_dir: Path, slot: int = 1) -> ShipProgress:
     """A ship's progress from its pilot's metadata (no PyTorch needed)."""
 
@@ -284,6 +433,7 @@ def read_progress(ship: str, user_dir: Path, slot: int = 1) -> ShipProgress:
         return ShipProgress(ship)
     try:
         metadata = read_json(metadata_path)
+        saved_at = metadata_path.stat().st_mtime
     except EXPECTED_READ_ERRORS:
         return ShipProgress(ship)
     if not isinstance(metadata, Mapping) or not is_pilot_architecture(metadata.get("architecture")):
@@ -307,6 +457,7 @@ def read_progress(ship: str, user_dir: Path, slot: int = 1) -> ShipProgress:
         panel=panel,
         seconds=_seconds(progress.get("seconds")),
         copy_seconds=_seconds(progress.get("copy_seconds")),
+        saved_at=saved_at,
     )
 
 
@@ -325,40 +476,54 @@ def _seconds(value) -> float:
 
 @dataclass(frozen=True)
 class Estimate:
-    """Time a ship has taken and is expected to take, in seconds."""
+    """Time a ship (or the exploiters) is expected to take, in seconds: in
+    all, and for the step under way (a copy or an iteration), which the
+    screen counts down between saves."""
 
-    spent: float
     remaining: float
+    step: float
+
+
+def _rates(progress: Mapping[str, ShipProgress]) -> tuple[float, float]:
+    """The ships' average time per iteration and per copy, or the defaults."""
+
+    rates = [p.seconds_per_iteration for p in progress.values() if p.seconds_per_iteration]
+    copies = [p.copy_seconds for p in progress.values() if p.copied and p.copy_seconds > 0]
+    rate = sum(rates) / len(rates) if rates else DEFAULT_ITERATION_SECONDS
+    copy = sum(copies) / len(copies) if copies else DEFAULT_COPY_SECONDS
+    return rate, copy
 
 
 def estimates(
-    progress: Mapping[str, ShipProgress], target_iterations: int
+    progress: Mapping[str, ShipProgress], targets: Mapping[str, int]
 ) -> dict[str, Estimate]:
-    """Each ship's time spent and left until ``target_iterations``.
+    """Each ship's time left until its target in ``targets``.
 
     A ship's own time per iteration once it has one, else the average of
     the ships that have, else ``DEFAULT_ITERATION_SECONDS``; the same for
     copies. Rough until a ship has flown a few turns.
     """
 
-    rates = [p.seconds_per_iteration for p in progress.values() if p.seconds_per_iteration]
-    copies = [p.copy_seconds for p in progress.values() if p.copied and p.copy_seconds > 0]
-    rate = sum(rates) / len(rates) if rates else DEFAULT_ITERATION_SECONDS
-    copy = sum(copies) / len(copies) if copies else DEFAULT_COPY_SECONDS
+    rate, copy = _rates(progress)
     found = {}
-    for ship, item in progress.items():
-        left = max(0, int(target_iterations) - (item.iteration if item.copied else 0))
-        remaining = left * (item.seconds_per_iteration or rate)
+    for ship, target in targets.items():
+        item = progress.get(ship) or ShipProgress(ship)
+        left = max(0, int(target) - (item.iteration if item.copied else 0))
+        per = item.seconds_per_iteration or rate
+        remaining, step = left * per, (per if left else 0.0)
         if not item.copied:
-            remaining += copy
-        found[ship] = Estimate(item.seconds, remaining)
+            remaining, step = remaining + copy, copy
+        found[ship] = Estimate(remaining, step)
     return found
 
 
-def run_remaining(
-    estimates_by_ship: Mapping[str, Estimate], ships: Sequence[str], exploiters: bool
-) -> float:
-    """Time left for the scheduled ``ships``, with exploiter turns' share."""
+def exploiter_estimate(schedule: Schedule, progress: Mapping[str, ShipProgress]) -> Estimate:
+    """The exploiters' time left: their own time per iteration this run, or
+    the ships' average until they have one."""
 
-    left = sum(estimates_by_ship[ship].remaining for ship in ships if ship in estimates_by_ship)
-    return left * (1.0 + 1.0 / EXPLOITER_EVERY_TURNS) if exploiters else left
+    if schedule.exploiter_iterations > 0 and schedule.exploiter_seconds > 0:
+        rate = schedule.exploiter_seconds / schedule.exploiter_iterations
+    else:
+        rate = _rates(progress)[0]
+    left = schedule.exploiter_iterations_left()
+    return Estimate(left * rate, rate if left else 0.0)

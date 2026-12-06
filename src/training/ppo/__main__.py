@@ -17,6 +17,7 @@ import time
 
 from src.training.baseline import arena
 from src.training.ppo import trainer
+from src.training.ppo.schedule import DEFAULT_TURN_ITERATIONS
 from src.training.windows_qos import request_current_process_below_normal_priority
 
 
@@ -80,6 +81,8 @@ def main(argv=None) -> int:
                 pool,
                 target_iterations=arguments.iterations,
                 should_stop=lambda: deadline is not None and time.time() >= deadline,
+                # Checked as often as the training screen's default turn.
+                check_every=DEFAULT_TURN_ITERATIONS,
             )
     finally:
         training.close()

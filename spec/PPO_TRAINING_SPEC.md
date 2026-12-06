@@ -210,7 +210,7 @@ ordinary game model. The old network is in
   2026-12-05). The first run wrote every iteration to the slot, so the game
   flew whatever came last: the Earthling's iteration 10 scored −0.18 ± 0.13
   against its baseline where its copy had scored −0.05 ± 0.12. Now the copy
-  plays first. Each check (every 10 iterations, on the same 200 fights) keeps
+  plays first. Each check (at the end of every turn, on the same 200 fights) keeps
   each fight's net harm, and a checked pilot replaces the playable one if it
   does at least as well on those fights, fight by fight; a tie plays the
   newer. The newest pilot lives in the training state. The slot's metadata
@@ -233,9 +233,10 @@ ordinary game model. The old network is in
 
 ### D7. The training screen trains one ship at a time, on a schedule
 
-The user chooses which ships to train and in what order. Ships take turns of
-10 iterations each (about 10 minutes on most ships), so all of them improve
-early. The schedule can be paused to free the CPU, and resumes where it stopped.
+The user chooses which ships to train and in what order. Training goes in
+runs: Start gives each ticked ship the run's iterations more, in turns of 10
+iterations each (about 10 minutes on most ships), so all of them improve
+together. A run can be paused to free the CPU, and resumes where it stopped.
 
 - A turn is a number of iterations, not minutes (decided 2026-12-05). With
   10-minute turns, a slow ship fell behind: in the first full run some ships
@@ -244,13 +245,36 @@ early. The schedule can be paused to free the CPU, and resumes where it stopped.
   ships training alone at the end, against opponents that had stopped
   changing, and held back the exploiters, which wait for every ship (D8).
   A slow ship's turns now take longer instead.
-- A turn trains a ship to the next multiple of the turn's iterations (10, 20,
-  30, ...), or its target if lower. A turn cut short by a pause finishes at the
-  same multiple. A ship's first turn also makes its copy.
-- The ship with the fewest iterations goes next; among equals, the next in
-  turn order. Level ships go top to bottom, and a ship that falls behind (one
-  ticked later, or one from a run with time-limited turns) takes the next turns until it
-  is level.
+- **Runs, without catch-up** (decided 2026-12-05). A run fixes each ticked
+  ship's iterations when it starts; its target is that, rounded up to a
+  multiple of the turn, plus Run Iterations rounded up to whole turns. A Yehat
+  at 47 and a Vux at 200, with 10 per turn and a run of 300, train to 350 and
+  500. The first round only brings ships to a multiple of the turn (the Yehat
+  trains 3 iterations, the Vux waits); after it, every round gives each ship
+  one turn, top to bottom. So ships scheduled together advance at the same
+  rate, have the same iterations left, and finish in the same round; one that
+  was ahead stays ahead. A ship far behind is brought up to speed in a run of
+  its own. (Before, the ship with the fewest iterations always went next, so a
+  ship ticked later took every turn until it was level.)
+- A turn cut short by a pause is saved in the schedule and finishes first when
+  the run continues, panel included. A ship's first turn also makes its copy.
+- Every turn ends with a check against the baseline (decided 2026-12-05; it
+  was every 10 iterations, whatever the turn), so the screen and the playable
+  pilot keep up with every turn, the alignment turn included. A check is about
+  200 fights to an iteration's 300, so short turns cost more: about a third
+  more time at 2 per turn. Iterations per Turn therefore starts at 5 (about
+  13% more); at 10 it costs what the old 10-iteration checks did.
+- While a run is under way, running or paused, its ships and settings are
+  fixed: the sliders, the ticks (the exploiters' too), the order and the
+  delete buttons are locked, and hovering over them says so. Clear Schedule
+  (confirmed) ends the run: it unticks every ship and sets the run's times to
+  zero, but keeps every pilot and its iterations. Delete All also clears it.
+- When every ship reaches its target the run is finished, the log sums it up
+  (each ship's iterations and time, the exploiters', the total), and the
+  screen unlocks. Its times stay on screen until the next Start, which starts
+  a new run; meanwhile Iterations and Remaining preview the next run as the
+  ticks and sliders stand. A schedule saved before runs (version 1) keeps its
+  ships and settings but starts no run.
 
 - One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
@@ -273,26 +297,55 @@ early. The schedule can be paused to free the CPU, and resumes where it stopped.
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
     exploiter (iteration of 30).
-  - **Iterations**: done of the target, such as 40/200.
+  - **Iterations**: done of the ship's target in the run, such as 50/350;
+    before a run, what Start would set. A ship with a pilot but not ticked
+    shows its iterations alone.
   - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
     against the newer pool versions (D8), side by side.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
     over it lists the opponents the pilot is quiet against longest, and those
     where it goes over the limit in more fights than the baseline.
-  - **Time** and **Remaining**: time spent on the ship (its copy, iterations,
-    checks and panels) and an estimate of the time left, from the ship's own
-    time per iteration, or the other ships' average until it has one.
-- A totals row under the ships gives the ticked ships' iterations, the whole
-  run's training time (exploiters included, kept in the schedule as
-  `elapsed_seconds`) and its estimated time left (with the exploiter turns'
-  share).
+  - **Time** and **Remaining**: time spent on the ship in this run (its copy,
+    iterations, checks and panels), and an estimate of the time left, from
+    the ship's own time per iteration, or the other ships' average until it
+    has one. Both read HHHH:MM:SS, hours past a day included, right-aligned.
+    The ship training now counts up every second from the start of its turn,
+    copying included, and its time left counts down, but never below what is
+    left after the step under way (an iteration or the copy): an estimate that
+    runs over waits for the next save. Ships not in the run show no time; the
+    ships of a run show 00:00:00 until their first turn. The run's times are
+    kept in the schedule; each pilot's own lifetime time (in its metadata)
+    only feeds the estimates.
+- The exploiters have a row of their own, always last and in their own
+  colours, with their own tick box (which replaced a Train Exploiters
+  checkbox): "Exploiter (Waiting)", or "Exploiter (Orz)" with its iterations,
+  such as 5/30, while one trains. In place of the ships' checks it shows the
+  newest finished exploiter's check (D8): **Found**, its net harm minus its
+  baseline's with a 95% margin, green when it found a weakness, and
+  **Weakest**, the pilot it gained most against. Its Time is all the
+  exploiters' time in the run, and its Remaining the run's exploiter phases
+  left, at their own time per iteration (the ships' average until they have
+  one).
+- A totals row under them adds up the iterations of the run's ships, their
+  times and the exploiters', and the time left.
+- A red x at the right of a ship with training of its own deletes it, after a
+  confirmation, when no run is under way: the slot's pilot, metadata, previous
+  save and training state, and the ship's opponent-pool folder (its
+  snapshots, exploiter and exploiter checks). The game flies the bundled pilot
+  again. Delete All (typing "Yes" to confirm) does it for every ship, removes
+  the whole pool and clears the schedule. Pilots installed by hand, without
+  training state, stay.
 - The rows are the turn order: ticked ships train top to bottom. A ship is
   dragged by the handle left of its tick box. Clicking the Ship header sorts
   by name, ticked ships first, and clicking again reverses. The box above the
-  ticks ticks every ship, or none. The order can't change while training
-  runs.
-- The controls sit in a strip along the bottom: Iterations per Turn,
-  Total Iterations (each ship's target), Train Exploiters, Start and Back.
+  ticks ticks every ship, or none (not the exploiters). The order can't
+  change during a run.
+- The rows' bands touch, with no gaps, and text is centred on them by its
+  capitals: the font's line leaves room below for descenders, so centring
+  the line put the letters high.
+- The controls sit in a slimmer strip along the bottom: Iterations per Turn
+  (5–50), Run Iterations (each ship's iterations in a run), Clear Schedule,
+  Delete All, Start and Back.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
@@ -300,8 +353,8 @@ early. The schedule can be paused to free the CPU, and resumes where it stopped.
   many ships on the GPU.
 
 Time: about 10 minutes to make a copy and 3 hours for 200 iterations, so about
-3 days for all 25 ships on this PC, and about 3½ with exploiter turns (D8)
-taking a fifth of the time. That needs the GPU build
+3 days for all 25 ships on this PC, and about 3¾ with the exploiter phases
+(D8) of a 200-iteration run. That needs the GPU build
 (`buildgpu.cmd`, `StarAI_Train`): the CPU build (`StarAI_CPUAI`) learns on the
 CPU, and in the first packaged run its copy took 14 minutes and each iteration
 spent about 60 s learning on top of 50 s of fights, so about 6–7 days. The
@@ -355,27 +408,35 @@ How these are built (`src/training/ppo/league.py`):
   are weighted by a softmax of minus the pilot's recent net harm against each
   version (temperature 0.5, an exponential average with weight 0.2 per fight).
   Ships with no pool versions yet are always met as baselines.
-- After every 5 ship turns, one ship (in turn) trains an exploiter for a turn:
-  30 iterations from the main pilot's copy, against the newest snapshot of
-  every other ship's main pilot (or the baseline where there is none). It then
-  joins its ship's pool. An exploiter turn is a turn's iterations, like a ship
-  turn (D7), so an exploiter takes 3 exploiter turns at 10 per turn; one that
-  isn't finished continues at the next exploiter turn. (Decided 2026-12-05: one exploiter
-  turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
-  Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
-  the time.)
-- The rotation keeps its place when the schedule is saved (decided
-  2026-12-05). The screen saves the schedule at every Start and Back, and
-  each save used to send the rotation back to the first ship, so with pauses
-  only the first few ships would ever get exploiters. A ship taken off the
-  schedule passes its place to the next one after it.
+- An exploiter trains 30 iterations from the main pilot's copy, against the
+  newest snapshot of every other ship's main pilot (or the baseline where
+  there is none), then joins its ship's pool.
+- Exploiters train in phases between rounds (decided 2026-12-05): after the
+  round in which the run reaches 30 iterations, then after each round that
+  reaches 150 more (180, 330, ...), but never after the run's last round,
+  whose exploiters the main pilots would never meet. In a phase every ticked
+  ship's exploiter, top to bottom, trains its whole 30; one cut short by a
+  pause continues first, and one unfinished when a run is cleared continues in
+  the next run's first phase. A 200-iteration run has phases at 30 and 180:
+  two exploiters per ship, about 23% of the time, the first early enough for
+  the pilots to answer it.
+  - Before, after every 5 ship turns one ship (in rotation) trained its
+    exploiter for a turn of 10, so an exploiter took 3 exploiter turns to
+    finish. An exploiter only joins the pool once finished, so its first two
+    turns hunted pilots that kept changing and helped nobody until the third.
+    Whole exploiters in a phase hunt the pilots as they stand.
+  - A phase every 150 iterations alone (the first at 150) was considered: it
+    keeps exploiters to a sixth of the time, but it waits until past halfway,
+    which this spec had already rejected (below). So the first phase comes at
+    30.
+- A turn ends with a panel and a snapshot, so by the round that reaches 30
+  every ship's main pilot has 30 iterations and a version in the pool.
 - An exploiter flies fights of its own: its seeds start at 1,000,000, a
   thousand apart for each exploiter, past every main pilot's. It used to
   share its main pilot's seeds, so its first iterations replayed the main
   pilot's first fights.
-- Exploiter turns wait until every scheduled ship's main pilot has 30
-  iterations (or the target, if lower) and a version in the pool, two or three
-  rounds in; ship turns before then don't count towards the 5. (Decided
+- Exploiters wait until every scheduled ship's main pilot has 30 iterations
+  and a version in the pool, three rounds in at 10 per turn. (Decided
   2026-12-05: an exploiter hunts the other ships' pilots. In the first round
   most ships have none yet, so it would only learn to beat baselines, which the
   main pilots already do; the first run spent its first exploiter turn that
@@ -528,7 +589,7 @@ involved.
 | 1 | Play the Yehat pilot from slot 1 (D6, D9) | | Played; findings are in D8 and D10 |
 | 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
-| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, the screen's new layout, and turns of iterations (slow ships keep level), added 2026-12-05 |
+| 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, the screen's new layout, turns of iterations, runs without catch-up, a check at every turn's end, exploiter phases, and deleting pilots, added 2026-12-05 |
 | 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 
