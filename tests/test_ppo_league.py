@@ -186,8 +186,9 @@ class ExploiterWorkers(FakeWorkers):
         ]
 
 
-@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
-class TrainerLeagueTests(unittest.TestCase):
+class TrainerTestCase(unittest.TestCase):
+    """A repository and opponent pool in a temporary folder."""
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -218,6 +219,9 @@ class TrainerLeagueTests(unittest.TestCase):
         training._save(training.learner.pilot(), note="test")
         return training
 
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class TrainerLeagueTests(TrainerTestCase):
     def test_a_turn_ends_with_a_snapshot_and_a_panel_the_screen_can_show(self):
         training = self.trained()
         workers = FakeWorkers(net=0.25)
@@ -346,6 +350,108 @@ class TrainerLeagueTests(unittest.TestCase):
         self.assertAlmostEqual(checks[0]["baseline"], 0.1)
         self.assertAlmostEqual(checks[0]["net_difference"], 0.4)
         self.assertIn("found an edge", trainer._exploiter_check_line("Yehat", checks[0]))
+
+    def test_an_exploiter_flies_fights_its_main_pilot_never_flew(self):
+        from src.training.ppo import trainer
+
+        main = self.trained(iteration=40)
+        self.pool.add("Yehat", main.learner.pilot(), kind=league.MAIN, iteration=40)
+        exploiter = self.training(role=trainer.ROLE_EXPLOITER)
+        exploiter_workers, main_workers = FakeWorkers(), FakeWorkers()
+
+        exploiter.iterate(exploiter_workers)
+        main.state["iteration"] = 0
+        main.iterate(main_workers)
+
+        exploiter_seeds = {job.match.seed for job in exploiter_workers.jobs}
+        main_seeds = {job.match.seed for job in main_workers.jobs if isinstance(job, rollout.RolloutJob)}
+        self.assertTrue(all(seed >= trainer.EXPLOITER_SEED_BASE for seed in exploiter_seeds))
+        self.assertFalse(exploiter_seeds & main_seeds)
+        # The base is kept, so a paused exploiter goes on with its own seeds.
+        exploiter._save(exploiter.learner.pilot(), note="test")
+        resumed = self.training(role=trainer.ROLE_EXPLOITER)
+        self.assertEqual(resumed.state["seed_base"], exploiter.state["seed_base"])
+
+
+def check(iteration, nets, seeds=(1000, 1001)):
+    """A check's result as ``PilotChecks.evaluate_pilot`` gives it."""
+
+    return {"iteration": iteration, "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
+            "net_difference": float(np.mean(nets)), "net_half_width": 0.1}
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class PlayablePilotTests(TrainerTestCase):
+    """The slot holds the best checked pilot, not the newest (2026-12-05)."""
+
+    def played(self):
+        from src.training.model_loader import load_inference_model
+        from src.training.pilot_network import PilotWeights
+
+        loaded = load_inference_model(self.repository.slot_for("Yehat", 1), device_choice="cpu")
+        return PilotWeights.from_network(loaded.model)
+
+    def test_the_slot_keeps_the_best_checked_pilot(self):
+        training = self.trained(iteration=0)
+        copy, worse, better = (random_pilot(width=16, seed=seed) for seed in (1, 2, 3))
+
+        self.assertTrue(training.consider_playable(check(0, [0.2, 0.4]), copy))
+        self.assertFalse(training.consider_playable(check(10, [0.3, 0.1]), worse))
+        newest = random_pilot(width=16, seed=4)
+        training._save(newest, note="test")
+
+        np.testing.assert_array_equal(self.played().layers[0][0], copy.layers[0][0])
+        metadata = self.repository.slot_for("Yehat", 1).metadata
+        self.assertEqual(metadata["training"]["playable"]["iteration"], 0)
+        self.assertIn("flies the copy", metadata["training"]["note"])
+
+        # As good on the same fights is enough: the newer one plays.
+        self.assertTrue(training.consider_playable(check(20, [0.3, 0.3]), better))
+        training._save(newest, note="test")
+        np.testing.assert_array_equal(self.played().layers[0][0], better.layers[0][0])
+        # The schedule still reads the training's own progress.
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, training.iteration)
+
+    def test_a_check_keeps_each_fight_but_the_slot_metadata_does_not(self):
+        training = self.trained(iteration=9)
+        training.state["champion"] = None
+        workers = FakeWorkers(net=0.25)
+
+        training.iterate(workers)
+
+        latest = training.state["evaluations"][-1]
+        self.assertEqual(len(latest["nets"]), len(latest["baseline_nets"]))
+        self.assertGreater(len(latest["nets"]), 0)
+        metadata = self.repository.slot_for("Yehat", 1).metadata
+        self.assertNotIn("nets", metadata["training"]["latest_evaluation"])
+        # Training state from before pilots were chosen had no playable
+        # pilot: the copy was checked too, and the newest, as good, plays.
+        copies = [job for job in workers.jobs if isinstance(job, rollout.EvaluationJob)
+                  and job.pilot_path and job.pilot_path.endswith("copy.npz")]
+        self.assertEqual(len(copies), len(latest["nets"]))
+        self.assertEqual(training.state["champion"]["iteration"], 10)
+
+    def test_any_pilot_the_game_flies_can_be_checked_and_final_tests_are_counted(self):
+        from src.training.ppo import trainer
+
+        # Installed by hand: no training state, which training would refuse.
+        trainer.install_pilot("Yehat", random_pilot(width=16), 1, repository=self.repository)
+        lines = []
+
+        result = trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, final=True,
+                                    log=lines.append)
+        self.assertEqual(result["seeds"], list(trainer.FINAL_SEEDS))
+        self.assertEqual(len(trainer.final_tests(self.repository)), 1)
+        self.assertFalse(any("final seeds" in line for line in lines))
+
+        trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, final=True, log=lines.append)
+        self.assertTrue(any("met the final seeds 1 time(s) before" in line for line in lines))
+        self.assertEqual(len(trainer.final_tests(self.repository)), 2)
+        # An ordinary check isn't counted.
+        trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, log=lines.append)
+        self.assertEqual(len(trainer.final_tests(self.repository)), 2)
+        with self.assertRaises(trainer.SlotInUseError):
+            trainer.check_slot("Vux", 1, FakeWorkers(), repository=self.repository)
 
 
 class PaceTests(unittest.TestCase):
@@ -480,6 +586,22 @@ class ScheduleTests(unittest.TestCase):
 
         self.assertEqual(changed.ships, ("Spathi", "Vux"))
         self.assertEqual(changed.ships[changed.next_index], "Vux")
+
+    def test_saving_the_same_ships_keeps_the_exploiter_rotation(self):
+        # The screen saves the schedule at every start: a pause used to send
+        # the rotation back to the first ship (2026-12-05).
+        ships = ("Androsynth", "Arilou", "Chenjesu", "Chmmr")
+        schedule = Schedule(ships=ships, next_exploiter=2)
+
+        kept = schedule.with_ships(ships)
+        self.assertEqual(kept.next_exploiter, 2)
+        self.assertEqual(replace(kept, exploiter_due=True).next_exploiter_ship()[0], "Chenjesu")
+        # Reordered, it is still Chenjesu's turn.
+        reordered = schedule.with_ships(("Chmmr", "Chenjesu", "Arilou", "Androsynth"))
+        self.assertEqual(replace(reordered, exploiter_due=True).next_exploiter_ship()[0], "Chenjesu")
+        # Without Chenjesu, the next ship after it in the rotation.
+        dropped = schedule.with_ships(("Androsynth", "Arilou", "Chmmr"))
+        self.assertEqual(replace(dropped, exploiter_due=True).next_exploiter_ship()[0], "Chmmr")
 
     def test_the_schedule_survives_saving_and_bad_files(self):
         directory = tempfile.TemporaryDirectory()

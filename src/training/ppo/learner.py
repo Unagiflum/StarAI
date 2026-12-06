@@ -58,17 +58,22 @@ def stray_weight(iteration: int) -> float:
     return STRAY_WEIGHT * 0.5 ** (max(0, after) / STRAY_HALF_LIFE)
 
 
-def advantages(fights: Sequence[Fight], values: np.ndarray) -> np.ndarray:
+def advantages(
+    fights: Sequence[Fight], values: np.ndarray, final_values: Sequence[float | None] | None = None
+) -> np.ndarray:
     """GAE for every sample, fight by fight.
 
-    A life's end is terminal; a fight cut off at its length bootstraps from
-    the critic, so its last sample's advantage is left at 0 (and the sample
-    is not trained on, ``trainable_samples``).
+    A life's end is terminal. A fight cut off at its length is not: the
+    battle has no time limit, and the pilot can't see the fight's clock. Its
+    last sample bootstraps from the critic's value of the observation after
+    the last frame (``final_values``, one per fight, None where there is
+    none). Without that value its advantage is left at 0 and the sample is
+    not trained on (``trainable_samples``).
     """
 
     out_all = []
     start = 0
-    for fight in fights:
+    for index, fight in enumerate(fights):
         rewards, ends = fight.rewards, fight.ends
         count = len(rewards)
         value = values[start:start + count]
@@ -77,7 +82,14 @@ def advantages(fights: Sequence[Fight], values: np.ndarray) -> np.ndarray:
         if count == 0:
             out_all.append(out)
             continue
-        last = out[-1] = rewards[-1] - value[-1] if ends[-1] else 0.0
+        final = None if final_values is None else final_values[index]
+        if ends[-1]:
+            last = rewards[-1] - value[-1]
+        elif final is not None:
+            last = rewards[-1] + GAMMA * final - value[-1]
+        else:
+            last = 0.0
+        out[-1] = last
         for t in range(count - 2, -1, -1):
             if ends[t]:
                 last = rewards[t] - value[t]
@@ -90,7 +102,8 @@ def advantages(fights: Sequence[Fight], values: np.ndarray) -> np.ndarray:
 
 def trainable_samples(fights: Sequence[Fight]) -> np.ndarray:
     """Indices of samples with a known successor: all but a fight's last,
-    unless its life ended there."""
+    unless its life ended there or the fight kept the observation after
+    it."""
 
     keep = []
     start = 0
@@ -98,7 +111,7 @@ def trainable_samples(fights: Sequence[Fight]) -> np.ndarray:
         count = len(fight)
         if count:
             keep.append(np.arange(start, start + count - 1))
-            if fight.ends[-1]:
+            if fight.ends[-1] or getattr(fight, "final_observation", None) is not None:
                 keep.append(np.array([start + count - 1]))
         start += count
     return np.concatenate(keep) if keep else np.zeros(0, np.int64)
@@ -166,15 +179,6 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
         schedule.step()
     network.eval()
     return PilotWeights.from_network(network), float(loss)
-
-
-def agreement(pilot: PilotWeights, observations: np.ndarray, labels: np.ndarray) -> float:
-    """Share of observations where the pilot's likeliest action is the label."""
-
-    if len(labels) == 0:
-        return 0.0
-    choices = pilot.logits(np.asarray(observations, np.float32)).argmax(1)
-    return float(np.mean(choices == np.asarray(labels)))
 
 
 @dataclass(frozen=True)
@@ -250,6 +254,26 @@ class PPOLearner:
 
     # ----- the update -----------------------------------------------------
 
+    def _final_values(self, fights: Sequence[Fight]) -> list[float | None]:
+        """The critic's value of each cut-off fight's observation after its
+        last frame (None where the fight has none)."""
+
+        torch = self.torch
+        found = [
+            index
+            for index, fight in enumerate(fights)
+            if not fight.ends[-1] and getattr(fight, "final_observation", None) is not None
+        ]
+        out: list[float | None] = [None] * len(fights)
+        if not found:
+            return out
+        stacked = np.stack([np.asarray(fights[index].final_observation, np.float32) for index in found])
+        with torch.no_grad():
+            computed = self.critic(torch.from_numpy(stacked).to(self.device)).squeeze(1).cpu().numpy()
+        for index, value in zip(found, computed):
+            out[index] = float(value)
+        return out
+
     def update(self, fights: Sequence[Fight], iteration: int, *, generator=None) -> UpdateStats:
         torch = self.torch
         functional = torch.nn.functional
@@ -271,8 +295,9 @@ class PPOLearner:
             old_log_prob = old_log.gather(1, actions[:, None]).squeeze(1)
             entropy = float(-(old_log.exp() * old_log).sum(1).mean())
             del old_log
+            final_values = self._final_values(fights)
         value_array = values.cpu().numpy()
-        advantage = advantages(fights, value_array)
+        advantage = advantages(fights, value_array, final_values)
         returns = torch.from_numpy(advantage + value_array).to(device)
         explained = float(1 - np.var(advantage) / max(1e-8, np.var(advantage + value_array)))
         normalized = torch.from_numpy(

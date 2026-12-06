@@ -9,6 +9,12 @@ the pace limit (spec D11, ``QUIET_COST_PER_SECOND``). A life ends when an
 ordinary replacement takes its ship's place; harm until then, its own death
 included, is credited to the life's last decision.
 
+A decision is recorded whenever the battle flies the pilot's ship: whenever
+it is alive and not itself entering or awaiting rebirth. An opposing Pkunk's
+re-entry doesn't stop it, for the battle still flies the survivor then. A
+fight cut off at its length keeps the observation after its last frame, for
+the learner to bootstrap from.
+
 Every side a pilot flies keeps its quiet clock (``deployment.PressureWatch``),
 which the pilot reads as an input, as it does in battle.
 """
@@ -109,6 +115,54 @@ def load_pilot(path: str | None) -> PilotWeights | None:
     return pilot
 
 
+def battle_key(match: arena.ArenaMatch) -> str:
+    """The match's battle, which seeds a pilot's draws: every fight of an
+    iteration draws its own, even fights that share a numeric seed."""
+
+    return arena._battle_key(match)
+
+
+def flies(simulation, player: int = 1) -> bool:
+    """Whether the battle flies ``player``'s ship this frame: it is alive and
+    neither entering nor awaiting rebirth. The other ship's state doesn't
+    matter: the battle takes a survivor's controls while its opponent
+    enters."""
+
+    ship = simulation.player1 if int(player) == 1 else simulation.player2
+    if not getattr(ship, "currently_alive", False):
+        return False
+    absent = getattr(simulation, "training_ship_absent", None)
+    if absent is not None:
+        return not absent(player)
+    entry = getattr(simulation, "entry", None)
+    return entry is None or ship not in getattr(entry, "entering_ships", ())
+
+
+def observe(simulation, player: int = 1) -> np.ndarray:
+    """``player``'s observation of ``simulation`` as ``arena.run_match``
+    builds it."""
+
+    from src.training.observation import build_observation_context, encode_observation
+
+    ship, enemy = (
+        (simulation.player1, simulation.player2)
+        if int(player) == 1
+        else (simulation.player2, simulation.player1)
+    )
+    context = build_observation_context(simulation.player1, simulation.player2, simulation.world)
+    return np.asarray(
+        encode_observation(
+            ship,
+            enemy,
+            frame_id=simulation.frame_id,
+            game_objects=simulation.world,
+            context=context,
+            validate=False,
+        ),
+        dtype=np.float32,
+    )
+
+
 def quiet_cost(watch: deployment.PressureWatch) -> float:
     """The reward's cost for the frame ``watch`` last judged."""
 
@@ -144,7 +198,8 @@ class RecordingPilot(PilotController):
     """A sampling pilot for player 1 that records samples and rewards.
 
     Pass ``on_step`` to ``arena.run_match``: it also keeps the pilot's quiet
-    clock (``watch``), which measures the harm too.
+    clock (``watch``), which measures the harm too. After the fight,
+    ``fight`` returns the samples with the observation after the last frame.
     """
 
     def __init__(self, pilot: PilotWeights, *, seed):
@@ -156,6 +211,7 @@ class RecordingPilot(PilotController):
         self.watch = deployment.PressureWatch(1)
         self.quiet_cost = 0.0
         self.in_play = False
+        self.simulation = None
 
     def decide(self, observation) -> int:
         standardized = self.pilot.standardize(observation)
@@ -181,7 +237,17 @@ class RecordingPilot(PilotController):
             if simulation.player1 is not flown:
                 self.ends[-1] = 1
         watch.snapshot(simulation)
-        self.in_play = deployment._in_play(simulation, simulation.player1, 1)
+        self.in_play = flies(simulation, 1)
+        self.simulation = simulation
+
+    def final_observation(self) -> np.ndarray | None:
+        """The standardized observation after the last frame, to bootstrap
+        from; None if the last sample ended its life or there is none."""
+
+        if not self.actions or self.ends[-1] or self.simulation is None:
+            return None
+        observed = observe(self.simulation, 1)
+        return self.pilot.standardize(observed).astype(np.float16)
 
     def fight(self) -> "Fight":
         size = self.pilot.input_size
@@ -195,6 +261,7 @@ class RecordingPilot(PilotController):
             rewards=np.asarray(self.rewards, np.float32),
             ends=np.asarray(self.ends, np.float32),
             quiet_cost=float(self.quiet_cost),
+            final_observation=self.final_observation(),
         )
 
 
@@ -219,13 +286,16 @@ BASELINE = Opponent()
 class Fight:
     """One training fight's samples, in order. ``ends[t]`` is 1 when a life
     ended after sample ``t``. ``rewards`` include the quiet cost, whose
-    total is ``quiet_cost``."""
+    total is ``quiet_cost``. ``final_observation`` is the standardized
+    observation after the last frame of a fight cut off at its length, where
+    the learner bootstraps; None when the last life ended there."""
 
     observations: np.ndarray
     actions: np.ndarray
     rewards: np.ndarray
     ends: np.ndarray
     quiet_cost: float = 0.0
+    final_observation: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -248,10 +318,11 @@ def rollout(job: RolloutJob) -> Fight:
     """Fly one training fight and return its samples."""
 
     match = with_training_delays(job.match)
-    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=match.seed)
+    key = battle_key(match)
+    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key)
     controllers = {1: pilot}
     on_step = pilot.on_step
-    opponent = job.opponent.controller(match.seed)
+    opponent = job.opponent.controller(key)
     if opponent is not None:
         controllers[2] = opponent
         on_step = _with_watch(on_step, deployment.PressureWatch(2))
@@ -303,12 +374,13 @@ def evaluate(job: EvaluationJob) -> Evaluation:
     match = with_evaluation_delays(job.match)
     controllers = {}
     pilot = load_pilot(job.pilot_path)
+    key = battle_key(match)
     if pilot is not None:
-        controllers[1] = PilotController(pilot, seed=match.seed, greedy=job.greedy)
+        controllers[1] = PilotController(pilot, seed=key, greedy=job.greedy)
     # The deployment's watch keeps the pilot's quiet clock.
     measured = deployment.Deployment()
     on_step = measured.on_step
-    opponent = job.opponent.controller(match.seed)
+    opponent = job.opponent.controller(key)
     if opponent is not None:
         controllers[2] = opponent
         on_step = _with_watch(on_step, deployment.PressureWatch(2))

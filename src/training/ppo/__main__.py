@@ -16,7 +16,6 @@ import sys
 import time
 
 from src.training.baseline import arena
-from src.training.contracts import OBSERVATION_INPUT_SIZE
 from src.training.ppo import trainer
 from src.training.windows_qos import request_current_process_below_normal_priority
 
@@ -62,33 +61,20 @@ def main(argv=None) -> int:
         return 0
 
     request_current_process_below_normal_priority()
+    if arguments.command == "evaluate":
+        # A check needs no training state: any pilot the game can fly from
+        # the slot can be checked, a bundled one too.
+        with trainer.open_pool(arguments.workers) as pool:
+            trainer.check_slot(arguments.ship, arguments.slot, pool, final=arguments.final, log=_log)
+        return 0
     training = trainer.ShipTraining(
         arguments.ship,
         arguments.slot,
         log=_log,
-        replace_existing=getattr(arguments, "replace", False),
+        replace_existing=arguments.replace,
     )
     try:
         with trainer.open_pool(arguments.workers) as pool:
-            if arguments.command == "evaluate":
-                from src.training.model_loader import load_inference_model
-                from src.training.pilot_network import PilotWeights
-
-                loaded = load_inference_model(
-                    training.repository.slot_for(arguments.ship, arguments.slot),
-                    device_choice="cpu",
-                )
-                # A pilot of an older schema comes wrapped to read its first
-                # inputs; it flies here with zero weights on the newer ones.
-                network = getattr(loaded.model, "inner", loaded.model)
-                pilot = PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
-                path = training._pilot_file(pilot, "evaluate")
-                seeds = trainer.FINAL_SEEDS if arguments.final else trainer.EVALUATION_SEEDS
-                result = training.evaluate_pilot(pool, path, seeds)
-                training._report(result, "final test" if arguments.final else "evaluation")
-                for opponent, (difference, half) in result["by_opponent"].items():
-                    _log(f"  {opponent:<11} {difference:+.2f} ±{half:.2f}")
-                return 0
             deadline = None if arguments.minutes is None else time.time() + 60 * arguments.minutes
             training.run(
                 pool,

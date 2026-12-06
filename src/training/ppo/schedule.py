@@ -73,10 +73,24 @@ class Schedule:
     elapsed_seconds: float = 0.0
 
     def with_ships(self, ships: Sequence[str]) -> "Schedule":
+        """The schedule for ``ships``, its places kept: the next ship and the
+        next exploiter stay the same ships while they are still scheduled.
+        The screen saves the schedule at every start, so a pause must not
+        send the exploiter rotation back to the first ship."""
+
         ships = tuple(ship for ship in dict.fromkeys(ships) if ship in SHIP_TYPE_CATALOG_ORDER)
         current = self.ships[self.next_index] if self.ships and self.next_index < len(self.ships) else None
         next_index = ships.index(current) if current in ships else 0
-        return replace(self, ships=ships, next_index=next_index, next_exploiter=0)
+        # The exploiter rotation goes on from its ship or, if that ship was
+        # taken off, from the next one after it that is still scheduled.
+        next_exploiter = 0
+        count = len(self.ships)
+        for step in range(count):
+            ship = self.ships[(self.next_exploiter + step) % count]
+            if ship in ships:
+                next_exploiter = ships.index(ship)
+                break
+        return replace(self, ships=ships, next_index=next_index, next_exploiter=next_exploiter)
 
     def next_ship(
         self, iterations: Mapping[str, int], exploiters_ready: bool = True

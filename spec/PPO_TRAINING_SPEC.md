@@ -160,6 +160,30 @@ The prototype's values:
 | Critic-only iterations at the start | 3 |
 | Penalty for straying from the copy | 0.3, halving every 15 iterations, off after 90 |
 
+How the fights become training samples (decided 2026-12-05, after a review of
+the first run):
+
+- A decision is recorded whenever the battle flies the pilot's ship: it is
+  alive and neither entering nor awaiting rebirth. While an opposing Pkunk
+  re-enters, the battle still takes the survivor's controls, so those
+  decisions are recorded too. They used not to be: with strong ships against
+  a Pkunk, 12% of a fight's frames (3–6 re-entries of 35 frames) went
+  unrecorded and their harm was credited to the decision before.
+- A fight cut off at 50 s is not terminal: a real battle has no time limit,
+  and the pilot can't see the fight's clock. Its last decision bootstraps
+  from the critic's value of the observation after the last frame, so its
+  reward counts and it is trained on.
+- Each fight draws its sampled actions from its own seed (its opponent, seed
+  and starting condition). The 100 fights sharing a seed number used to share
+  one sequence of draws.
+- The copy's agreement with the baseline is logged on frames spread over
+  every opponent, and on the next round's new fights, which the copy hasn't
+  learned from, with the share on the frames where the baseline fires a
+  weapon or its special. Agreement says how often the copy picks the
+  baseline's action, not how well it fights: in the first run the Chenjesu
+  copy agreed on 96.6% of frames and scored −0.39 ± 0.19 against its
+  baseline. The copy's check is the measure that counts.
+
 ### D6. PPO pilots go in slot 1 as the default AI
 
 Start with the trained Yehat. Each later ship follows when it is trained.
@@ -182,6 +206,30 @@ ordinary game model. The old network is in
   win instead.
 - To resume training, a ship also needs its critic and optimizer state. Keep
   that in a separate file from the model the game plays.
+- **The slot holds the best checked pilot, not the newest** (decided
+  2026-12-05). The first run wrote every iteration to the slot, so the game
+  flew whatever came last: the Earthling's iteration 10 scored −0.18 ± 0.13
+  against its baseline where its copy had scored −0.05 ± 0.12. Now the copy
+  plays first. Each check (every 10 iterations, on the same 200 fights) keeps
+  each fight's net harm, and a checked pilot replaces the playable one if it
+  does at least as well on those fights, fight by fight; a tie plays the
+  newer. The newest pilot lives in the training state. The slot's metadata
+  names the playable iteration (`training.playable`), and its progress is
+  still the training's, which the schedule reads.
+- Picking the best of many checks on the same fights flatters the winner, so
+  the final-test seeds (2000–2009, 1,000 fights) judge the chosen pilot:
+  `python -m src.training.ppo evaluate <Ship> --final`. It checks any pilot
+  the game can fly from a slot (bundled, installed by hand or in training);
+  it used to refuse all but slots with training state. Each final test is
+  recorded in `final_tests.json` beside the user's models, and a ship's next
+  one says how often it has met the final seeds: a pilot chosen after seeing
+  them is no longer fairly tested by them.
+- **A ship flies its best pilot even if the baseline is better** (decided
+  2026-12-05, settling S5). In a battle, a player set to a trained AI gets
+  the ship's best pilot, whatever its check says; the baseline flies only
+  when the ship has no pilot, or when the player picks the baseline. The
+  player chooses which, and the checks are there to choose the best pilot,
+  not to overrule that choice.
 
 ### D7. The training screen trains one ship at a time, on a schedule
 
@@ -316,6 +364,15 @@ How these are built (`src/training/ppo/league.py`):
   turn per full round of 25 ships gave only 5–6 exploiters in a 3-day run.
   Every 5 turns gives about 25–30, roughly one per ship, for about a fifth of
   the time.)
+- The rotation keeps its place when the schedule is saved (decided
+  2026-12-05). The screen saves the schedule at every Start and Back, and
+  each save used to send the rotation back to the first ship, so with pauses
+  only the first few ships would ever get exploiters. A ship taken off the
+  schedule passes its place to the next one after it.
+- An exploiter flies fights of its own: its seeds start at 1,000,000, a
+  thousand apart for each exploiter, past every main pilot's. It used to
+  share its main pilot's seeds, so its first iterations replayed the main
+  pilot's first fights.
 - Exploiter turns wait until every scheduled ship's main pilot has 30
   iterations (or the target, if lower) and a version in the pool, two or three
   rounds in; ship turns before then don't count towards the 5. (Decided
@@ -429,10 +486,9 @@ rule into training rather than rely on checks):
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
+S5 (fly the baseline unless a pilot clearly beats it) was settled the other
+way on 2026-12-05: a ship flies its best pilot (D6).
 
-- **S5. Only promote a pilot that earns it.** Put a pilot in slot 1 only if it
-  clearly beats its baseline on unseen deployments. Otherwise the ship keeps
-  flying the baseline.
 - **S6. Check that the difficulty slider works.** Measure the pilot at delays of
   0, 5 and 10 with its opponent's delay held at 5. If the differences are small,
   the slider needs another lever, such as sometimes choosing a less likely
