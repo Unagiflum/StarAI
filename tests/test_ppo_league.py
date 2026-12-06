@@ -186,6 +186,34 @@ class ExploiterWorkers(FakeWorkers):
         ]
 
 
+class PausingWorkers(FakeWorkers):
+    """Results come one at a time, as the worker pool's do; the pause comes
+    after ``after`` of them, and closing the results (which cancels the
+    fights still waiting) is noted."""
+
+    def __init__(self, after, net=0.25):
+        super().__init__(net)
+        self.after = after
+        self.returned = 0
+        self.closed = False
+
+    def paused(self):
+        return self.returned >= self.after
+
+    def map(self, function, jobs, chunksize=1):
+        results = super().map(function, jobs, chunksize)
+
+        def one_at_a_time():
+            try:
+                for result in results:
+                    self.returned += 1
+                    yield result
+            finally:
+                self.closed = True
+
+        return one_at_a_time()
+
+
 class TrainerTestCase(unittest.TestCase):
     """A repository and opponent pool in a temporary folder."""
 
@@ -301,6 +329,46 @@ class TrainerLeagueTests(TrainerTestCase):
         training.run(FakeWorkers(), should_stop=lambda: True)
 
         self.assertEqual(stops_seen, [False, True, True])
+
+    def test_a_pause_drops_the_step_under_way_and_cancels_the_fights_waiting(self):
+        from src.training.ppo import trainer
+
+        training = self.trained(iteration=12)
+        saved_at = training.saved_at
+        workers = PausingWorkers(after=3)
+
+        with self.assertRaises(trainer.Paused):
+            training.run(workers, target_iterations=13, should_abort=workers.paused)
+
+        # Three fights of the iteration's came back; the rest were cancelled.
+        self.assertEqual(workers.returned, 3)
+        self.assertLess(workers.returned, trainer.FIGHTS_PER_ITERATION)
+        self.assertTrue(workers.closed)
+        # Nothing was saved: training continues from iteration 12.
+        self.assertEqual(training.saved_at, saved_at)
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, 12)
+        self.assertEqual(self.training().iteration, 12)
+        # Paused before a step begins, no fight is flown.
+        idle = PausingWorkers(after=0)
+        with self.assertRaises(trainer.Paused):
+            training.run(idle, target_iterations=13, should_abort=idle.paused)
+        self.assertEqual(idle.jobs, [])
+
+    def test_a_panel_cut_short_by_a_pause_adds_its_snapshot_once(self):
+        from src.training.ppo import trainer
+
+        training = self.trained(iteration=12)
+        workers = PausingWorkers(after=1)
+        training.checks.should_abort = workers.paused
+        with self.assertRaises(trainer.Paused):
+            training.end_turn(workers)
+        self.assertEqual([entry.iteration for entry in self.pool.entries("Yehat")], [12])
+
+        # Resumed, the turn flies its panel again, without a second snapshot.
+        resumed = self.training()
+        resumed.end_turn(FakeWorkers())
+        self.assertEqual([entry.iteration for entry in self.pool.entries("Yehat")], [12])
+        self.assertEqual(len(resumed.state["panels"]), 1)
 
     def test_an_exploiter_starts_from_the_copy_meets_current_pilots_and_joins_the_pool(self):
         from src.training.ppo import trainer

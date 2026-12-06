@@ -258,6 +258,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   ship ticked later took every turn until it was level.)
 - A turn cut short by a pause is saved in the schedule and finishes first when
   the run continues, panel included. A ship's first turn also makes its copy.
+  The step the pause cut short (an iteration and its check, a panel, a copy,
+  an exploiter's check) is flown again from the last save, on the same seeds;
+  a panel flown again doesn't snapshot its pilot into the pool twice.
 - Every turn ends with a check against the baseline (decided 2026-12-05; it
   was every 10 iterations, whatever the turn), so the screen and the playable
   pilot keep up with every turn, the alignment turn included. A check is about
@@ -279,8 +282,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
   would share the CPU and finish no sooner.
-- Pausing finishes the current iteration (under a minute), saves, and closes
-  the worker processes. Training runs in its own process
+- Pausing takes seconds (decided 2026-12-06; it used to finish the iteration
+  and its check, up to two minutes): the fights not yet begun are cancelled,
+  the ones under way finish (a fight or two per worker, about 4-8 s), the
+  step under way is dropped unsaved (`trainer.Paused`), and the worker
+  processes close. The dropped step's time isn't counted in the run's times,
+  which are of work kept: each turn counts its time up to its last save, and
+  the log says how much was dropped. A pause costs at most the step under way
+  (about a minute, two with a check), or a first turn's copy (about ten
+  minutes), which is never saved part-way. Training runs in its own process
   (`src/training/ppo/service.py`); the screen is `src/Menus/train_pilots.py`,
   under "Train AI" in the main menu.
 - The schedule, and each ship's progress, survive closing the game. The
@@ -293,14 +303,21 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
   Iterations, vs Baseline, vs Pool, Pace, Time and Remaining. The headings are
   bright yellow on a dark band and explain themselves when hovered.
+  - Colours (decided 2026-12-06): the row training now is light blue; ticked
+    rows are white; unticked rows are grey throughout, their latest results
+    kept. Green and red mean a result: vs Baseline (and the exploiters'
+    Found) clearly better or worse, and red a fleeing pace, on ticked rows
+    only, the row training now included; otherwise a result takes its row's
+    colour. vs Pool is never coloured.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
     exploiter (iteration of 30).
   - **Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
-    shows its iterations alone. Counts have no thousands commas and line up
-    on their slash, with room for 4 digits before it.
+    shows its iterations alone. Counts have no thousands commas; the slash
+    keeps its place, with room for 5 digits on each side, and both numbers
+    are right-aligned, so every row's digits line up, the totals' included.
   - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
     against the newer pool versions (D8), side by side.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
@@ -317,21 +334,28 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     ships of a run show 00:00:00 until their first turn. The run's times are
     kept in the schedule; each pilot's own lifetime time (in its metadata)
     only feeds the estimates.
-- The exploiters have a row of their own, always last and in their own
-  colours, with their own tick box (which replaced a Train Exploiters
-  checkbox), named just "Exploiter". While one trains, State names its ship
-  (or the check under way) and Iterations counts its iterations, such as
-  5/30. Otherwise State reads "Waiting (n)", n the ships' training
+- The exploiters have a row of their own, always last and on their own
+  band, with their own tick box (which replaced a Train Exploiters
+  checkbox), named just "Exploiter"; its text is coloured like a ship's row.
+  Its Iterations count the run's exploiter iterations, every phase's, such
+  as 34/120 (2 phases of 2 ships' 30); an exploiter skipped for want of a
+  copy counts as done. While one trains, State names its ship and the
+  iteration under way, such as "Vux 5/30" (or the check under way). Otherwise State reads "Waiting (n)", n the ships' training
   iterations, all told, before the next exploiter phase begins; "Done" once a
-  run has none left; "Paused" in a paused phase. In place of the ships' checks it shows the
-  newest finished exploiter's check (D8): **Found**, its net harm minus its
+  run has none left; "Paused" in a paused phase. In place of the ships' checks, on a
+  darker band across vs Baseline, vs Pool and Pace, with a tooltip of its
+  own saying what they mean there, it shows the newest finished exploiter's check (D8): **Found**, its net harm minus its
   baseline's with a 95% margin, green when it found a weakness, and
   **Weakest**, the pilot it gained most against. Its Time is all the
   exploiters' time in the run, and its Remaining the run's exploiter phases
   left, at their own time per iteration (the ships' average until they have
   one).
-- A totals row under them adds up the iterations of the run's ships, their
-  times and the exploiters', and the time left.
+- A totals row under them adds up the iterations of the run's ships and
+  exploiters, their times and the exploiters', and the time left.
+- Below the table, apart from it and from the buttons, the training log's
+  latest line (from the log file when the screen opens) sits in a box like a
+  button, in the table's font, cut with "..." to fit. Clicking it opens the
+  log; hovering shows the whole line and the log's path.
 - A red x at the right of a ship with training of its own deletes it, after a
   confirmation, when no run is under way: the slot's pilot, metadata, previous
   save and training state, and the ship's opponent-pool folder (its

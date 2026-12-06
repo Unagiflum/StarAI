@@ -190,6 +190,11 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIn("Training paused.", screen.log_lines)
 
     def test_the_state_shows_the_step_and_its_progress(self):
+        # A run of 200 in turns of 10 has exploiter phases after 30 and 180:
+        # 2 phases x 2 ships x 30 iterations. The Vux's is the phase's second.
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        schedule = replace(schedule.start_run({"Yehat": 0, "Vux": 0}), phase=True, exploiter_index=1)
+        save_schedule(schedule)
         screen = train_pilots.TrainingScreen(self.surface)
         process = screen.process = FakeProcess()
         process.messages = [
@@ -207,9 +212,12 @@ class TrainingScreenTests(unittest.TestCase):
             {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 30},
         ]
         screen._poll()
-        self.assertEqual(screen._state_label("Vux")[0], "-")
-        (name, _color), (state, _state_color), iterations = screen._exploiter_labels()
-        self.assertEqual((name, state, iterations), ("Exploiter", "Vux", "4/30"))
+        self.assertEqual(screen._state_label("Vux")[0], "Waiting")
+        (name, color), (state, _state_color), iterations = screen._exploiter_labels()
+        # State names the ship and the iteration under way; Iterations count
+        # the run's: the Yehat's 30 and the Vux's 4 done, of 120.
+        self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/30", "34/120"))
+        self.assertEqual(color, train_pilots.ACTIVE_COLOR)
         screen.draw()
         screen.process = None
         self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
@@ -406,8 +414,9 @@ class TrainingScreenTests(unittest.TestCase):
             screen._text(format_clock(seconds), "time", screen._row_rect(0))
         self.assertEqual(len({left for _width, left in blits}), 1)
 
-    def test_iteration_counts_line_up_on_their_slash_and_shrink_past_4_digits(self):
+    def test_iteration_counts_line_up_their_digits_and_shrink_past_5_digits(self):
         screen = train_pilots.TrainingScreen(self.surface)
+        font = screen.table_font
         drawn = []
 
         def blit(surface, place):
@@ -415,20 +424,22 @@ class TrainingScreenTests(unittest.TestCase):
 
         screen.screen = mock.Mock(blit=blit)
         row = screen._row_rect(0)
-        slashes = []
-        for text in ("9/200", "121/200", "9999/9999", "30"):
+        right = screen.right_edges["iterations"]
+        for text in ("9/200", "121/200", "99999/99999", "30"):
             drawn.clear()
             screen._text(text, "iterations", row)
-            before = drawn[0]
-            self.assertEqual(before[2] + train_pilots._advance(screen.table_font, text.partition("/")[0]), screen.slash_x)
-            if "/" in text:
-                slashes.append(drawn[1][2])
-                self.assertEqual(drawn[1][1], screen.table_font.get_height())
-        self.assertEqual(set(slashes), {screen.slash_x})
+            done, _slash, wanted = text.partition("/")
+            # Both numbers end in the same place on every row.
+            self.assertEqual(drawn[0][2] + train_pilots._advance(font, done), screen.slash_x)
+            if wanted:
+                self.assertEqual(drawn[1][2], screen.slash_x)
+                self.assertEqual(drawn[2][2] + train_pilots._advance(font, wanted), right)
+                self.assertEqual(drawn[2][1], font.get_height())
+        self.assertEqual(screen.slash_x - screen.columns["iterations"], 5 * train_pilots._advance(font, "0"))
         drawn.clear()
-        screen._text("12345/20000", "iterations", row)
+        screen._text("123456/200000", "iterations", row)
         self.assertEqual(drawn[1][2], screen.slash_x)
-        self.assertLess(drawn[0][1], screen.table_font.get_height())
+        self.assertLess(drawn[0][1], font.get_height())
         self.assertLessEqual(drawn[0][0], screen.slash_x - screen.columns["iterations"])
 
     def test_waiting_exploiters_count_the_iterations_before_their_phase(self):
@@ -492,6 +503,125 @@ class TrainingScreenTests(unittest.TestCase):
         with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect("pace").center):
             screen.draw()
 
+    def drawn_texts(self, screen):
+        """What ``draw`` writes in the table: (text, column, colour) by row top."""
+
+        found = {}
+
+        def text(value, column, row, color=train_pilots.ui.WHITE, *, through=None):
+            found.setdefault(row.top, {})[column] = (value, color)
+
+        screen._text = text
+        screen.draw()
+        return found
+
+    def test_the_row_training_is_blue_ticked_rows_white_and_unticked_rows_grey(self):
+        from src.UI import ui
+        from src.training.ppo.schedule import ShipProgress
+
+        blue, grey = train_pilots.ACTIVE_COLOR, train_pilots.INACTIVE_COLOR
+        save_schedule(Schedule(ships=("Yehat", "Vux", "Arilou")).start_run({"Yehat": 0, "Vux": 0, "Arilou": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        fleeing = {"pace_p90": 18.4, "baseline_pace_p90": 11.0, "pace_limit": 15.0}
+        screen.progress["Yehat"] = ShipProgress(
+            "Yehat", "ppo", 10, net_difference=0.5, net_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
+        )
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, net_difference=0.05, net_half_width=0.1)
+        screen.progress["Arilou"] = ShipProgress("Arilou", "ppo", 10, net_difference=-0.5, net_half_width=0.1)
+        screen.progress["Spathi"] = ShipProgress(
+            "Spathi", "ppo", 30, net_difference=-0.5, net_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
+        )
+        process = screen.process = FakeProcess()
+        process.messages = [{"kind": "turn", "ship": "Yehat", "role": "main", "seconds": 0.0}]
+        screen._poll()
+
+        rows = self.drawn_texts(screen)
+
+        def row(ship):
+            return rows[screen._row_rect(screen.order.index(ship)).top]
+
+        # Training: light blue, but a clear result keeps its green and a
+        # fleeing pace its red; vs Pool is never coloured.
+        yehat = row("Yehat")
+        for column in ("ship", "state", "iterations", "panel", "time", "remaining"):
+            self.assertEqual(yehat[column][1], blue, column)
+        self.assertEqual((yehat["harm"][1], yehat["pace"][1]), (ui.BRIGHT_GREEN, ui.RED))
+        # A ticked row is white, with red for a result clearly worse.
+        vux, arilou = row("Vux"), row("Arilou")
+        self.assertEqual({color for _text, color in vux.values()}, {ui.WHITE})
+        self.assertEqual(arilou["harm"][1], ui.RED)
+        # An unticked row is grey throughout, its results kept but not coloured.
+        spathi = row("Spathi")
+        self.assertEqual(spathi["harm"][0], "-0.50 ±0.10")
+        self.assertEqual({color for _text, color in spathi.values()}, {grey})
+        # The exploiters' row is white while ticked, like the ships'.
+        exploiters = rows[screen._exploiter_rect().top]
+        self.assertEqual(exploiters["ship"], ("Exploiter", ui.WHITE))
+        screen.process = None
+
+    def test_unticked_exploiters_are_grey_and_counted_nowhere(self):
+        save_schedule(Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=200, exploiters=False))
+        screen = train_pilots.TrainingScreen(self.surface)
+        exploiters = self.drawn_texts(screen)[screen._exploiter_rect().top]
+        self.assertEqual({color for _text, color in exploiters.values()}, {train_pilots.INACTIVE_COLOR})
+        self.assertNotIn("iterations", exploiters)
+        self.assertEqual(screen._totals()["iterations"], "0/200")
+
+    def test_the_exploiters_row_and_the_total_count_the_runs_exploiter_iterations(self):
+        # Two exploiter phases (after 30 and 180) of 2 ships x 30 iterations.
+        save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(screen._exploiter_labels()[2], "0/120")
+        self.assertEqual(screen._totals()["iterations"], "0/520")
+        # Past the first phase, a paused run counts it done, and the second's
+        # first exploiter's iterations.
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        save_schedule(replace(schedule.start_run({"Yehat": 0, "Vux": 0}), phases=1, phase=True, exploiter_iteration=7))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(screen._exploiter_labels()[2], "67/120")
+
+    def test_the_logs_box_stands_apart_shows_the_latest_line_and_opens_the_log(self):
+        from src.training.ppo.schedule import log_path, schedule_path
+
+        log_path(schedule_path()).write_text("first line\n2026-12-06 11:53 Utwig panel " + "x" * 500 + "\n\n",
+                                             encoding="utf-8")
+        screen = train_pilots.TrainingScreen(self.surface)
+        box = screen.status_rect
+        # Apart from the table above and the buttons and sliders below.
+        self.assertGreater(box.top, screen._totals_rect().bottom)
+        for control in (screen.turn_slider, screen.run_slider, screen.start_button, screen.back_button):
+            self.assertGreater(control.rect.top, box.bottom)
+            self.assertLessEqual(control.rect.bottom, const.SCREEN_HEIGHT)
+        self.assertEqual((box.left, box.right), (screen.table_left, screen.table_right))
+        # The log's latest line, from before the screen opened, cut to fit.
+        self.assertTrue(screen._status_line().startswith("2026-12-06 11:53 Utwig panel"))
+        drawn = []
+        screen._blit = lambda font, text, left, row, color: drawn.append((font, text, left))
+        screen._draw_status((-1, -1))
+        font, text, left = drawn[-1]
+        self.assertIs(font, screen.table_font)
+        self.assertTrue(text.endswith("..."))
+        self.assertGreater(left, box.left)
+        self.assertLessEqual(left + train_pilots._advance(font, text), box.right)
+        with mock.patch.object(screen, "_open_log") as opened:
+            self.click(screen, box.center)
+        opened.assert_called_once()
+        self.assertIsNone(train_pilots.latest_log_line(Path(const.USER_DATA_ROOT) / "missing.log"))
+
+    def test_the_exploiters_check_explains_itself_apart_from_the_row(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        stats = screen._exploiter_stats_rect()
+        self.assertLess(stats.left, screen.columns["harm"])
+        self.assertGreater(stats.left, screen.right_edges["iterations"])
+        self.assertGreater(stats.right, screen.right_edges["pace"])
+        self.assertLess(stats.right, screen.columns["time"])
+        plan = screen._plan()
+        for point, expected in (
+            (stats.center, train_pilots.FOUND_TOOLTIP),
+            (screen._cell_rect(len(SHIP_TYPE_CATALOG_ORDER), "state").center, train_pilots.EXPLOITER_TOOLTIP),
+        ):
+            self.assertEqual(screen._draw_exploiter_row(plan, point, True)[0], expected)
+
 
 class ServiceTests(unittest.TestCase):
     def test_an_empty_schedule_reports_and_stops(self):
@@ -514,6 +644,54 @@ class ServiceTests(unittest.TestCase):
         from src.training.ppo.schedule import log_path
 
         self.assertIn("No ships are scheduled.", log_path(schedule_file).read_text(encoding="utf-8"))
+
+    def test_a_paused_turn_counts_its_time_up_to_the_last_save(self):
+        from types import SimpleNamespace
+
+        lines = []
+        with mock.patch.object(service.time, "time", return_value=1100.0):
+            self.assertEqual(service.useful_seconds(1000.0, SimpleNamespace(saved_at=1030.0), "Yehat's", lines.append), 30.0)
+            # No save this turn: none of it counts.
+            self.assertEqual(service.useful_seconds(1000.0, None, "the Vux exploiter's", lines.append), 0.0)
+        self.assertEqual(lines, [
+            "Dropped Yehat's unfinished step (00:01:10 not counted)",
+            "Dropped the Vux exploiter's unfinished step (00:01:40 not counted)",
+        ])
+
+    def test_a_turn_a_pause_cuts_short_keeps_only_its_saved_work(self):
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import MAIN, Step
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        schedule_file = Path(directory.name) / "pilot_training.json"
+        save_schedule(Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 5), schedule_file)
+
+        class Training:
+            stage, iteration, saved_at = "ppo", 3, None
+
+            def __init__(self, *args, **options):
+                pass
+
+            def run(self, pool, **options):
+                self.saved_at = 1040.0  # an iteration saved, then the pause
+                raise trainer.Paused()
+
+            def close(self):
+                pass
+
+        clock = iter([1000.0])
+        lines = []
+        with mock.patch.object(trainer, "ShipTraining", Training), \
+                mock.patch.object(service.time, "time", side_effect=lambda: next(clock, 1100.0)):
+            service._ship_turn(Step(MAIN, "Yehat", 10), schedule_file, None, None, None, lines.append,
+                               None, lambda: True)
+
+        saved = load_schedule(schedule_file)
+        self.assertEqual(saved.seconds["Yehat"], 45.0)
+        # The turn isn't over: it continues when the run does.
+        self.assertEqual((saved.current, saved.next_index), (None, 0))
+        self.assertIn("Dropped Yehat's unfinished step (00:01:00 not counted)", lines)
 
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})

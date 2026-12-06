@@ -3,11 +3,17 @@
 Start begins a run: each ticked ship gets the run's iterations more, in
 turns of a few iterations, top to bottom; exploiters train in phases
 between rounds (spec D8). Training runs in its own process and uses the
-whole CPU; Pause finishes the step in progress, saves and frees the CPU.
+whole CPU; Pause stops it within seconds and frees the CPU, dropping the
+step under way (its time isn't counted), which is flown again on resuming.
 While a run is under way (running or paused) its ships and settings are
 fixed: Clear Schedule ends it. The schedule and every ship's progress
 survive closing the game. The training log is a file
-(``pilot_training.log``); the screen shows its latest line.
+(``pilot_training.log``); the screen shows its latest line, in a box
+that opens the log when clicked.
+
+The row training now is light blue; ticked rows are white and unticked
+rows grey. Green and red mark clear results (vs Baseline, Found) and red a
+fleeing pace, except on unticked rows.
 """
 
 from __future__ import annotations
@@ -52,7 +58,14 @@ HEADER_BAND = (0, 0, 0, 170)
 ROW_BANDS = ((40, 40, 60, 150), (25, 25, 40, 150))
 DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
-EXPLOITER_COLOR = (225, 175, 255)
+# The exploiters' row's Found and Weakest, under headings they don't share.
+EXPLOITER_STATS_BAND = (30, 12, 40, 215)
+# The row training now; unticked rows are grey.
+ACTIVE_COLOR = (130, 205, 255)
+INACTIVE_COLOR = ui.GREY
+# The training log's latest line, a box that opens the log.
+STATUS_BAND = (0, 0, 0, 170)
+STATUS_BAND_HI = (0, 0, 0, 240)
 DELETE_ALL_COLORS = ((150, 60, 0, 75), (150, 60, 0, 255))
 # The widest time the clock columns make room for, right-aligned.
 WIDEST_TIME = "9999:59:59"
@@ -69,7 +82,7 @@ RIGHT_ALIGNED = ("time", "remaining")
 # and the rows, and an entry wider than its cell is drawn smaller.
 WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
-    "iterations": ("9999/9999",),
+    "iterations": ("99999/99999",),
     "harm": ("-9.99 ±9.99",),
     "panel": ("-9.99",),
     "pace": ("99.9s (99.9)", "Weakest {ship} -9.99"),
@@ -78,8 +91,9 @@ WIDEST_ENTRIES = {
 }
 # The exploiters' Found runs on over the vs Pool column, which they leave empty.
 WIDEST_FOUND = "Found -9.99 ±9.99 ({ship})"
-# Iteration counts line up on their slash, with room for 4 digits before it.
-ITERATION_DIGITS = 4
+# Iteration counts keep their slash in place, with room for 5 digits on
+# each side, both numbers right-aligned so their digits line up.
+ITERATION_DIGITS = 5
 # The least room between columns, in characters.
 COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
@@ -87,7 +101,8 @@ HEADER_TOOLTIPS = {
     "ship": (
         "Ticked ships train in turns, top to bottom. Drag a ship by its handle to move it. "
         "Click to sort by name, ticked ships first; click again to reverse. The box above "
-        "the ticks ticks every ship, or none. The red x deletes a ship's trained pilot."
+        "the ticks ticks every ship, or none. The red x deletes a ship's trained pilot. "
+        "The row in light blue is training now; unticked rows are grey."
     ),
     "state": (
         "What the ship is doing: copying its baseline (round of 4), training (fights of the "
@@ -97,7 +112,8 @@ HEADER_TOOLTIPS = {
     "iterations": (
         "PPO iterations done, of the iteration the run trains the ship to: where it started, "
         "brought to a whole number of turns, plus the run's iterations. Before a run, what "
-        "Start would do. The total counts the ships shown."
+        "Start would do. The exploiters' row counts the run's exploiter iterations, every "
+        "phase's. The total counts the run's ships and its exploiters."
     ),
     "harm": (
         "Net harm (harm dealt minus harm taken) of the pilot minus the baseline's, flying "
@@ -117,7 +133,8 @@ HEADER_TOOLTIPS = {
         "fleeing. Hover over a ship's pace to see the opponents it is quiet against."
     ),
     "time": (
-        "Time spent training the ship in this run: its copy, iterations, checks and panels. "
+        "Time spent training the ship in this run: its copy, iterations, checks and panels; "
+        "a step a pause dropped isn't counted. "
         "The exploiters' row is all their time in the run. The total adds them up. The "
         "times of a finished run stay until the next Start."
     ),
@@ -133,15 +150,24 @@ EXPLOITER_TOOLTIP = (
     "{every} more (never after the run's last round), every ticked ship's exploiter trains "
     "{length} iterations to hunt the other ships' current pilots, then joins the opponent "
     "pool. Tick to train them. Waiting (n): the ships' training iterations, all told, "
-    "before the next phase. Found: the newest finished exploiter's net harm minus its "
-    "baseline's against every ship's newest pilot, with a 95% margin (green: it found a "
-    "weakness). Weakest: the pilot it gained most against."
+    "before the next phase. Training, State names the ship whose exploiter it is and the "
+    "iteration under way. Iterations: the run's exploiter iterations done, of all its phases'."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
+FOUND_TOOLTIP = (
+    "On the exploiters' row these columns hold the newest finished exploiter's check, not "
+    "their headings' measures. Found: the exploiter's net harm minus its baseline's, in the "
+    "same fights against every ship's newest pilot, with a 95% margin (green: it found a "
+    "weakness; red: it did worse than the baseline). In brackets, the ship whose exploiter "
+    "it was. Weakest: the pilot it gained most against, and by how much."
+)
 LOCKED_TOOLTIP = (
     "A run is in progress, so its ships and settings are fixed. To change them, pause "
     "the run, then Clear Schedule."
 )
-STATUS_TOOLTIP = "The training log's latest line. Click to open the whole log:\n{path}"
+STATUS_TOOLTIP = "{line}\n\nThe training log's latest line. Click to open the whole log:\n{path}"
+STATUS_PLACEHOLDER = "The training log's latest line shows here."
+# Read from the end of the log for its latest line.
+LOG_TAIL_BYTES = 4096
 
 
 def _background():
@@ -204,6 +230,20 @@ def pace_details(progress) -> str:
     elif lines:
         lines.append(f"No opponent where it is over the {limit_text} limit in more fights than the baseline.")
     return "\n".join(lines)
+
+
+def latest_log_line(path) -> str | None:
+    """The last line of the log at ``path``, or None if there is none."""
+
+    try:
+        with open(path, "rb") as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - LOG_TAIL_BYTES))
+            tail = file.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = [line for line in tail.splitlines() if line.strip()]
+    return lines[-1] if lines else None
 
 
 def _advance(font, text) -> int:
@@ -274,6 +314,9 @@ class TrainingScreen:
         self.status = None
         self.exploiter_step_at = None
         self.log_lines: list[str] = []
+        latest = latest_log_line(log_path(schedule_path()))
+        if latest:
+            self.log_lines.append(latest)
         self.finished = False
         self.run_finished = False
         self.leave_when_stopped = False
@@ -297,13 +340,16 @@ class TrainingScreen:
         self._lay_out_columns(self.table_left + int(0.043 * width), self.delete_left - pad)
         self.columns["handle"] = self.table_left
         self.columns["check"] = self.table_left + int(0.017 * width)
+        # The log's box stands apart from the table and the buttons, which
+        # move down to make room for it.
         totals = self._totals_rect()
+        apart = int(0.014 * height)
         self.status_rect = pygame.Rect(
-            self.table_left, totals.bottom + int(0.006 * height),
-            self.table_right - self.table_left, self.small.get_linesize() + 4,
+            self.table_left, totals.bottom + apart,
+            self.table_right - self.table_left, self.row_height + 6,
         )
-        strip_y = int(0.905 * height)
         strip_height = int(0.05 * height)
+        strip_y = min(max(int(0.905 * height), self.status_rect.bottom + apart), height - strip_height - 4)
         gap = int(0.01 * width)
         slider_width = int(0.2 * width)
         button_width = int(0.11 * width)
@@ -488,7 +534,7 @@ class TrainingScreen:
         if self.running:
             if not self.process.pausing:
                 self.process.pause()
-                self._log("Pausing: finishing the step in progress...")
+                self._log("Pausing: finishing the fights under way and dropping the unsaved step...")
             return
         if not self.schedule.in_run:
             if not self._scheduled_ships():
@@ -507,7 +553,7 @@ class TrainingScreen:
         if self.running:
             if not self.process.pausing:
                 self.process.pause()
-                self._log("Pausing before leaving: finishing the step in progress...")
+                self._log("Pausing before leaving: finishing the fights under way...")
             self.leave_when_stopped = True
             return
         self._save_schedule()
@@ -796,11 +842,11 @@ class TrainingScreen:
                 label = "Training"
             else:
                 label = "Copying"
-            return label + ("..." if self.process and self.process.pausing else ""), ui.BRIGHT_GREEN
+            return label + ("..." if self.process and self.process.pausing else ""), ACTIVE_COLOR
         if not self._in_plan(ship):
-            return "-", ui.GREY
+            return "-", INACTIVE_COLOR
         if self.schedule.in_run and progress.copied and progress.iteration >= self.schedule.target(ship):
-            return "Done", ui.LIGHT_GREY
+            return "Done", ui.WHITE
         if progress.stage == "waiting" or self.running or not self.schedule.in_run:
             return "Waiting", ui.WHITE
         return "Paused", ui.WHITE
@@ -817,32 +863,47 @@ class TrainingScreen:
 
     def _exploiter_labels(self):
         """The exploiters' row: its name and colour, state, and iterations.
-        Training, the state names the ship whose exploiter it is; waiting,
-        it counts the ships' iterations before the next phase."""
+        Training, the state names the ship whose exploiter it is, with the
+        iteration under way; waiting, it counts the ships' iterations
+        before the next phase. Iterations count the run's exploiter
+        iterations, every phase's."""
 
         plan = self._plan()
         running = self._live(EXPLOITER) is not None
-        color = EXPLOITER_COLOR if plan.exploiters else ui.GREY
+        color = ACTIVE_COLOR if running else (ui.WHITE if plan.exploiters else INACTIVE_COLOR)
         if running:
             state = self.current[0]
-            if self.status and self.status[1] and self.status[1] != "Exploiter":
+            if self.status and self.status[1] and self.status[3]:
+                steps = f"{int(self.status[2] or 0)}/{int(self.status[3])}"
+                state = f"{state} {steps}" if self.status[1] == "Exploiter" else f"{self.status[1]} {steps}"
+            elif self.status and self.status[1] and self.status[1] != "Exploiter":
                 state = self.status[1]
-                if self.status[3]:
-                    state = f"{state} {int(self.status[2] or 0)}/{int(self.status[3])}"
-            state, state_color = state + ("..." if self.process.pausing else ""), ui.BRIGHT_GREEN
+            state += "..." if self.process.pausing else ""
         elif not plan.exploiters:
-            state, state_color = "-", ui.GREY
+            state = "-"
         elif self.schedule.in_run and self.schedule.phase:
-            state, state_color = "Paused", ui.WHITE
+            state = "Paused"
         else:
             left = plan.iterations_before_exploiters(self._done())
             if left is None and self.schedule.in_run:
-                state, state_color = "Done", ui.LIGHT_GREY
+                state = "Done"
             else:
-                state, state_color = "Waiting" if left is None else f"Waiting ({left})", ui.WHITE
+                state = "Waiting" if left is None else f"Waiting ({left})"
+        counts = self._exploiter_counts(plan)
+        iterations = None if counts is None else f"{counts[0]}/{counts[1]}"
+        return ("Exploiter", color), (state, color), iterations
+
+    def _exploiter_counts(self, plan) -> tuple[int, int] | None:
+        """The exploiter iterations done and to train in the run (or the
+        next run), or None without exploiters. An exploiter skipped for
+        want of a copy counts as done."""
+
+        if not plan.exploiters or not plan.ships:
+            return None
+        total = plan.exploiter_phases() * len(plan.ships) * EXPLOITER_ITERATIONS
         done = self._exploiter_done()
-        iterations = None if done is None else f"{done}/{EXPLOITER_ITERATIONS}"
-        return ("Exploiter", color), (state, state_color), iterations
+        counting = plan.exploiter_paused(done) if done is not None and plan.in_run else plan
+        return max(0, total - counting.exploiter_iterations_left()), total
 
     def _done(self):
         """Each ship's iterations, counting none until its copy is made."""
@@ -850,13 +911,17 @@ class TrainingScreen:
         return {ship: progress.iteration if progress.copied else 0 for ship, progress in self.progress.items()}
 
     def _totals(self):
-        """The totals row: iterations done and wanted for the ships shown,
-        the run's time (ships and exploiters) and the time left."""
+        """The totals row: iterations done and wanted for the run's ships
+        and exploiters, the run's time (ships and exploiters) and the time
+        left."""
 
         plan = self._plan()
         ships = list(plan.ships)
         done = sum(self._done()[ship] for ship in ships)
         wanted = sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
+        exploiters = self._exploiter_counts(plan)
+        if exploiters is not None:
+            done, wanted = done + exploiters[0], wanted + exploiters[1]
         found = self._estimates(plan)
         remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships)
         if plan.exploiters and ships:
@@ -904,16 +969,22 @@ class TrainingScreen:
 
     def _count(self, text, row, color):
         """An iteration count, ``done/wanted`` or ``done``, with its slash
-        in the column's place: smaller if its digits overflow their room."""
+        in the column's place, ``done`` right-aligned to it and ``wanted``
+        to the column's right edge, so every row's digits line up: smaller
+        if its digits overflow their room."""
 
         before, slash, after = text.partition("/")
-        after = slash + after
         room_before = self.slash_x - self.columns["iterations"]
         room_after = self.right_edges["iterations"] - self.slash_x
-        font = self._fitting(lambda font: _advance(font, before) <= room_before and _advance(font, after) <= room_after)
+
+        def fits(font):
+            return _advance(font, before) <= room_before and _advance(font, slash + after) <= room_after
+
+        font = self._fitting(fits)
         self._blit(font, before, self.slash_x - _advance(font, before), row, color)
-        if after:
-            self._blit(font, after, self.slash_x, row, color)
+        if slash:
+            self._blit(font, slash, self.slash_x, row, color)
+            self._blit(font, after, self.right_edges["iterations"] - _advance(font, after), row, color)
 
     def _fitting(self, fits):
         """The table's font, or the largest smaller size that ``fits``."""
@@ -989,34 +1060,36 @@ class TrainingScreen:
             self._draw_box(self._check_rect(index), bool(self.included[ship]), editable)
             if self.included[ship]:
                 turn += 1
-            self._text(f"{turn}. {ship}" if self.included[ship] else ship, "ship", row)
-            label, color = self._state_label(ship)
-            self._text(label, "state", row, color)
+            ticked = ship in plan.ships
+            color = self._row_color(ticked, self._live(MAIN, ship) is not None)
+            self._text(f"{turn}. {ship}" if self.included[ship] else ship, "ship", row, color)
+            self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
             iterations = self._iterations_label(ship)
             if iterations is not None:
-                self._text(iterations, "iterations", row, ui.WHITE if ship in plan.ships else ui.LIGHT_GREY)
+                self._text(iterations, "iterations", row, color)
             if progress.net_difference is not None:
                 difference = float(progress.net_difference)
                 half = float(progress.net_half_width or 0.0)
-                color = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else ui.WHITE)
-                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, color)
+                clear = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else None)
+                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._valence(clear, color, ticked))
             pool_net = progress.panel.get("pool_newer") if progress.panel else None
             if pool_net is not None:
-                self._text(f"{float(pool_net):+.2f}", "panel", row)
+                self._text(f"{float(pool_net):+.2f}", "panel", row, color)
             pace = self._pace_label(progress)
             if pace is not None:
-                self._text(pace[0], "pace", row, pace[1])
+                fleeing = ui.RED if pace[1] == ui.RED else None
+                self._text(pace[0], "pace", row, self._valence(fleeing, color, ticked))
                 if self._cell_rect(index, "pace").collidepoint(mouse):
                     details = pace_details(progress)
                     if details:
                         tooltip = (details, self._cell_rect(index, "pace"), 560)
             spent = self.ship_time(ship)
             if spent is not None:
-                self._text(format_clock(spent), "time", row)
-            if ship in plan.ships:
+                self._text(format_clock(spent), "time", row, color)
+            if ticked:
                 left = self.ship_remaining(ship, found[ship])
-                self._text(format_clock(left) if left > 0 else "-", "remaining", row, ui.LIGHT_GREY)
+                self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
             if self.locked and self._check_rect(index).inflate(8, 4).collidepoint(mouse):
                 tooltip = (LOCKED_TOOLTIP, self._check_rect(index), 420)
         tooltip = self._draw_exploiter_row(plan, mouse, editable) or tooltip
@@ -1046,7 +1119,8 @@ class TrainingScreen:
                 ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
         if self.status_rect.collidepoint(mouse):
             ui.draw_tooltip(
-                self.screen, self.small, STATUS_TOOLTIP.format(path=log_path(schedule_path())),
+                self.screen, self.small,
+                STATUS_TOOLTIP.format(line=self._status_line(), path=log_path(schedule_path())),
                 mouse, self.status_rect, max_width=640,
             )
         if self.dialog is not None:
@@ -1059,16 +1133,20 @@ class TrainingScreen:
 
         row = self._exploiter_rect()
         self._shade(row, EXPLOITER_BAND)
+        stats = self._exploiter_stats_rect()
+        self._shade(stats, EXPLOITER_STATS_BAND)
         self._draw_box(self._exploiter_check_rect(), bool(self.exploiters), editable)
-        (name, color), (state, state_color), iterations = self._exploiter_labels()
+        (name, color), (state, _color), iterations = self._exploiter_labels()
+        ticked = bool(plan.exploiters)
         self._text(name, "ship", row, color)
-        self._text(state, "state", row, state_color)
+        self._text(state, "state", row, color)
         if iterations is not None:
             self._text(iterations, "iterations", row, color)
         if self.exploiter_check is not None:
             ship, check = self.exploiter_check
             found, found_color, weakest = exploiter_found(check)
-            self._text(f"{found} ({ship})", "harm", row, found_color, through="panel")
+            clear = None if found_color == ui.WHITE else found_color
+            self._text(f"{found} ({ship})", "harm", row, self._valence(clear, color, ticked), through="panel")
             if weakest:
                 self._text(weakest, "pace", row, color)
         spent = self.exploiter_time()
@@ -1076,21 +1154,57 @@ class TrainingScreen:
             self._text(format_clock(spent), "time", row, color)
         if plan.exploiters and plan.ships:
             left = self.exploiter_remaining(plan)
-            self._text(format_clock(left) if left > 0 else "-", "remaining", row, ui.LIGHT_GREY)
+            self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
         if self.locked and self._exploiter_check_rect().inflate(8, 4).collidepoint(mouse):
             return LOCKED_TOOLTIP, self._exploiter_check_rect(), 420
-        described = pygame.Rect(self.columns["ship"], row.y, self.columns["time"] - self.columns["ship"], row.height)
+        if stats.collidepoint(mouse):
+            return FOUND_TOOLTIP, stats, 560
+        described = pygame.Rect(self.columns["ship"], row.y, stats.left - self.columns["ship"], row.height)
         if described.collidepoint(mouse):
             return EXPLOITER_TOOLTIP, described, 560
         return None
 
-    def _draw_status(self, mouse):
-        """The log's latest line, which opens the log when clicked."""
+    def _exploiter_stats_rect(self):
+        """The exploiters' row's cells under vs Baseline, vs Pool and Pace,
+        which hold its check instead: from the middle of the gap before vs
+        Baseline to the middle of the gap after Pace."""
 
-        line = self.log_lines[-1] if self.log_lines else "The training log's latest line shows here."
-        color = ui.WHITE if self.status_rect.collidepoint(mouse) else ui.LIGHT_GREY
-        text = fit_text(line, self.status_rect.width - 8, lambda value: self.small.size(value)[0])
-        self.screen.blit(self.small.render(text, True, color), (self.status_rect.x + 4, self.status_rect.y + 2))
+        row = self._exploiter_rect()
+        left = (self.right_edges["iterations"] + self.columns["harm"]) // 2
+        right = (self.right_edges["pace"] + self.columns["time"]) // 2
+        return pygame.Rect(left, row.y, right - left, row.height)
+
+    def _row_color(self, ticked, active):
+        """A row's text colour: light blue training now, white ticked, grey
+        unticked."""
+
+        if active:
+            return ACTIVE_COLOR
+        return ui.WHITE if ticked else INACTIVE_COLOR
+
+    @staticmethod
+    def _valence(clear, color, ticked):
+        """A result's colour: ``clear`` (green or red, when the result is
+        clear) on a ticked row, else the row's ``color``."""
+
+        return clear if clear is not None and ticked else color
+
+    def _status_line(self):
+        return self.log_lines[-1] if self.log_lines else STATUS_PLACEHOLDER
+
+    def _draw_status(self, mouse):
+        """The log's latest line in a box like a button, which opens the log
+        when clicked. The line is cut to fit the box."""
+
+        rect = self.status_rect
+        hovered = rect.collidepoint(mouse)
+        box = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(box, STATUS_BAND_HI if hovered else STATUS_BAND, box.get_rect(), border_radius=5)
+        pygame.draw.rect(box, ui.WHITE if hovered else ui.GREY, box.get_rect(), 1, border_radius=5)
+        self.screen.blit(box, rect.topleft)
+        pad = _advance(self.table_font, "0")
+        text = fit_text(self._status_line(), rect.width - 2 * pad, lambda value: _advance(self.table_font, value))
+        self._blit(self.table_font, text, rect.x + pad, rect, ui.WHITE)
 
     def run(self):
         clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)

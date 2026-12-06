@@ -132,6 +132,37 @@ class SlotInUseError(RuntimeError):
     """The slot holds a model that isn't a pilot; it must be moved first."""
 
 
+class Paused(Exception):
+    """The player paused part-way through a step. Nothing of the step was
+    saved, so it is dropped: training continues from the last save, and the
+    step is flown again (on the same seeds) when the run resumes."""
+
+
+def collect(pool, function, jobs, should_abort: Callable[[], bool], each=None) -> list:
+    """``pool.map(function, jobs)``, calling ``each`` with the count done
+    after every result. When ``should_abort`` says so, the fights not yet
+    begun are cancelled and ``Paused`` is raised: the workers finish only
+    the fights under way."""
+
+    if should_abort():
+        raise Paused()
+    results = []
+    found = pool.map(function, jobs, chunksize=1)
+    try:
+        for result in found:
+            results.append(result)
+            if should_abort():
+                raise Paused()
+            if each is not None:
+                each(len(results))
+    finally:
+        # Closing the results cancels the fights still waiting for a worker.
+        close = getattr(found, "close", None)
+        if close is not None:
+            close()
+    return results
+
+
 def is_pilot_slot(slot: TrainingModelSlot) -> bool:
     metadata = slot.metadata if isinstance(slot.metadata, Mapping) else {}
     return is_pilot_architecture(metadata.get("architecture"))
@@ -266,6 +297,8 @@ class PilotChecks:
         self.status = status or (lambda text, done=None, total=None: None)
         self.work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
         self._baseline_rows = None
+        # The player's pause: when it says so, fights stop part-way (``Paused``).
+        self.should_abort: Callable[[], bool] = lambda: False
 
     def close(self) -> None:
         shutil.rmtree(self.work, ignore_errors=True)
@@ -279,18 +312,20 @@ class PilotChecks:
 
     def fly(self, pool, function, jobs, label: str, *, done: int = 0, total: int | None = None) -> list:
         """``pool.map(function, jobs)``, telling ``status`` how many fights
-        of ``label`` are done."""
+        of ``label`` are done; ``Paused`` if ``should_abort`` cuts it short."""
 
         total = len(jobs) + done if total is None else total
-        results = []
         reported = 0.0
         self.status(label, done, total)
-        for result in pool.map(function, jobs, chunksize=1):
-            results.append(result)
+
+        def each(count):
+            nonlocal reported
             now = time.time()
             if now - reported >= STATUS_EVERY_SECONDS:
                 reported = now
-                self.status(label, done + len(results), total)
+                self.status(label, done + count, total)
+
+        results = collect(pool, function, jobs, self.should_abort, each)
         self.status(label, done + len(results), total)
         return results
 
@@ -493,6 +528,9 @@ class ShipTraining:
             self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * started
         self.learner: ppo_learner.PPOLearner | None = None
         self.checks = PilotChecks(ship, log=log, status=self.status)
+        # When this training last saved (time.time()), or None: a pause
+        # drops the work after it.
+        self.saved_at: float | None = None
 
     # ----- slot and state -----------------------------------------------
 
@@ -565,6 +603,7 @@ class ShipTraining:
         if self.learner is not None:
             self.state["learner"] = self.learner.state_dict()
         _write_state(self.state_path, self.state)
+        self.saved_at = time.time()
 
     def playable_pilot(self, newest: PilotWeights) -> PilotWeights:
         """The pilot the game flies: the best checked so far (``champion``),
@@ -770,7 +809,7 @@ class ShipTraining:
         return True
 
     def _copy_data(self, pool, jobs):
-        parts = list(pool.map(copy_rollout, jobs, chunksize=1))
+        parts = collect(pool, copy_rollout, jobs, self.checks.should_abort)
         observations = np.concatenate([part[0] for part in parts if len(part[1])])
         labels = np.concatenate([part[1] for part in parts if len(part[1])])
         return observations, labels
@@ -860,6 +899,7 @@ class ShipTraining:
         target_iterations: int = DEFAULT_TARGET_ITERATIONS,
         should_stop: Callable[[], bool] = lambda: False,
         should_pause: Callable[[], bool] | None = None,
+        should_abort: Callable[[], bool] | None = None,
         check_every: int | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
@@ -869,8 +909,14 @@ class ShipTraining:
 
         The copy isn't saved part-way, so only ``should_pause`` (the player's
         pause; ``should_stop`` if not given) cuts it short.
+
+        ``should_abort`` (the training screen's pause) stops the fights
+        part-way and raises ``Paused``; the unsaved step is dropped. It
+        stays in force for ``end_turn`` and the exploiter's check.
         """
 
+        if should_abort is not None:
+            self.checks.should_abort = should_abort
         if self.stage == STAGE_COPY:
             if not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
@@ -966,7 +1012,10 @@ class ShipTraining:
         pilot = self.learner.pilot()
         last = self.state.get("last_snapshot")
         if last is None or self.iteration - int(last) >= ppo_league.SNAPSHOT_EVERY:
-            self.pool.add(self.ship, pilot, kind=ROLE_MAIN, iteration=self.iteration)
+            newest = self.pool.newest(self.ship, ROLE_MAIN)
+            # A panel cut short by a pause has already added this snapshot.
+            if newest is None or newest.iteration != self.iteration:
+                self.pool.add(self.ship, pilot, kind=ROLE_MAIN, iteration=self.iteration)
             self.state["last_snapshot"] = self.iteration
         path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
         include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0

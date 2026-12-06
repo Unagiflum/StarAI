@@ -3,12 +3,15 @@
 The screen starts a run (``Schedule.start_run``) and then ``run_schedule``
 in its own process. It trains the run one step at a time (a ship's turn, or
 an exploiter in an exploiter phase), using every CPU thread for fights and
-the GPU for learning. Setting ``stop`` pauses it: the step in progress
-finishes (under a minute), everything is saved, the worker processes close,
-and the process ends. Starting again continues where it stopped.
+the GPU for learning. Setting ``stop`` pauses it within seconds: the fights
+not yet begun are cancelled, the ones under way finish, and the unsaved step
+is dropped (``trainer.Paused``); the worker processes close and the process
+ends. Starting again continues from the last save, flying the dropped step
+again.
 
 Every log line also goes to ``pilot_training.log`` beside the schedule, and
-each step's time adds up in the schedule: the ship's, or the exploiters'.
+each step's time adds up in the schedule: the ship's, or the exploiters'. A
+dropped step's time is not counted: the run's times are of work kept.
 
 Messages to the screen are dictionaries with a ``kind``:
 
@@ -104,6 +107,22 @@ def run_summary(schedule, iterations) -> str:
     return f"Run finished: {', '.join(parts)}; total {format_clock(total)}"
 
 
+def useful_seconds(began: float, training, whose: str, log) -> float:
+    """A turn cut short (by a pause, or an error): its time up to the
+    training's last save, which is the work kept. The rest went on a step
+    that was dropped, so the run doesn't count it."""
+
+    from src.training.ppo.schedule import format_clock
+
+    now = time.time()
+    saved = getattr(training, "saved_at", None)
+    kept = max(0.0, min(now, saved) - began) if saved is not None else 0.0
+    dropped = now - began - kept
+    if dropped >= 1.0:
+        log(f"Dropped {whose} unfinished step ({format_clock(dropped)} not counted)")
+    return kept
+
+
 def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log) -> None:
     from src.training.model_registry import TrainingModelRepository
     from src.training.ppo import trainer
@@ -167,16 +186,20 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             status=_status(messages, ship),
         )
         log(f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {step.end}")
-        training.run(pool, target_iterations=step.end, should_stop=stopping)
-        _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
-        if not stopping():
-            training.end_turn(pool)
+        try:
+            training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
             _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
-            ended = True
+            if not stopping():
+                training.end_turn(pool)
+                _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
+                ended = True
+        except trainer.Paused:
+            pass
     finally:
         if training is not None:
             training.close()
-        schedule = load_schedule(schedule_file).add_seconds(ship, time.time() - began)
+        seconds = time.time() - began if ended else useful_seconds(began, training, f"{ship}'s", log)
+        schedule = load_schedule(schedule_file).add_seconds(ship, seconds)
         save_schedule(schedule.turn_done() if ended else schedule, schedule_file)
 
 
@@ -204,13 +227,20 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     finished = False
     try:
         log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS}")
-        training.run(pool, target_iterations=trainer.EXPLOITER_ITERATIONS, should_stop=stopping)
-        finished = training.done()
+        try:
+            training.run(
+                pool, target_iterations=trainer.EXPLOITER_ITERATIONS, should_stop=stopping, should_abort=stopping
+            )
+            finished = training.done()
+        except trainer.Paused:
+            pass
     finally:
         training.close()
-        schedule = load_schedule(schedule_file).add_exploiter_seconds(
-            time.time() - began, training.iteration - first
-        )
+        if finished:
+            seconds = time.time() - began
+        else:
+            seconds = useful_seconds(began, training, f"the {ship} exploiter's", log)
+        schedule = load_schedule(schedule_file).add_exploiter_seconds(seconds, training.iteration - first)
         schedule = schedule.exploiter_done() if finished else schedule.exploiter_paused(training.iteration)
         save_schedule(schedule, schedule_file)
 
