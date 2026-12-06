@@ -251,25 +251,78 @@ class DisplaySettingsRepository:
         atomic_write_json(self.path, self.codec.encode(settings))
 
 
-FLEET_AI_MODE_TRAINED = "trained"
-FLEET_AI_MODE_BASELINE = "baseline"
-FLEET_AI_MODES = (FLEET_AI_MODE_TRAINED, FLEET_AI_MODE_BASELINE)
+# Who flies a player's fleet (spec D12): the pilot released with the game,
+# the player's own trained pilot, the coded (scripted baseline) AI, or the
+# player. A pilot choice falls back, ship by ship, when the ship has no such
+# pilot: the player's pilot to the Default one, the Default one to Coded.
+CONTROLLER_DEFAULT = "default"
+CONTROLLER_USER = "user"
+CONTROLLER_CODED = "coded"
+CONTROLLER_HUMAN = "human"
+CONTROLLERS = (CONTROLLER_DEFAULT, CONTROLLER_USER, CONTROLLER_CODED, CONTROLLER_HUMAN)
+PILOT_CONTROLLERS = (CONTROLLER_DEFAULT, CONTROLLER_USER)
+CONTROLLER_FALLBACK = {
+    CONTROLLER_USER: CONTROLLER_DEFAULT,
+    CONTROLLER_DEFAULT: CONTROLLER_CODED,
+}
+# A new fleet's AI: the best pilot each ship has.
+DEFAULT_AI_CONTROLLER = CONTROLLER_USER
+# The AI modes saved before the four controllers: every trained model was
+# the player's own then.
+_LEGACY_AI_MODES = {"trained": CONTROLLER_USER, "baseline": CONTROLLER_CODED}
+
+
+def normalize_controller(value: Any) -> str:
+    """A controller from any form it has been passed or saved in: a
+    controller name, a legacy AI mode, or the legacy flag (``True`` for a
+    trained AI, ``False``/``None`` for a human). Anything else is a human."""
+
+    if isinstance(value, bool):
+        return DEFAULT_AI_CONTROLLER if value else CONTROLLER_HUMAN
+    if isinstance(value, str):
+        if value in CONTROLLERS:
+            return value
+        return _LEGACY_AI_MODES.get(value, CONTROLLER_HUMAN)
+    return CONTROLLER_HUMAN
+
+
+def is_ai_controller(value: Any) -> bool:
+    return normalize_controller(value) != CONTROLLER_HUMAN
+
+
+def controller_chain(controller: Any) -> tuple[str, ...]:
+    """``controller`` and what it falls back to, in order: ``"user"`` gives
+    ``("user", "default", "coded")``."""
+
+    chain = [normalize_controller(controller)]
+    while chain[-1] in CONTROLLER_FALLBACK:
+        chain.append(CONTROLLER_FALLBACK[chain[-1]])
+    return tuple(chain)
+
+
+def controller_from_json(value: Any) -> str:
+    """A saved player's controller: ``"controller"``, or the older ``"ai"``
+    flag with its ``"ai_mode"``."""
+
+    if not isinstance(value, Mapping):
+        return CONTROLLER_HUMAN
+    saved = value.get("controller")
+    if isinstance(saved, str) and saved in CONTROLLERS:
+        return saved
+    if value.get("ai") is not True:
+        return CONTROLLER_HUMAN
+    mode = value.get("ai_mode", "trained")
+    return _LEGACY_AI_MODES.get(mode, mode if mode in CONTROLLERS else DEFAULT_AI_CONTROLLER)
 
 
 @dataclass(frozen=True)
 class PlayerFleet:
     ships: tuple[str | None, ...] = ()
-    ai: bool = False
-    # Which AI flies the fleet when ``ai`` is on.
-    ai_mode: str = FLEET_AI_MODE_TRAINED
+    controller: str = CONTROLLER_HUMAN
 
     @property
-    def ai_setting(self) -> bool | str:
-        """``False`` for a human, ``True`` for trained AI, or ``"baseline"``."""
-
-        if not self.ai:
-            return False
-        return FLEET_AI_MODE_BASELINE if self.ai_mode == FLEET_AI_MODE_BASELINE else True
+    def ai(self) -> bool:
+        return self.controller != CONTROLLER_HUMAN
 
 
 @dataclass(frozen=True)
@@ -281,8 +334,7 @@ class Fleets:
         return {
             f"Player{index}": {
                 "ships": list(player.ships),
-                "ai": player.ai,
-                "ai_mode": player.ai_mode,
+                "controller": player.controller,
             }
             for index, player in ((1, self.player1), (2, self.player2))
         }
@@ -303,13 +355,7 @@ class FleetsCodec:
             for name in raw_ships
             if name is None or (isinstance(name, str) and name in self.ship_names)
         )
-        ai = value.get("ai", False)
-        if not isinstance(ai, bool):
-            ai = False
-        ai_mode = value.get("ai_mode", FLEET_AI_MODE_TRAINED)
-        if ai_mode not in FLEET_AI_MODES:
-            ai_mode = FLEET_AI_MODE_TRAINED
-        return PlayerFleet(ships, ai, ai_mode)
+        return PlayerFleet(ships, controller_from_json(value))
 
     def decode(self, value: Any) -> Fleets:
         loaded = require_object(value, "Fleets")
@@ -320,11 +366,9 @@ class FleetsCodec:
 
     def encode(self, fleets: Fleets) -> dict[str, dict[str, Any]]:
         for player in (fleets.player1, fleets.player2):
-            if not isinstance(player.ai, bool):
-                raise PersistenceValidationError("Fleet AI flags must be booleans")
-            if player.ai_mode not in FLEET_AI_MODES:
+            if player.controller not in CONTROLLERS:
                 raise PersistenceValidationError(
-                    f"Fleet AI mode must be one of {FLEET_AI_MODES}"
+                    f"Fleet controller must be one of {CONTROLLERS}"
                 )
             for ship_name in player.ships:
                 if ship_name is not None and (

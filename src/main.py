@@ -39,6 +39,26 @@ def apply_saved_game_settings():
     return settings
 
 
+def check_default_pilots():
+    """Load every Default pilot the game carries (spec D12); raise naming
+    the first that fails, so a broken release fails the smoke test."""
+    from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+    from src.training.model_loader import load_inference_model
+    from src.training.model_registry import PilotRepository, has_weights
+
+    repository = PilotRepository(const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
+    for ship in SHIP_TYPE_CATALOG_ORDER:
+        pilot = repository.default_pilot(ship)
+        if not pilot.exists:
+            continue
+        if not has_weights(pilot):
+            raise RuntimeError(f"{ship}'s Default pilot has no weights")
+        try:
+            load_inference_model(pilot, device_choice="cpu")
+        except Exception as exc:
+            raise RuntimeError(f"{ship}'s Default pilot failed to load: {exc}") from exc
+
+
 def package_smoke_test():
     """Exercise packaged resources and dynamic imports without opening a window."""
     const.initialize_user_data()
@@ -65,6 +85,7 @@ def package_smoke_test():
 
             if not callable(service.run_schedule) or not callable(trainer.open_pool):
                 raise RuntimeError("pilot training entry points are unavailable")
+            check_default_pilots()
 
         for ship_name in SHIP_DEFINITIONS:
             get_ship_class(ship_name)

@@ -11,20 +11,22 @@ import pygame
 import src.const as const
 from src.Battle.battle import BattleSimulation
 from src.Battle.battle_ai import (
-    AI_MODE_BASELINE,
-    AI_MODE_TRAINED,
     BaselineBattleController,
     BattleAIManager,
     BattleControllerStatus,
-    normalize_ai_setting,
 )
 from src.Objects.Ships.registry import create_ship
 from src.audio import NullAudioService
 from src.configuration import (
-    FLEET_AI_MODE_BASELINE,
+    CONTROLLER_CODED,
+    CONTROLLER_DEFAULT,
+    CONTROLLER_HUMAN,
+    CONTROLLER_USER,
     Fleets,
     FleetsCodec,
     PlayerFleet,
+    controller_chain,
+    normalize_controller,
 )
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.training.baseline import (
@@ -3702,58 +3704,94 @@ class BaselineOpponentControllerTests(unittest.TestCase):
 
 
 class BattleModeBaselineTests(unittest.TestCase):
-    def test_ai_settings_normalize_legacy_flags_and_modes(self):
-        self.assertIsNone(normalize_ai_setting(False))
-        self.assertEqual(normalize_ai_setting(True), AI_MODE_TRAINED)
-        self.assertEqual(normalize_ai_setting("baseline"), AI_MODE_BASELINE)
-        self.assertIsNone(normalize_ai_setting("unknown"))
+    def test_controllers_normalize_legacy_flags_and_modes(self):
+        self.assertEqual(normalize_controller(False), CONTROLLER_HUMAN)
+        self.assertEqual(normalize_controller(None), CONTROLLER_HUMAN)
+        # Every trained model was the player's own before Default pilots.
+        self.assertEqual(normalize_controller(True), CONTROLLER_USER)
+        self.assertEqual(normalize_controller("trained"), CONTROLLER_USER)
+        self.assertEqual(normalize_controller("baseline"), CONTROLLER_CODED)
+        self.assertEqual(normalize_controller("default"), CONTROLLER_DEFAULT)
+        self.assertEqual(normalize_controller("unknown"), CONTROLLER_HUMAN)
 
-    def test_baseline_mode_skips_model_resolution(self):
+    def test_pilot_controllers_fall_back_to_the_default_pilot_then_coded(self):
+        self.assertEqual(controller_chain("user"), ("user", "default", "coded"))
+        self.assertEqual(controller_chain("default"), ("default", "coded"))
+        self.assertEqual(controller_chain("coded"), ("coded",))
+        self.assertEqual(controller_chain(False), ("human",))
+
+    def test_coded_mode_skips_pilot_resolution(self):
         simulation = _simulation("Earthling", "Spathi")
-        manager = BattleAIManager({1: "baseline"}, model_inference_available=False)
+        manager = BattleAIManager({1: "coded"}, model_inference_available=True, repository=mock.Mock())
 
-        with mock.patch.object(manager, "_resolve_model") as resolve:
+        with mock.patch.object(manager, "_resolve_pilot") as resolve:
             manager.bind_round(simulation)
             actions = manager.actions_for_frame(simulation)
 
         resolve.assert_not_called()
-        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("baseline"))
-        self.assertEqual(manager.label_for_player(1), "Baseline")
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("coded"))
+        self.assertEqual(manager.label_for_player(1), "Coded")
         self.assertIsInstance(manager._controllers[1], BaselineBattleController)
         self.assertEqual(set(actions[1]), {"forward", "left", "right", "action1", "action2"})
 
-    def test_fleet_ai_mode_round_trips_and_defaults_to_trained(self):
+    def test_fleet_controllers_round_trip_and_read_the_older_ai_flags(self):
         codec = FleetsCodec(SHIP_DEFINITIONS)
         fleets = Fleets(
-            PlayerFleet(("Earthling",), True, FLEET_AI_MODE_BASELINE),
-            PlayerFleet(("Spathi",), True),
+            PlayerFleet(("Earthling",), CONTROLLER_CODED),
+            PlayerFleet(("Spathi",), CONTROLLER_DEFAULT),
         )
 
         decoded = codec.decode(codec.encode(fleets))
 
-        self.assertEqual(decoded.player1.ai_setting, FLEET_AI_MODE_BASELINE)
-        self.assertIs(decoded.player2.ai_setting, True)
-        legacy = codec.decode({"Player1": {"ships": [], "ai": True}})
-        self.assertIs(legacy.player1.ai_setting, True)
+        self.assertEqual(decoded, fleets)
+        for saved, controller in (
+            ({"ai": True}, CONTROLLER_USER),
+            ({"ai": True, "ai_mode": "trained"}, CONTROLLER_USER),
+            ({"ai": True, "ai_mode": "baseline"}, CONTROLLER_CODED),
+            ({"ai": False, "ai_mode": "baseline"}, CONTROLLER_HUMAN),
+            ({}, CONTROLLER_HUMAN),
+        ):
+            with self.subTest(saved=saved):
+                legacy = codec.decode({"Player1": {"ships": [], **saved}})
+                self.assertEqual(legacy.player1.controller, controller)
 
-    def test_fleet_ai_toggle_cycles_human_trained_baseline(self):
+    def test_fleet_ai_toggle_cycles_through_every_stop(self):
         from src.Menus.pick_fleet import AIModeToggleButton
 
         pygame.font.init()
         toggle = AIModeToggleButton(0, 0, 120, 54)
-        self.assertEqual((toggle.value, toggle.text), (False, "Human"))
-        # A click on the label, above the slider, steps through the modes.
+        self.assertEqual((toggle.value, toggle.text), ("human", "Human"))
+        # A click on the label, above the slider, steps through the stops.
         click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
 
         values = []
-        for _ in range(3):
+        for _ in range(4):
             toggle.handle_event(click)
             values.append((toggle.value, toggle.text))
 
         self.assertEqual(
             values,
-            [(True, "Trained AI"), ("baseline", "Base AI"), (False, "Human")],
+            [
+                ("default", "Default"),
+                ("user", "User-Trained"),
+                ("coded", "Coded"),
+                ("human", "Human"),
+            ],
         )
+
+    def test_fleet_ai_toggle_skips_pilot_stops_no_ship_can_fly(self):
+        from src.Menus.pick_fleet import AIModeToggleButton
+
+        toggle = AIModeToggleButton(0, 0, 120, 54, available={"default"})
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
+
+        values = []
+        for _ in range(3):
+            toggle.handle_event(click)
+            values.append(toggle.value)
+
+        self.assertEqual(values, ["default", "coded", "human"])
+        self.assertFalse(toggle.stop_available(1))
 
     def test_fleet_ai_slider_click_selects_the_nearest_stop(self):
         from src.Menus.pick_fleet import AIModeToggleButton
@@ -3761,7 +3799,7 @@ class BattleModeBaselineTests(unittest.TestCase):
         toggle = AIModeToggleButton(0, 0, 120, 54)
         slider_y = 54 - 8
         picked = []
-        for x in (2, 60, 118, 60, 2):
+        for x in (2, 45, 75, 118, 75, 2):
             toggle.handle_event(
                 pygame.event.Event(
                     pygame.MOUSEBUTTONDOWN, pos=(x, slider_y), button=1
@@ -3769,19 +3807,67 @@ class BattleModeBaselineTests(unittest.TestCase):
             )
             picked.append(toggle.value)
 
-        self.assertEqual(picked, [True, "baseline", False, "baseline", True])
+        self.assertEqual(picked, ["default", "user", "coded", "human", "coded", "default"])
+
+    def test_a_click_on_a_greyed_stop_changes_nothing(self):
+        from src.Menus.pick_fleet import AIModeToggleButton
+
+        toggle = AIModeToggleButton(0, 0, 120, 54, initial_state="coded", available=())
+        for x in (2, 45):
+            toggle.handle_event(
+                pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(x, 54 - 8), button=1)
+            )
+
+        self.assertEqual((toggle.value, toggle.text), ("coded", "Coded"))
+
+    def test_a_saved_choice_without_pilots_shows_what_flies_and_is_kept(self):
+        from src.Menus.pick_fleet import AIModeToggleButton
+
+        toggle = AIModeToggleButton(0, 0, 120, 54, initial_state="user", available={"default"})
+        self.assertEqual((toggle.value, toggle.text), ("user", "Default"))
+
+        toggle.set_available(())
+        self.assertEqual((toggle.value, toggle.text), ("user", "Coded"))
+        self.assertTrue(toggle.is_on)
+
+        toggle.set_available({"default", "user"})
+        self.assertEqual((toggle.value, toggle.text), ("user", "User-Trained"))
 
     def test_fleet_ai_selector_loads_saved_settings(self):
         from src.Menus.pick_fleet import AIModeToggleButton
 
         toggle = AIModeToggleButton(0, 0, 120, 54)
-        for setting, text in (
-            (True, "Trained AI"),
-            ("baseline", "Base AI"),
-            (False, "Human"),
+        for setting, value, text in (
+            ("default", "default", "Default"),
+            ("user", "user", "User-Trained"),
+            ("coded", "coded", "Coded"),
+            ("human", "human", "Human"),
+            (True, "user", "User-Trained"),
+            ("baseline", "coded", "Coded"),
+            (False, "human", "Human"),
         ):
             toggle.set_setting(setting)
-            self.assertEqual((toggle.value, toggle.text), (setting, text))
+            self.assertEqual((toggle.value, toggle.text), (value, text))
+
+    def test_every_selector_label_fits_its_button(self):
+        from src.Menus.pick_fleet import (
+            AI_SELECTOR_STOPS,
+            AIModeToggleButton,
+            SELECTOR_LABEL_PADDING,
+            cost_FONT_SIZE,
+        )
+
+        pygame.font.init()
+        font = pygame.font.SysFont(None, cost_FONT_SIZE)
+        # The width the fleet screen gives the selector at 1536 x 960.
+        toggle = AIModeToggleButton(0, 0, 117, 54, available={"default", "user"})
+        for label, controller in AI_SELECTOR_STOPS:
+            with self.subTest(label=label):
+                toggle.set_setting(controller)
+                width = toggle._label_font(font).size(label)[0]
+                self.assertLessEqual(width, 117 - 2 * SELECTOR_LABEL_PADDING)
+        toggle.set_setting("human")
+        self.assertIs(toggle._label_font(font), font)
 
 
 if __name__ == "__main__":

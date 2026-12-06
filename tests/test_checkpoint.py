@@ -18,37 +18,36 @@ from src.training.contracts import ACTION_OUTPUT_SIZE, OBSERVATION_INPUT_SIZE
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class CheckpointTests(unittest.TestCase):
     def setUp(self):
-        from src.training.value_network import ValueNetworkConfig, build_value_network
+        from src.training.pilot_network import build_pilot_network, pilot_architecture_metadata
 
         self.torch = torch_backend.require_torch()
         self.torch.manual_seed(1234)
-        self.network = lambda: build_value_network(ValueNetworkConfig(8, 1, head="standard"))
+        self.network = lambda width=8: build_pilot_network(
+            pilot_architecture_metadata(hidden_layer_width=width, hidden_layer_count=1)
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "Earthling-01.pth"
 
-    def test_a_model_plays_its_highest_output(self):
+    def test_a_pilot_plays_its_most_likely_action(self):
         model = self.network()
         with self.torch.no_grad():
             for parameter in model.parameters():
                 parameter.zero_()
-            model[-1].bias.copy_(self.torch.arange(ACTION_OUTPUT_SIZE, dtype=self.torch.float32))
+            model.layers[-1].bias.copy_(self.torch.arange(ACTION_OUTPUT_SIZE, dtype=self.torch.float32))
 
         self.assertEqual(best_action_index(model, [0.0] * OBSERVATION_INPUT_SIZE), ACTION_OUTPUT_SIZE - 1)
 
     def test_a_checkpoint_round_trips_weights_and_progress(self):
-        from src.training.value_network import predict_action_values
-
         model = self.network()
-        observation = [[0.25] * OBSERVATION_INPUT_SIZE]
+        observation = self.torch.full((1, OBSERVATION_INPUT_SIZE), 0.25)
         save_training_checkpoint(self.path, model, extra_state={"completed_batches": 2})
 
         restored = self.network()
         loaded = load_training_checkpoint(self.path, restored)
 
-        self.assertTrue(
-            self.torch.allclose(predict_action_values(model, observation), predict_action_values(restored, observation))
-        )
+        with self.torch.no_grad():
+            self.assertTrue(self.torch.allclose(model(observation), restored(observation)))
         self.assertEqual(loaded.extra_state, {"completed_batches": 2})
         self.assertEqual(training_checkpoint_extra_state(self.path), {"completed_batches": 2})
         self.assertEqual(list(self.path.parent.glob(".*.tmp")), [])
@@ -63,10 +62,8 @@ class CheckpointTests(unittest.TestCase):
             training_checkpoint_extra_state(self.path)
 
         save_training_checkpoint(self.path, self.network())
-        from src.training.value_network import ValueNetworkConfig, build_value_network
-
         with self.assertRaises(TrainingCheckpointError):
-            load_training_checkpoint(self.path, build_value_network(ValueNetworkConfig(16, 1, head="standard")))
+            load_training_checkpoint(self.path, self.network(width=16))
 
 
 if __name__ == "__main__":

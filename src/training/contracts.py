@@ -33,14 +33,6 @@ PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.valu
 ACTION_SCHEMA_VERSION = 1
 ACTION_OUTPUT_SIZE = 24
 
-# Value-network output heads. Models saved before the dueling head existed
-# have no ``head`` metadata and load as ``standard``.
-VALUE_HEAD_STANDARD = "standard"
-VALUE_HEAD_DUELING = "dueling"
-VALUE_HEADS = (VALUE_HEAD_STANDARD, VALUE_HEAD_DUELING)
-DEFAULT_NEW_MODEL_VALUE_HEAD = VALUE_HEAD_DUELING
-TRAINING_LOSS = "mse"
-
 
 CONTROL_ORDER = ("thrust", "turn_left", "turn_right", "a1", "a2")
 SHIP_TYPE_CATALOG_ORDER = tuple(SHIP_DEFINITIONS.keys())

@@ -101,6 +101,31 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
         self.assertIn("Resolve-Path -LiteralPath $PythonPath", script)
         self.assertIn("requirements-build-tools.txt", script)
 
+    def test_ai_specs_package_the_default_pilots(self):
+        for name in ("StarAI_CPUAI.spec", "StarAI_Train.spec"):
+            with self.subTest(spec=name):
+                spec = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn('project_root / "pilots" / "release"', spec)
+                self.assertIn('"pilots/release"', spec)
+
+    def test_lightweight_spec_packages_no_pilots(self):
+        spec = (PROJECT_ROOT / "StarAI.spec").read_text(encoding="utf-8")
+
+        self.assertNotIn("pilots", spec)
+        self.assertNotIn('".pth"', spec)
+
+    def test_build_script_releases_pilots_for_ai_builds_only(self):
+        script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
+
+        self.assertIn("[switch]$KeepPilots", script)
+        self.assertIn('if ($BuildName -ne "StarAI")', script)
+        self.assertIn("-m src.training.release_pilots --keep", script)
+        self.assertIn("-m src.training.release_pilots\n", script.replace("\r\n", "\n"))
+        self.assertLess(
+            script.index("src.training.release_pilots"),
+            script.index("-m PyInstaller"),
+        )
+
     def test_build_tools_requirements_do_not_pull_runtime_torch(self):
         requirements = (
             PROJECT_ROOT / "requirements-build-tools.txt"

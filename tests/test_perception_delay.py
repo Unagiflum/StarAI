@@ -379,7 +379,7 @@ class PerceptionDelayModelTests(unittest.TestCase):
     def test_model_metadata_records_the_training_conditions_not_the_players(self):
         with _delay(3), mock.patch.multiple(const, ASTEROID_COUNT=17, INPUT_REPEAT_DELAY_FRAMES=9):
             settings = metadata_from_state(
-                ship="Yehat", slot=1, description="", architecture={}, training={}
+                ship="Yehat", description="", architecture={}, training={}
             )["game_settings"]
         self.assertEqual(settings["asteroid_count"], const.DEFAULT_GAMEPLAY["asteroid_count"])
         self.assertEqual(settings["ai_repeat_key_delay"], const.AI_INPUT_REPEAT_DELAY_FRAMES)

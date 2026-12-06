@@ -5,11 +5,18 @@ from PyInstaller.utils.hooks import collect_submodules
 
 project_root = Path(SPECPATH)
 # .ttf and .txt carry the bundled monospaced font and its licence.
-asset_extensions = {".json", ".mp3", ".ogg", ".png", ".pth", ".ttf", ".txt", ".wav"}
+asset_extensions = {".json", ".mp3", ".ogg", ".png", ".ttf", ".txt", ".wav"}
 datas = [
     (str(path), str(path.parent.relative_to(project_root)))
     for path in (project_root / "src").rglob("*")
     if path.is_file() and path.suffix.lower() in asset_extensions
+]
+# The Default pilots (spec D12) and their manifest, which build.ps1 releases
+# into pilots/release from this machine's trained pilots just before building.
+datas += [
+    (str(path), "pilots/release")
+    for path in sorted((project_root / "pilots" / "release").glob("*"))
+    if path.is_file() and path.suffix.lower() in {".json", ".pth"}
 ]
 
 # Ship and ability implementations are selected from JSON and imported with

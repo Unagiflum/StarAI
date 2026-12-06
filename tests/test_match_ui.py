@@ -426,12 +426,12 @@ class BattleHudLayoutTests(unittest.TestCase):
                 mock.Mock(),
                 options=BattleDrawOptions(
                     draw_arena=False,
-                    hud_badges={1: HudBadge("simple")},
+                    hud_badges={1: HudBadge("coded")},
                 ),
             )
 
         render_text.assert_called_once_with(
-            "S",
+            "C",
             (255, 255, 255),
             max_font_size=30,
         )
@@ -442,14 +442,17 @@ class BattleHudLayoutTests(unittest.TestCase):
         )
         self.assertEqual(screen.get_at((center[0] + radius - 1, center[1]))[:3], const.P1_COLOR)
 
-    def test_ai_badge_uses_only_the_slot_number(self):
+    def test_controller_badges_show_one_letter(self):
         from src.Battle.battle_draw import (
             HUD_BADGE_CONTROLLER_FONT_SIZE,
             _hud_badge_text,
             draw_hud_badge,
         )
 
-        self.assertEqual(_hud_badge_text(HudBadge("ai", 1)), "1")
+        self.assertEqual(_hud_badge_text(HudBadge("default")), "D")
+        self.assertEqual(_hud_badge_text(HudBadge("user")), "U")
+        self.assertEqual(_hud_badge_text(HudBadge("coded")), "C")
+        self.assertIsNone(_hud_badge_text(HudBadge("ai", 1)))
         screen = pygame.Surface((100, 100))
         with mock.patch(
             "src.Battle.battle_draw._render_hud_badge_text",
@@ -459,11 +462,11 @@ class BattleHudLayoutTests(unittest.TestCase):
                 screen,
                 pygame.Rect(0, 0, 100, 100),
                 1,
-                HudBadge("ai", 1),
+                HudBadge("user"),
             )
 
         render_text.assert_called_once_with(
-            "1",
+            "U",
             (255, 255, 255),
             max_font_size=HUD_BADGE_CONTROLLER_FONT_SIZE,
         )
@@ -558,7 +561,7 @@ class BattleHudLayoutTests(unittest.TestCase):
                 screen,
                 pygame.Rect(0, 0, 100, 100),
                 1,
-                HudBadge("simple"),
+                HudBadge("coded"),
             )
 
         radius = HUD_BADGE_SIZE // 2
@@ -597,8 +600,8 @@ class BattleResumeFlowTests(unittest.TestCase):
         manager = mock.Mock()
         manager.actions_for_frame.return_value = {}
         manager.status_for_player.side_effect = lambda player: {
-            1: SimpleNamespace(kind="ai", slot=1),
-            2: SimpleNamespace(kind="simple", slot=None),
+            1: SimpleNamespace(kind="user"),
+            2: SimpleNamespace(kind="coded"),
         }[player]
         repository = mock.Mock()
         model_cache = mock.Mock()
@@ -607,7 +610,7 @@ class BattleResumeFlowTests(unittest.TestCase):
         with (
             mock.patch("src.Battle.battle.BattleSimulation", return_value=simulation),
             mock.patch(
-                "src.Battle.battle.TrainingModelRepository",
+                "src.Battle.battle.PilotRepository",
                 return_value=repository,
             ),
             mock.patch("src.Battle.battle.InferenceModelCache", return_value=model_cache),
@@ -628,10 +631,13 @@ class BattleResumeFlowTests(unittest.TestCase):
             battle.run(screen, mock.Mock(), mock.Mock(), player1_ai=True, player2_ai=True)
 
         self.assertEqual(draw.call_args.kwargs["hud_badges"], {
-            1: HudBadge("ai", 1),
-            2: HudBadge("simple"),
+            1: HudBadge("user"),
+            2: HudBadge("coded"),
         })
-        model_cache.load_initial.assert_called_once_with(repository)
+        model_cache.load_initial.assert_called_once_with(
+            repository,
+            sources=manager.pilot_sources.return_value,
+        )
         self.assertIs(
             manager_cls.call_args.kwargs["model_cache"],
             model_cache,

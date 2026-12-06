@@ -43,7 +43,7 @@ import src.const as const
 # headless simulation workers.
 BattleAIManager = None
 InferenceModelCache = None
-TrainingModelRepository = None
+PilotRepository = None
 
 CONTROL_NAMES = ("Forward", "Left", "Right", "Action 1", "Action 2")
 ACTION_ALIASES = {
@@ -63,16 +63,15 @@ SHIP_CONTROL_NAMES = {
 
 
 def _controller_hud_badges(ai_manager):
-    badges = {}
-    for player in (1, 2):
-        status = ai_manager.status_for_player(player)
-        badges[player] = HudBadge(status.kind, status.slot)
-    return badges
+    return {
+        player: HudBadge(ai_manager.status_for_player(player).kind)
+        for player in (1, 2)
+    }
 
 
-def _create_battle_ai_manager(ai_enabled, *, rng=None, model_inference_available=None):
+def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
     """Create interactive AI without importing the optional model stack eagerly."""
-    global BattleAIManager, InferenceModelCache, TrainingModelRepository
+    global BattleAIManager, InferenceModelCache, PilotRepository
     if BattleAIManager is None:
         from src.Battle.battle_ai import BattleAIManager as battle_ai_manager
 
@@ -90,31 +89,32 @@ def _create_battle_ai_manager(ai_enabled, *, rng=None, model_inference_available
             from src.training.model_loader import InferenceModelCache as model_cache_class
 
             InferenceModelCache = model_cache_class
-        if TrainingModelRepository is None:
+        if PilotRepository is None:
             from src.training.model_registry import (
-                TrainingModelRepository as model_repository_class,
+                PilotRepository as pilot_repository_class,
             )
 
-            TrainingModelRepository = model_repository_class
-        repository = TrainingModelRepository(
-            const.DEFAULT_MODELS_PATH,
+            PilotRepository = pilot_repository_class
+        repository = PilotRepository(
+            const.DEFAULT_PILOTS_PATH,
             const.MODELS_PATH,
         )
         model_cache = InferenceModelCache()
-        if any(bool(value) for value in ai_enabled.values()):
-            from src.training.ppo import session as training_session
-            from src.training.torch_backend import share_cpu_with_training
 
-            share_cpu_with_training(training_session.current().running)
-            model_cache.load_initial(repository)
-
-    return BattleAIManager(
+    manager = BattleAIManager(
         ai_enabled,
         repository=repository,
-        rng=rng,
         model_cache=model_cache,
         model_inference_available=model_inference_available,
     )
+    sources = manager.pilot_sources()
+    if model_cache is not None and sources:
+        from src.training.ppo import session as training_session
+        from src.training.torch_backend import share_cpu_with_training
+
+        share_cpu_with_training(training_session.current().running)
+        model_cache.load_initial(repository, sources=sources)
+    return manager
 
 
 def _add_battle_timing_seconds(timing_seconds, bucket, started_at):
@@ -1099,10 +1099,7 @@ def run(
         player2_ships,
         audio_service=audio_service,
     )
-    ai_manager = _create_battle_ai_manager(
-        {1: player1_ai, 2: player2_ai},
-        rng=getattr(simulation, "rng", random),
-    )
+    ai_manager = _create_battle_ai_manager({1: player1_ai, 2: player2_ai})
     ai_manager.bind_round(simulation)
     reset_ai_player_inputs(simulation, ai_manager)
     star_field = DisplayStarField(resources=simulation.resources)

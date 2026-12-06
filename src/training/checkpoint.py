@@ -1,9 +1,8 @@
 """Model files the game plays: save and load a network with its progress.
 
-A checkpoint is a torch file holding the network's weights and a small
+A checkpoint is a torch file holding a pilot's weights and a small
 ``extra_state`` mapping (``completed_batches``, which must match the model's
-metadata). Value networks from the Monte Carlo trainer and PPO pilots share
-the format, so both load through ``model_loader``.
+metadata). Pilots load through ``model_loader``.
 """
 
 from __future__ import annotations
@@ -128,10 +127,13 @@ def _load_payload(path: Path, *, map_location: Any | None = None) -> Mapping[str
 
 
 def best_action_index(model, observation: Sequence[float]) -> int:
-    """The action a model plays for one observation: its highest output
-    (a value network's best action value, or a pilot's most likely action)."""
+    """The action a pilot plays for one observation: its most likely one."""
 
-    from src.training.value_network import predict_action_values
+    import numpy as np
 
-    values = predict_action_values(model, [observation])
-    return int(values[0].argmax().item())
+    torch = torch_backend.require_torch()
+    device = next(model.parameters()).device
+    tensor = torch.as_tensor(np.asarray([observation], dtype=np.float32), device=device)
+    model.eval()
+    with torch.no_grad():
+        return int(model(tensor)[0].argmax().item())

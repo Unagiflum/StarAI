@@ -23,7 +23,7 @@
             "Yehat",
             "ZoqFotPik"
         ],
-        "ai": false
+        "controller": "human"
     },
     "Player2": {
         "ships": [
@@ -49,6 +49,6 @@
             "Yehat",
             "ZoqFotPik"
         ],
-        "ai": false
+        "controller": "human"
     }
 }

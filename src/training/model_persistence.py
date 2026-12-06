@@ -10,8 +10,8 @@ from typing import Any
 from src.persistence import EXPECTED_READ_ERRORS, atomic_copy_file, read_json
 from src.training import torch_backend
 from src.training.model_registry import (
-    SLOT_USER,
-    TrainingModelSlot,
+    SOURCE_USER,
+    StoredPilot,
     model_paths,
     previous_model_paths,
     previous_save_path,
@@ -29,7 +29,7 @@ def rotate_previous_model_save(
     """Atomically preserve a valid current pair before its next replacement."""
     checkpoint_path = Path(checkpoint_path)
     metadata_path = Path(metadata_path)
-    if _load_model_save_pair(checkpoint_path, metadata_path) is None:
+    if load_model_save_pair(checkpoint_path, metadata_path) is None:
         return False
 
     previous_checkpoint = previous_save_path(checkpoint_path)
@@ -39,53 +39,46 @@ def rotate_previous_model_save(
     return True
 
 
-def resolve_model_save(slot: TrainingModelSlot) -> TrainingModelSlot:
-    """Use the previous save when the current checkpoint/metadata pair is bad."""
+def resolve_model_save(pilot: StoredPilot) -> StoredPilot:
+    """Use the previous save when the player's current checkpoint/metadata
+    pair is bad."""
     if (
-        slot.source != SLOT_USER
-        or slot.pth_path is None
+        pilot.source != SOURCE_USER
+        or pilot.pth_path is None
         or torch_backend.get_torch() is None
     ):
-        return slot
+        return pilot
 
-    directory = slot.pth_path.parent
-    current_checkpoint, current_metadata = model_paths(
-        directory,
-        slot.ship,
-        slot.slot,
-    )
-    previous_checkpoint, previous_metadata = previous_model_paths(
-        directory,
-        slot.ship,
-        slot.slot,
-    )
+    directory = pilot.pth_path.parent
+    current_checkpoint, current_metadata = model_paths(directory, pilot.ship)
+    previous_checkpoint, previous_metadata = previous_model_paths(directory, pilot.ship)
     if not previous_checkpoint.exists() or not previous_metadata.exists():
-        return slot
+        return pilot
 
-    current = _load_model_save_pair(current_checkpoint, current_metadata)
+    current = load_model_save_pair(current_checkpoint, current_metadata)
     if current is not None:
-        return _slot_for_pair(slot, current_checkpoint, current_metadata, current)
+        return _pilot_for_pair(pilot, current_checkpoint, current_metadata, current)
 
-    previous = _load_model_save_pair(previous_checkpoint, previous_metadata)
+    previous = load_model_save_pair(previous_checkpoint, previous_metadata)
     if previous is not None:
-        return _slot_for_pair(
-            slot,
+        return _pilot_for_pair(
+            pilot,
             previous_checkpoint,
             previous_metadata,
             previous,
         )
-    return slot
+    return pilot
 
 
-def _slot_for_pair(
-    slot: TrainingModelSlot,
+def _pilot_for_pair(
+    pilot: StoredPilot,
     checkpoint_path: Path,
     metadata_path: Path,
     metadata: Mapping[str, Any],
-) -> TrainingModelSlot:
+) -> StoredPilot:
     description = metadata.get("description", "")
     return replace(
-        slot,
+        pilot,
         description=description if isinstance(description, str) else "",
         pth_path=checkpoint_path,
         metadata_path=metadata_path,
@@ -93,10 +86,12 @@ def _slot_for_pair(
     )
 
 
-def _load_model_save_pair(
+def load_model_save_pair(
     checkpoint_path: Path,
     metadata_path: Path,
 ) -> Mapping[str, Any] | None:
+    """The metadata of a checkpoint and metadata pair from the same save, or
+    None if they don't match or can't be read."""
     try:
         if checkpoint_path.stat().st_size <= 0:
             return None

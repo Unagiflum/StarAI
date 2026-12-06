@@ -347,7 +347,7 @@ class TrainingScreenTests(unittest.TestCase):
     def make_trained(self, ship):
         from src.training.model_registry import model_paths, pilot_training_state_path
 
-        model, metadata = model_paths(const.MODELS_PATH, ship, 1)
+        model, metadata = model_paths(const.MODELS_PATH, ship)
         model.parent.mkdir(parents=True, exist_ok=True)
         for path in (model, metadata, pilot_training_state_path(model)):
             path.write_text("x", encoding="utf-8")

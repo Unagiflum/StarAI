@@ -13,17 +13,20 @@ from src.Battle.battle import (
     reset_ai_player_inputs,
 )
 from src.Battle.battle_ai import (
+    BaselineBattleController,
     BattleAIManager,
     BattleControllerStatus,
-    FallbackController,
+    TrainedModelController,
     controls_for_action_index,
-    load_battle_ai_model,
 )
+from src.persistence import atomic_write_json
 from src.training.model_loader import (
     InferenceModelCache,
     InferenceModelLoadError,
     LoadedInferenceModel,
     InferenceModelKey,
+    is_playable,
+    load_inference_model,
     validate_schema_metadata,
 )
 from src.training.contracts import (
@@ -34,33 +37,25 @@ from src.training.contracts import (
     PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
 )
 from src.training.model_registry import (
-    TrainingModelRepository,
+    PilotRepository,
     metadata_from_state,
-    model_architecture_metadata,
+    model_paths,
 )
-
-
-class SequenceRng:
-    def __init__(self, values):
-        self.values = list(values)
-
-    def random(self):
-        return self.values.pop(0)
+from src.training.pilot_network import pilot_architecture_metadata
 
 
 class StaticInferenceModelCache:
+    """Pilots that load, by (ship, source), and the errors of those that don't."""
+
     def __init__(self, entries=(), errors=None):
-        self.entries = {
-            (entry.key.ship, entry.key.slot): entry
-            for entry in entries
-        }
+        self.entries = {(entry.key.ship, entry.key.source): entry for entry in entries}
         self.errors = dict(errors or {})
 
-    def entry_for(self, ship, slot):
-        return self.entries.get((str(ship), int(slot)))
+    def load_pilot(self, pilot):
+        return self.entries.get((pilot.ship, pilot.source))
 
-    def error_for(self, ship, slot):
-        return self.errors.get((str(ship), int(slot)))
+    def error_for(self, ship, source):
+        return self.errors.get((str(ship), source))
 
 
 def make_ship(name, player, position=(4000, 4000), rotation=0.0):
@@ -74,8 +69,50 @@ def make_ship(name, player, position=(4000, 4000), rotation=0.0):
     )
 
 
+def write_pilot(directory, ship, *, architecture=None, description="PPO pilot"):
+    """A stored pilot's two files, with placeholder weights."""
+
+    pth_path, metadata_path = model_paths(directory, ship)
+    pth_path.parent.mkdir(parents=True, exist_ok=True)
+    pth_path.write_bytes(b"checkpoint")
+    atomic_write_json(
+        metadata_path,
+        metadata_from_state(
+            ship=ship,
+            description=description,
+            architecture=architecture or pilot_architecture_metadata(hidden_layer_width=8, hidden_layer_count=1),
+            training={},
+        ),
+    )
+
+
+def loaded_entry(pilot, model):
+    return LoadedInferenceModel(
+        key=InferenceModelKey(pilot.ship, pilot.source),
+        model=model,
+        pilot=pilot,
+        description=pilot.description,
+    )
+
+
+def earthling_battle():
+    return SimpleNamespace(
+        player1=make_ship("Earthling", 1),
+        player2=make_ship("Chenjesu", 2),
+    )
+
+
 class BattleAIModelResolutionTests(unittest.TestCase):
-    def test_simple_ai_manager_does_not_require_training_dependencies(self):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.repository = PilotRepository(root / "release", root / "user")
+
+    def manager(self, controller, cache):
+        return BattleAIManager({1: controller}, repository=self.repository, model_cache=cache)
+
+    def test_coded_ai_manager_does_not_require_training_dependencies(self):
         script = """
 import builtins
 from types import SimpleNamespace
@@ -93,7 +130,7 @@ builtins.__import__ = import_without_training_dependencies
 from src.Battle.battle import _create_battle_ai_manager
 
 manager = _create_battle_ai_manager(
-    {1: False, 2: True},
+    {1: "human", 2: "user"},
     model_inference_available=False,
 )
 simulation = SimpleNamespace(
@@ -115,7 +152,7 @@ simulation = SimpleNamespace(
     ),
 )
 manager.bind_round(simulation)
-assert manager.status_for_player(2).kind == "baseline"
+assert manager.status_for_player(2).kind == "coded"
 actions = manager.actions_for_frame(simulation)[2]
 assert set(actions) == {"forward", "left", "right", "action1", "action2"}
 """
@@ -163,153 +200,138 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
             )
 
     def test_model_loading_uses_preferred_device_for_inference(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            slot = self._write_user_slot(repository, "Earthling", 1, "Default")
-            model = mock.Mock()
+        write_pilot(self.repository.user_dir, "Earthling")
+        pilot = self.repository.user_pilot("Earthling")
+        model = mock.Mock()
 
-            with (
-                mock.patch(
-                    "src.training.model_loader.torch_backend.get_torch",
-                    return_value=object(),
-                ),
-                mock.patch(
-                    "src.training.model_loader.torch_backend.preferred_device",
-                    return_value="cuda",
-                ),
-                mock.patch(
-                    "src.training.model_loader.build_value_network",
-                    return_value=model,
-                ) as build_network,
-                mock.patch(
-                    "src.training.model_loader.load_training_checkpoint"
-                ) as load_checkpoint,
-            ):
-                loaded = load_battle_ai_model(slot)
+        with (
+            mock.patch(
+                "src.training.model_loader.torch_backend.get_torch",
+                return_value=object(),
+            ),
+            mock.patch(
+                "src.training.model_loader.torch_backend.preferred_device",
+                return_value="cuda",
+            ),
+            mock.patch(
+                "src.training.model_loader.build_pilot_network",
+                return_value=model,
+            ) as build_network,
+            mock.patch(
+                "src.training.model_loader.load_training_checkpoint"
+            ) as load_checkpoint,
+        ):
+            loaded = load_inference_model(pilot)
 
         self.assertIs(loaded.model, model)
         build_network.assert_called_once()
         self.assertEqual(build_network.call_args.kwargs["device"], "cuda")
         load_checkpoint.assert_called_once_with(
-            slot.pth_path,
+            pilot.pth_path,
             model,
             map_location="cuda",
         )
         model.eval.assert_called_once_with()
 
-    def test_default_model_priority_precedes_first_non_default_slot(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            self._write_user_slot(repository, "Earthling", 1, "Aggressive")
-            preferred_slot = self._write_user_slot(repository, "Earthling", 2, "Default")
-            fallback_slot = repository.slot_for("Earthling", 1)
-            cache = StaticInferenceModelCache(
-                (
-                    self._loaded_entry(preferred_slot, object()),
-                    self._loaded_entry(fallback_slot, object()),
-                )
-            )
+    def test_only_pilots_load(self):
+        write_pilot(
+            self.repository.user_dir,
+            "Earthling",
+            architecture={"input_size": OBSERVATION_INPUT_SIZE, "hidden_layer_width": 8, "hidden_layer_count": 1},
+        )
+        pilot = self.repository.user_pilot("Earthling")
 
-            manager = BattleAIManager(
-                {1: True},
-                repository=repository,
-                model_cache=cache,
-            )
-            simulation = SimpleNamespace(
-                player1=make_ship("Earthling", 1),
-                player2=make_ship("Chenjesu", 2),
-            )
+        self.assertFalse(is_playable(pilot))
+        with mock.patch("src.training.model_loader.torch_backend.get_torch", return_value=object()):
+            with self.assertRaisesRegex(InferenceModelLoadError, "not a pilot"):
+                load_inference_model(pilot)
 
-            manager.bind_round(simulation)
-
-        self.assertEqual(manager.label_for_player(1), "Earthling-02")
-        self.assertEqual(
-            manager.status_for_player(1),
-            BattleControllerStatus("ai", 2),
+    def test_user_trained_flies_the_players_pilot(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        write_pilot(self.repository.user_dir, "Earthling")
+        user, default = self.repository.user_pilot("Earthling"), self.repository.default_pilot("Earthling")
+        model = object()
+        manager = self.manager(
+            "user",
+            StaticInferenceModelCache((loaded_entry(user, model), loaded_entry(default, object()))),
         )
 
-    def test_default_load_failure_falls_back_to_first_loadable_model(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            self._write_user_slot(repository, "Earthling", 1, "Default")
-            backup_slot = self._write_user_slot(repository, "Earthling", 3, "Backup")
-            cache = StaticInferenceModelCache(
-                (self._loaded_entry(backup_slot, object()),),
-                errors={("Earthling", 1): "bad checkpoint"},
-            )
+        manager.bind_round(earthling_battle())
 
-            manager = BattleAIManager(
-                {1: True},
-                repository=repository,
-                model_cache=cache,
-            )
-            simulation = SimpleNamespace(
-                player1=make_ship("Earthling", 1),
-                player2=make_ship("Chenjesu", 2),
-            )
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("user"))
+        self.assertEqual(manager.label_for_player(1), "User-Trained")
+        self.assertIs(manager._controllers[1].model, model)
 
-            manager.bind_round(simulation)
+    def test_user_trained_falls_back_to_the_default_pilot_ship_by_ship(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        default = self.repository.default_pilot("Earthling")
+        manager = self.manager("user", StaticInferenceModelCache((loaded_entry(default, object()),)))
 
-        self.assertEqual(manager.label_for_player(1), "Earthling-03")
+        manager.bind_round(earthling_battle())
+
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("default"))
+        self.assertEqual(manager.label_for_player(1), "Default")
+        self.assertEqual(manager.load_failures[1], ())
+
+    def test_default_flies_the_default_pilot_even_with_a_players_pilot(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        write_pilot(self.repository.user_dir, "Earthling")
+        user, default = self.repository.user_pilot("Earthling"), self.repository.default_pilot("Earthling")
+        model = object()
+        manager = self.manager(
+            "default",
+            StaticInferenceModelCache((loaded_entry(user, object()), loaded_entry(default, model))),
+        )
+
+        manager.bind_round(earthling_battle())
+
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("default"))
+        self.assertIs(manager._controllers[1].model, model)
+
+    def test_a_pilot_that_fails_to_load_falls_back_and_is_reported(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        write_pilot(self.repository.user_dir, "Earthling")
+        default = self.repository.default_pilot("Earthling")
+        manager = self.manager(
+            "user",
+            StaticInferenceModelCache(
+                (loaded_entry(default, object()),),
+                errors={("Earthling", "user"): "bad checkpoint"},
+            ),
+        )
+
+        manager.bind_round(earthling_battle())
+
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("default"))
         self.assertIn("bad checkpoint", manager.load_failures[1][0])
 
-    def test_load_failure_results_in_fallback_label(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            self._write_user_slot(repository, "Earthling", 1, "Default")
-            manager = BattleAIManager(
-                {1: True},
-                repository=repository,
-                model_cache=StaticInferenceModelCache(
-                    errors={("Earthling", 1): "nope"},
-                ),
-            )
-            simulation = SimpleNamespace(
-                player1=make_ship("Earthling", 1),
-                player2=make_ship("Chenjesu", 2),
-            )
+    def test_a_ship_without_pilots_flies_the_coded_ai(self):
+        manager = self.manager("user", StaticInferenceModelCache())
+        simulation = earthling_battle()
 
-            manager.bind_round(simulation)
+        manager.bind_round(simulation)
 
-        self.assertEqual(manager.label_for_player(1), "None found")
-        self.assertEqual(
-            manager.status_for_player(1),
-            BattleControllerStatus("baseline"),
-        )
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("coded"))
+        self.assertEqual(manager.label_for_player(1), "Coded")
         self.assertEqual(
             set(manager.actions_for_frame(simulation)[1]),
             {"forward", "left", "right", "action1", "action2"},
         )
 
-    def test_pytorch_unavailable_results_in_fallback_without_crashing(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            self._write_user_slot(repository, "Earthling", 1, "Default")
-            model_cache = InferenceModelCache()
-            simulation = SimpleNamespace(
-                player1=make_ship("Earthling", 1),
-                player2=make_ship("Chenjesu", 2),
-            )
+    def test_pytorch_unavailable_results_in_coded_ai_without_crashing(self):
+        write_pilot(self.repository.user_dir, "Earthling")
+        model_cache = InferenceModelCache()
 
-            with mock.patch("src.training.torch_backend._torch", None):
-                model_cache.load_initial(repository)
-                manager = BattleAIManager(
-                    {1: True},
-                    repository=repository,
-                    model_cache=model_cache,
-                )
-                manager.bind_round(simulation)
+        with mock.patch("src.training.torch_backend._torch", None):
+            model_cache.load_initial(self.repository)
+            manager = BattleAIManager({1: "user"}, repository=self.repository, model_cache=model_cache)
+            manager.bind_round(earthling_battle())
 
-        self.assertEqual(manager.label_for_player(1), "None found")
+        self.assertEqual(manager.label_for_player(1), "Coded")
         self.assertIn("PyTorch unavailable", manager.load_failures[1][0])
 
     def test_human_player_has_no_label(self):
-        manager = BattleAIManager({1: False, 2: True})
+        manager = BattleAIManager({1: "human", 2: "user"}, model_inference_available=False)
 
         self.assertIsNone(manager.label_for_player(1))
         self.assertEqual(
@@ -317,25 +339,46 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
             BattleControllerStatus("human"),
         )
 
-    def _write_user_slot(self, repository, ship, slot, description):
-        metadata = metadata_from_state(
-            ship=ship,
-            slot=slot,
-            description=description,
-            architecture=model_architecture_metadata(8, 1),
-            training={"regimen": {"rounds_per_batch": 1}},
-        )
-        model_slot = repository.create_or_update_user_model(metadata)
-        model_slot.pth_path.write_bytes(b"checkpoint")
-        return model_slot
+    def test_the_battle_loads_only_the_pilots_its_controllers_can_fly(self):
+        for controllers, sources in (
+            ({1: "user", 2: "coded"}, ("default", "user")),
+            ({1: "default", 2: "human"}, ("default",)),
+            ({1: "coded", 2: "human"}, ()),
+        ):
+            with self.subTest(controllers=controllers):
+                manager = BattleAIManager(controllers, model_inference_available=False)
+                self.assertEqual(manager.pilot_sources(), sources)
 
-    def _loaded_entry(self, slot, model):
-        return LoadedInferenceModel(
-            key=InferenceModelKey(slot.ship, slot.slot),
-            model=model,
-            slot=slot,
-            description=slot.description,
-        )
+    def test_a_pilot_that_fails_mid_battle_hands_the_ship_to_the_coded_ai(self):
+        manager = BattleAIManager({1: "user"}, model_inference_available=False)
+        simulation = earthling_battle()
+        manager._controllers[1] = TrainedModelController(1, mock.Mock())
+        manager._statuses[1] = BattleControllerStatus("user")
+
+        with (
+            mock.patch.object(TrainedModelController, "actions_for_frame", side_effect=RuntimeError("bad")),
+            mock.patch.object(
+                BaselineBattleController, "actions_for_frame", return_value=controls_for_action_index(1)
+            ),
+        ):
+            actions = manager.actions_for_frame(simulation)
+
+        self.assertIsInstance(manager._controllers[1], BaselineBattleController)
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("coded"))
+        self.assertTrue(actions[1]["forward"])
+
+    def test_coded_ai_that_fails_idles_a_frame_and_starts_afresh(self):
+        manager = BattleAIManager({1: "coded"}, model_inference_available=False)
+        simulation = earthling_battle()
+        manager.bind_round(simulation)
+        failing = manager._controllers[1]
+
+        with mock.patch.object(BaselineBattleController, "actions_for_frame", side_effect=RuntimeError("bad")):
+            actions = manager.actions_for_frame(simulation)
+
+        self.assertFalse(any(actions[1].values()))
+        self.assertIsNot(manager._controllers[1], failing)
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("coded"))
 
 
 class PilotPressureTests(unittest.TestCase):
@@ -383,62 +426,7 @@ class PilotPressureTests(unittest.TestCase):
         self.assertEqual(len(ledger.events), 1)
 
 
-class BattleAIFallbackControllerTests(unittest.TestCase):
-    def test_fallback_faces_enemy_and_holds_forward(self):
-        controller = FallbackController(1, rng=SequenceRng([1.0, 1.0]))
-        simulation = SimpleNamespace(
-            player1=make_ship("Earthling", 1, position=(4000, 4000), rotation=0.0),
-            player2=make_ship("Chenjesu", 2, position=(4100, 4000), rotation=0.0),
-        )
-
-        actions = controller.actions_for_frame(simulation)
-
-        self.assertTrue(actions["forward"])
-        self.assertFalse(actions["left"])
-        self.assertTrue(actions["right"])
-        self.assertFalse(actions["action1"])
-        self.assertFalse(actions["action2"])
-
-    def test_fallback_button_probabilities_toggle_hold_state(self):
-        controller = FallbackController(1, rng=SequenceRng([0.0, 0.0, 1.0, 1.0]))
-        simulation = SimpleNamespace(
-            player1=make_ship("Earthling", 1, position=(4000, 4000), rotation=0.0),
-            player2=make_ship("Chenjesu", 2, position=(4000, 3900), rotation=0.0),
-        )
-
-        first = controller.actions_for_frame(simulation)
-        second = controller.actions_for_frame(simulation)
-
-        self.assertTrue(first["action1"])
-        self.assertTrue(first["action2"])
-        self.assertTrue(second["action1"])
-        self.assertTrue(second["action2"])
-
-    def test_fallback_releases_controls_when_enemy_is_dead(self):
-        controller = FallbackController(1, rng=SequenceRng([]))
-        controller.action1_held = True
-        controller.action2_held = True
-        enemy = make_ship("Chenjesu", 2)
-        enemy.currently_alive = False
-        enemy.current_hp = 0
-        simulation = SimpleNamespace(
-            player1=make_ship("Earthling", 1),
-            player2=enemy,
-        )
-
-        actions = controller.actions_for_frame(simulation)
-
-        self.assertEqual(
-            actions,
-            {
-                "forward": False,
-                "left": False,
-                "right": False,
-                "action1": False,
-                "action2": False,
-            },
-        )
-
+class BattleAIControlsTests(unittest.TestCase):
     def test_training_action_index_maps_to_battle_controls(self):
         self.assertEqual(
             controls_for_action_index(15),

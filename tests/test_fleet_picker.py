@@ -20,6 +20,7 @@ from src.Menus.pick_fleet import (
     PICKER_CAPACITY,
     PICKER_CELL_COLOR,
     PICKER_CELL_GAP,
+    PICKER_PILOT_DOT_COLORS,
     ShipPickerModal,
     fleet_control_rects,
 )
@@ -593,16 +594,13 @@ class ShipPickerModalTests(unittest.TestCase):
             )
         )
 
-    def test_catalog_draws_model_count_dots_below_cost(self):
+    def _dot_colors(self, sources):
+        """The colours of the two dots below Earthling's cost, for a ship
+        with pilots of ``sources``."""
+
         catalog = {"Earthling": SimpleNamespace(cost=11, ship_type="Cruiser")}
         sprites = {"Earthling": pygame.Surface((20, 10), pygame.SRCALPHA)}
-        picker = ShipPickerModal(
-            1,
-            0,
-            catalog,
-            sprites,
-            model_counts={"Earthling": 2},
-        )
+        picker = ShipPickerModal(1, 0, catalog, sprites, pilot_sources={"Earthling": sources})
         screen = pygame.Surface((Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT))
 
         old_mouse_pos = pygame.mouse.get_pos
@@ -617,27 +615,26 @@ class ShipPickerModalTests(unittest.TestCase):
             pygame.mouse.get_pos = old_mouse_pos
 
         cell_rect = picker.cell_rects[0]
-        cost_surface = picker.cost_font.render(
-            "11", True, Const.SHIP_CATALOG_COST_COLOR
-        )
+        cost_surface = picker.cost_font.render("11", True, Const.SHIP_CATALOG_COST_COLOR)
         dot_top = cell_rect.top + 2 + cost_surface.get_height() + 2
-        first_dot = pygame.Rect(cell_rect.left + 2, dot_top, 4, 4)
-        second_dot = pygame.Rect(cell_rect.left + 8, dot_top, 4, 4)
+        colors = []
+        for left in (cell_rect.left + 2, cell_rect.left + 8):
+            dot = pygame.Rect(left, dot_top, 4, 4)
+            found = {
+                screen.get_at((x, y))[:3]
+                for x in range(dot.left, dot.right)
+                for y in range(dot.top, dot.bottom)
+            }
+            colors.append(next((color for color in PICKER_PILOT_DOT_COLORS.values() if color in found), None))
+        return colors
 
-        self.assertTrue(
-            any(
-                screen.get_at((x, y))[:3] == (0, 255, 0)
-                for x in range(first_dot.left, first_dot.right)
-                for y in range(first_dot.top, first_dot.bottom)
-            )
-        )
-        self.assertTrue(
-            any(
-                screen.get_at((x, y))[:3] == (0, 255, 0)
-                for x in range(second_dot.left, second_dot.right)
-                for y in range(second_dot.top, second_dot.bottom)
-            )
-        )
+    def test_catalog_draws_a_dot_per_pilot_below_the_cost(self):
+        default, user = PICKER_PILOT_DOT_COLORS["default"], PICKER_PILOT_DOT_COLORS["user"]
+
+        self.assertEqual(self._dot_colors({"default", "user"}), [default, user])
+        self.assertEqual(self._dot_colors({"user"}), [user, None])
+        self.assertEqual(self._dot_colors({"default"}), [default, None])
+        self.assertEqual(self._dot_colors(set()), [None, None])
 
     def test_catalog_larger_than_grid_is_rejected(self):
         catalog = {

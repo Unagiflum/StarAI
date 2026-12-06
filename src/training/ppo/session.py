@@ -61,12 +61,12 @@ class TrainingSession:
     def pausing(self) -> bool:
         return self.running and self.process.pausing
 
-    def start(self, schedule_file: Path, bundled_dir: Path, user_dir: Path) -> None:
+    def start(self, schedule_file: Path, default_dir: Path, user_dir: Path) -> None:
         from src.training.ppo.service import TrainingProcess
 
         self.run_finished = False
         self.failed = False
-        self.process = TrainingProcess(schedule_file, bundled_dir, user_dir)
+        self.process = TrainingProcess(schedule_file, default_dir, user_dir)
         if not self._exit_hook:
             # Exit hooks run last registered first: this one, registered
             # after multiprocessing's (which waits for the process), stops

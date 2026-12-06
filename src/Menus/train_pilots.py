@@ -39,6 +39,7 @@ from src.training.ppo.schedule import (
     EXPLOITERS_FIRST_AT,
     MAIN,
     RUN_ITERATIONS_RANGE,
+    STAGE_DEFAULT,
     TURN_ITERATIONS_RANGE,
     Estimate,
     estimates,
@@ -542,7 +543,12 @@ class TrainingScreen:
         if not force and now - self.progress_read_at < PROGRESS_REFRESH_SECONDS:
             return
         self.progress_read_at = now
-        self.progress = {ship: read_progress(ship, const.MODELS_PATH) for ship in SHIP_TYPE_CATALOG_ORDER}
+        # A ship without a pilot of its own stands where its Default pilot
+        # is, which its training starts from (spec D12).
+        self.progress = {
+            ship: read_progress(ship, const.MODELS_PATH, const.DEFAULT_PILOTS_PATH)
+            for ship in SHIP_TYPE_CATALOG_ORDER
+        }
         self.trained = {ship: pilot_files.is_trained(const.MODELS_PATH, ship) for ship in SHIP_TYPE_CATALOG_ORDER}
         self.exploiter_check = pilot_files.latest_exploiter_check(const.MODELS_PATH)
         if self.running:
@@ -566,7 +572,7 @@ class TrainingScreen:
             self._refresh_progress(force=True)
             self.schedule = self._plan().start_run(self._iterations())
         save_schedule(self.schedule)
-        self.session.start(schedule_path(), const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
+        self.session.start(schedule_path(), const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
         self._log("Training started.")
 
     def _back(self):
@@ -828,6 +834,8 @@ class TrainingScreen:
                     label = f"{label} {int(done or 0)}/{int(total)}"
             elif progress.stage == "ppo":
                 label = "Training"
+            elif progress.stage == STAGE_DEFAULT:
+                label = "Starting"
             else:
                 label = "Copying"
             return label + ("..." if self.pausing else ""), ACTIVE_COLOR
@@ -835,7 +843,7 @@ class TrainingScreen:
             return "-", INACTIVE_COLOR
         if self.schedule.in_run and progress.copied and progress.iteration >= self.schedule.target(ship):
             return "Done", ui.WHITE
-        if progress.stage == "waiting" or self.running or not self.schedule.in_run:
+        if progress.stage in ("waiting", STAGE_DEFAULT) or self.running or not self.schedule.in_run:
             return "Waiting", ui.WHITE
         return "Paused", ui.WHITE
 

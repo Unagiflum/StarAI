@@ -85,8 +85,7 @@ class ConfigurationPathTests(unittest.TestCase):
                     left_fleet, right_fleet, sprites, ships_data
                 )
 
-        self.assertIsInstance(left_ai, bool)
-        self.assertIsInstance(right_ai, bool)
+        self.assertEqual((left_ai, right_ai), ("human", "human"))
         self.assertTrue(left_fleet.ships)
         self.assertTrue(right_fleet.ships)
 

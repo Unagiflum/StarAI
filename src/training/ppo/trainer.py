@@ -1,4 +1,5 @@
-"""Train one ship's pilot: copy its baseline, then improve it with PPO.
+"""Train one ship's pilot: start from its Default pilot or a copy of its
+baseline, then improve it with PPO.
 
 Progress lives beside the model the game plays (spec D6): ``<Ship>-NN.pth``
 and ``.json`` are the pilot; ``<Ship>-NN.ppo.pth`` holds the copy, critic,
@@ -9,14 +10,16 @@ A ship moves through two stages:
 
 1. Copy: fly the baseline and record its actions, then train a pilot to
    choose them, adding fights where the pilot flies stretches itself so it
-   learns what to do after its own mistakes (``COPY_ROUNDS``).
+   learns what to do after its own mistakes (``COPY_ROUNDS``). A ship with
+   a Default pilot (spec D12) skips this: training starts from that pilot,
+   at its iteration, unless told to start from the baseline.
 2. PPO: each iteration flies ``FIGHTS_PER_ITERATION`` fights against the
    baselines and updates the pilot on them (``learner.PPOLearner``).
 
-The slot holds the playable pilot, not the newest: the copy at first, then
-each checked pilot (at the end of every turn) that does at least
-as well as it on the same fights (``consider_playable``). The newest lives in
-the training state.
+The user's pilot file holds the playable pilot, not the newest: the copy or
+the Default pilot at first, then each checked pilot (at the end of every
+turn) that does at least as well as it on the same fights
+(``consider_playable``). The newest lives in the training state.
 """
 
 from __future__ import annotations
@@ -41,8 +44,9 @@ from src.training import torch_backend
 from src.training.baseline import arena, deployment
 from src.training.contracts import OBSERVATION_INPUT_SIZE, SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import (
-    TrainingModelRepository,
-    TrainingModelSlot,
+    PilotRepository,
+    StoredPilot,
+    has_weights,
     metadata_from_state,
     model_basename,
     model_paths,
@@ -128,8 +132,9 @@ def pilot_from_arrays(arrays: Mapping[str, Any]) -> PilotWeights:
     )
 
 
-class SlotInUseError(RuntimeError):
-    """The slot holds a model that isn't a pilot; it must be moved first."""
+class PilotInUseError(RuntimeError):
+    """The user's pilot file holds a model training didn't write; it must be
+    moved first."""
 
 
 class Paused(Exception):
@@ -163,16 +168,38 @@ def collect(pool, function, jobs, should_abort: Callable[[], bool], each=None) -
     return results
 
 
-def is_pilot_slot(slot: TrainingModelSlot) -> bool:
-    metadata = slot.metadata if isinstance(slot.metadata, Mapping) else {}
+def is_pilot(stored: StoredPilot) -> bool:
+    metadata = stored.metadata if isinstance(stored.metadata, Mapping) else {}
     return is_pilot_architecture(metadata.get("architecture"))
 
 
-def back_up_slot(repository: TrainingModelRepository, ship: str, slot: int) -> Path | None:
-    """Move every file of a user slot to ``models_backup`` beside the models
-    folder; return the folder they went to."""
+def flyable_pilot(stored: StoredPilot) -> PilotWeights:
+    """A stored pilot as weights that read today's observations. A pilot of
+    an older schema gains the newer inputs with zero weights."""
 
-    base = model_basename(ship, slot)
+    from src.training.model_loader import load_inference_model
+
+    loaded = load_inference_model(stored, device_choice="cpu")
+    network = getattr(loaded.model, "inner", loaded.model)
+    return PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
+
+
+def stored_iteration(stored: StoredPilot) -> int:
+    """The iteration a stored pilot's metadata says it reached."""
+
+    metadata = stored.metadata if isinstance(stored.metadata, Mapping) else {}
+    progress = metadata.get("progress") if isinstance(metadata.get("progress"), Mapping) else {}
+    try:
+        return max(0, int(progress.get("completed_batches", 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def back_up_user_pilot(repository: PilotRepository, ship: str) -> Path | None:
+    """Move every file of the user's pilot to ``models_backup`` beside the
+    models folder; return the folder they went to."""
+
+    base = model_basename(ship)
     user_dir = repository.user_dir
     files = [
         path
@@ -188,8 +215,8 @@ def back_up_slot(repository: TrainingModelRepository, ship: str, slot: int) -> P
     return target
 
 
-def moved_line(repository: TrainingModelRepository, ship: str, slot: int, moved: Path | None) -> str:
-    """The log line for a backed-up slot, naming the folder from the game's
+def moved_line(repository: PilotRepository, ship: str, moved: Path | None) -> str:
+    """The log line for a backed-up pilot, naming the folder from the game's
     data folder (the full path doesn't fit the training screen's log)."""
 
     shown = moved
@@ -198,7 +225,7 @@ def moved_line(repository: TrainingModelRepository, ship: str, slot: int, moved:
             shown = moved.relative_to(repository.user_dir.parent)
         except ValueError:
             pass
-    return f"Moved the old {model_basename(ship, slot)} to {shown}"
+    return f"Moved the old {model_basename(ship)} to {shown}"
 
 
 def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
@@ -279,8 +306,8 @@ def summarize(rows) -> dict[str, float]:
 
 class PilotChecks:
     """A ship's pilot against every baseline, paired with the baseline flying
-    the same fights. Needs no slot and no training state, so any pilot the
-    game can play can be checked: bundled, installed by hand or in training.
+    the same fights. Needs no training state, so any pilot the game can play
+    can be checked: the Default pilot, one installed by hand or in training.
 
     ``status`` hears progress as ``ShipTraining``'s does.
     """
@@ -405,12 +432,12 @@ class PilotChecks:
 
 # Net harm differences this small are ties.
 TIE_TOLERANCE = 1e-9
-# Per-fight results kept in a check, left out of the slot's metadata.
+# Per-fight results kept in a check, left out of the pilot's metadata.
 CHECK_ROW_KEYS = ("nets", "baseline_nets")
 
 
 def without_rows(result: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """A check without its per-fight results, for the slot's metadata."""
+    """A check without its per-fight results, for the pilot's metadata."""
 
     if result is None:
         return None
@@ -461,12 +488,15 @@ def sample_evenly(count: int, most: int) -> np.ndarray:
 
 
 class ShipTraining:
-    """One ship's pilot training in one slot.
+    """One ship's pilot training, into the user's pilot files.
+
+    A new pilot starts from the ship's Default pilot when it has one (spec
+    D12), or with ``from_baseline`` from a copy of its baseline.
 
     With ``role`` ``ROLE_EXPLOITER`` it trains an exploiter instead: a pilot
     started from the main pilot's copy and trained only against the other
     ships' current pilots, which joins the opponent pool when done. An
-    exploiter has no slot; its state lives in the pool folder.
+    exploiter has no pilot file; its state lives in the pool folder.
 
     ``status`` hears what it is doing, for the training screen: a word and,
     where there are steps, how many are done of how many (``"Panel", 340,
@@ -476,22 +506,22 @@ class ShipTraining:
     def __init__(
         self,
         ship: str,
-        slot: int = 1,
         *,
-        repository: TrainingModelRepository | None = None,
+        repository: PilotRepository | None = None,
         device: str | None = None,
         log: Callable[[str], None] = print,
         replace_existing: bool = False,
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
         status: Callable[[str, int | None, int | None], None] | None = None,
+        from_baseline: bool = False,
     ):
         if ship not in SHIP_TYPE_CATALOG_ORDER:
             raise ValueError(f"unknown ship {ship!r}")
         self.ship = ship
-        self.slot = int(slot)
-        self.repository = repository or TrainingModelRepository(
-            const.DEFAULT_MODELS_PATH, const.MODELS_PATH
+        self.from_baseline = bool(from_baseline)
+        self.repository = repository or PilotRepository(
+            const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
         )
         torch = torch_backend.require_torch()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -499,9 +529,7 @@ class ShipTraining:
         self.status = status or (lambda text, done=None, total=None: None)
         self.pool = pool
         self.role = role
-        self.model_path, self.metadata_path = model_paths(
-            self.repository.user_dir, ship, self.slot
-        )
+        self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
         main_state_path = pilot_training_state_path(self.model_path)
         if role == ROLE_EXPLOITER:
             if pool is None:
@@ -509,7 +537,7 @@ class ShipTraining:
             self.state_path = pool.ship_directory(ship) / "exploiter.ppo.pth"
         else:
             self.state_path = main_state_path
-            self._check_slot(replace_existing)
+            self._check_user_pilot(replace_existing)
         self.state = self._load_state()
         self._check_inputs()
         if role == ROLE_EXPLOITER and self.state["copy"] is None:
@@ -532,22 +560,18 @@ class ShipTraining:
         # drops the work after it.
         self.saved_at: float | None = None
 
-    # ----- slot and state -----------------------------------------------
+    # ----- the user's pilot and state ------------------------------------
 
-    def _check_slot(self, replace_existing: bool) -> None:
-        current = self.repository.slot_for(self.ship, self.slot)
-        if current.is_bundled:
-            raise SlotInUseError(
-                f"{model_basename(self.ship, self.slot)} is bundled with the game and read-only"
-            )
+    def _check_user_pilot(self, replace_existing: bool) -> None:
+        current = self.repository.user_pilot(self.ship)
         # A model this training didn't write (an older network, or a pilot
         # installed by hand) is moved aside, never overwritten.
         if current.is_user and not self.state_path.exists():
             if not replace_existing:
-                kind = "a pilot without training state" if is_pilot_slot(current) else "a model that isn't a pilot"
-                raise SlotInUseError(f"{model_basename(self.ship, self.slot)} holds {kind}")
-            moved = back_up_slot(self.repository, self.ship, self.slot)
-            self.log(moved_line(self.repository, self.ship, self.slot, moved))
+                kind = "a pilot without training state" if is_pilot(current) else "a model that isn't a pilot"
+                raise PilotInUseError(f"{model_basename(self.ship)} holds {kind}")
+            moved = back_up_user_pilot(self.repository, self.ship)
+            self.log(moved_line(self.repository, self.ship, moved))
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
@@ -592,9 +616,17 @@ class ShipTraining:
     def iteration(self) -> int:
         return int(self.state["iteration"])
 
+    def pilot_name(self, iteration: int) -> str:
+        """How the log names the pilot of ``iteration``."""
+
+        started = self.state.get("default_iteration")
+        if started is not None and int(iteration) == int(started):
+            return "the Default pilot"
+        return pilot_name(iteration)
+
     def _save(self, pilot: PilotWeights, *, note: str) -> None:
         """Write the playable pilot for the game, then the state to continue
-        from. ``pilot`` is the newest; the slot gets the playable pilot
+        from. ``pilot`` is the newest; the user's pilot file gets the playable pilot
         (``playable_pilot``), which is ``pilot`` until a check has chosen
         one."""
 
@@ -634,10 +666,9 @@ class ShipTraining:
                 "net_difference": champion.get("net_difference"),
                 "net_half_width": champion.get("net_half_width"),
             }
-            note = f"{note}; flies {pilot_name(champion['iteration'])}"
+            note = f"{note}; flies {self.pilot_name(champion['iteration'])}"
         metadata = metadata_from_state(
             ship=self.ship,
-            slot=self.slot,
             description=PILOT_DESCRIPTION,
             architecture=pilot.architecture(),
             training={
@@ -704,21 +735,21 @@ class ShipTraining:
         compared = playable_comparison(champion, result) if champion else None
         if champion and compared is None:
             self.log(
-                f"{self.ship} {pilot_name(iteration)} flew other fights than the playable "
-                f"{pilot_name(champion['iteration'])}; it plays now"
+                f"{self.ship} {self.pilot_name(iteration)} flew other fights than the playable "
+                f"{self.pilot_name(champion['iteration'])}; it plays now"
             )
         elif compared is not None:
             difference, half = compared
             # A tie plays the newer pilot; rounding mustn't make it a loss.
             if difference < -TIE_TOLERANCE:
                 self.log(
-                    f"{self.ship} {pilot_name(iteration)} vs the playable {pilot_name(champion['iteration'])}: "
-                    f"{difference:+.3f} ±{half:.3f}; it stays out of play"
+                    f"{self.ship} {self.pilot_name(iteration)} vs the playable "
+                    f"{self.pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it stays out of play"
                 )
                 return False
             self.log(
-                f"{self.ship} {pilot_name(iteration)} vs the playable {pilot_name(champion['iteration'])}: "
-                f"{difference:+.3f} ±{half:.3f}; it plays now"
+                f"{self.ship} {self.pilot_name(iteration)} vs the playable "
+                f"{self.pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it plays now"
             )
         self.state["champion"] = {
             "iteration": iteration,
@@ -741,6 +772,49 @@ class ShipTraining:
         self.consider_playable(result, copy)
 
     # ----- stages ---------------------------------------------------------
+
+    def default_start(self) -> tuple[PilotWeights, int] | None:
+        """The Default pilot a new pilot starts from, and its iteration; None
+        to copy the baseline instead (none, one that won't load, an
+        exploiter, or ``from_baseline``)."""
+
+        if self.from_baseline or self.role != ROLE_MAIN:
+            return None
+        stored = self.repository.default_pilot(self.ship)
+        if not has_weights(stored):
+            return None
+        try:
+            pilot = flyable_pilot(stored)
+        except Exception as error:
+            self.log(f"{self.ship}'s Default pilot can't be read ({error}); copying the baseline instead")
+            return None
+        return pilot, stored_iteration(stored)
+
+    def start_from_default(self, pool, pilot: PilotWeights, iteration: int) -> None:
+        """Start from the Default pilot at its ``iteration``: it is the
+        policy, the pilot PPO strays from, and the playable pilot until a
+        checked one does at least as well. The critic is new, so the policy
+        waits ``WARMUP_ITERATIONS`` for it, as after a copy."""
+
+        began = time.time()
+        self.state["copy"] = pilot_arrays(pilot)
+        self.state["stage"] = STAGE_PPO
+        self.state["iteration"] = int(iteration)
+        self.state["default_iteration"] = int(iteration)
+        self.learner = ppo_learner.PPOLearner(pilot, device=self.device)
+        self.log(f"{self.ship} starts from the Default pilot at iteration {iteration}")
+        result = self.evaluate_pilot(pool, self._pilot_file(pilot, "default"))
+        self.state["evaluations"].append(result)
+        self._report(result, "Default pilot")
+        self.consider_playable(result, pilot)
+        self._spent(began)
+        self._save(pilot, note="the Default pilot")
+
+    def warmup_until(self) -> int:
+        """The first iteration the policy learns at: after the critic's
+        warmup, counted from where this pilot's training began."""
+
+        return int(self.state.get("default_iteration") or 0) + ppo_learner.WARMUP_ITERATIONS
 
     def make_copy(self, pool, should_stop: Callable[[], bool] = lambda: False) -> bool:
         """Copy the baseline; return False if stopped before it finished."""
@@ -859,7 +933,7 @@ class ShipTraining:
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
         )
-        stats = self.learner.update(fights, iteration)
+        stats = self.learner.update(fights, iteration, warmup_until=self.warmup_until())
         self.state["iteration"] = iteration + 1
         record = {"iteration": iteration + 1, **asdict(stats), "fly_seconds": flown,
                   "learn_seconds": time.time() - began - flown}
@@ -911,7 +985,12 @@ class ShipTraining:
         if should_abort is not None:
             self.checks.should_abort = should_abort
         if self.stage == STAGE_COPY:
-            if not self.make_copy(pool, should_pause or should_stop) or should_stop():
+            start = self.default_start()
+            if start is not None:
+                self.start_from_default(pool, *start)
+                if should_stop():
+                    return
+            elif not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
         if self.role == ROLE_EXPLOITER:
             target_iterations = min(int(target_iterations), EXPLOITER_ITERATIONS)
@@ -1082,7 +1161,7 @@ def _write_state(path: Path, state: Mapping[str, Any]) -> None:
 FINAL_TESTS_FILE = "final_tests.json"
 
 
-def final_tests(repository: TrainingModelRepository) -> list[dict[str, Any]]:
+def final_tests(repository: PilotRepository) -> list[dict[str, Any]]:
     path = repository.user_dir / FINAL_TESTS_FILE
     try:
         found = read_json(path) if path.exists() else []
@@ -1091,31 +1170,28 @@ def final_tests(repository: TrainingModelRepository) -> list[dict[str, Any]]:
     return [item for item in found if isinstance(item, Mapping)] if isinstance(found, list) else []
 
 
-def check_slot(
+def check_pilot(
     ship: str,
-    slot: int,
     pool,
     *,
-    repository: TrainingModelRepository | None = None,
+    default: bool = False,
+    repository: PilotRepository | None = None,
     final: bool = False,
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
-    """Check the pilot the game would fly from a slot against every baseline
-    (``PilotChecks``): bundled, installed by hand or in training, with or
+    """Check against every baseline (``PilotChecks``) the pilot the game
+    flies for User-Trained, or with ``default`` the Default pilot: with or
     without training state. With ``final``, on the final-test seeds, and the
     test is recorded (``FINAL_TESTS_FILE``)."""
 
-    from src.training.model_loader import load_inference_model
-
-    repository = repository or TrainingModelRepository(const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
-    current = repository.slot_for(ship, slot)
+    repository = repository or PilotRepository(const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
+    current = repository.default_pilot(ship)
+    if not default:
+        user = repository.user_pilot(ship)
+        current = user if user.exists else current
     if not current.exists:
-        raise SlotInUseError(f"{model_basename(ship, slot)} holds no model")
-    loaded = load_inference_model(current, device_choice="cpu")
-    # A pilot of an older schema comes wrapped to read its first inputs; it
-    # flies here with zero weights on the newer ones.
-    network = getattr(loaded.model, "inner", loaded.model)
-    pilot = PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
+        raise PilotInUseError(f"{ship} has no {'Default ' if default else ''}pilot")
+    pilot = flyable_pilot(current)
     metadata = current.metadata if isinstance(current.metadata, Mapping) else {}
     progress = metadata.get("progress") if isinstance(metadata.get("progress"), Mapping) else {}
     training = metadata.get("training") if isinstance(metadata.get("training"), Mapping) else {}
@@ -1140,7 +1216,6 @@ def check_slot(
         tests = final_tests(repository)
         tests.append({
             "ship": ship,
-            "slot": int(slot),
             "source": current.source,
             "description": current.description,
             "iteration": progress.get("completed_batches"),
@@ -1157,40 +1232,35 @@ def check_slot(
 def install_pilot(
     ship: str,
     pilot: PilotWeights,
-    slot: int = 1,
     *,
-    repository: TrainingModelRepository | None = None,
+    repository: PilotRepository | None = None,
     description: str = PILOT_DESCRIPTION,
     note: str = "",
     replace_existing: bool = False,
     log: Callable[[str], None] = print,
 ) -> Path:
-    """Put ``pilot`` in a slot for the game to play, without training state.
+    """Make ``pilot`` the user's pilot for ``ship``, without training state.
 
     A pilot read before the perception delay input existed gains it with a
     zero weight.
     """
 
-    from src.training.contracts import OBSERVATION_INPUT_SIZE
     from src.training.checkpoint import save_training_checkpoint
 
-    repository = repository or TrainingModelRepository(const.DEFAULT_MODELS_PATH, const.MODELS_PATH)
-    current = repository.slot_for(ship, slot)
-    if current.is_bundled:
-        raise SlotInUseError(f"{model_basename(ship, slot)} is bundled with the game and read-only")
+    repository = repository or PilotRepository(const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
+    current = repository.user_pilot(ship)
     if current.is_user:
         if not replace_existing:
-            raise SlotInUseError(f"{model_basename(ship, slot)} already holds a model")
-        moved = back_up_slot(repository, ship, slot)
-        log(moved_line(repository, ship, slot, moved))
+            raise PilotInUseError(f"{model_basename(ship)} already holds a model")
+        moved = back_up_user_pilot(repository, ship)
+        log(moved_line(repository, ship, moved))
     pilot = pilot.with_input_size(OBSERVATION_INPUT_SIZE)
-    model_path, metadata_path = model_paths(repository.user_dir, ship, slot)
+    model_path, metadata_path = model_paths(repository.user_dir, ship)
     save_training_checkpoint(model_path, pilot.to_network(), extra_state={"completed_batches": 0})
     atomic_write_json(
         metadata_path,
         metadata_from_state(
             ship=ship,
-            slot=slot,
             description=description,
             architecture=pilot.architecture(),
             training={"method": "ppo", "note": note},

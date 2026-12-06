@@ -1,6 +1,9 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
+    # Package the Default pilots already in pilots\release without
+    # refreshing them from this machine's trained pilots (AI builds only).
+    [switch]$KeepPilots,
     [string]$BuildName = "StarAI",
     [string]$PythonPath
 )
@@ -36,6 +39,21 @@ try {
         & $Python -m unittest discover -s tests
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "Tests failed; continuing with the build."
+        }
+    }
+
+    # The AI builds fly the Default pilots (spec D12): release this machine's
+    # checked pilots into pilots\release, or with -KeepPilots check the ones
+    # there, before packaging them. The lightweight build has no PyTorch to
+    # fly them.
+    if ($BuildName -ne "StarAI") {
+        if ($KeepPilots) {
+            & $Python -m src.training.release_pilots --keep
+        } else {
+            & $Python -m src.training.release_pilots
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Releasing the Default pilots failed."
         }
     }
 

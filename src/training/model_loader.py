@@ -1,4 +1,4 @@
-"""Shared read-only inference model loading for trained ship models."""
+"""Shared read-only inference loading for the pilots battles fly."""
 
 from __future__ import annotations
 
@@ -15,32 +15,28 @@ from src.training.contracts import (
     ACTION_SCHEMA_VERSION,
     OBSERVATION_INPUT_SIZES,
     PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
-    VALUE_HEAD_STANDARD,
     OBSERVATION_INPUT_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
 )
-from src.training.pilot_network import build_pilot_network, is_pilot_architecture
+from src.training.pilot_network import (
+    build_pilot_network,
+    is_pilot_architecture,
+    normalize_pilot_architecture,
+)
 from src.training.model_registry import (
-    MODEL_SLOT_COUNT,
-    SLOT_EMPTY,
-    TrainingModelRepository,
-    TrainingModelSlot,
-    model_architecture_metadata,
-    model_slot_has_checkpoint,
-    normalize_architecture_metadata,
+    PILOT_SOURCES,
+    PilotRepository,
+    StoredPilot,
+    has_weights,
 )
 from src.training.model_persistence import resolve_model_save
 from src.training.checkpoint import load_training_checkpoint
-from src.training.value_network import (
-    build_value_network,
-    value_network_config_from_architecture,
-)
 
 
 @dataclass(frozen=True)
 class InferenceModelKey:
     ship: str
-    slot: int
+    source: str
     device: str = torch_backend.DEVICE_AUTO
 
 
@@ -48,7 +44,7 @@ class InferenceModelKey:
 class LoadedInferenceModel:
     key: InferenceModelKey
     model: Any
-    slot: TrainingModelSlot
+    pilot: StoredPilot
     description: str
     metadata: Mapping[str, Any] = field(default_factory=dict)
     completed_batches: int | None = None
@@ -64,11 +60,11 @@ class InferenceModelCacheDiagnostics:
 
 
 class InferenceModelLoadError(RuntimeError):
-    """Raised when a trained model cannot be loaded for read-only inference."""
+    """Raised when a pilot cannot be loaded for read-only inference."""
 
 
 class InferenceModelCache:
-    """Process-local cache of loaded read-only inference models."""
+    """Process-local cache of loaded read-only pilots, by ship and source."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -77,32 +73,36 @@ class InferenceModelCache:
 
     def load_initial(
         self,
-        repository: TrainingModelRepository,
+        repository: PilotRepository,
         *,
+        sources: Iterable[str] = PILOT_SOURCES,
         ships: Iterable[str] = SHIP_TYPE_CATALOG_ORDER,
     ) -> None:
-        """Load all available model slots that are not already cached."""
+        """Load every stored pilot of ``sources`` not already cached."""
 
+        sources = tuple(sources)
         for ship_name in ships:
-            for slot_number in range(1, MODEL_SLOT_COUNT + 1):
-                key = InferenceModelKey(str(ship_name), int(slot_number))
+            for source in sources:
+                key = InferenceModelKey(str(ship_name), source)
                 with self._lock:
                     if key in self._entries:
                         continue
-                slot = repository.slot_for(key.ship, key.slot)
-                if slot.source == SLOT_EMPTY or not model_slot_has_checkpoint(slot):
-                    continue
-                self.load_slot(slot)
+                pilot = repository.pilot(key.ship, source)
+                if has_weights(pilot):
+                    self.load_pilot(pilot)
 
-    def load_slot(self, slot: TrainingModelSlot) -> LoadedInferenceModel | None:
-        key = InferenceModelKey(str(slot.ship), int(slot.slot))
+    def load_pilot(self, pilot: StoredPilot) -> LoadedInferenceModel | None:
+        key = InferenceModelKey(str(pilot.ship), pilot.source)
         with self._lock:
             cached = self._entries.get(key)
             if cached is not None:
                 return cached
+        return self.replace_pilot(pilot)
 
+    def replace_pilot(self, pilot: StoredPilot) -> LoadedInferenceModel | None:
+        key = InferenceModelKey(str(pilot.ship), pilot.source)
         try:
-            loaded = load_inference_model(slot)
+            loaded = load_inference_model(pilot)
         except Exception as exc:
             with self._lock:
                 self._last_errors[key] = str(exc)
@@ -113,36 +113,13 @@ class InferenceModelCache:
             self._last_errors.pop(key, None)
         return loaded
 
-    def replace_slot(self, slot: TrainingModelSlot) -> LoadedInferenceModel | None:
-        key = InferenceModelKey(str(slot.ship), int(slot.slot))
-        try:
-            loaded = load_inference_model(slot)
-        except Exception as exc:
-            with self._lock:
-                self._last_errors[key] = str(exc)
-            return None
-
-        with self._lock:
-            self._entries[key] = loaded
-            self._last_errors.pop(key, None)
-        return loaded
-
-    def entry_for(self, ship: str, slot: int) -> LoadedInferenceModel | None:
-        key = InferenceModelKey(str(ship), int(slot))
+    def entry_for(self, ship: str, source: str) -> LoadedInferenceModel | None:
+        key = InferenceModelKey(str(ship), source)
         with self._lock:
             return self._entries.get(key)
 
-    def entries_for_ship(self, ship: str) -> tuple[LoadedInferenceModel, ...]:
-        ship_name = str(ship)
-        with self._lock:
-            return tuple(
-                self._entries[key]
-                for key in sorted(self._entries, key=lambda item: item.slot)
-                if key.ship == ship_name
-            )
-
-    def error_for(self, ship: str, slot: int) -> str | None:
-        key = InferenceModelKey(str(ship), int(slot))
+    def error_for(self, ship: str, source: str) -> str | None:
+        key = InferenceModelKey(str(ship), source)
         with self._lock:
             return self._last_errors.get(key)
 
@@ -150,7 +127,7 @@ class InferenceModelCache:
         with self._lock:
             return InferenceModelCacheDiagnostics(
                 loaded_keys=tuple(
-                    sorted(self._entries, key=lambda item: (item.ship, item.slot))
+                    sorted(self._entries, key=lambda item: (item.ship, item.source))
                 ),
                 last_errors=dict(self._last_errors),
                 entries=dict(self._entries),
@@ -158,39 +135,31 @@ class InferenceModelCache:
 
 
 def load_inference_model(
-    slot: TrainingModelSlot,
+    pilot: StoredPilot,
     *,
     device_choice: str | None = torch_backend.DEVICE_AUTO,
 ) -> LoadedInferenceModel:
-    """Build, load, and freeze one trained model for read-only inference."""
+    """Build, load, and freeze one pilot for read-only inference."""
 
-    slot = resolve_model_save(slot)
-    if slot.pth_path is None or not slot.pth_path.exists():
+    pilot = resolve_model_save(pilot)
+    if pilot.pth_path is None or not pilot.pth_path.exists():
         raise InferenceModelLoadError("missing weights")
-    if slot.pth_path.stat().st_size <= 0:
+    if pilot.pth_path.stat().st_size <= 0:
         raise InferenceModelLoadError("empty weights")
     if torch_backend.get_torch() is None:
         raise InferenceModelLoadError("PyTorch unavailable")
 
-    metadata = metadata_for_slot(slot)
+    metadata = metadata_for_pilot(pilot)
     validate_schema_metadata(metadata)
-    architecture = normalize_architecture_metadata(
-        metadata.get(
-            "architecture",
-            model_architecture_metadata(128, 2, head=VALUE_HEAD_STANDARD),
-        )
-    )
+    architecture = metadata.get("architecture")
+    if not is_pilot_architecture(architecture):
+        raise InferenceModelLoadError("not a pilot")
+    architecture = normalize_pilot_architecture(architecture)
     try:
         device = torch_backend.training_device(device_choice)
-        if is_pilot_architecture(architecture):
-            model = build_pilot_network(architecture, device=device)
-            load_training_checkpoint(slot.pth_path, model, map_location=device)
-            input_size = int(architecture["input_size"])
-        else:
-            config = value_network_config_from_architecture(architecture)
-            model = build_value_network(config, device=device)
-            load_training_checkpoint(slot.pth_path, model, map_location=device)
-            input_size = config.input_size
+        model = build_pilot_network(architecture, device=device)
+        load_training_checkpoint(pilot.pth_path, model, map_location=device)
+        input_size = int(architecture["input_size"])
         if input_size != OBSERVATION_INPUT_SIZE:
             model = _reading_first_inputs(model, input_size)
         model.eval()
@@ -199,18 +168,35 @@ def load_inference_model(
 
     return LoadedInferenceModel(
         key=InferenceModelKey(
-            str(slot.ship),
-            int(slot.slot),
+            str(pilot.ship),
+            pilot.source,
             torch_backend.training_device_key(device_choice),
         ),
         model=model,
-        slot=slot,
-        description=slot.description,
+        pilot=pilot,
+        description=pilot.description,
         metadata=metadata,
         completed_batches=completed_batches_from_metadata(metadata),
-        checkpoint_size=checkpoint_size(slot.pth_path),
-        checkpoint_mtime_ns=checkpoint_mtime_ns(slot.pth_path),
+        checkpoint_size=checkpoint_size(pilot.pth_path),
+        checkpoint_mtime_ns=checkpoint_mtime_ns(pilot.pth_path),
     )
+
+
+def is_playable(pilot: StoredPilot) -> bool:
+    """Whether the game can fly a stored pilot, judged from its files without
+    loading it: weights, pilot metadata and observations and actions the
+    game still reads. Loading can still fail on a damaged file."""
+
+    if not has_weights(pilot):
+        return False
+    metadata = metadata_for_pilot(pilot)
+    if not is_pilot_architecture(metadata.get("architecture")):
+        return False
+    try:
+        validate_schema_metadata(metadata)
+    except (InferenceModelLoadError, TypeError, ValueError):
+        return False
+    return True
 
 
 def _reading_first_inputs(model, input_size: int):
@@ -231,13 +217,13 @@ def _reading_first_inputs(model, input_size: int):
     return FirstInputs(model, input_size)
 
 
-def metadata_for_slot(slot: TrainingModelSlot) -> Mapping[str, Any]:
-    if isinstance(slot.metadata, Mapping):
-        return slot.metadata
-    if slot.metadata_path is None or not slot.metadata_path.exists():
+def metadata_for_pilot(pilot: StoredPilot) -> Mapping[str, Any]:
+    if isinstance(pilot.metadata, Mapping):
+        return pilot.metadata
+    if pilot.metadata_path is None or not pilot.metadata_path.exists():
         return {}
     try:
-        metadata = read_json(slot.metadata_path)
+        metadata = read_json(pilot.metadata_path)
     except EXPECTED_READ_ERRORS:
         return {}
     return metadata if isinstance(metadata, Mapping) else {}

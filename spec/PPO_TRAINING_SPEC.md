@@ -186,6 +186,9 @@ the first run):
 
 ### D6. PPO pilots go in slot 1 as the default AI
 
+(Slots are gone since 2026-12-06: a ship has one pilot of the user's and one
+Default pilot. D12 replaces the slot and bundled-model rules below.)
+
 Start with the trained Yehat. Each later ship follows when it is trained.
 
 The Yehat pilot has been in the user's slot 1 since 2026-12-04, for play-testing.
@@ -197,30 +200,29 @@ ordinary game model. The old network is in
   are empty.
 - Pilots rescale their inputs (a mean and spread per input, clipped at ±10).
   The model file and loader need to support that.
-- Battles pick a ship's bundled model first, then its slots in order, and fly
-  the baseline if there is none.
+- Battles picked a ship's bundled model first, then its slots in order, and
+  flew the baseline if there was none. D12 replaces this.
 - Move the 24 remaining old networks from slot 1 to a backup folder. Ships without a pilot
   yet then fly the baseline instead of a much weaker network.
-- A model bundled in `src/Models` hides the user's model in the same slot and
-  can't be trained. Shipping pilots with the game needs the user's own model to
-  win instead.
+- A model bundled in `src/Models` hid the user's model in the same slot and
+  couldn't be trained. D12 has the user's own pilot win instead.
 - To resume training, a ship also needs its critic and optimizer state. Keep
   that in a separate file from the model the game plays.
-- **The slot holds the best checked pilot, not the newest** (decided
+- **The user's pilot is the best checked pilot, not the newest** (decided
   2026-12-05). The first run wrote every iteration to the slot, so the game
   flew whatever came last: the Earthling's iteration 10 scored −0.18 ± 0.13
   against its baseline where its copy had scored −0.05 ± 0.12. Now the copy
   plays first. Each check (at the end of every turn, on the same 200 fights) keeps
   each fight's net harm, and a checked pilot replaces the playable one if it
   does at least as well on those fights, fight by fight; a tie plays the
-  newer. The newest pilot lives in the training state. The slot's metadata
+  newer. The newest pilot lives in the training state. The pilot's metadata
   names the playable iteration (`training.playable`), and its progress is
   still the training's, which the schedule reads.
 - Picking the best of many checks on the same fights flatters the winner, so
   the final-test seeds (2000–2009, 1,000 fights) judge the chosen pilot:
-  `python -m src.training.ppo evaluate <Ship> --final`. It checks any pilot
-  the game can fly from a slot (bundled, installed by hand or in training);
-  it used to refuse all but slots with training state. Each final test is
+  `python -m src.training.ppo evaluate <Ship> --final` (with `--default`, the
+  Default pilot). It checks any pilot the game can fly (installed by hand or
+  in training); it used to refuse all but pilots with training state. Each final test is
   recorded in `final_tests.json` beside the user's models, and a ship's next
   one says how often it has met the final seeds: a pilot chosen after seeing
   them is no longer fairly tested by them.
@@ -319,8 +321,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The schedule, and each ship's progress, survive closing the game. The
   schedule is `pilot_training.json` in the user's data; a ship's training
   state is `<Ship>-01.ppo.pth` beside its model.
-- A ship's first turn moves whatever its slot holds (an old network, or a pilot
-  installed by hand) to `models_backup`, then makes a fresh copy of its
+- A ship's first turn moves whatever the user's pilot file holds (an old
+  network, or a pilot installed by hand) to `models_backup`, then starts from
+  the ship's Default pilot if it has one (D12), or makes a fresh copy of its
   baseline. The Yehat prototype is retrained this way, with the new reward
   (D10), rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
@@ -380,10 +383,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   button, in the table's font, cut with "..." to fit. Clicking it opens the
   log; hovering shows the whole line and the log's path.
 - A red x at the right of a ship with training of its own deletes it, after a
-  confirmation, when no run is under way: the slot's pilot, metadata, previous
+  confirmation, when no run is under way: the user's pilot, metadata, previous
   save and training state, and the ship's opponent-pool folder (its
-  snapshots, exploiter and exploiter checks). The game flies the bundled pilot
-  again. Delete All (typing "Yes" to confirm) does it for every ship, removes
+  snapshots, exploiter and exploiter checks). The game flies the Default pilot
+  again, if the ship has one. Delete All (typing "Yes" to confirm) does it for every ship, removes
   the whole pool and clears the schedule. Pilots installed by hand, without
   training state, stay.
 - The rows are the turn order: ticked ships train top to bottom. A ship is
@@ -604,6 +607,52 @@ rule into training rather than rely on checks):
   - Each iteration's log line gives the quiet cost paid per fight, and each
     panel's line the P90 across all its fights.
 
+### D12. Default pilots ship with the game; the player picks who flies
+
+Decided 2026-12-06.
+
+- **A ship has at most two pilots**: the **Default** pilot released with the
+  game, and the player's **User-Trained** pilot. Slots 2 to 4 are gone; the
+  file names keep `-01` (`<Ship>-01.pth` and `.json`). The Monte Carlo value
+  network code is gone too: a file that isn't a pilot doesn't load.
+- **Each player picks who flies**, on a four-stop selector on the fleet
+  screen: Default, User-Trained, Coded (the baseline) and Human. A pilot stop
+  is offered if even one ship has such a pilot the game can fly; otherwise it
+  is greyed out, keeping the layout. Ship by ship, User-Trained falls back to
+  Default and then Coded, and Default to Coded. A saved choice
+  (`"controller"` in `fleets.json`) is kept while greyed out; the knob shows
+  the stop it falls back to. Older files' `"ai": true` read as User-Trained
+  and `"baseline"` as Coded.
+- **The battle badge says who is flying**: D, U or C, or the human icon. A
+  pilot that fails mid-battle hands over to the coded AI, which shows C; if
+  that fails too the ship idles.
+- **The ship picker marks pilots** with dots: green for a Default pilot,
+  amber for the player's.
+- **Default pilots live in `pilots/release`** beside `src` (git-ignored):
+  source runs fly them, and the AI builds package them at the same place in
+  the bundle (`const.DEFAULT_PILOTS_PATH`). The plain build has no PyTorch to
+  fly them and packages none.
+- **Releasing.** `python -m src.training.release_pilots` refreshes the folder
+  from the user's pilots. A pilot qualifies once a check has chosen it
+  (`training.playable`) and the game still reads its observations and actions;
+  a ship whose pilot doesn't keeps its earlier Default pilot. Every copy is
+  read back, and a pair that changed while it was copied (training may be
+  running) is copied again, up to 3 times. Any fault stops the release and
+  leaves the folder as it was. `manifest.json` records each pilot's origin,
+  iteration, check and SHA-256. `--keep` only checks the folder.
+- **The AI builds release first.** `build.ps1` runs the release before
+  PyInstaller for StarAI_CPUAI and StarAI_Train; `-KeepPilots` checks the
+  released pilots without refreshing them. The packaged smoke test loads every
+  Default pilot.
+- **Training starts from the Default pilot** when the ship has one and no
+  pilot of the user's: it skips the copy, warms the critic up for 3
+  iterations from there, and the Default pilot is the first champion, so the
+  user's pilot replaces it only by doing at least as well fight by fight
+  (D6). The schedule counts the Default pilot's iterations as done.
+  `python -m src.training.ppo train <Ship> --from-baseline` copies the
+  baseline instead.
+- Not done: seeding the opponent pool (D8) with Default pilots.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -650,7 +699,7 @@ involved.
 | 2 | Game settings: 64 directions, delay slider, repeat-key delay (D1–D3) | | Done |
 | 3 | PPO trainer in the source, with the delay input and the reward (D2, D5, D10) | 2 | Done: `src/training/ppo`, `src/training/pilot_network.py` |
 | 4 | Training schedule and screen, opponent pool and panel, pace (D7, D8, D11) | 3 | Done; a 10-iteration Yehat run in the packaged game worked. Quiet cost and clock, the screen's new layout, turns of iterations, runs without catch-up, a check at every turn's end, exploiter phases, and deleting pilots, added 2026-12-05 |
-| 5 | Train the ships and promote them to slot 1 (D6) | 4, and the user's fights against the Yehat (D9) | Not started |
+| 5 | Train the ships and release them as Default pilots (D6, D12) | 4, and the user's fights against the Yehat (D9) | Not started |
 | 6 | Remove the Monte Carlo code, settings and tests (D5) | 4 | Done: old models still play; checkpoints are `src/training/checkpoint.py` |
 
 A smoke run of phase 3 (the Yehat, in a scratch models folder) made a copy in

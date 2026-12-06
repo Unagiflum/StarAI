@@ -274,7 +274,17 @@ class PPOLearner:
             out[index] = float(value)
         return out
 
-    def update(self, fights: Sequence[Fight], iteration: int, *, generator=None) -> UpdateStats:
+    def update(
+        self,
+        fights: Sequence[Fight],
+        iteration: int,
+        *,
+        generator=None,
+        warmup_until: int = WARMUP_ITERATIONS,
+    ) -> UpdateStats:
+        """Update on ``fights``, the fights of ``iteration``. Before
+        ``warmup_until`` only the critic learns: a pilot started from a
+        Default pilot at a later iteration has a new critic too."""
         torch = self.torch
         functional = torch.nn.functional
         device = self.device
@@ -306,7 +316,7 @@ class PPOLearner:
         keep = torch.from_numpy(trainable_samples(fights)).to(device)
         stray = stray_weight(iteration)
         approximate_kl = strayed = 0.0
-        stopped = iteration < WARMUP_ITERATIONS
+        stopped = iteration < int(warmup_until)
         policy_updated = False
         for _ in range(EPOCHS):
             order = keep[torch.randperm(len(keep), device=device, generator=generator)]

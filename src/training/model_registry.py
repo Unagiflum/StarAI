@@ -1,4 +1,12 @@
-"""Persistence for training model placeholders and metadata."""
+"""Where pilots live and what their metadata says (spec D6, D12).
+
+A ship has at most two pilots the game can fly: the Default pilot released
+with the game (``const.DEFAULT_PILOTS_PATH``, read-only) and the player's own
+trained pilot (``const.MODELS_PATH``). Each is a pair of files,
+``<Ship>-01.pth`` (the network) and ``<Ship>-01.json`` (its metadata); the
+``-01`` is from when a ship had four model slots. Which one flies is the
+player's choice (``configuration.CONTROLLERS``).
+"""
 
 from __future__ import annotations
 
@@ -7,33 +15,31 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import src.const as const
-from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
+from src.persistence import EXPECTED_READ_ERRORS, read_json
 from src.training.contracts import (
-    ACTION_OUTPUT_SIZE,
     ACTION_SCHEMA_METADATA,
     ACTION_SCHEMA_VERSION,
-    DEFAULT_NEW_MODEL_VALUE_HEAD,
-    PLAYABLE_OBSERVATION_INPUT_SIZES,
     OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
     SHIP_TYPE_CATALOG_ORDER,
-    TRAINING_LOSS,
-    VALUE_HEAD_STANDARD,
-    VALUE_HEADS,
 )
+from src.training.pilot_network import is_pilot_architecture, normalize_pilot_architecture
 
 
-MODEL_SLOT_COUNT = 4
 MODEL_METADATA_VERSION = 2
-SLOT_EMPTY = "empty"
-SLOT_BUNDLED = "bundled"
-SLOT_USER = "user"
+# The number in every pilot's file names.
+PILOT_FILE_NUMBER = 1
+SOURCE_EMPTY = "empty"
+SOURCE_DEFAULT = "default"
+SOURCE_USER = "user"
+PILOT_SOURCES = (SOURCE_DEFAULT, SOURCE_USER)
 
 
 @dataclass(frozen=True)
-class TrainingModelSlot:
+class StoredPilot:
+    """One of a ship's pilots on disk, or ``SOURCE_EMPTY`` if it has none."""
+
     ship: str
-    slot: int
     source: str
     description: str = ""
     pth_path: Path | None = None
@@ -42,24 +48,24 @@ class TrainingModelSlot:
 
     @property
     def exists(self) -> bool:
-        return self.source in (SLOT_BUNDLED, SLOT_USER)
+        return self.source in PILOT_SOURCES
 
     @property
-    def is_bundled(self) -> bool:
-        return self.source == SLOT_BUNDLED
+    def is_default(self) -> bool:
+        return self.source == SOURCE_DEFAULT
 
     @property
     def is_user(self) -> bool:
-        return self.source == SLOT_USER
+        return self.source == SOURCE_USER
 
 
-def model_basename(ship: str, slot: int) -> str:
-    """Return the user-visible model basename, such as ``Arilou-01``."""
-    return f"{ship.replace(' ', '')}-{slot:02d}"
+def model_basename(ship: str) -> str:
+    """The pilot's file name without its extension, such as ``Arilou-01``."""
+    return f"{ship.replace(' ', '')}-{PILOT_FILE_NUMBER:02d}"
 
 
-def model_paths(directory: Path, ship: str, slot: int) -> tuple[Path, Path]:
-    base = Path(directory) / model_basename(ship, slot)
+def model_paths(directory: Path, ship: str) -> tuple[Path, Path]:
+    base = Path(directory) / model_basename(ship)
     return base.with_suffix(".pth"), base.with_suffix(".json")
 
 
@@ -69,13 +75,9 @@ def previous_save_path(path: Path) -> Path:
     return path.with_name(f"_{path.name}")
 
 
-def previous_model_paths(directory: Path, ship: str, slot: int) -> tuple[Path, Path]:
-    pth_path, metadata_path = model_paths(directory, ship, slot)
+def previous_model_paths(directory: Path, ship: str) -> tuple[Path, Path]:
+    pth_path, metadata_path = model_paths(directory, ship)
     return previous_save_path(pth_path), previous_save_path(metadata_path)
-
-
-def replay_checkpoint_path(model_path: Path) -> Path:
-    return Path(model_path).with_suffix(".replay.pth")
 
 
 def pilot_training_state_path(model_path: Path) -> Path:
@@ -83,66 +85,6 @@ def pilot_training_state_path(model_path: Path) -> Path:
     the game plays (spec D6)."""
 
     return Path(model_path).with_suffix(".ppo.pth")
-
-
-def model_architecture_metadata(
-    hidden_layer_width: int,
-    hidden_layer_count: int,
-    *,
-    optimizer: str = "adam",
-    loss: str = TRAINING_LOSS,
-    head: str = DEFAULT_NEW_MODEL_VALUE_HEAD,
-    input_size: int = OBSERVATION_INPUT_SIZE,
-) -> dict[str, Any]:
-    """Return architecture metadata; new models default to the dueling head."""
-
-    return {
-        "input_size": int(input_size),
-        "hidden_layer_width": int(hidden_layer_width),
-        "hidden_layer_count": int(hidden_layer_count),
-        "output_count": ACTION_OUTPUT_SIZE,
-        "activation": "relu",
-        "output_activation": None,
-        "optimizer": optimizer,
-        "loss": loss,
-        "head": head,
-    }
-
-
-def normalize_architecture_metadata(architecture: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize stored architecture metadata.
-
-    A missing ``head`` means the model predates dueling heads. Loss is a
-    training choice rather than a weight layout, so every model now records the
-    current training loss. A model saved before the perception delay input
-    keeps its legacy input size. Pilots (spec D6) keep their own layout.
-    """
-
-    from src.training.pilot_network import (
-        is_pilot_architecture,
-        normalize_pilot_architecture,
-    )
-
-    if is_pilot_architecture(architecture):
-        return normalize_pilot_architecture(architecture)
-    width = architecture.get("hidden_layer_width", architecture.get("hidden_layer_size"))
-    count = architecture.get("hidden_layer_count")
-    if width is None or count is None:
-        return dict(architecture)
-    head = str(architecture.get("head", VALUE_HEAD_STANDARD))
-    if head not in VALUE_HEADS:
-        head = VALUE_HEAD_STANDARD
-    input_size = int(architecture.get("input_size", OBSERVATION_INPUT_SIZE))
-    if input_size not in PLAYABLE_OBSERVATION_INPUT_SIZES:
-        input_size = OBSERVATION_INPUT_SIZE
-    return model_architecture_metadata(
-        int(width),
-        int(count),
-        optimizer=str(architecture.get("optimizer", "adam")),
-        loss=TRAINING_LOSS,
-        head=head,
-        input_size=input_size,
-    )
 
 
 def training_game_settings() -> dict[str, Any]:
@@ -175,14 +117,12 @@ def _description_from_metadata(path: Path) -> tuple[str, Mapping[str, Any] | Non
 def metadata_from_state(
     *,
     ship: str,
-    slot: int,
     description: str,
     architecture: Mapping[str, Any],
     training: Mapping[str, Any],
     game_settings: Mapping[str, Any] | None = None,
     progress: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    training_metadata = dict(training)
     game_settings_metadata = (
         dict(game_settings) if game_settings is not None else training_game_settings()
     )
@@ -194,132 +134,71 @@ def metadata_from_state(
         "action_schema_version": ACTION_SCHEMA_VERSION,
         "action_ordering": [dict(action) for action in ACTION_SCHEMA_METADATA],
         "ship": ship,
-        "slot": slot,
         "description": description,
-        "architecture": normalize_architecture_metadata(architecture),
-        "training": training_metadata,
+        "architecture": (
+            normalize_pilot_architecture(architecture)
+            if is_pilot_architecture(architecture)
+            else dict(architecture)
+        ),
+        "training": dict(training),
         "game_settings": game_settings_metadata,
         "progress": {"completed_batches": 0, **dict(progress or {})},
     }
 
 
-class TrainingModelRepository:
-    """Two-tier lookup for read-only bundled models and writable user models."""
+class PilotRepository:
+    """A ship's Default pilot (read-only) and the player's own pilot."""
 
-    def __init__(self, bundled_dir: Path, user_dir: Path):
-        self.bundled_dir = Path(bundled_dir)
+    def __init__(self, default_dir: Path, user_dir: Path):
+        self.default_dir = Path(default_dir)
         self.user_dir = Path(user_dir)
 
-    def slot_for(self, ship: str, slot: int) -> TrainingModelSlot:
-        bundled_pth, bundled_json = model_paths(self.bundled_dir, ship, slot)
-        if bundled_pth.exists():
-            _description, metadata = _description_from_metadata(bundled_json)
-            return TrainingModelSlot(
-                ship=ship,
-                slot=slot,
-                source=SLOT_BUNDLED,
-                description="Default",
-                pth_path=bundled_pth,
-                metadata_path=bundled_json if bundled_json.exists() else None,
-                metadata=metadata,
-            )
-
-        user_pth, user_json = model_paths(self.user_dir, ship, slot)
-        previous_pth, previous_json = previous_model_paths(
-            self.user_dir,
-            ship,
-            slot,
-        )
-        selected_pth, selected_json = (
-            (user_pth, user_json)
-            if user_pth.exists()
-            else (previous_pth, previous_json)
-        )
-        if selected_pth.exists():
-            description, metadata = _description_from_metadata(selected_json)
-            return TrainingModelSlot(
-                ship=ship,
-                slot=slot,
-                source=SLOT_USER,
-                description=description,
-                pth_path=selected_pth,
-                metadata_path=selected_json if selected_json.exists() else None,
-                metadata=metadata,
-            )
-
-        return TrainingModelSlot(ship=ship, slot=slot, source=SLOT_EMPTY)
-
-    def slots_for_ship(self, ship: str) -> list[TrainingModelSlot]:
-        return [self.slot_for(ship, slot) for slot in range(1, MODEL_SLOT_COUNT + 1)]
-
-    def create_or_update_user_model(self, metadata: Mapping[str, Any]) -> TrainingModelSlot:
-        ship = str(metadata["ship"])
-        slot = int(metadata["slot"])
-        current_slot = self.slot_for(ship, slot)
-        if current_slot.is_bundled:
-            raise PermissionError("Bundled training models are read-only")
-        description = str(metadata.get("description", "")).strip()
-        if not current_slot.exists and not description:
-            raise ValueError("New training models require a description")
-
-        pth_path, metadata_path = model_paths(self.user_dir, ship, slot)
-        pth_path.parent.mkdir(parents=True, exist_ok=True)
+    def default_pilot(self, ship: str) -> StoredPilot:
+        pth_path, metadata_path = model_paths(self.default_dir, ship)
         if not pth_path.exists():
-            pth_path.touch()
-        atomic_write_json(metadata_path, dict(metadata))
-        return self.slot_for(ship, slot)
-
-    def delete_user_model(self, ship: str, slot: int) -> None:
-        model_slot = self.slot_for(ship, slot)
-        if not model_slot.is_user:
-            return
-        pth_path, metadata_path = model_paths(self.user_dir, ship, slot)
-        previous_pth, previous_metadata = previous_model_paths(
-            self.user_dir,
-            ship,
-            slot,
+            return StoredPilot(ship=ship, source=SOURCE_EMPTY)
+        _description, metadata = _description_from_metadata(metadata_path)
+        return StoredPilot(
+            ship=ship,
+            source=SOURCE_DEFAULT,
+            description="Default",
+            pth_path=pth_path,
+            metadata_path=metadata_path if metadata_path.exists() else None,
+            metadata=metadata,
         )
-        for path in (
-            previous_pth,
-            previous_metadata,
-            pth_path.with_suffix(".csv"),
-            replay_checkpoint_path(pth_path),
-            pilot_training_state_path(pth_path),
-            metadata_path,
-            pth_path,
-        ):
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
+
+    def user_pilot(self, ship: str) -> StoredPilot:
+        """The player's pilot, or its previous save if the pilot's own files
+        are gone (a save cut short)."""
+
+        pth_path, metadata_path = model_paths(self.user_dir, ship)
+        if not pth_path.exists():
+            pth_path, metadata_path = previous_model_paths(self.user_dir, ship)
+        if not pth_path.exists():
+            return StoredPilot(ship=ship, source=SOURCE_EMPTY)
+        description, metadata = _description_from_metadata(metadata_path)
+        return StoredPilot(
+            ship=ship,
+            source=SOURCE_USER,
+            description=description,
+            pth_path=pth_path,
+            metadata_path=metadata_path if metadata_path.exists() else None,
+            metadata=metadata,
+        )
+
+    def pilot(self, ship: str, source: str) -> StoredPilot:
+        if source == SOURCE_DEFAULT:
+            return self.default_pilot(ship)
+        if source == SOURCE_USER:
+            return self.user_pilot(ship)
+        raise ValueError(f"unknown pilot source {source!r}")
 
 
-def model_slot_has_checkpoint(slot: TrainingModelSlot) -> bool:
-    """Return whether a model slot has usable checkpoint bytes."""
-    if (
-        not slot.exists
-        or slot.pth_path is None
-        or not 1 <= int(slot.slot) <= MODEL_SLOT_COUNT
-    ):
+def has_weights(pilot: StoredPilot) -> bool:
+    """Whether a stored pilot has a non-empty network file."""
+    if not pilot.exists or pilot.pth_path is None:
         return False
     try:
-        return slot.pth_path.exists() and slot.pth_path.stat().st_size > 0
+        return pilot.pth_path.exists() and pilot.pth_path.stat().st_size > 0
     except OSError:
         return False
-
-
-def trained_model_count_for_ship(
-    repository: TrainingModelRepository, ship: str
-) -> int:
-    return sum(
-        1 for slot in repository.slots_for_ship(ship) if model_slot_has_checkpoint(slot)
-    )
-
-
-def trained_model_counts_for_ships(
-    repository: TrainingModelRepository, ships
-) -> dict[str, int]:
-    return {
-        str(ship): trained_model_count_for_ship(repository, str(ship))
-        for ship in ships
-    }

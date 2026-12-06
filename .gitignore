@@ -12,10 +12,8 @@ dist/
 *.pt
 *.pth
 
-# Bundled default models are curated source assets.
-!src/Models/
-!src/Models/**/*.json
-!src/Models/**/*.pth
+# The Default pilots released from this machine's training (spec D12).
+/pilots/
 
 # Git worktrees for work kept apart from the main checkout.
 .worktrees/

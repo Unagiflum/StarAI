@@ -15,10 +15,11 @@ from src.training import torch_backend
 from src.training.baseline import arena
 from src.training.contracts import OBSERVATION_INPUT_SIZE
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_DAMAGE_TAKEN, HARM_KILL_ENEMY, HARM_OWN_DEATH
+from src.persistence import atomic_write_json
 from src.training.model_registry import (
-    TrainingModelRepository,
+    PilotRepository,
     metadata_from_state,
-    model_architecture_metadata,
+    model_paths,
     pilot_training_state_path,
 )
 from src.training.pilot_network import INPUT_CLIP
@@ -242,6 +243,21 @@ class LearnerTests(unittest.TestCase):
         self.assertEqual(trained.fights, 3)
         self.assertEqual(trained.lives, 6)
 
+    def test_a_pilot_started_later_waits_for_its_new_critic_too(self):
+        # A pilot started from a Default pilot at iteration 30 (spec D12).
+        from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
+
+        copy = random_pilot(width=512)
+        learner = PPOLearner(copy, device="cpu")
+        fights = self.synthetic_fights()
+        start = 30 + WARMUP_ITERATIONS
+
+        warm = learner.update(fights, 30, warmup_until=start)
+        trained = learner.update(fights, start, warmup_until=start)
+
+        self.assertFalse(warm.policy_updated)
+        self.assertTrue(trained.policy_updated)
+
     def test_the_critic_values_the_observation_after_a_cut_off_fight(self):
         from dataclasses import replace
 
@@ -341,46 +357,53 @@ class LearnerThreadTests(unittest.TestCase):
         self.assertEqual(found.stdout.split()[-1], expected.stdout.split()[-1])
 
 
-class SlotTests(unittest.TestCase):
+class UserPilotTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        self.repository = TrainingModelRepository(root / "bundled", root / "models")
+        self.repository = PilotRepository(root / "release", root / "models")
 
     def old_network(self, ship="Yehat"):
-        self.repository.create_or_update_user_model(
+        pth_path, metadata_path = model_paths(self.repository.user_dir, ship)
+        pth_path.parent.mkdir(parents=True, exist_ok=True)
+        pth_path.write_bytes(b"old network")
+        atomic_write_json(
+            metadata_path,
             metadata_from_state(
-                ship=ship, slot=1, description="old", architecture=model_architecture_metadata(8, 1), training={}
-            )
+                ship=ship,
+                description="old",
+                architecture={"hidden_layer_width": 8, "hidden_layer_count": 1},
+                training={},
+            ),
         )
 
-    def test_training_leaves_a_slot_with_another_model_alone_unless_told(self):
+    def test_training_leaves_another_model_alone_unless_told(self):
         from src.training.ppo import trainer
 
         self.old_network()
-        with self.assertRaises(trainer.SlotInUseError):
-            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        with self.assertRaises(trainer.PilotInUseError):
+            trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
 
         training = trainer.ShipTraining(
-            "Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None, replace_existing=True
+            "Yehat", repository=self.repository, device="cpu", log=lambda _: None, replace_existing=True
         )
         self.addCleanup(training.close)
 
         backups = list((self.repository.user_dir.parent / "models_backup").glob("Yehat-01_*/Yehat-01.json"))
         self.assertEqual(len(backups), 1)
-        self.assertFalse(self.repository.slot_for("Yehat", 1).exists)
+        self.assertFalse(self.repository.user_pilot("Yehat").exists)
 
     def test_training_moves_a_hand_installed_pilot_aside_rather_than_overwrite_it(self):
         from src.training.ppo import trainer
 
-        trainer.install_pilot("Yehat", random_pilot(width=16), 1, repository=self.repository)
-        with self.assertRaises(trainer.SlotInUseError):
-            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        trainer.install_pilot("Yehat", random_pilot(width=16), repository=self.repository)
+        with self.assertRaises(trainer.PilotInUseError):
+            trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
 
         lines = []
         training = trainer.ShipTraining(
-            "Yehat", 1, repository=self.repository, device="cpu", log=lines.append, replace_existing=True
+            "Yehat", repository=self.repository, device="cpu", log=lines.append, replace_existing=True
         )
         self.addCleanup(training.close)
 
@@ -398,7 +421,7 @@ class SlotTests(unittest.TestCase):
         from src.training.pilot_network import PilotWeights
 
         copy = random_pilot(width=512)
-        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
         self.addCleanup(training.close)
         training.state["copy"] = trainer.pilot_arrays(copy)
         training.state["stage"] = trainer.STAGE_PPO
@@ -408,14 +431,14 @@ class SlotTests(unittest.TestCase):
         pilot = training.learner.pilot()
         training._save(pilot, note="test")
 
-        slot = self.repository.slot_for("Yehat", 1)
-        self.assertTrue(trainer.is_pilot_slot(slot))
-        self.assertTrue(pilot_training_state_path(slot.pth_path).exists())
-        loaded = load_inference_model(slot, device_choice="cpu")
+        stored = self.repository.user_pilot("Yehat")
+        self.assertTrue(trainer.is_pilot(stored))
+        self.assertTrue(pilot_training_state_path(stored.pth_path).exists())
+        loaded = load_inference_model(stored, device_choice="cpu")
         played = PilotWeights.from_network(loaded.model)
         np.testing.assert_array_equal(played.layers[-1][0], pilot.layers[-1][0])
 
-        resumed = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        resumed = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
         self.addCleanup(resumed.close)
         resumed._ensure_learner()
         self.assertEqual(resumed.iteration, 7)
@@ -428,20 +451,20 @@ class SlotTests(unittest.TestCase):
     def test_training_state_for_other_inputs_is_refused_by_name(self):
         from src.training.ppo import trainer
 
-        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
         self.addCleanup(training.close)
         training.state["copy"] = trainer.pilot_arrays(random_pilot(input_size=OBSERVATION_INPUT_SIZE - 1, width=8))
         training.state["stage"] = trainer.STAGE_PPO
         trainer._write_state(training.state_path, training.state)
 
         with self.assertRaisesRegex(RuntimeError, "delete it to start Yehat afresh"):
-            trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+            trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
 
     def test_the_time_spent_on_a_ship_reaches_the_training_screen(self):
         from src.training.ppo import trainer
         from src.training.ppo.schedule import read_progress
 
-        training = trainer.ShipTraining("Yehat", 1, repository=self.repository, device="cpu", log=lambda _: None)
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
         self.addCleanup(training.close)
         training.state.update(stage=trainer.STAGE_PPO, iteration=4, seconds=900.0, copy_seconds=500.0)
         training._save(random_pilot(width=8), note="test")
@@ -457,11 +480,11 @@ class SlotTests(unittest.TestCase):
 
         old = random_pilot(input_size=OBSERVATION_INPUT_SIZE - 1, width=16)
         self.old_network()
-        with self.assertRaises(trainer.SlotInUseError):
-            trainer.install_pilot("Yehat", old, 1, repository=self.repository)
-        trainer.install_pilot("Yehat", old, 1, repository=self.repository, replace_existing=True, log=lambda _: None)
+        with self.assertRaises(trainer.PilotInUseError):
+            trainer.install_pilot("Yehat", old, repository=self.repository)
+        trainer.install_pilot("Yehat", old, repository=self.repository, replace_existing=True, log=lambda _: None)
 
-        loaded = load_inference_model(self.repository.slot_for("Yehat", 1), device_choice="cpu")
+        loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
         played = PilotWeights.from_network(loaded.model)
         observation = np.random.default_rng(2).normal(0, 1, OBSERVATION_INPUT_SIZE - 1)
         np.testing.assert_allclose(

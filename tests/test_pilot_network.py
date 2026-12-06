@@ -13,20 +13,20 @@ from src.training.contracts import (
     OBSERVATION_INPUT_SIZE,
 )
 from src.training.model_loader import load_inference_model
+from src.persistence import atomic_write_json
 from src.training.model_registry import (
-    TrainingModelRepository,
+    PilotRepository,
     metadata_from_state,
-    model_architecture_metadata,
-    normalize_architecture_metadata,
+    model_paths,
 )
 from src.training.pilot_network import (
     INPUT_CLIP,
     PilotWeights,
     is_pilot_architecture,
+    normalize_pilot_architecture,
     pilot_architecture_metadata,
 )
 from src.training.checkpoint import save_training_checkpoint
-from src.training.value_network import ValueNetworkConfig, build_value_network
 
 
 def random_pilot(seed=0, input_size=OBSERVATION_INPUT_SIZE, width=16, count=2):
@@ -96,7 +96,7 @@ class PilotWeightsTests(unittest.TestCase):
         architecture = pilot.architecture()
 
         self.assertTrue(is_pilot_architecture(architecture))
-        self.assertEqual(normalize_architecture_metadata(architecture), architecture)
+        self.assertEqual(normalize_pilot_architecture(architecture), architecture)
         self.assertEqual(architecture["hidden_layer_width"], 16)
         self.assertEqual(architecture["input_size"], OBSERVATION_INPUT_SIZE)
 
@@ -117,52 +117,44 @@ class PilotNetworkTests(unittest.TestCase):
         np.testing.assert_array_equal(round_trip.mean, pilot.mean)
         np.testing.assert_array_equal(round_trip.layers[-1][0], pilot.layers[-1][0])
 
-    def test_the_game_loads_a_pilot_from_its_slot(self):
+    def test_the_game_loads_the_players_pilot(self):
         torch = torch_backend.get_torch()
         pilot = random_pilot()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
-            slot = repository.create_or_update_user_model(
-                metadata_from_state(
-                    ship="Yehat",
-                    slot=1,
-                    description="PPO",
-                    architecture=pilot.architecture(),
-                    training={},
-                )
+            repository = PilotRepository(root / "release", root / "user")
+            pth_path, metadata_path = model_paths(repository.user_dir, "Yehat")
+            save_training_checkpoint(pth_path, pilot.to_network())
+            atomic_write_json(
+                metadata_path,
+                metadata_from_state(ship="Yehat", description="PPO", architecture=pilot.architecture(), training={}),
             )
-            save_training_checkpoint(slot.pth_path, pilot.to_network())
-            loaded = load_inference_model(repository.slot_for("Yehat", 1), device_choice="cpu")
+            loaded = load_inference_model(repository.user_pilot("Yehat"), device_choice="cpu")
 
         observation = np.random.default_rng(6).normal(0, 1, OBSERVATION_INPUT_SIZE)
         with torch.no_grad():
             logits = loaded.model(torch.tensor(observation[None], dtype=torch.float32))[0].numpy()
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
-    def test_a_network_saved_before_the_delay_input_reads_the_first_inputs(self):
+    def test_a_pilot_saved_before_the_delay_input_reads_the_first_inputs(self):
         torch = torch_backend.get_torch()
-        architecture = model_architecture_metadata(
-            8, 1, input_size=LEGACY_OBSERVATION_INPUT_SIZE
-        )
-        network = build_value_network(
-            ValueNetworkConfig(8, 1, input_size=LEGACY_OBSERVATION_INPUT_SIZE, head=architecture["head"])
-        )
+        pilot = random_pilot(input_size=LEGACY_OBSERVATION_INPUT_SIZE)
+        network = pilot.to_network()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository = TrainingModelRepository(root / "bundled", root / "user")
+            repository = PilotRepository(root / "release", root / "user")
             metadata = metadata_from_state(
                 ship="Spathi",
-                slot=1,
                 description="old",
-                architecture=architecture,
+                architecture=pilot.architecture(),
                 training={},
             )
             metadata["observation_schema_version"] = 7
             metadata["observation_input_size"] = LEGACY_OBSERVATION_INPUT_SIZE
-            slot = repository.create_or_update_user_model(metadata)
-            save_training_checkpoint(slot.pth_path, network)
-            loaded = load_inference_model(repository.slot_for("Spathi", 1), device_choice="cpu")
+            pth_path, metadata_path = model_paths(repository.default_dir, "Spathi")
+            save_training_checkpoint(pth_path, network)
+            atomic_write_json(metadata_path, metadata)
+            loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
 
         observation = torch.randn(1, OBSERVATION_INPUT_SIZE)
         with torch.no_grad():

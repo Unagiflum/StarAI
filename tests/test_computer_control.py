@@ -83,9 +83,9 @@ class ComputerShipInitializationTests(unittest.TestCase):
         human = ship("Shofixti", shofixti_arming_stage=0, ARMED=2)
         computer = ship("Shofixti", shofixti_arming_stage=0, ARMED=2)
         simulation = SimpleNamespace(player1=human, player2=computer)
-        manager = BattleAIManager({1: False, 2: True})
+        manager = BattleAIManager({1: "human", 2: "user"})
 
-        with mock.patch.object(manager, "_resolve_model", return_value=(None, [])):
+        with mock.patch.object(manager, "_resolve_pilot", return_value=(None, [])):
             manager.bind_round(simulation)
 
         self.assertEqual(human.shofixti_arming_stage, 0)

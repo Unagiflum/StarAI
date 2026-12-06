@@ -44,7 +44,7 @@ def _post(messages, **message) -> None:
 
 def run_schedule(
     schedule_file: str,
-    bundled_dir: str,
+    default_dir: str,
     user_dir: str,
     messages=None,
     stop=None,
@@ -64,7 +64,7 @@ def run_schedule(
 
     error = None
     try:
-        _run(schedule_file, Path(bundled_dir), Path(user_dir), messages, stop, workers, log)
+        _run(schedule_file, Path(default_dir), Path(user_dir), messages, stop, workers, log)
     except Exception:
         error = traceback.format_exc()
         log(f"Training stopped by an error:\n{error}")
@@ -123,22 +123,23 @@ def useful_seconds(began: float, training, whose: str, log) -> float:
     return kept
 
 
-def _run(schedule_file, bundled_dir, user_dir, messages, stop, workers, log) -> None:
-    from src.training.model_registry import TrainingModelRepository
+def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> None:
+    from src.training.model_registry import PilotRepository
     from src.training.ppo import trainer
     from src.training.ppo.league import OpponentPool
     from src.training.ppo.schedule import EXPLOITER, load_schedule, read_progress, save_schedule
     from src.training.windows_qos import request_current_process_below_normal_priority
 
     request_current_process_below_normal_priority()
-    repository = TrainingModelRepository(bundled_dir, user_dir)
+    repository = PilotRepository(default_dir, user_dir)
     opponent_pool = OpponentPool.beside(user_dir)
 
     def stopping() -> bool:
         return stop is not None and stop.is_set()
 
     def iterations(schedule) -> dict[str, int]:
-        return {ship: read_progress(ship, user_dir).iteration for ship in schedule.ships}
+        # A ship without a pilot of its own starts from its Default pilot.
+        return {ship: read_progress(ship, user_dir, default_dir).iteration for ship in schedule.ships}
 
     with trainer.open_pool(workers) as pool:
         while not stopping():
@@ -178,7 +179,6 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
     try:
         training = trainer.ShipTraining(
             ship,
-            1,
             repository=repository,
             log=log,
             replace_existing=True,
@@ -215,7 +215,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     began = time.time()
     try:
         training = trainer.ShipTraining(
-            ship, 1, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
+            ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
             status=_status(messages, ship),
         )
     except RuntimeError as error:
@@ -248,13 +248,13 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
 class TrainingProcess:
     """The screen's handle on the training process."""
 
-    def __init__(self, schedule_file: Path, bundled_dir: Path, user_dir: Path, workers: int | None = None):
+    def __init__(self, schedule_file: Path, default_dir: Path, user_dir: Path, workers: int | None = None):
         context = multiprocessing.get_context("spawn")
         self.messages = context.Queue()
         self.stop_event = context.Event()
         self.process = context.Process(
             target=run_schedule,
-            args=(str(schedule_file), str(bundled_dir), str(user_dir), self.messages, self.stop_event, workers),
+            args=(str(schedule_file), str(default_dir), str(user_dir), self.messages, self.stop_event, workers),
             name="StarAI pilot training",
         )
         self.process.start()

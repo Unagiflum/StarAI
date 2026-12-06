@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 project_root = Path(SPECPATH)
 # .ttf and .txt carry the bundled monospaced font and its licence.
-asset_extensions = {".json", ".mp3", ".ogg", ".png", ".pth", ".ttf", ".txt", ".wav"}
+asset_extensions = {".json", ".mp3", ".ogg", ".png", ".ttf", ".txt", ".wav"}
 datas = [
     (str(path), str(path.parent.relative_to(project_root)))
     for path in (project_root / "src").rglob("*")

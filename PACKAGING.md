@@ -27,6 +27,36 @@ already run in the same revision:
 .\build.cmd -SkipTests
 ```
 
+## AI builds and the Default pilots
+
+`build.cmd` makes the plain build, which has no PyTorch: its computer players
+fly the coded AI only. Trained pilots need one of the AI builds:
+
+- `buildcpu.cmd` makes `StarAI_CPUAI` with CPU PyTorch from `.venv-cpuai`.
+  This is the one to distribute for play: pilots fly as well on the CPU, and
+  only training is slower.
+- `buildgpu.cmd` makes `StarAI_Train` with CUDA PyTorch from `.venv`.
+
+Before packaging, both release this machine's trained pilots as the game's
+Default pilots (spec D12): `python -m src.training.release_pilots` copies each
+ship's own pilot that a training check has chosen into `pilots\release`, keeps
+the earlier Default pilot for the other ships, and writes
+`pilots\release\manifest.json` recording where each came from, how far it
+trained and its SHA-256. The build stops if a pilot can't be released. Pause
+training first, or a pilot saved mid-copy is copied again.
+
+`pilots\release` is git-ignored: the pilots come from this machine, not from
+the commit. To package the pilots already there without refreshing them, pass
+`-KeepPilots`:
+
+```powershell
+.\buildcpu.cmd -KeepPilots
+```
+
+The packaged smoke test loads every Default pilot.
+
+## Notes
+
 `build.cmd` launches the underlying PowerShell script with a process-scoped
 execution-policy bypass. It does not change the machine or user policy.
 

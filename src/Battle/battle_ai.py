@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-import math
-import random
 from typing import Any, TYPE_CHECKING
 
 import src.const as const
@@ -13,51 +11,55 @@ from src.Battle.computer_control import (
     guard_computer_controls,
     prepare_computer_controlled_ship,
 )
-from src.toroidal import wrapped_delta
+from src.configuration import (
+    CONTROLLER_CODED,
+    CONTROLLER_HUMAN,
+    PILOT_CONTROLLERS,
+    controller_chain,
+    normalize_controller,
+)
 from src.training.contracts import action_for_index
 from src.training.observation import encode_observation
 
 if TYPE_CHECKING:
     from src.training.model_loader import InferenceModelCache
-    from src.training.model_registry import TrainingModelRepository, TrainingModelSlot
+    from src.training.model_registry import PilotRepository, StoredPilot
 
 
-# Per-player AI choice in battle mode: a trained model when one exists, or the
-# ship's scripted baseline strategy.
-AI_MODE_TRAINED = "trained"
-AI_MODE_BASELINE = "baseline"
-AI_MODES = (AI_MODE_TRAINED, AI_MODE_BASELINE)
-
-
-def normalize_ai_setting(value) -> str | None:
-    """Return ``None`` for a human player, otherwise the player's AI mode.
-
-    Accepts the legacy boolean AI flag (``True`` means a trained model) and
-    the explicit mode strings.
-    """
-
-    if value is None or value is False:
-        return None
-    if isinstance(value, str):
-        return value if value in AI_MODES else None
-    return AI_MODE_TRAINED if bool(value) else None
+# What flies each AI player's ship this round, as its HUD badge shows it:
+# the controller ("default", "user" or "coded") after any fallback.
+CONTROLLER_LABELS = {
+    "default": "Default",
+    "user": "User-Trained",
+    CONTROLLER_CODED: "Coded",
+}
 
 
 @dataclass(frozen=True)
 class BattleAIModel:
     model: Any
-    slot: TrainingModelSlot
+    pilot: StoredPilot
     label: str
 
 
 @dataclass(frozen=True)
 class BattleControllerStatus:
+    """``kind`` is ``"human"`` or the controller flying the ship."""
+
     kind: str
-    slot: int | None = None
 
 
 class ModelLoadFailure(RuntimeError):
     """Raised when a stored battle AI model cannot be loaded."""
+
+
+IDLE_CONTROLS = {
+    "forward": False,
+    "left": False,
+    "right": False,
+    "action1": False,
+    "action2": False,
+}
 
 
 def controls_for_action_index(action_index: int) -> dict[str, bool]:
@@ -187,69 +189,31 @@ class BaselineBattleController:
         return controls_for_action_index(int(self._controller.decide(observation)))
 
 
-class FallbackController:
-    """Last-resort controller if the baseline cannot run."""
-
-    def __init__(self, player: int, *, rng=None):
-        self.player = int(player)
-        self.rng = rng or random
-        self.action1_held = False
-        self.action2_held = False
-
-    def actions_for_frame(self, simulation) -> dict[str, bool]:
-        self_ship, enemy_ship = _ships_for_player(simulation, self.player)
-        if not _ship_is_alive(enemy_ship):
-            self.action1_held = False
-            self.action2_held = False
-            return {
-                "forward": False,
-                "left": False,
-                "right": False,
-                "action1": False,
-                "action2": False,
-            }
-        left, right = _turn_toward_target(self_ship, enemy_ship)
-        self._update_button_state("action1_held", 1.0 / const.FPS)
-        self._update_button_state("action2_held", 1.0 / (2.0 * const.FPS))
-        return {
-            "forward": True,
-            "left": left,
-            "right": right,
-            "action1": self.action1_held,
-            "action2": self.action2_held,
-        }
-
-    def _update_button_state(self, attribute: str, probability: float) -> None:
-        if self.rng.random() < probability:
-            setattr(self, attribute, not getattr(self, attribute))
-
-
 class BattleAIManager:
+    """Flies the AI players' ships (spec D12). Each player's controller picks
+    who flies, falling back ship by ship: the player's own pilot to the
+    Default pilot, the Default pilot to the coded AI."""
+
     def __init__(
         self,
-        ai_enabled: Mapping[int, bool],
-        repository: TrainingModelRepository | None = None,
-        rng=None,
+        ai_enabled: Mapping[int, Any],
+        repository: PilotRepository | None = None,
         model_cache: InferenceModelCache | None = None,
         model_inference_available: bool = True,
     ):
-        self.ai_modes = {
-            player: normalize_ai_setting(
+        self.controllers = {
+            player: normalize_controller(
                 ai_enabled.get(player, ai_enabled.get(str(player), False))
             )
             for player in (1, 2)
         }
-        self.ai_enabled = {
-            player: mode is not None for player, mode in self.ai_modes.items()
-        }
-        self.rng = rng or random
         self.model_inference_available = bool(model_inference_available)
         if self.model_inference_available:
             if repository is None:
-                from src.training.model_registry import TrainingModelRepository
+                from src.training.model_registry import PilotRepository
 
-                repository = TrainingModelRepository(
-                    const.DEFAULT_MODELS_PATH,
+                repository = PilotRepository(
+                    const.DEFAULT_PILOTS_PATH,
                     const.MODELS_PATH,
                 )
             if model_cache is None:
@@ -259,13 +223,23 @@ class BattleAIManager:
         self.repository = repository
         self.model_cache = model_cache
         self._controllers: dict[int, Any] = {}
-        self._labels: dict[int, str] = {}
         self._statuses: dict[int, BattleControllerStatus] = {}
         self.load_failures: dict[int, tuple[str, ...]] = {}
 
+    def pilot_sources(self) -> tuple[str, ...]:
+        """The pilots this battle's AI players can fly, in catalog order."""
+
+        wanted = {
+            source
+            for controller in self.controllers.values()
+            if controller != CONTROLLER_HUMAN
+            for source in controller_chain(controller)
+            if source in PILOT_CONTROLLERS
+        }
+        return tuple(source for source in PILOT_CONTROLLERS if source in wanted)
+
     def bind_round(self, simulation) -> None:
         self._controllers.clear()
-        self._labels.clear()
         self._statuses.clear()
         self.load_failures.clear()
         for player in (1, 2):
@@ -273,30 +247,17 @@ class BattleAIManager:
                 continue
             ship, _ = _ships_for_player(simulation, player)
             prepare_computer_controlled_ship(ship)
-            if self.ai_modes.get(player) == AI_MODE_BASELINE:
-                self.load_failures[player] = ()
-                self._use_baseline(player, label="Baseline")
-                continue
-            if self.model_inference_available:
-                loaded, failures = self._resolve_model(
-                    str(getattr(ship, "name", ""))
+            loaded, failures = None, []
+            if self.model_inference_available and self.controllers[player] in PILOT_CONTROLLERS:
+                loaded, failures = self._resolve_pilot(
+                    str(getattr(ship, "name", "")), self.controllers[player]
                 )
-            else:
-                loaded, failures = None, []
             self.load_failures[player] = tuple(failures)
             if loaded is None:
-                # No trained model: fly the baseline strategy instead.
-                self._use_baseline(player, label="None found")
+                self._use_coded(player)
             else:
-                self._controllers[player] = TrainedModelController(
-                    player,
-                    loaded.model,
-                )
-                self._labels[player] = loaded.label
-                self._statuses[player] = BattleControllerStatus(
-                    "ai",
-                    int(loaded.slot.slot),
-                )
+                self._controllers[player] = TrainedModelController(player, loaded.model)
+                self._statuses[player] = BattleControllerStatus(loaded.pilot.source)
 
     def actions_for_frame(self, simulation) -> dict[int, dict[str, bool]]:
         actions = {}
@@ -304,113 +265,65 @@ class BattleAIManager:
             try:
                 controls = controller.actions_for_frame(simulation)
             except Exception:
-                if isinstance(controller, BaselineBattleController):
-                    fallback = FallbackController(player, rng=self.rng)
-                    self._controllers[player] = fallback
-                    self._labels[player] = "None found"
-                    self._statuses[player] = BattleControllerStatus("simple")
-                    controls = fallback.actions_for_frame(simulation)
-                else:
-                    self._use_baseline(player, label="None found")
-                    controls = self._controllers[player].actions_for_frame(simulation)
+                # A pilot that fails hands the ship to the coded AI; coded AI
+                # that fails starts afresh next frame, idle for this one.
+                self._use_coded(player)
+                controls = dict(IDLE_CONTROLS)
+                if not isinstance(controller, BaselineBattleController):
+                    try:
+                        controls = self._controllers[player].actions_for_frame(simulation)
+                    except Exception:
+                        self._use_coded(player)
             ship, enemy = _ships_for_player(simulation, player)
             actions[player] = guard_computer_controls(controls, ship, enemy)
         return actions
 
-    def _use_baseline(self, player: int, *, label: str) -> None:
+    def _use_coded(self, player: int) -> None:
         self._controllers[player] = BaselineBattleController(player)
-        self._labels[player] = label
-        self._statuses[player] = BattleControllerStatus("baseline")
+        self._statuses[player] = BattleControllerStatus(CONTROLLER_CODED)
 
     def is_ai_player(self, player: int) -> bool:
-        return bool(self.ai_enabled.get(int(player), False))
+        return self.controllers.get(int(player), CONTROLLER_HUMAN) != CONTROLLER_HUMAN
 
     def label_for_player(self, player: int) -> str | None:
-        return self._labels.get(int(player)) if self.is_ai_player(int(player)) else None
+        if not self.is_ai_player(int(player)):
+            return None
+        return CONTROLLER_LABELS.get(self.status_for_player(player).kind)
 
     def status_for_player(self, player: int) -> BattleControllerStatus:
         player = int(player)
         if not self.is_ai_player(player):
-            return BattleControllerStatus("human")
-        return self._statuses.get(player, BattleControllerStatus("baseline"))
+            return BattleControllerStatus(CONTROLLER_HUMAN)
+        return self._statuses.get(player, BattleControllerStatus(CONTROLLER_CODED))
 
-    def _resolve_model(self, ship_name: str) -> tuple[BattleAIModel | None, list[str]]:
-        from src.training.model_registry import model_basename
+    def _resolve_pilot(self, ship_name: str, controller: str) -> tuple[BattleAIModel | None, list[str]]:
+        """The first pilot along ``controller``'s fallback chain that loads,
+        and the pilots on the way that exist but failed to load."""
 
-        slots = self.repository.slots_for_ship(ship_name)
-        default_slots = [slot for slot in slots if _is_default_slot(slot)]
-        remaining_slots = [slot for slot in slots if slot not in default_slots]
+        from src.training.model_registry import has_weights, model_basename
+
         failures = []
-        for slot in (*default_slots, *remaining_slots):
-            if not _slot_has_candidate_weights(slot):
+        for source in controller_chain(controller):
+            if source not in PILOT_CONTROLLERS:
+                break
+            pilot = self.repository.pilot(ship_name, source)
+            if not has_weights(pilot):
                 continue
-            loaded = self.model_cache.entry_for(slot.ship, slot.slot)
+            loaded = self.model_cache.load_pilot(pilot)
             if loaded is None:
-                error = self.model_cache.error_for(slot.ship, slot.slot)
+                error = self.model_cache.error_for(ship_name, source)
                 if error:
-                    failures.append(f"{slot.ship}-{slot.slot:02d}: {error}")
+                    failures.append(f"{CONTROLLER_LABELS[source]} {model_basename(ship_name)}: {error}")
                 continue
             return BattleAIModel(
                 model=loaded.model,
-                slot=loaded.slot,
-                label=model_basename(loaded.slot.ship, loaded.slot.slot),
+                pilot=loaded.pilot,
+                label=CONTROLLER_LABELS[source],
             ), failures
         return None, failures
-
-
-def load_battle_ai_model(slot: TrainingModelSlot) -> BattleAIModel:
-    from src.training.model_loader import load_inference_model
-    from src.training.model_registry import model_basename
-
-    try:
-        loaded = load_inference_model(slot)
-    except Exception as exc:
-        raise ModelLoadFailure(str(exc)) from exc
-    return BattleAIModel(
-        model=loaded.model,
-        slot=slot,
-        label=model_basename(slot.ship, slot.slot),
-    )
-
-
-def _is_default_slot(slot: TrainingModelSlot) -> bool:
-    return bool(slot.is_bundled or slot.description.strip().lower() == "default")
-
-
-def _slot_has_candidate_weights(slot: TrainingModelSlot) -> bool:
-    from src.training.model_registry import model_slot_has_checkpoint
-
-    return model_slot_has_checkpoint(slot)
 
 
 def _ships_for_player(simulation, player: int):
     if int(player) == 1:
         return simulation.player1, simulation.player2
     return simulation.player2, simulation.player1
-
-
-def _turn_toward_target(ship, target) -> tuple[bool, bool]:
-    if not _ship_is_alive(target):
-        return False, False
-    dx, dy = wrapped_delta(_position(ship), _position(target))
-    if dx == 0 and dy == 0:
-        return False, False
-    target_angle = math.degrees(math.atan2(dx, -dy)) % 360.0
-    rotation = float(getattr(ship, "rotation", 0.0)) % 360.0
-    diff = (target_angle - rotation + 540.0) % 360.0 - 180.0
-    if abs(diff) <= const.TURN_ANGLE / 2.0:
-        return False, False
-    return diff < 0.0, diff > 0.0
-
-
-def _position(obj) -> tuple[float, float]:
-    value = getattr(obj, "position", (0.0, 0.0))
-    return float(value[0]), float(value[1])
-
-
-def _ship_is_alive(ship) -> bool:
-    return bool(
-        ship is not None
-        and getattr(ship, "currently_alive", True)
-        and getattr(ship, "current_hp", 1) > 0
-    )

@@ -701,15 +701,15 @@ def _draw_player_hud(
     screen.set_clip(previous_clip)
 
 
+# The letter on an AI player's badge: who flies its ship (spec D12).
+CONTROLLER_BADGE_LETTERS = {"default": "D", "user": "U", "coded": "C"}
+
+
 def _hud_badge_text(badge):
     if badge is None:
         return None
-    if badge.kind == "simple":
-        return "S"
-    if badge.kind == "baseline":
-        return "B"
-    if badge.kind == "ai" and badge.value is not None:
-        return str(int(badge.value))
+    if badge.kind in CONTROLLER_BADGE_LETTERS:
+        return CONTROLLER_BADGE_LETTERS[badge.kind]
     if badge.kind == "countdown" and badge.value is not None:
         return str(max(0, int(badge.value)))
     return None
@@ -767,10 +767,8 @@ def _draw_human_badge_icon(screen, center):
 def draw_hud_badge(screen, hud_rect, player_id, badge):
     if badge is None or badge.kind not in {
         "countdown",
-        "simple",
-        "baseline",
-        "ai",
         "human",
+        *CONTROLLER_BADGE_LETTERS,
     }:
         return
 
@@ -819,7 +817,7 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
         return
     max_font_size = (
         HUD_BADGE_CONTROLLER_FONT_SIZE
-        if badge.kind in {"ai", "simple", "baseline"}
+        if badge.kind in CONTROLLER_BADGE_LETTERS
         else HUD_BADGE_FONT_SIZE
     )
     countdown_font_options = (

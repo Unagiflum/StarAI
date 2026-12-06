@@ -11,25 +11,30 @@ from src.UI.ship_sprites import (
 import src.const as const
 from src.frame_timing import PresentationClock
 from src.configuration import (
-    FLEET_AI_MODE_BASELINE,
-    FLEET_AI_MODE_TRAINED,
+    CONTROLLER_CODED,
+    CONTROLLER_DEFAULT,
+    CONTROLLER_HUMAN,
+    CONTROLLER_USER,
+    PILOT_CONTROLLERS,
     Fleets,
     FleetsRepository,
     PlayerFleet,
+    controller_chain,
+    normalize_controller,
 )
 from src.Menus import pick_ship
 from src.persistence import PersistenceValidationError
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-from src.training.model_registry import (
-    TrainingModelRepository,
-    trained_model_counts_for_ships,
-)
+from src.training.model_registry import PilotRepository
 
 # Display settings
 SELECTION_ICON_SIZE = const.SELECTION_ICON_SIZE
 FLEET_ICON_SIZE = const.FLEET_ICON_SIZE
 cost_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.03)
 TITLE_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.08)
+# Space kept each side of the AI selector's label; a label too wide for its
+# button ("User-Trained") is set in a smaller font.
+SELECTOR_LABEL_PADDING = 4
 PICKER_COLS = 5
 PICKER_ROWS = 5
 PICKER_CAPACITY = PICKER_COLS * PICKER_ROWS
@@ -41,7 +46,12 @@ PICKER_BORDER_WIDTH = 5
 PICKER_TOOLTIP_FONT_SIZE = const.SHIP_TOOLTIP_FONT_SIZE
 PICKER_AI_DOT_DIAMETER = 4
 PICKER_AI_DOT_GAP = 2
-PICKER_AI_DOT_COLOR = (0, 255, 0)
+# A ship's pilots, one dot each, in the picker: its Default pilot, then the
+# player's own.
+PICKER_PILOT_DOT_COLORS = {
+    CONTROLLER_DEFAULT: (0, 255, 0),
+    CONTROLLER_USER: (255, 190, 0),
+}
 FLEET_CONTROL_WEIGHTS = {
     "ai": 18,
     "one_of_each": 25,
@@ -52,22 +62,34 @@ FLEET_CONTROL_WEIGHTS = {
 }
 
 
-TRAINED_AI_LABEL = "Trained AI"
-BASELINE_AI_LABEL = "Base AI"
-HUMAN_LABEL = "Human"
-# Slider stops from left to right. A click on the slider picks the nearest
-# stop; a click elsewhere on the button moves one stop right, wrapping, so it
-# keeps the old cycle of human -> trained AI -> baseline AI -> human.
+# Slider stops from left to right (spec D12). A click on the slider picks the
+# nearest stop; a click elsewhere on the button moves to the next stop right,
+# wrapping. A pilot stop no ship can fly is greyed out and skipped.
 AI_SELECTOR_STOPS = (
-    (TRAINED_AI_LABEL, True),
-    (BASELINE_AI_LABEL, FLEET_AI_MODE_BASELINE),
-    (HUMAN_LABEL, False),
+    ("Default", CONTROLLER_DEFAULT),
+    ("User-Trained", CONTROLLER_USER),
+    ("Coded", CONTROLLER_CODED),
+    ("Human", CONTROLLER_HUMAN),
 )
-HUMAN_STOP = len(AI_SELECTOR_STOPS) - 1
+AI_SELECTOR_CONTROLLERS = tuple(controller for _label, controller in AI_SELECTOR_STOPS)
+HUMAN_STOP = AI_SELECTOR_CONTROLLERS.index(CONTROLLER_HUMAN)
+
+
+_selector_fonts = {}
+
+
+def _selector_font(size):
+    if size not in _selector_fonts:
+        _selector_fonts[size] = pygame.font.SysFont(None, size)
+    return _selector_fonts[size]
 
 
 class AIModeToggleButton(ui_button.Button):
-    """Three-stop selector for a player: trained AI, baseline AI or human."""
+    """Four-stop selector for who flies a player's fleet.
+
+    ``value`` is the player's choice, kept even when its stop is greyed out
+    (``available``): the knob then shows the stop the choice falls back to,
+    which is also what flies, and the choice returns once a pilot exists."""
 
     def __init__(
         self,
@@ -77,24 +99,40 @@ class AIModeToggleButton(ui_button.Button):
         height,
         text=None,
         callback=None,
-        initial_state=False,
+        initial_state=CONTROLLER_HUMAN,
         bg_color=ui.MENU_BUTTON_COLOR,
         hover_color=ui.MENU_BUTTON_COLOR_HI,
         text_color=ui.WHITE,
+        available=PILOT_CONTROLLERS,
     ):
         super().__init__(
             x, y, width, height, "", callback, bg_color, hover_color, text_color
         )
-        self.stop = HUMAN_STOP
+        self.choice = CONTROLLER_HUMAN
+        self.available = frozenset()
+        self.set_available(available)
         self.set_setting(initial_state)
 
     def set_setting(self, setting) -> None:
-        if setting == FLEET_AI_MODE_BASELINE:
-            self.stop = 1
-        elif setting:
-            self.stop = 0
-        else:
-            self.stop = HUMAN_STOP
+        self.choice = normalize_controller(setting)
+
+    def set_available(self, pilot_controllers) -> None:
+        """The pilot stops some ship can fly; Coded and Human always can."""
+
+        self.available = frozenset(pilot_controllers) | {CONTROLLER_CODED, CONTROLLER_HUMAN}
+
+    def stop_available(self, index: int) -> bool:
+        return AI_SELECTOR_CONTROLLERS[index] in self.available
+
+    @property
+    def stop(self) -> int:
+        """The stop the knob shows: the choice, or what it falls back to."""
+
+        shown = next(
+            (controller for controller in controller_chain(self.choice) if controller in self.available),
+            CONTROLLER_CODED,
+        )
+        return AI_SELECTOR_CONTROLLERS.index(shown)
 
     def handle_event(self, event, sound_manager=None):
         if not self.enabled:
@@ -103,12 +141,20 @@ class AIModeToggleButton(ui_button.Button):
             event.pos
         ):
             return
+        if self._slider_band().collidepoint(event.pos):
+            index = self._nearest_stop(event.pos[0])
+            if not self.stop_available(index):
+                return
+        else:
+            count = len(AI_SELECTOR_STOPS)
+            index = next(
+                candidate % count
+                for candidate in range(self.stop + 1, self.stop + 1 + count)
+                if self.stop_available(candidate % count)
+            )
         if sound_manager:
             sound_manager.play_sound("menu")
-        if self._slider_band().collidepoint(event.pos):
-            self.stop = self._nearest_stop(event.pos[0])
-        else:
-            self.stop = (self.stop + 1) % len(AI_SELECTOR_STOPS)
+        self.choice = AI_SELECTOR_CONTROLLERS[index]
         if self.callback:
             self.callback(self.value)
 
@@ -126,18 +172,10 @@ class AIModeToggleButton(ui_button.Button):
         return self.stop != HUMAN_STOP
 
     @property
-    def baseline(self) -> bool:
-        return AI_SELECTOR_STOPS[self.stop][1] == FLEET_AI_MODE_BASELINE
+    def value(self) -> str:
+        """The player's controller (``configuration.CONTROLLERS``)."""
 
-    @property
-    def value(self):
-        """``False`` for a human, ``True`` for trained AI, or ``"baseline"``."""
-
-        return AI_SELECTOR_STOPS[self.stop][1]
-
-    @property
-    def ai_mode(self) -> str:
-        return FLEET_AI_MODE_BASELINE if self.baseline else FLEET_AI_MODE_TRAINED
+        return self.choice
 
     @property
     def _knob_radius(self) -> int:
@@ -170,6 +208,20 @@ class AIModeToggleButton(ui_button.Button):
         positions = self._stop_positions()
         return min(range(len(positions)), key=lambda index: abs(positions[index] - x))
 
+    def _label_font(self, font):
+        """``font``, or a smaller one if the label doesn't fit the button."""
+
+        room = self.rect.width - 2 * SELECTOR_LABEL_PADDING
+        width = font.size(self.text)[0]
+        if width <= room:
+            return font
+        size = max(1, int(cost_FONT_SIZE * room / width))
+        while True:
+            smaller = _selector_font(size)
+            if size == 1 or smaller.size(self.text)[0] <= room:
+                return smaller
+            size -= 1
+
     def draw(self, surface, font, mouse_pos=None):
         if not self.enabled:
             color = (*ui.DARK_GREY, 255)
@@ -187,7 +239,7 @@ class AIModeToggleButton(ui_button.Button):
 
         slider_y = self._slider_center_y()
         text_color = self.text_color if self.enabled else ui.LIGHT_GREY
-        text_surf = font.render(self.text, True, text_color)
+        text_surf = self._label_font(font).render(self.text, True, text_color)
         surface.blit(
             text_surf,
             text_surf.get_rect(center=(self.rect.centerx, self._label_center_y())),
@@ -206,10 +258,19 @@ class AIModeToggleButton(ui_button.Button):
                 2 * line_half,
             ),
         )
-        for x in positions:
-            pygame.draw.circle(
-                surface, ui.SLIDER_LINE, (x, slider_y), line_half + 2
-            )
+        for index, x in enumerate(positions):
+            if self.stop_available(index):
+                pygame.draw.circle(
+                    surface, ui.SLIDER_LINE, (x, slider_y), line_half + 2
+                )
+            else:
+                # Greyed out: no ship has this pilot.
+                pygame.draw.circle(
+                    surface, ui.DARK_GREY, (x, slider_y), line_half + 2
+                )
+                pygame.draw.circle(
+                    surface, ui.SLIDER_LINE, (x, slider_y), line_half + 2, 1
+                )
         pygame.draw.circle(
             surface,
             ui.HANDLE_COLOR if self.enabled else ui.GREY,
@@ -247,15 +308,15 @@ class ShipPickerModal:
         sprites,
         quantity=1,
         title_label=None,
-        model_counts=None,
+        pilot_sources=None,
     ):
         self.player = player
         self.slot_index = slot_index
         self.quantity = quantity
         self.title_label = title_label
-        self.model_counts = {
-            str(name): max(0, int(count))
-            for name, count in dict(model_counts or {}).items()
+        self.pilot_sources = {
+            str(name): frozenset(sources)
+            for name, sources in dict(pilot_sources or {}).items()
         }
         self.color = const.P1_COLOR if player == 1 else const.P2_COLOR
         if len(ships_data) > PICKER_CAPACITY:
@@ -398,11 +459,11 @@ class ShipPickerModal:
             )
             cost_pos = (cell_rect.left + 2, cell_rect.top + 2)
             screen.blit(cost_surface, cost_pos)
-            self._draw_ai_dots(
+            self._draw_pilot_dots(
                 screen,
                 cell_rect,
                 cost_surface.get_rect(topleft=cost_pos),
-                self.model_counts.get(name, 0),
+                self.pilot_sources.get(name, frozenset()),
             )
 
         hovered = self._hovered_ship(mouse_pos)
@@ -418,13 +479,18 @@ class ShipPickerModal:
                 cell_rect,
             )
 
-    def _draw_ai_dots(self, screen, cell_rect, cost_rect, count):
+    def _draw_pilot_dots(self, screen, cell_rect, cost_rect, sources):
+        """A dot per pilot the ship has, in its source's colour."""
+
         y = cost_rect.bottom + 2
-        if count <= 0 or y + PICKER_AI_DOT_DIAMETER > cell_rect.bottom:
+        colors = [
+            color for source, color in PICKER_PILOT_DOT_COLORS.items() if source in sources
+        ]
+        if not colors or y + PICKER_AI_DOT_DIAMETER > cell_rect.bottom:
             return
         left = cell_rect.left + 2
         step = PICKER_AI_DOT_DIAMETER + PICKER_AI_DOT_GAP
-        for index in range(count):
+        for index, color in enumerate(colors):
             dot_rect = pygame.Rect(
                 left + index * step,
                 y,
@@ -433,7 +499,7 @@ class ShipPickerModal:
             )
             if dot_rect.right > cell_rect.right:
                 break
-            pygame.draw.ellipse(screen, PICKER_AI_DOT_COLOR, dot_rect)
+            pygame.draw.ellipse(screen, color, dot_rect)
 
 
 def load_ships():
@@ -450,12 +516,36 @@ def load_ship_sprites(ships_data, resources=None):
     return load_menu_ship_sprites(ships_data, resources=resources, fallback=fallback)
 
 
-def load_ship_model_counts(ships_data, repository=None):
-    repository = repository or TrainingModelRepository(
-        const.DEFAULT_MODELS_PATH,
+def load_ship_pilot_sources(ships_data, repository=None, *, inference_available=None):
+    """Each ship's pilots the game can fly: ``{"Arilou": {"default", "user"}}``.
+    None without PyTorch, which flies no pilot."""
+
+    if inference_available is None:
+        from src.training.torch_backend import TORCH_AVAILABLE
+
+        inference_available = TORCH_AVAILABLE
+    if not inference_available:
+        return {str(ship): frozenset() for ship in ships_data}
+    from src.training.model_loader import is_playable
+
+    repository = repository or PilotRepository(
+        const.DEFAULT_PILOTS_PATH,
         const.MODELS_PATH,
     )
-    return trained_model_counts_for_ships(repository, ships_data.keys())
+    return {
+        str(ship): frozenset(
+            source
+            for source in PILOT_CONTROLLERS
+            if is_playable(repository.pilot(str(ship), source))
+        )
+        for ship in ships_data
+    }
+
+
+def available_pilot_controllers(pilot_sources) -> frozenset[str]:
+    """The pilot stops to offer: those at least one ship can fly."""
+
+    return frozenset(source for sources in pilot_sources.values() for source in sources)
 
 
 def create_sprite_sets(ships_data):
@@ -473,24 +563,15 @@ def create_sprite_sets(ships_data):
 scale_sprites = scale_ship_sprites
 
 
-def _player_fleet(fleet_panel: ui_box.Fleet, ai_setting) -> PlayerFleet:
-    return PlayerFleet(
-        fleet_panel.model.ship_slots,
-        bool(ai_setting),
-        FLEET_AI_MODE_BASELINE
-        if ai_setting == FLEET_AI_MODE_BASELINE
-        else FLEET_AI_MODE_TRAINED,
-    )
+def _player_fleet(fleet_panel: ui_box.Fleet, controller) -> PlayerFleet:
+    return PlayerFleet(fleet_panel.model.ship_slots, normalize_controller(controller))
 
 
 def save_fleets(
     left_fleet: ui_box.Fleet, right_fleet: ui_box.Fleet, left_ai, right_ai
 ):
-    """Save the current fleets and AI settings to fleets.json.
-
-    Each AI setting is ``False`` (human), ``True`` (trained AI) or
-    ``"baseline"``.
-    """
+    """Save the current fleets and each player's controller
+    (``configuration.CONTROLLERS``) to fleets.json."""
     fleets = Fleets(
         _player_fleet(left_fleet, left_ai),
         _player_fleet(right_fleet, right_ai),
@@ -503,10 +584,10 @@ def save_fleets(
 
 
 def load_fleets(left_fleet, right_fleet, fleet_sprites, ships_data):
-    """Load fleets and AI settings from fleets.json if it exists."""
+    """Load fleets and each player's controller from fleets.json if it exists."""
     if not const.FLEETS_JSON_PATH.exists():
         print("fleets.json does not exist. Starting with empty fleets.")
-        return False, False
+        return CONTROLLER_HUMAN, CONTROLLER_HUMAN
 
     fleets = FleetsRepository(const.FLEETS_JSON_PATH, ships_data).load()
     for fleet_panel, player_fleet in (
@@ -516,7 +597,7 @@ def load_fleets(left_fleet, right_fleet, fleet_sprites, ships_data):
         populate_fleet_panel(fleet_panel, player_fleet.ships, fleet_sprites, ships_data)
 
     print("Fleets loaded from fleets.json")
-    return fleets.player1.ai_setting, fleets.player2.ai_setting
+    return fleets.player1.controller, fleets.player2.controller
 
 
 def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
@@ -532,7 +613,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
 
     # Load ships data and sprites
     ships_data = load_ships()
-    ship_model_counts = load_ship_model_counts(ships_data)
+    ship_pilot_sources = load_ship_pilot_sources(ships_data)
+    pilot_controllers = available_pilot_controllers(ship_pilot_sources)
 
     # Scale sprites for selection and fleet views, maintaining proportions
     selection_sprites, fleet_sprites = create_sprite_sets(ships_data)
@@ -572,6 +654,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             hover_color=(
                 (*const.P1_COLOR, 255) if player == 1 else (*const.P2_COLOR, 255)
             ),
+            available=pilot_controllers,
         )
         for player in (1, 2)
     }
@@ -603,7 +686,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             ships_data,
             selection_sprites,
             quantity=quantity,
-            model_counts=ship_model_counts,
+            pilot_sources=ship_pilot_sources,
         )
 
     bulk_buttons = {
@@ -776,7 +859,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                                 slot_index,
                                 ships_data,
                                 selection_sprites,
-                                model_counts=ship_model_counts,
+                                pilot_sources=ship_pilot_sources,
                             )
                             if menu_sound_manager:
                                 menu_sound_manager.play_sound("menu")

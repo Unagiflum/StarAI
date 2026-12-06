@@ -17,7 +17,7 @@ import src.const as const
 from src.training import torch_backend
 from src.training.baseline import arena
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
-from src.training.model_registry import TrainingModelRepository
+from src.training.model_registry import PilotRepository
 from src.training.ppo import league, rollout
 from src.training.ppo.rollout import BASELINE, Evaluation
 from src.training.ppo.schedule import (
@@ -221,14 +221,15 @@ class TrainerTestCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        self.repository = TrainingModelRepository(root / "bundled", root / "models")
+        self.repository = PilotRepository(root / "release", root / "models")
         self.pool = league.OpponentPool.beside(self.repository.user_dir)
 
     def training(self, ship="Yehat", **options):
         from src.training.ppo import trainer
 
+        options.setdefault("log", lambda _: None)
         training = trainer.ShipTraining(
-            ship, 1, repository=self.repository, device="cpu", log=lambda _: None, pool=self.pool, **options
+            ship, repository=self.repository, device="cpu", pool=self.pool, **options
         )
         self.addCleanup(training.close)
         return training
@@ -403,7 +404,7 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertTrue(exploiter.done())
         self.assertEqual(self.pool.newest("Yehat", league.EXPLOITER).iteration, trainer.EXPLOITER_ITERATIONS)
         self.assertFalse(exploiter.state_path.exists())
-        # The main pilot's slot is untouched.
+        # The main pilot's files are untouched.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, main.iteration)
         # Its check flew it and the baseline in the same fights against the
         # pilots it hunted, and was kept.
@@ -450,16 +451,17 @@ def check(iteration, nets, seeds=(1000, 1001)):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class PlayablePilotTests(TrainerTestCase):
-    """The slot holds the best checked pilot, not the newest (2026-12-05)."""
+    """The user's pilot file holds the best checked pilot, not the newest
+    (2026-12-05)."""
 
     def played(self):
         from src.training.model_loader import load_inference_model
         from src.training.pilot_network import PilotWeights
 
-        loaded = load_inference_model(self.repository.slot_for("Yehat", 1), device_choice="cpu")
+        loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
         return PilotWeights.from_network(loaded.model)
 
-    def test_the_slot_keeps_the_best_checked_pilot(self):
+    def test_the_users_pilot_is_the_best_checked_one(self):
         training = self.trained(iteration=0)
         copy, worse, better = (random_pilot(width=16, seed=seed) for seed in (1, 2, 3))
 
@@ -469,7 +471,7 @@ class PlayablePilotTests(TrainerTestCase):
         training._save(newest, note="test")
 
         np.testing.assert_array_equal(self.played().layers[0][0], copy.layers[0][0])
-        metadata = self.repository.slot_for("Yehat", 1).metadata
+        metadata = self.repository.user_pilot("Yehat").metadata
         self.assertEqual(metadata["training"]["playable"]["iteration"], 0)
         self.assertIn("flies the copy", metadata["training"]["note"])
 
@@ -490,7 +492,7 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertEqual(training.iteration, 5)
         self.assertEqual(len(training.state["evaluations"]) - before, 1)
 
-    def test_a_check_keeps_each_fight_but_the_slot_metadata_does_not(self):
+    def test_a_check_keeps_each_fight_but_the_pilots_metadata_does_not(self):
         training = self.trained(iteration=9)
         training.state["champion"] = None
         workers = FakeWorkers(net=0.25)
@@ -501,7 +503,7 @@ class PlayablePilotTests(TrainerTestCase):
         latest = training.state["evaluations"][-1]
         self.assertEqual(len(latest["nets"]), len(latest["baseline_nets"]))
         self.assertGreater(len(latest["nets"]), 0)
-        metadata = self.repository.slot_for("Yehat", 1).metadata
+        metadata = self.repository.user_pilot("Yehat").metadata
         self.assertNotIn("nets", metadata["training"]["latest_evaluation"])
         # Training state from before pilots were chosen had no playable
         # pilot: the copy was checked too, and the newest, as good, plays.
@@ -514,23 +516,127 @@ class PlayablePilotTests(TrainerTestCase):
         from src.training.ppo import trainer
 
         # Installed by hand: no training state, which training would refuse.
-        trainer.install_pilot("Yehat", random_pilot(width=16), 1, repository=self.repository)
+        trainer.install_pilot("Yehat", random_pilot(width=16), repository=self.repository)
         lines = []
 
-        result = trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, final=True,
-                                    log=lines.append)
+        result = trainer.check_pilot("Yehat", FakeWorkers(), repository=self.repository, final=True,
+                                     log=lines.append)
         self.assertEqual(result["seeds"], list(trainer.FINAL_SEEDS))
         self.assertEqual(len(trainer.final_tests(self.repository)), 1)
         self.assertFalse(any("final seeds" in line for line in lines))
 
-        trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, final=True, log=lines.append)
+        trainer.check_pilot("Yehat", FakeWorkers(), repository=self.repository, final=True, log=lines.append)
         self.assertTrue(any("met the final seeds 1 time(s) before" in line for line in lines))
         self.assertEqual(len(trainer.final_tests(self.repository)), 2)
         # An ordinary check isn't counted.
-        trainer.check_slot("Yehat", 1, FakeWorkers(), repository=self.repository, log=lines.append)
+        trainer.check_pilot("Yehat", FakeWorkers(), repository=self.repository, log=lines.append)
         self.assertEqual(len(trainer.final_tests(self.repository)), 2)
-        with self.assertRaises(trainer.SlotInUseError):
-            trainer.check_slot("Vux", 1, FakeWorkers(), repository=self.repository)
+        with self.assertRaises(trainer.PilotInUseError):
+            trainer.check_pilot("Vux", FakeWorkers(), repository=self.repository)
+        with self.assertRaises(trainer.PilotInUseError):
+            trainer.check_pilot("Yehat", FakeWorkers(), repository=self.repository, default=True)
+
+        # User-Trained without a pilot of the player's own flies the Default
+        # pilot, and so is it checked.
+        write_default_pilot(self.repository, "Vux", random_pilot(width=16, seed=7))
+        trainer.check_pilot("Vux", FakeWorkers(), repository=self.repository, final=True, log=lines.append)
+        self.assertEqual(trainer.final_tests(self.repository)[-1]["source"], "default")
+
+
+def write_default_pilot(repository, ship, pilot, iteration=30):
+    """A Default pilot, as a release leaves it: checked, at ``iteration``."""
+
+    from src.persistence import atomic_write_json
+    from src.training.checkpoint import save_training_checkpoint
+    from src.training.model_registry import metadata_from_state, model_paths
+
+    pth_path, metadata_path = model_paths(repository.default_dir, ship)
+    save_training_checkpoint(pth_path, pilot.to_network(), extra_state={"completed_batches": iteration})
+    atomic_write_json(
+        metadata_path,
+        metadata_from_state(
+            ship=ship,
+            description="PPO pilot",
+            architecture=pilot.architecture(),
+            training={"method": "ppo", "playable": {"iteration": iteration}},
+            progress={"completed_batches": iteration, "stage": "ppo"},
+        ),
+    )
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class DefaultStartTests(TrainerTestCase):
+    """A new pilot starts from the ship's Default pilot (spec D12)."""
+
+    def played(self):
+        from src.training.model_loader import load_inference_model
+        from src.training.pilot_network import PilotWeights
+
+        loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
+        return PilotWeights.from_network(loaded.model)
+
+    def test_a_new_pilot_starts_from_the_default_pilot_and_must_beat_it(self):
+        from src.training.ppo import learner, trainer
+
+        default = random_pilot(width=16, seed=5)
+        write_default_pilot(self.repository, "Yehat", default, iteration=30)
+        lines = []
+        training = self.training(log=lines.append)
+
+        training.run(FakeWorkers(net=0.25), target_iterations=30)
+
+        self.assertEqual((training.stage, training.iteration), (trainer.STAGE_PPO, 30))
+        self.assertEqual(training.state["champion"]["iteration"], 30)
+        np.testing.assert_array_equal(self.played().layers[0][0], default.layers[0][0])
+        np.testing.assert_array_equal(
+            trainer.pilot_from_arrays(training.state["copy"]).layers[0][0], default.layers[0][0]
+        )
+        self.assertIn("Yehat starts from the Default pilot at iteration 30", lines)
+        self.assertTrue(any("Default pilot: net harm" in line for line in lines))
+        self.assertEqual(training.pilot_name(30), "the Default pilot")
+        # The critic is new: the policy waits for it, counted from here.
+        self.assertEqual(training.warmup_until(), 30 + learner.WARMUP_ITERATIONS)
+        # The schedule reads where the ship stands from its pilot, now its own.
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, 30)
+
+    def test_the_schedule_counts_a_ship_without_a_pilot_from_its_default_one(self):
+        write_default_pilot(self.repository, "Yehat", random_pilot(width=16), iteration=30)
+
+        progress = read_progress("Yehat", self.repository.user_dir, self.repository.default_dir)
+
+        self.assertEqual((progress.stage, progress.iteration, progress.copied), ("default", 30, True))
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).stage, "waiting")
+        self.assertEqual(read_progress("Vux", self.repository.user_dir, self.repository.default_dir).stage, "waiting")
+
+    def test_training_can_start_from_the_baseline_instead(self):
+        write_default_pilot(self.repository, "Yehat", random_pilot(width=16))
+
+        self.assertIsNone(self.training(from_baseline=True).default_start())
+        self.assertIsNotNone(self.training().default_start())
+
+    def test_a_default_pilot_that_will_not_load_leaves_the_copy(self):
+        from src.training.model_registry import model_paths
+
+        write_default_pilot(self.repository, "Yehat", random_pilot(width=16))
+        model_paths(self.repository.default_dir, "Yehat")[0].write_bytes(b"damaged")
+        lines = []
+
+        self.assertIsNone(self.training(log=lines.append).default_start())
+        self.assertTrue(any("copying the baseline instead" in line for line in lines))
+
+    def test_a_default_pilot_never_stops_training_the_users_pilot(self):
+        # Released pilots used to be read-only slots that blocked training.
+        from src.training.ppo import trainer
+
+        write_default_pilot(self.repository, "Yehat", random_pilot(width=16, seed=5))
+        trained = self.trained()
+        trained._save(random_pilot(width=16, seed=6), note="test")
+
+        resumed = self.training()
+        self.assertEqual(resumed.iteration, 12)
+        self.assertIsNone(resumed.state.get("default_iteration"))
+        self.assertTrue(self.repository.user_pilot("Yehat").is_user)
+        trainer.install_pilot("Vux", random_pilot(width=16), repository=self.repository)
 
 
 class PaceTests(unittest.TestCase):
@@ -792,7 +898,7 @@ class ScheduleTests(unittest.TestCase):
         pool = league.OpponentPool.beside(models)
 
         def make(ship, *, trained=True):
-            model, metadata = model_paths(models, ship, 1)
+            model, metadata = model_paths(models, ship)
             files = [model, metadata, model.with_name("_" + model.name)]
             if trained:
                 files.append(pilot_training_state_path(model))

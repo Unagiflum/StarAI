@@ -199,10 +199,10 @@ class FleetPersistenceTests(unittest.TestCase):
         self.assertEqual(fleets.player2.ships, ("Arilou",))
         self.assertFalse(fleets.player2.ai)
 
-    def test_round_trip_preserves_shape_order_and_ai_flags(self):
+    def test_round_trip_preserves_shape_order_and_controllers(self):
         fleets = Fleets(
-            PlayerFleet(("Spathi", None, "Earthling", "Spathi"), True),
-            PlayerFleet(("Arilou",), False),
+            PlayerFleet(("Spathi", None, "Earthling", "Spathi"), "default"),
+            PlayerFleet(("Arilou",), "human"),
         )
         with tempfile.TemporaryDirectory() as directory:
             repository = self.repository(directory)
