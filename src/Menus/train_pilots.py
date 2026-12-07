@@ -14,14 +14,15 @@ survive closing the game. The training log is a file
 (``pilot_training.log``); the screen shows its latest line, in a box
 that opens the log when clicked.
 
-The row training now is light blue; ticked rows are white and unticked
-rows grey. Green and red mark clear results (vs Baseline, Found) and red a
+The row training now has a yellow border; ticked rows are white and
+unticked rows grey. Green and red mark clear results (vs Baseline, Found) and red a
 fleeing pace, except on unticked rows.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 import os
 import time
 
@@ -63,10 +64,11 @@ HEADER_BAND = (0, 0, 0, 170)
 ROW_BANDS = ((40, 40, 60, 150), (25, 25, 40, 150))
 DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
-# The exploiters' row's Found and Weakest, under headings they don't share.
+# The exploiters' row's check, under headings it doesn't share.
 EXPLOITER_STATS_BAND = (30, 12, 40, 215)
-# The row training now; unticked rows are grey.
-ACTIVE_COLOR = (130, 205, 255)
+# The row training now is outlined in the headings' yellow; unticked rows are grey.
+ACTIVE_BORDER = HEADING_COLOR
+ACTIVE_BORDER_WIDTH = 2
 INACTIVE_COLOR = ui.GREY
 # The training log's latest line, a box that opens the log.
 STATUS_BAND = (0, 0, 0, 170)
@@ -90,12 +92,16 @@ WIDEST_ENTRIES = {
     "iterations": ("99999/99999",),
     "harm": ("-9.99 ±9.99",),
     "panel": ("-9.99",),
-    "pace": ("99.9s (99.9)", "Weakest {ship} -9.99"),
+    "pace": ("99.9s (99.9)",),
     "time": (WIDEST_TIME,),
     "remaining": (WIDEST_TIME,),
 }
-# The exploiters' Found runs on over the vs Pool column, which they leave empty.
-WIDEST_FOUND = "Found -9.99 ±9.99 ({ship})"
+# The exploiters' check runs across vs Baseline, vs Pool and Pace, which they
+# leave empty.
+WIDEST_FOUND = "{ship}: -9.99 ±9.99, best vs {ship} -9.99"
+# Turn numbers are right-aligned, so the ships' names line up; unticked ships,
+# without one, keep its room.
+TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
 # Iteration counts keep their slash in place, with room for 5 digits on
 # each side, both numbers right-aligned so their digits line up.
 ITERATION_DIGITS = 5
@@ -106,8 +112,7 @@ HEADER_TOOLTIPS = {
     "ship": (
         "Ticked ships train in turns, top to bottom. Drag a ship by its handle to move it. "
         "Click to sort by name, ticked ships first; click again to reverse. The box above "
-        "the ticks ticks every ship, or none. The red x deletes a ship's trained pilot. "
-        "The row in light blue is training now; unticked rows are grey."
+        "the ticks ticks every ship, or none. The red x deletes a ship's trained pilot."
     ),
     "state": (
         "What the ship is doing: copying its baseline (round of 4), training (fights of the "
@@ -160,10 +165,10 @@ EXPLOITER_TOOLTIP = (
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
 FOUND_TOOLTIP = (
     "On the exploiters' row these columns hold the newest finished exploiter's check, not "
-    "their headings' measures. Found: the exploiter's net harm minus its baseline's, in the "
-    "same fights against every ship's newest pilot, with a 95% margin (green: it found a "
-    "weakness; red: it did worse than the baseline). In brackets, the ship whose exploiter "
-    "it was. Weakest: the pilot it gained most against, and by how much."
+    "their headings' measures: the ship whose exploiter it was, then the exploiter's net "
+    "harm minus its baseline's, in the same fights against every ship's newest pilot, with "
+    "a 95% margin (green: it found a weakness; red: it did worse than the baseline). Best: "
+    "the pilot it gained most against, and by how much."
 )
 LOCKED_TOOLTIP = (
     "A run is in progress, so its ships and settings are fixed. To change them, pause "
@@ -266,27 +271,28 @@ def counted_down(estimate: Estimate, since: float) -> float:
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
 
-def exploiter_found(check) -> tuple[str, tuple, str | None]:  # (Found, its colour, Weakest)
-    """The exploiter row's Found and Weakest texts from an exploiter check,
-    with Found's colour."""
+def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
+    """The exploiter row's line for ``ship``'s exploiter check, in three
+    pieces, such as "ZoqFotPik: ", "+0.06 ±0.14" and ", best vs Earthling
+    +1.42", with the result's colour when it is clear (green, red), else
+    None."""
 
     difference = check.get("net_difference")
     if difference is None:
-        return "Found -", ui.WHITE, None
+        return f"{ship}: ", "-", None, ""
     difference, half = float(difference), float(check.get("net_half_width") or 0.0)
-    color = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else ui.WHITE)
-    found = f"Found {difference:+.2f} ±{half:.2f}"
+    clear = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else None)
     gains = check.get("by_opponent") if isinstance(check.get("by_opponent"), dict) else {}
-    weakest = None
     best = None
-    for ship, values in gains.items():
+    for opponent, values in gains.items():
         try:
             gain = float(values[0])
         except (TypeError, ValueError, IndexError):
             continue
-        if best is None or gain > best:
-            best, weakest = gain, f"Weakest {ship} {gain:+.2f}"
-    return found, color, weakest
+        if best is None or gain > best[1]:
+            best = opponent, gain
+    after = "" if best is None else f", best vs {best[0]} {best[1]:+.2f}"
+    return f"{ship}: ", f"{difference:+.2f} ±{half:.2f}", clear, after
 
 
 class TrainingScreen:
@@ -380,7 +386,8 @@ class TrainingScreen:
 
     def _column_characters(self):
         """Each column's width in characters: its heading and its widest
-        entries, with room in vs Pool for the exploiters' Found."""
+        entries, with room across vs Baseline, vs Pool and Pace for the
+        exploiters' check, any more it needs shared by vs Pool and Pace."""
 
         longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
         entries = {column: [text] for column, text in HEADERS}
@@ -389,8 +396,12 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
-        found = len(WIDEST_FOUND.format(ship=longest))
-        chars["panel"] = max(chars["panel"], int(found - chars["harm"] - COLUMN_GAP + 0.999))
+        short = len(WIDEST_FOUND.format(ship=longest)) - (
+            chars["harm"] + chars["panel"] + chars["pace"] + 2 * COLUMN_GAP
+        )
+        if short > 0:
+            chars["panel"] += math.ceil(short / 2)
+            chars["pace"] += math.ceil(short - math.ceil(short / 2))
         return chars
 
     def _lay_out_columns(self, left, right):
@@ -838,7 +849,7 @@ class TrainingScreen:
                 label = "Starting"
             else:
                 label = "Copying"
-            return label + ("..." if self.pausing else ""), ACTIVE_COLOR
+            return label + ("..." if self.pausing else ""), ui.WHITE
         if not self._in_plan(ship):
             return "-", INACTIVE_COLOR
         if self.schedule.in_run and progress.copied and progress.iteration >= self.schedule.target(ship):
@@ -866,7 +877,7 @@ class TrainingScreen:
 
         plan = self._plan()
         running = self._live(EXPLOITER) is not None
-        color = ACTIVE_COLOR if running else (ui.WHITE if plan.exploiters else INACTIVE_COLOR)
+        color = ui.WHITE if running or plan.exploiters else INACTIVE_COLOR
         if running:
             state = self.current[0]
             if self.status and self.status[1] and self.status[3]:
@@ -963,6 +974,19 @@ class TrainingScreen:
         left = self.right_edges[column] - _advance(font, text) if column in RIGHT_ALIGNED else self.columns[column]
         self._blit(font, text, left, row, color)
 
+    def _pieces(self, pieces, column, through, row):
+        """One line of ``(text, colour)`` pieces from ``column`` to the right
+        edge of ``through``, drawn smaller if it is wider."""
+
+        line = "".join(text for text, _color in pieces)
+        room = self.right_edges[through] - self.columns[column]
+        font = self._fitting(lambda font: _advance(font, line) <= room)
+        left = self.columns[column]
+        for text, color in pieces:
+            if text:
+                self._blit(font, text, left, row, color)
+                left += _advance(font, text)
+
     def _count(self, text, row, color):
         """An iteration count, ``done/wanted`` or ``done``, with its slash
         in the column's place, ``done`` right-aligned to it and ``wanted``
@@ -1057,8 +1081,9 @@ class TrainingScreen:
             if self.included[ship]:
                 turn += 1
             ticked = ship in plan.ships
-            color = self._row_color(ticked, self._live(MAIN, ship) is not None)
-            self._text(f"{turn}. {ship}" if self.included[ship] else ship, "ship", row, color)
+            color = ui.WHITE if ticked else INACTIVE_COLOR
+            number = f"{turn:>{TURN_DIGITS}}." if self.included[ship] else ""
+            self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
             iterations = self._iterations_label(ship)
@@ -1086,6 +1111,8 @@ class TrainingScreen:
             if ticked:
                 left = self.ship_remaining(ship, found[ship])
                 self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
+            if self._live(MAIN, ship) is not None:
+                self._outline(row)
             if self.locked and self._check_rect(index).inflate(8, 4).collidepoint(mouse):
                 tooltip = (LOCKED_TOOLTIP, self._check_rect(index), 420)
         tooltip = self._draw_exploiter_row(plan, mouse, editable) or tooltip
@@ -1139,18 +1166,17 @@ class TrainingScreen:
         if iterations is not None:
             self._text(iterations, "iterations", row, color)
         if self.exploiter_check is not None:
-            ship, check = self.exploiter_check
-            found, found_color, weakest = exploiter_found(check)
-            clear = None if found_color == ui.WHITE else found_color
-            self._text(f"{found} ({ship})", "harm", row, self._valence(clear, color, ticked), through="panel")
-            if weakest:
-                self._text(weakest, "pace", row, color)
+            before, result, clear, after = exploiter_found(*self.exploiter_check)
+            pieces = ((before, color), (result, self._valence(clear, color, ticked)), (after, color))
+            self._pieces(pieces, "harm", "pace", row)
         spent = self.exploiter_time()
         if spent is not None:
             self._text(format_clock(spent), "time", row, color)
         if plan.exploiters and plan.ships:
             left = self.exploiter_remaining(plan)
             self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
+        if self._live(EXPLOITER) is not None:
+            self._outline(row)
         if self.locked and self._exploiter_check_rect().inflate(8, 4).collidepoint(mouse):
             return LOCKED_TOOLTIP, self._exploiter_check_rect(), 420
         if stats.collidepoint(mouse):
@@ -1170,13 +1196,11 @@ class TrainingScreen:
         right = (self.right_edges["pace"] + self.columns["time"]) // 2
         return pygame.Rect(left, row.y, right - left, row.height)
 
-    def _row_color(self, ticked, active):
-        """A row's text colour: light blue training now, white ticked, grey
-        unticked."""
+    def _outline(self, row):
+        """The border of the row training now, inside it, so the rows above
+        and below keep their bands."""
 
-        if active:
-            return ACTIVE_COLOR
-        return ui.WHITE if ticked else INACTIVE_COLOR
+        pygame.draw.rect(self.screen, ACTIVE_BORDER, row, ACTIVE_BORDER_WIDTH)
 
     @staticmethod
     def _valence(clear, color, ticked):

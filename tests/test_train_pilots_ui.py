@@ -241,8 +241,13 @@ class TrainingScreenTests(unittest.TestCase):
         # State names the ship and the iteration under way; Iterations count
         # the run's: the Yehat's 30 and the Vux's 4 done, of 120.
         self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/30", "34/120"))
-        self.assertEqual(color, train_pilots.ACTIVE_COLOR)
+        self.assertEqual(color, train_pilots.ui.WHITE)
         screen.draw()
+        # The exploiters' row, training, is outlined; the Yehat's isn't.
+        exploiter_row = screen._exploiter_rect()
+        yehat_row = screen._row_rect(screen.order.index("Yehat"))
+        self.assertEqual(self.surface.get_at(exploiter_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
+        self.assertNotEqual(self.surface.get_at(yehat_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
         screen.session.process = None
         self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
 
@@ -429,7 +434,7 @@ class TrainingScreenTests(unittest.TestCase):
         for left, right in zip(names, names[1:]):
             self.assertLess(screen.right_edges[left], screen.columns[right])
         found = train_pilots.WIDEST_FOUND.format(ship="Androsynth")
-        self.assertLessEqual(train_pilots._advance(font, found), screen.right_edges["panel"] - screen.columns["harm"])
+        self.assertLessEqual(train_pilots._advance(font, found), screen.right_edges["pace"] - screen.columns["harm"])
         self.assertLessEqual(screen.right_edges["remaining"], screen.delete_left)
         # Times keep their right edge as the seconds go by.
         blits = []
@@ -476,17 +481,29 @@ class TrainingScreenTests(unittest.TestCase):
         # The first phase follows the round that reaches 30: Yehat from 10, Vux from 20.
         self.assertEqual(screen._exploiter_labels()[1][0], "Waiting (66)")
 
-    def test_the_exploiters_row_shows_the_newest_exploiters_find(self):
-        check = {"net_difference": 0.42, "net_half_width": 0.2, "by_opponent": {"Spathi": [1.1, 0.4], "Vux": [-0.2, 0.3]}}
-        found, color, weakest = train_pilots.exploiter_found(check)
-        self.assertEqual((found, weakest), ("Found +0.42 ±0.20", "Weakest Spathi +1.10"))
+    def test_the_exploiters_row_shows_the_newest_exploiters_find_in_one_line(self):
         from src.UI import ui
 
-        self.assertEqual(color, ui.BRIGHT_GREEN)
+        check = {"net_difference": 0.42, "net_half_width": 0.2, "by_opponent": {"Spathi": [1.1, 0.4], "Vux": [-0.2, 0.3]}}
+        before, result, clear, after = train_pilots.exploiter_found("Orz", check)
+        self.assertEqual(before + result + after, "Orz: +0.42 ±0.20, best vs Spathi +1.10")
+        self.assertEqual(clear, ui.BRIGHT_GREEN)
+        unclear = {"net_difference": 0.05, "net_half_width": 0.2}
+        self.assertEqual(train_pilots.exploiter_found("Orz", unclear), ("Orz: ", "+0.05 ±0.20", None, ""))
+        self.assertEqual(train_pilots.exploiter_found("Orz", {}), ("Orz: ", "-", None, ""))
+        # Drawn from vs Baseline, one piece after another, only the result in green.
         screen = train_pilots.TrainingScreen(self.surface)
         screen.exploiter_check = ("Orz", check)
+        drawn = []
+        screen._blit = lambda font, text, left, row, color: drawn.append((font, text, left, color))
         with mock.patch("pygame.mouse.get_pos", return_value=screen._exploiter_rect().midleft):
             screen.draw()
+        pieces = {text: (font, left, color) for font, text, left, color in drawn}
+        orz, result, best = pieces["Orz: "], pieces["+0.42 ±0.20"], pieces[", best vs Spathi +1.10"]
+        self.assertEqual(orz[1], screen.columns["harm"])
+        self.assertEqual(result[1], orz[1] + train_pilots._advance(orz[0], "Orz: "))
+        self.assertEqual(best[1], result[1] + train_pilots._advance(orz[0], "+0.42 ±0.20"))
+        self.assertEqual((orz[2], result[2], best[2]), (ui.WHITE, ui.BRIGHT_GREEN, ui.WHITE))
 
     def test_hovering_a_pace_names_the_opponents_it_is_quiet_against(self):
         from src.training.ppo.schedule import ShipProgress
@@ -539,11 +556,11 @@ class TrainingScreenTests(unittest.TestCase):
         screen.draw()
         return found
 
-    def test_the_row_training_is_blue_ticked_rows_white_and_unticked_rows_grey(self):
+    def test_the_row_training_is_outlined_ticked_rows_white_and_unticked_rows_grey(self):
         from src.UI import ui
         from src.training.ppo.schedule import ShipProgress
 
-        blue, grey = train_pilots.ACTIVE_COLOR, train_pilots.INACTIVE_COLOR
+        grey = train_pilots.INACTIVE_COLOR
         save_schedule(Schedule(ships=("Yehat", "Vux", "Arilou")).start_run({"Yehat": 0, "Vux": 0, "Arilou": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
         fleeing = {"pace_p90": 18.4, "baseline_pace_p90": 11.0, "pace_limit": 15.0}
@@ -564,11 +581,15 @@ class TrainingScreenTests(unittest.TestCase):
         def row(ship):
             return rows[screen._row_rect(screen.order.index(ship)).top]
 
-        # Training: light blue, but a clear result keeps its green and a
-        # fleeing pace its red; vs Pool is never coloured.
+        # Training: white like any ticked row, a clear result green and a
+        # fleeing pace red; vs Pool is never coloured. A yellow border marks it.
         yehat = row("Yehat")
         for column in ("ship", "state", "iterations", "panel", "time", "remaining"):
-            self.assertEqual(yehat[column][1], blue, column)
+            self.assertEqual(yehat[column][1], ui.WHITE, column)
+        for ship, outlined in (("Yehat", True), ("Vux", False)):
+            rect = screen._row_rect(screen.order.index(ship))
+            edge = self.surface.get_at((rect.centerx, rect.bottom - 1))
+            self.assertEqual(tuple(edge[:3]) == train_pilots.ACTIVE_BORDER, outlined, ship)
         self.assertEqual((yehat["harm"][1], yehat["pace"][1]), (ui.BRIGHT_GREEN, ui.RED))
         # A ticked row is white, with red for a result clearly worse.
         vux, arilou = row("Vux"), row("Arilou")
@@ -581,6 +602,12 @@ class TrainingScreenTests(unittest.TestCase):
         # The exploiters' row is white while ticked, like the ships'.
         exploiters = rows[screen._exploiter_rect().top]
         self.assertEqual(exploiters["ship"], ("Exploiter", ui.WHITE))
+        # Turn numbers are right-aligned and unticked ships keep their room,
+        # so every name starts in the same place.
+        names = [row(ship)["ship"][0] for ship in screen.order]
+        self.assertEqual(names[:3], [" 1. Yehat", " 2. Vux", " 3. Arilou"])
+        self.assertEqual(row("Spathi")["ship"][0], "    Spathi")
+        self.assertEqual({len(name) - len(ship) for name, ship in zip(names, screen.order)}, {4})
         screen.session.process = None
 
     def test_unticked_exploiters_are_grey_and_counted_nowhere(self):

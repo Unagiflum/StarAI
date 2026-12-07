@@ -329,9 +329,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
   Iterations, vs Baseline, vs Pool, Pace, Time and Remaining. The headings are
   bright yellow on a dark band and explain themselves when hovered.
-  - Colours (decided 2026-12-06): the row training now is light blue; ticked
-    rows are white; unticked rows are grey throughout, their latest results
-    kept. Green and red mean a result: vs Baseline (and the exploiters'
+  - Colours (decided 2026-12-06): ticked rows are white; unticked rows are
+    grey throughout, their latest results kept. The row training now (a
+    ship's, or the exploiters') is white like the others, with a border in
+    the headings' yellow inside its band (decided 2026-12-07: light blue text
+    stood out too little against white); no tooltip explains it. Green and red mean a result: vs Baseline (and the exploiters'
     Found) clearly better or worse, and red a fleeing pace, on ticked rows
     only, the row training now included; otherwise a result takes its row's
     colour. vs Pool is never coloured.
@@ -370,9 +372,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   iterations, all told, before the next exploiter phase begins; "Done" once a
   run has none left; "Paused" in a paused phase. In place of the ships' checks, on a
   darker band across vs Baseline, vs Pool and Pace, with a tooltip of its
-  own saying what they mean there, it shows the newest finished exploiter's check (D8): **Found**, its net harm minus its
-  baseline's with a 95% margin, green when it found a weakness, and
-  **Weakest**, the pilot it gained most against. Its Time is all the
+  own saying what they mean there, it shows the newest finished exploiter's
+  check (D8) as one line (decided 2026-12-07), such as "ZoqFotPik: +0.06
+  ±0.14, best vs Earthling +1.42": the ship whose exploiter it was; its net
+  harm minus its baseline's with a 95% margin, that figure alone green when
+  it found a weakness (red when worse); and the pilot it gained most
+  against, with the gain. Its Time is all the
   exploiters' time in the run, and its Remaining the run's exploiter phases
   left, at their own time per iteration (the ships' average until they have
   one).
@@ -389,7 +394,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   again, if the ship has one. Delete All (typing "Yes" to confirm) does it for every ship, removes
   the whole pool and clears the schedule. Pilots installed by hand, without
   training state, stay.
-- The rows are the turn order: ticked ships train top to bottom. A ship is
+- The rows are the turn order: ticked ships train top to bottom, numbered
+  " 1." to "25.", right-aligned; unticked ships keep the number's room, so
+  every name starts in the same place (decided 2026-12-07). A ship is
   dragged by the handle left of its tick box. Clicking the Ship header sorts
   by name, ticked ships first, and clicking again reverses. The box above the
   ticks ticks every ship, or none (not the exploiters). The order can't
@@ -402,7 +409,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   game's proportional font kerns digit pairs, and a right-aligned clock
   shifted every second. Its size is the largest whose capitals are no taller
   than the screen's other text and whose columns fit each column's widest
-  expected entry (such as "Weakest Androsynth -9.99"); the room to spare goes
+  expected entry (such as "99.9s (99.9)"), the exploiters' check getting the
+  three columns it spans (vs Pool and Pace widened evenly if it needs more); the room to spare goes
   between the columns. Right-aligned text is placed by its glyphs' advances,
   not its drawn width, which a last glyph's overhang changes. An entry wider
   than its cell is drawn in a smaller size.
