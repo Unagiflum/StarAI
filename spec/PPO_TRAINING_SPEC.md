@@ -15,8 +15,7 @@ Phase 6 removed the Monte Carlo trainer. The specs that describe it
 update, opponent model cache, inference) are history: their code is gone,
 except the event ledger, causal credit and harm measurement, which remain.
 
-The prototype is `work/ppo/ppo_prototype.py` on the `ppo-prototype` branch
-(worktree `.worktrees/ppo-prototype`, uncommitted). Its runs are in
+The prototype is `work/ppo/ppo_prototype.py`. Its runs are in
 `work/measurements/ppo` (git-ignored).
 
 ## Terms
@@ -192,7 +191,7 @@ Default pilot. D12 replaces the slot and bundled-model rules below.)
 Start with the trained Yehat. Each later ship follows when it is trained.
 
 The Yehat pilot has been in the user's slot 1 since 2026-12-04, for play-testing.
-`work/ppo/convert_pilot.py` (on the `ppo-prototype` branch) wrote it as an
+`work/ppo/convert_pilot.py` (which no longer runs) wrote it as an
 ordinary game model. The old network is in
 `%LOCALAPPDATA%\StarAI\models_backup`.
 
