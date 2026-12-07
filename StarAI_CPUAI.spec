@@ -11,6 +11,12 @@ datas = [
     for path in (project_root / "src").rglob("*")
     if path.is_file() and path.suffix.lower() in asset_extensions
 ]
+# Every copy given out carries its licences: NOTICE.md says which covers what.
+datas += [
+    (str(project_root / "LICENSE"), "."),
+    (str(project_root / "NOTICE.md"), "."),
+    (str(project_root / "LICENSES"), "LICENSES"),
+]
 # The Default pilots (spec D12) and their manifest, which build.ps1 releases
 # into pilots/release from this machine's trained pilots just before building.
 datas += [

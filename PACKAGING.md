@@ -63,6 +63,10 @@ execution-policy bypass. It does not change the machine or user policy.
 Distribute `dist\StarAI-windows-x64.zip`. The executable depends on the adjacent
 `_internal` directory and will not work if only `StarAI.exe` is copied.
 
+Every build bundles `LICENSE`, `NOTICE.md` and `LICENSES\` in `_internal`. The
+code is GPL-2.0-or-later and the UQM content is CC BY-NC-SA 2.5 (see
+`NOTICE.md`), so the game can't be sold while it includes that content.
+
 Player settings and fleets are stored outside the installation at
 `%LOCALAPPDATA%\StarAI`. A new build therefore does not overwrite player data.
 Set `STARAI_DATA_DIR` to use a different location, which is also useful for

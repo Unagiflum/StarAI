@@ -108,6 +108,17 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
                 self.assertIn('project_root / "pilots" / "release"', spec)
                 self.assertIn('"pilots/release"', spec)
 
+    def test_every_spec_packages_the_licences(self):
+        for name in ("StarAI.spec", "StarAI_CPUAI.spec", "StarAI_Train.spec"):
+            with self.subTest(spec=name):
+                spec = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn('(str(project_root / "LICENSE"), ".")', spec)
+                self.assertIn('(str(project_root / "NOTICE.md"), ".")', spec)
+                self.assertIn('(str(project_root / "LICENSES"), "LICENSES")', spec)
+        self.assertTrue((PROJECT_ROOT / "LICENSE").is_file())
+        self.assertTrue((PROJECT_ROOT / "NOTICE.md").is_file())
+        self.assertTrue((PROJECT_ROOT / "LICENSES" / "CC-BY-NC-SA-2.5.txt").is_file())
+
     def test_lightweight_spec_packages_no_pilots(self):
         spec = (PROJECT_ROOT / "StarAI.spec").read_text(encoding="utf-8")
 

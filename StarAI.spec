@@ -11,6 +11,12 @@ datas = [
     for path in (project_root / "src").rglob("*")
     if path.is_file() and path.suffix.lower() in asset_extensions
 ]
+# Every copy given out carries its licences: NOTICE.md says which covers what.
+datas += [
+    (str(project_root / "LICENSE"), "."),
+    (str(project_root / "NOTICE.md"), "."),
+    (str(project_root / "LICENSES"), "LICENSES"),
+]
 
 # Ship and ability implementations are selected from JSON and imported with
 # importlib at runtime, so static analysis cannot discover them reliably.
