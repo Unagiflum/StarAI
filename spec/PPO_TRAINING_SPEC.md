@@ -17,7 +17,7 @@ except the event ledger, causal credit and harm measurement, which remain.
 
 The prototype is `work/ppo/ppo_prototype.py` on the `ppo-prototype` branch
 (worktree `.worktrees/ppo-prototype`, uncommitted). Its runs are in
-`C:\Users\Someone\StarAI-measurements\ppo`.
+`work/measurements/ppo` (git-ignored).
 
 ## Terms
 

@@ -17,3 +17,7 @@ dist/
 
 # Git worktrees for work kept apart from the main checkout.
 .worktrees/
+
+# Measurement scripts and results kept on this machine only.
+/work/measurements/phase6/
+/work/measurements/ppo/
