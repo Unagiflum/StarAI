@@ -1,7 +1,7 @@
 """The training schedule (spec D7): which ships train, in what order, and
 how far.
 
-Training goes in runs. Start begins one: each ticked ship gets the run's
+Training goes in runs. Start begins one: each checked ship gets the run's
 iterations (``run_iterations``) more, rounded up to whole turns, from
 wherever it stands. Ships take turns of ``turn_iterations`` in the order
 shown, so the ships of a run advance together and one that was ahead stays
@@ -11,7 +11,7 @@ same round.
 
 Exploiter phases (spec D8) come after the round in which the run reaches
 ``EXPLOITERS_FIRST_AT`` iterations, then after every ``EXPLOITERS_EVERY``
-more, but never after the last round: every ticked ship's exploiter trains
+more, but never after the last round: every checked ship's exploiter trains
 its whole ``EXPLOITER_ITERATIONS`` in turn.
 
 The schedule and its place survive closing the game: it lives in
@@ -150,7 +150,7 @@ class Schedule:
         return replace(self, ships=ships)
 
     def start_run(self, iterations: Mapping[str, int]) -> "Schedule":
-        """A new run for the ticked ships from their ``iterations``."""
+        """A new run for the checked ships from their ``iterations``."""
 
         return replace(
             self,

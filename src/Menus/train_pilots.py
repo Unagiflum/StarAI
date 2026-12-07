@@ -1,6 +1,6 @@
 """The training screen (spec D7): schedule runs of pilot training.
 
-Start begins a run: each ticked ship gets the run's iterations more, in
+Start begins a run: each checked ship gets the run's iterations more, in
 turns of a few iterations, top to bottom; exploiters train in phases
 between rounds (spec D8). Training runs in its own process and uses the
 whole CPU; Pause stops it within seconds and frees the CPU, dropping the
@@ -14,9 +14,9 @@ survive closing the game. The training log is a file
 (``pilot_training.log``); the screen shows its latest line, in a box
 that opens the log when clicked.
 
-The row training now has a yellow border; ticked rows are white and
-unticked rows grey. Green and red mark clear results (vs Baseline, Found) and red a
-fleeing pace, except on unticked rows.
+The row training now has a yellow border; checked rows are white and
+unchecked rows grey. Green and red mark clear results (vs Baseline, the
+exploiters' check) and red a fleeing pace, except on unchecked rows.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import pygame
 
 import src.const as const
 from src.frame_timing import PresentationClock
+from src.training.baseline.deployment import PACE_LIMIT
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import pilot_files
 from src.training.ppo import session as training_session
@@ -66,7 +67,7 @@ DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
 # The exploiters' row's check, under headings it doesn't share.
 EXPLOITER_STATS_BAND = (30, 12, 40, 215)
-# The row training now is outlined in the headings' yellow; unticked rows are grey.
+# The row training now is outlined in the headings' yellow; unchecked rows are grey.
 ACTIVE_BORDER = HEADING_COLOR
 ACTIVE_BORDER_WIDTH = 2
 INACTIVE_COLOR = ui.GREY
@@ -99,7 +100,7 @@ WIDEST_ENTRIES = {
 # The exploiters' check runs across vs Baseline, vs Pool and Pace, which they
 # leave empty.
 WIDEST_FOUND = "{ship}: -9.99 ±9.99, best vs {ship} -9.99"
-# Turn numbers are right-aligned, so the ships' names line up; unticked ships,
+# Turn numbers are right-aligned, so the ships' names line up; unchecked ships,
 # without one, keep its room.
 TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
 # Iteration counts keep their slash in place, with room for 5 digits on
@@ -108,67 +109,37 @@ ITERATION_DIGITS = 5
 # The least room between columns, in characters.
 COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
+# Headings that need explaining; the rest speak for themselves.
 HEADER_TOOLTIPS = {
     "ship": (
-        "Ticked ships train in turns, top to bottom. Drag a ship by its handle to move it. "
-        "Click to sort by name, ticked ships first; click again to reverse. The box above "
-        "the ticks ticks every ship, or none. The red x deletes a ship's trained pilot."
-    ),
-    "state": (
-        "What the ship is doing: copying its baseline (round of 4), training (fights of the "
-        "iteration's 300), checking against its baseline (fights), or flying the panel "
-        "against the opponent pool (fights)."
-    ),
-    "iterations": (
-        "PPO iterations done, of the iteration the run trains the ship to: where it started, "
-        "brought to a whole number of turns, plus the run's iterations. Before a run, what "
-        "Start would do. The exploiters' row counts the run's exploiter iterations, every "
-        "phase's. The total counts the run's ships and its exploiters."
+        "Checked ships train in turn, top to bottom. Click the heading to sort by name; "
+        "drag a handle to reorder; X deletes a ship's trained pilot."
     ),
     "harm": (
-        "Net harm (harm dealt minus harm taken) of the pilot minus the baseline's, flying "
-        "this ship in the same 200 held-out fights, with a 95% margin. Green: clearly "
-        "better than the baseline; red: clearly worse. Checked after the copy and at the "
-        "end of every turn."
+        "Net harm per fight (dealt minus taken), minus the baseline script's, in the same "
+        "200 fights. ± is the 95% margin."
     ),
-    "panel": (
-        "Net harm per fight against the newer half of the opponent pool (every ship's "
-        "recent pilots), from the panel flown at the end of the ship's last turn. "
-        "Positive: it does more harm than it takes against current pilots."
-    ),
+    "panel": "Net harm per fight against the newer half of the opponent pool (every ship's recent pilots).",
     "pace": (
-        "From the check against the baseline: the 90th percentile of the pilot's longest "
-        "spell without pressuring the opponent, in seconds, with the baseline's in "
-        "brackets. Red: over the 15 s pace limit and quieter than the baseline, a sign of "
-        "fleeing. Hover over a ship's pace to see the opponents it is quiet against."
-    ),
-    "time": (
-        "Time spent training the ship in this run: its copy, iterations, checks and panels; "
-        "a step a pause dropped isn't counted. "
-        "The exploiters' row is all their time in the run. The total adds them up. The "
-        "times of a finished run stay until the next Start."
-    ),
-    "remaining": (
-        "Estimated time until the ship reaches its iteration, from its own time per "
-        "iteration (or the other ships' average until it has one), counting down between "
-        "saves. The exploiters' row estimates the run's exploiter phases left. Rough until "
-        "ships have flown a few turns."
-    ),
+        "90th percentile of the pilot's longest spell without pressuring the opponent, in "
+        "seconds; the baseline's in parentheses. Red: over the {limit:g} s limit and quieter "
+        "than the baseline. Hover a ship's pace for each opponent."
+    ).format(limit=PACE_LIMIT / const.FPS),
 }
+# While a run is under way the turn order can't be sorted, dragged or deleted from.
+SHIP_LOCKED_TOOLTIP = (
+    "Checked ships train in turn, top to bottom. To change them, pause the run, then "
+    "Clear Schedule."
+)
 EXPLOITER_TOOLTIP = (
-    "Exploiters: after the round in which the run reaches {first} iterations, then every "
-    "{every} more (never after the run's last round), every ticked ship's exploiter trains "
-    "{length} iterations to hunt the other ships' current pilots, then joins the opponent "
-    "pool. Tick to train them. Waiting (n): the ships' training iterations, all told, "
-    "before the next phase. Training, State names the ship whose exploiter it is and the "
-    "iteration under way. Iterations: the run's exploiter iterations done, of all its phases'."
+    "Exploiters: once the run reaches {first} iterations, and every {every} after, each "
+    "checked ship's exploiter trains {length} iterations to hunt the other ships' current "
+    "pilots, then joins the opponent pool."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
 FOUND_TOOLTIP = (
-    "On the exploiters' row these columns hold the newest finished exploiter's check, not "
-    "their headings' measures: the ship whose exploiter it was, then the exploiter's net "
-    "harm minus its baseline's, in the same fights against every ship's newest pilot, with "
-    "a 95% margin (green: it found a weakness; red: it did worse than the baseline). Best: "
-    "the pilot it gained most against, and by how much."
+    "The newest exploiter's check: its ship; its net harm per fight against every ship's "
+    "newest pilot, minus its baseline's in the same fights (± 95% margin); and the ship "
+    "it gained most against."
 )
 LOCKED_TOOLTIP = (
     "A run is in progress, so its ships and settings are fixed. To change them, pause "
@@ -185,7 +156,7 @@ def _background():
 
 
 def sorted_by_name(order, included, *, reverse=False):
-    """``order`` with ticked ships first, then the rest, each by name."""
+    """``order`` with checked ships first, then the rest, each by name."""
 
     def by_name(ships):
         return sorted(ships, key=str.lower, reverse=reverse)
@@ -534,7 +505,7 @@ class TrainingScreen:
 
     def _plan(self):
         """The schedule as it stands: the run under way, or the screen's
-        ticks and settings for the next run."""
+        checks and settings for the next run."""
 
         if self.locked:
             return self.schedule
@@ -578,7 +549,7 @@ class TrainingScreen:
             return
         if not self.schedule.in_run:
             if not self._scheduled_ships():
-                self._log("Tick the ships to train first.")
+                self._log("Check the ships to train first.")
                 return
             self._refresh_progress(force=True)
             self.schedule = self._plan().start_run(self._iterations())
@@ -588,7 +559,7 @@ class TrainingScreen:
 
     def _back(self):
         """Leave the screen. Training running carries on in the background,
-        and saves the schedule itself; otherwise the screen saves its ticks
+        and saves the schedule itself; otherwise the screen saves its checks
         and settings."""
 
         if self.running:
@@ -617,7 +588,7 @@ class TrainingScreen:
     def _ask_clear(self):
         self.dialog = ConfirmDialog(
             self.screen.get_rect(),
-            "Clear the schedule? Every ship is unticked and the run's times go back to zero. "
+            "Clear the schedule? Every ship is unchecked and the run's times go back to zero. "
             "Trained pilots and their iterations stay.",
             "Clear", self._clear, self.font,
         )
@@ -823,15 +794,16 @@ class TrainingScreen:
         return pygame.Rect(left, self._text_top(font, row), width, font.get_height())
 
     def _pace_label(self, progress):
-        """The pilot's pace P90 and the baseline's, red when the pilot is
-        over the ship's limit and quieter than the baseline."""
+        """The pilot's pace P90 and the baseline's, padded so every row's
+        decimal points line up, and the pilot's colour: red when it is over
+        the ship's limit and quieter than the baseline, else None."""
 
         if progress.pace_p90 is None or progress.baseline_pace_p90 is None:
             return None
         pilot, baseline = float(progress.pace_p90), float(progress.baseline_pace_p90)
         limit = float(progress.pace_limit) if progress.pace_limit is not None else None
         fleeing = limit is not None and pilot > limit and pilot > baseline
-        return f"{pilot:4.1f}s ({baseline:.1f})", (ui.RED if fleeing else ui.WHITE)
+        return f"{pilot:4.1f}s", f" {f'({baseline:.1f})':>6}", (ui.RED if fleeing else None)
 
     def _in_plan(self, ship) -> bool:
         return ship in self._plan().ships
@@ -1018,7 +990,7 @@ class TrainingScreen:
         self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
 
     def _draw_box(self, box, state, enabled=True):
-        """A tick box: ``state`` True, False or None (some ticked)."""
+        """A check box: ``state`` True, False or None (some checked)."""
 
         pygame.draw.rect(self.screen, ui.WHITE if enabled else ui.GREY, box, 2)
         if state is True:
@@ -1099,8 +1071,8 @@ class TrainingScreen:
                 self._text(f"{float(pool_net):+.2f}", "panel", row, color)
             pace = self._pace_label(progress)
             if pace is not None:
-                fleeing = ui.RED if pace[1] == ui.RED else None
-                self._text(pace[0], "pace", row, self._valence(fleeing, color, ticked))
+                pilot, baseline, fleeing = pace
+                self._pieces(((pilot, self._valence(fleeing, color, ticked)), (baseline, color)), "pace", "pace", row)
                 if self._cell_rect(index, "pace").collidepoint(mouse):
                     details = pace_details(progress)
                     if details:
@@ -1138,6 +1110,8 @@ class TrainingScreen:
             ui.draw_tooltip(self.screen, self.small, tooltip[0], mouse, tooltip[1], max_width=tooltip[2])
         for column, text in HEADER_TOOLTIPS.items():
             anchor = self._header_rect(column)
+            if column == "ship" and not editable:
+                text = SHIP_LOCKED_TOOLTIP
             if anchor.collidepoint(mouse):
                 ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
         if self.status_rect.collidepoint(mouse):
@@ -1205,7 +1179,7 @@ class TrainingScreen:
     @staticmethod
     def _valence(clear, color, ticked):
         """A result's colour: ``clear`` (green or red, when the result is
-        clear) on a ticked row, else the row's ``color``."""
+        clear) on a checked row, else the row's ``color``."""
 
         return clear if clear is not None and ticked else color
 

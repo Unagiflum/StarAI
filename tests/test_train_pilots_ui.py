@@ -176,7 +176,7 @@ class TrainingScreenTests(unittest.TestCase):
             screen._start_or_pause()
 
         process.assert_not_called()
-        self.assertIn("Tick the ships", screen.log_lines[-1])
+        self.assertIn("Check the ships", screen.log_lines[-1])
 
     def test_leaving_while_training_leaves_it_running_and_coming_back_finds_it(self):
         save_schedule(Schedule(ships=("Yehat",)).start_run({"Yehat": 0}))
@@ -538,25 +538,35 @@ class TrainingScreenTests(unittest.TestCase):
                 ShipProgress("Vux", "ppo", 10, pace_p90=pilot, baseline_pace_p90=baseline, pace_limit=limit)
             )
 
-        # The pilot's pace keeps its decimal point in place.
-        self.assertEqual(label(7.9, 6.2), (" 7.9s (6.2)", ui.WHITE))
-        self.assertEqual(label(18.4, 11.0), ("18.4s (11.0)", ui.RED))
+        # Both paces keep their decimal points in place, row to row.
+        self.assertEqual(label(7.9, 6.2), (" 7.9s", "  (6.2)", None))
+        self.assertEqual(label(18.4, 11.0), ("18.4s", " (11.0)", ui.RED))
+        lines = ["".join(label(*paces)[:2]) for paces in ((7.9, 6.2), (18.4, 11.0), (9.0, 10.5))]
+        self.assertEqual({line.index(".") for line in lines}, {2})
+        self.assertEqual({line.rindex(".") for line in lines}, {9})
         # Over the limit but no quieter than the baseline: the ship is slow.
-        self.assertEqual(label(18.0, 19.0)[1], ui.WHITE)
+        self.assertIsNone(label(18.0, 19.0)[2])
         self.assertIsNone(screen._pace_label(ShipProgress("Vux", "ppo", 10)))
         screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, pace_p90=18.4, baseline_pace_p90=11.0, pace_limit=15.0)
         with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect("pace").center):
             screen.draw()
 
     def drawn_texts(self, screen):
-        """What ``draw`` writes in the table: (text, column, colour) by row top."""
+        """What ``draw`` writes in the table: (text, colour) by column, by
+        row top. A line drawn in pieces keeps its first under its column and
+        the rest as "column:1" and on."""
 
         found = {}
 
         def text(value, column, row, color=train_pilots.ui.WHITE, *, through=None):
             found.setdefault(row.top, {})[column] = (value, color)
 
+        def pieces(parts, column, through, row):
+            for index, (value, color) in enumerate(parts):
+                found.setdefault(row.top, {})[f"{column}:{index}" if index else column] = (value, color)
+
         screen._text = text
+        screen._pieces = pieces
         screen.draw()
         return found
 
@@ -595,6 +605,8 @@ class TrainingScreenTests(unittest.TestCase):
             edge = self.surface.get_at((rect.centerx, rect.bottom - 1))
             self.assertEqual(tuple(edge[:3]) == train_pilots.ACTIVE_BORDER, outlined, ship)
         self.assertEqual((yehat["harm"][1], yehat["pace"][1]), (ui.BRIGHT_GREEN, ui.RED))
+        # Only the pilot's pace is red: the baseline's, in parentheses, is not a verdict.
+        self.assertEqual(yehat["pace:1"], (" (11.0)", ui.WHITE))
         # A ticked row is white, with red for a result clearly worse.
         vux, arilou = row("Vux"), row("Arilou")
         self.assertEqual({color for _text, color in vux.values()}, {ui.WHITE})
@@ -676,6 +688,22 @@ class TrainingScreenTests(unittest.TestCase):
             (screen._cell_rect(len(SHIP_TYPE_CATALOG_ORDER), "state").center, train_pilots.EXPLOITER_TOOLTIP),
         ):
             self.assertEqual(screen._draw_exploiter_row(plan, point, True)[0], expected)
+
+    def test_headings_explain_only_what_needs_it_and_the_ships_only_what_can_be_done(self):
+        def shown(screen, column):
+            with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect(column).center), \
+                    mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
+                screen.draw()
+            return [call.args[2] for call in draw.call_args_list]
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        for column in ("state", "iterations", "time", "remaining"):
+            self.assertEqual(shown(screen, column), [], column)
+        self.assertEqual(shown(screen, "ship"), [train_pilots.HEADER_TOOLTIPS["ship"]])
+        save_schedule(Schedule(ships=("Vux",)).start_run({"Vux": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertTrue(screen.locked)
+        self.assertEqual(shown(screen, "ship"), [train_pilots.SHIP_LOCKED_TOOLTIP])
 
 
 class ServiceTests(unittest.TestCase):
