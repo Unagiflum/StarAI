@@ -51,7 +51,11 @@ class TrainingScreenTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        for name, value in (("USER_DATA_ROOT", root), ("MODELS_PATH", root / "models")):
+        # No Default pilots (spec D12): the real ones, in the git-ignored
+        # pilots/release, are whatever this machine last released.
+        for name, value in (
+            ("USER_DATA_ROOT", root), ("MODELS_PATH", root / "models"), ("DEFAULT_PILOTS_PATH", root / "release"),
+        ):
             patcher = mock.patch.object(const, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
