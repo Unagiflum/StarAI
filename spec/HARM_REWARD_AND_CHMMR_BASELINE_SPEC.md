@@ -933,7 +933,7 @@ Each is fixed below.
 4. **Kzer-Za fighters are removed with their carrier, in every battle.**
    - Before: fighters kept attacking after the Kzer-Za died, as in UQM
      (`urquan.c` keeps tracking when the mothership's crew is 0), from
-     `30725c9`. Their link to the dead ship was cut, so their damage was
+     `a21ad27`. Their link to the dead ship was cut, so their damage was
      credited to no ship, in training and in the screen.
    - Now they follow every other weapon: they are removed when the dead ship
      is cleaned up, at its final explosion in a real battle and at once in
@@ -1092,8 +1092,8 @@ alongside it to show which decisions change.
 
 **Current matchup decisions.** Keep Orz's satellite standoff against Chmmr.
 Spathi waits two seconds outside gun range before returning against Utwig
-(`f5e3873`), and keeps its previous rule against Yehat. Utwig uses its
-usual 500–900 band against Spathi (`dea8653`). No screened Utwig setting
+(`a5073bf`), and keeps its previous rule against Yehat. Utwig uses its
+usual 500–900 band against Spathi (`ad91445`). No screened Utwig setting
 met the 10 s limit against the two-second return in the last reciprocal
 round. Pair settling later closed this: the Utwig dropped its band against
 the Spathi, +3.760 [+3.659, +3.861] on confirmation with its P90 longest
@@ -1151,7 +1151,7 @@ matchup at a time using the existing paired screening rounds.
 | Evaluated ship | Settings flown against the current opponent |
 |---|---|
 | Orz vs Chmmr | Incumbent satellite standoff, base 907–1,296 band, former 1,550–1,800 standoff, registered 900-unit dash from the incumbent band |
-| Spathi vs Utwig | Incumbent without a band, base 756–1,080 band, former 900–1,300 anti-Utwig band (from `40b7228`), earlier approach-and-recharge strategy |
+| Spathi vs Utwig | Incumbent without a band, base 756–1,080 band, former 900–1,300 anti-Utwig band (from `32e76af`), earlier approach-and-recharge strategy |
 
 All band challengers use the current weapons and shared rules. For these
 two matchups, an active pressure frame is a credited hit, a shield-absorbed
@@ -1219,8 +1219,8 @@ difference is inconclusive and it misses the pace target in both blocks.
 The old standoff survives 79 of 80 fights to the cap while dealing only
 0.014 harm per deployment. All four settings exceed the pace target.
 
-Reproduce from the repository root at `4e638c0`, which includes the pilot
-runner and the baseline from `d6f4bc9`. Its CSV records each setting, seed, cell, both scores,
+Reproduce from the repository root at `190c4bc`, which includes the pilot
+runner and the baseline from `7401937`. Its CSV records each setting, seed, cell, both scores,
 active and pressure frames, longest gap, opponent ships destroyed and the
 deployment's end frame and cap status.
 
@@ -1262,7 +1262,7 @@ The differences among the top aimed settings were small on selection.
 deployment (95% CI +1.349 to +1.509). The starting Spathi can destroy
 multiple Utwigs. Its own replacement never contributes to this score.
 There were 880 selection fights and 800 confirmation fights. To reproduce
-both blocks with the opponent and incumbent as tested, use commit `4e638c0`.
+both blocks with the opponent and incumbent as tested, use commit `190c4bc`.
 
 ```text
 python -m work.measurements.return_screen Spathi Utwig --first 0 --seeds 20 --csv select.csv
@@ -1279,7 +1279,7 @@ Compare that one rule directly on 0–19 and, if eligible, 4000–4099.
 
 #### Utwig's response and the Spathi transfer to Yehat
 
-With the promoted Spathi at `3716565`, the Utwig selection screen gave
+With the promoted Spathi at `b01beea`, the Utwig selection screen gave
 the following results. Each row covers the same 80 starting deployments.
 
 | Utwig strategy against Spathi | Harm per starting Utwig | P90 longest quiet spell | More than 10 s / 80 |
@@ -1309,7 +1309,7 @@ Utwig use its standard movement and preserves its shield and firing rules.
 | Usual 500–900 band | **2.000** | **9.67 s** | **34** | **807** | **185** |
 
 To reproduce the reciprocal selection and confirmation or the Yehat
-transfer, use the following commands at `3716565`.
+transfer, use the following commands at `b01beea`.
 
 ```text
 python -m work.measurements.return_screen Utwig Spathi --first 0 --seeds 20 --csv utwig_select.csv
@@ -1331,7 +1331,7 @@ reports the effect of each change with both ships' responses in play.
 
 #### Spathi recheck against the 500–900 Utwig
 
-With both changes in place at `dea8653`, the 864-unit return led on harm
+With both changes in place at `ad91445`, the 864-unit return led on harm
 against Utwig in the second recheck round. No challenger qualified for
 confirmation. That round kept the immediate return for the independent
 comparison below.
@@ -1407,7 +1407,7 @@ return completed their deployments without a credible attack.
 | Immediate return to 864 | 0.255 | 3.67 s | 0 | 79 | 1 |
 | Two-second wait, then return to 1,080 | **0.877** | **5.67 s** | **1** | **311** | **164** |
 
-Use `c88c36f` to reproduce the post-promotion audit, Spathi follow-ups
+Use `50bf8da` to reproduce the post-promotion audit, Spathi follow-ups
 and confirmation. The first command below is the decisive selection.
 
 ```text
@@ -1419,7 +1419,7 @@ python -m work.measurements.return_screen Utwig Spathi --original-spathi-opponen
 
 #### Utwig recheck against the two-second Spathi
 
-The last reciprocal screen used the gameplay at `f5e3873`. All seven
+The last reciprocal screen used the gameplay at `a5073bf`. All seven
 Utwig settings exceeded the 10 s pace limit on seeds 10000–10019.
 Utwig therefore retains its usual 500–900 band for review. The no-band
 option missed by 14 frames and led on harm. Include it in the fresh
@@ -1450,7 +1450,7 @@ qualified for promotion.
 | Committed 500–900 band | 0.778 | 20.12 s | 235 | 305 | 160 |
 | No band | 4.555 | 11.08 s | 62 | 1,865 | 356 |
 
-Reproduce this last round at `f5e3873`. The full follow-up after the
+Reproduce this last round at `a5073bf`. The full follow-up after the
 initial pilot comprised 10,960 simulated fights, plus 16 production replay
 checks for each of the three successive gameplay changes.
 
@@ -1584,7 +1584,7 @@ outcomes, the seed plan and the survey's CSV round trip.
 #### Deployment survey results (2026-11-24)
 
 The survey flew every ship's current rule against all 25 opponents at
-`86039cc`. Each pairing used seeds 12000–12004 in all four cells, plus the
+`2fdea41`. Each pairing used seeds 12000–12004 in all four cells, plus the
 ship's defaults where it holds an override. That came to 15,460
 full-length fights and 32,180 short-cell fights, stopped at the
 deployment's end. It took about 70 minutes with 20 workers, at 3.7
@@ -1738,7 +1738,7 @@ also screened eight more Kzer-Za pairings. All 18 kept their rules.
 ships chasing on a straight line without dodging straight shots, and
 ships of similar speed chasing each other round the wrapped arena.
 `chase_probe` measured both from fight geometry over every pairing, at
-seeds 13000–13001 in all four cells (5,000 fights at `a3c3428`).
+seeds 13000–13001 in all four cells (5,000 fights at `4892f46`).
 
 - **Straight chase under fire.** A ship counts as chasing straight after
   a second of flying within 45° of the opponent's bearing, at half its top
