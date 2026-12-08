@@ -69,6 +69,7 @@ class Androsynth(SpaceShip):
         assets = self._form_assets[form_name]
         status = self._form_status[form_name]
         entering_blazer = form_name == self.BLAZER
+        leaving_blazer = self.form == self.BLAZER and not entering_blazer
 
         self.form = form_name
         self.base_sprites = assets.sprites
@@ -107,6 +108,11 @@ class Androsynth(SpaceShip):
             self.collision_velocity = self.velocity.copy()
         else:
             self.collision_velocity = [0.0, 0.0]
+            if leaving_blazer:
+                # The comet stops dead when it reverts, as in UQM. Without
+                # this, a thrust key held as the fuel ran out kept the
+                # comet's speed in the inertial form, well past its top speed.
+                self.velocity = [0.0, 0.0]
 
     def _apply_active_limpet_penalties(self):
         definition = self._intrinsic_movement_definition()

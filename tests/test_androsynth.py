@@ -198,6 +198,40 @@ class AndrosynthTests(unittest.TestCase):
         self.assertFalse(self.ship.is_blazer)
         self.assertTrue(self.ship.inertia)
 
+    def _blaze_until_fuel_runs_out(self, *, thrust_held):
+        self.ship.current_energy = 10
+        self.assertTrue(self.ship.commit_action(self.ship.plan_action2()).valid)
+        for frame_id in (1, 2):
+            self.ship.process_controls(frame_id=frame_id)
+            self.ship.update_physics()
+        self.assertAlmostEqual(math.hypot(*self.ship.velocity), 60.0)
+
+        self.ship.thrust_active = thrust_held
+        self.ship.current_energy = 1
+        self.ship.energy_timer = self.ship.energy_wait
+        self.ship.process_controls(frame_id=3)
+        self.ship.update_physics()
+        self.assertFalse(self.ship.is_blazer)
+
+    def test_reverting_with_thrust_held_stops_before_normal_thrust(self):
+        self._blaze_until_fuel_runs_out(thrust_held=True)
+
+        base = SHIP_DEFINITIONS["Androsynth"].forms["Base"]
+        self.assertLessEqual(
+            math.hypot(*self.ship.velocity), base.thrust_increment + 1e-9
+        )
+        for frame_id in range(4, 40):
+            self.ship.process_controls(frame_id=frame_id)
+            self.ship.update_physics()
+            self.assertLessEqual(
+                math.hypot(*self.ship.velocity), base.max_thrust + 1e-9
+            )
+
+    def test_reverting_without_thrust_stops_dead(self):
+        self._blaze_until_fuel_runs_out(thrust_held=False)
+
+        self.assertEqual(self.ship.velocity, [0.0, 0.0])
+
     def test_limpets_are_form_scoped(self):
         self.ship.attach_limpet()
         self.assertEqual(self.ship.limpets_attached, 1)
