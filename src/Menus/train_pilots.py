@@ -32,9 +32,10 @@ import pygame
 
 import src.const as const
 from src.frame_timing import PresentationClock
-from src.training.baseline.deployment import PACE_LIMIT
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
+from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
     EXPLOITER,
@@ -130,10 +131,24 @@ HEADER_TOOLTIPS = {
     ),
     "pace": (
         "90th percentile of the pilot's longest spell without pressuring the opponent, in "
-        "seconds; the baseline's in parentheses. Red: over the {limit:g} s limit and quieter "
-        "than the baseline. Hover a ship's pace for each opponent."
-    ).format(limit=PACE_LIMIT / const.FPS),
+        "seconds; the baseline's in parentheses. Red: over the pace limit the pilot last "
+        "trained under, and quieter than the baseline. Hover a ship's pace for each opponent."
+    ),
 }
+# The pacing controls, left of the run's: the pace limit with its Off box,
+# and the quiet cost.
+PACE_LIMIT_TOOLTIP = (
+    "Seconds a pilot may go without pressuring its opponent before each further second costs "
+    "it the quiet cost. Pilots see how long they have been quiet either way. Off: no limit "
+    "and no cost, and the Pace column marks nothing red."
+)
+QUIET_COST_TOOLTIP = (
+    "What each 10 s past the pace limit costs a pilot, in harm: 1.0 is a kill of the "
+    "dearest ships (Chmmr, KohrAh, KzerZa). At {cost:.2f}, 10 s costs about as much as "
+    "losing {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of its own crew."
+)
+PACE_OFF_LABEL = "Off"
+
 # While a run is under way the turn order can't be sorted, dragged or deleted from.
 SHIP_LOCKED_TOOLTIP = (
     "Checked ships train in turn, top to bottom. To change them, pause the run, then "
@@ -214,7 +229,11 @@ def pace_details(progress) -> str:
             shown = "-" if theirs is None else f"{float(theirs):.1f}"
             lines.append(f"  {name} {mine:.1f}s ({shown})")
     limit = progress.pace_limit
-    limit_text = f"{float(limit):.0f} s" if limit is not None else "pace"
+    if limit is None:
+        if lines:
+            lines.append("Checked with the pace limit off.")
+        return "\n".join(lines)
+    limit_text = f"{float(limit):.0f} s"
     if progress.pace_quieter:
         lines.append(f"Over the {limit_text} limit in more fights than the baseline, pilot (baseline):")
         for row in progress.pace_quieter:
@@ -223,6 +242,19 @@ def pace_details(progress) -> str:
     elif lines:
         lines.append(f"No opponent where it is over the {limit_text} limit in more fights than the baseline.")
     return "\n".join(lines)
+
+
+def crew_shares(cost: float) -> tuple[tuple[float, str], tuple[float, str]]:
+    """The quiet cost ``cost`` as a share of what losing a ship's whole crew
+    costs it (``harm``): the lowest and the highest, each with its ship."""
+
+    shares = []
+    for ship in SHIP_TYPE_CATALOG_ORDER:
+        profile = harm_profile_for_name(ship)
+        full = profile.crew_damage(profile.normal_crew) if profile is not None else 0.0
+        if full > 0:
+            shares.append((float(cost) / full, ship))
+    return min(shares), max(shares)
 
 
 def latest_log_line(path) -> str | None:
@@ -310,6 +342,7 @@ class TrainingScreen:
         self.order = chosen + [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in chosen]
         self.included = {ship: ship in chosen for ship in SHIP_TYPE_CATALOG_ORDER}
         self.exploiters = self.schedule.exploiters
+        self.pace_off = not self.schedule.pace.on
         self.progress = {}
         self.trained = {}
         self.exploiter_check = None
@@ -349,10 +382,43 @@ class TrainingScreen:
         )
         strip_height = int(0.05 * height)
         strip_y = min(max(int(0.905 * height), self.status_rect.bottom + apart), height - strip_height - 4)
-        gap = int(0.01 * width)
-        slider_width = int(0.2 * width)
-        button_width = int(0.11 * width)
+        # The strip, left to right: the pacing controls, the run's sliders,
+        # then the buttons, each group set apart.
+        gap = int(0.0065 * width)
+        group_gap = int(0.02 * width)
+        button_width = int(0.085 * width)
+        self.back_button = ui_button.Button(
+            self.table_right - button_width, strip_y, button_width, strip_height, "Back",
+            self._back, ui.CAN_RED, ui.CAN_RED_HI,
+        )
+        self.start_button = ui_button.Button(
+            self.back_button.rect.x - gap - button_width, strip_y, button_width, strip_height, "Start",
+            self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
+        )
+        self.delete_all_button = ui_button.Button(
+            self.start_button.rect.x - 2 * gap - button_width, strip_y, button_width, strip_height,
+            "Delete All", self._ask_delete_all, *DELETE_ALL_COLORS,
+        )
+        self.clear_button = ui_button.Button(
+            self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
+            "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
+        )
+        room = self.clear_button.rect.x - group_gap - self.table_left
+        slider_width = (room - 2 * gap - group_gap) // 4
+        pace = self.schedule.pace
         x = self.table_left
+        self.pace_slider = ui_slider.Slider(
+            x, strip_y, slider_width,
+            LIMIT_SECONDS_RANGE[0], LIMIT_SECONDS_RANGE[1], int(pace.limit_seconds),
+            "Pace Limit", is_int=True, height=strip_height, value_suffix=" s",
+        )
+        x += slider_width + gap
+        self.cost_slider = ui_slider.Slider(
+            x, strip_y, slider_width,
+            COST_RANGE[0], COST_RANGE[1], float(pace.cost_per_10_seconds),
+            "Quiet Cost", step=COST_STEP, height=strip_height, decimal_places=2, value_suffix=" / 10 s",
+        )
+        x += slider_width + group_gap
         self.turn_slider = ui_slider.Slider(
             x, strip_y, slider_width,
             TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
@@ -364,21 +430,15 @@ class TrainingScreen:
             RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_SHOWN, min(RUN_ITERATIONS_SHOWN, self.schedule.run_iterations),
             "Run Iterations", is_int=True, step=10, height=strip_height,
         )
-        self.back_button = ui_button.Button(
-            self.table_right - button_width, strip_y, button_width, strip_height, "Back",
-            self._back, ui.CAN_RED, ui.CAN_RED_HI,
-        )
-        self.start_button = ui_button.Button(
-            self.back_button.rect.x - gap - button_width, strip_y, button_width, strip_height, "Start",
-            self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
-        )
-        self.delete_all_button = ui_button.Button(
-            self.start_button.rect.x - 3 * gap - button_width, strip_y, button_width, strip_height,
-            "Delete All", self._ask_delete_all, *DELETE_ALL_COLORS,
-        )
-        self.clear_button = ui_button.Button(
-            self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
-            "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
+        # The pace limit's Off box sits in its slider's top right corner,
+        # level with the slider's label.
+        slider = self.pace_slider
+        box = max(10, self.font.get_height() - 6)
+        label = self.font.size(PACE_OFF_LABEL)[0]
+        right = slider.rect.right - slider.padding_x
+        self.pace_off_box = pygame.Rect(right - label - 5 - box, slider.rect.y + slider.padding_y + 1, box, box)
+        self.pace_off_rect = pygame.Rect(
+            self.pace_off_box.x - 3, self.pace_off_box.y - 3, right - self.pace_off_box.x + 6, box + 6
         )
 
     def _column_characters(self):
@@ -540,6 +600,16 @@ class TrainingScreen:
             turn_iterations=int(self.turn_slider.value),
             run_iterations=int(self.run_slider.value),
             exploiters=bool(self.exploiters),
+            pace=self._pace_rule(),
+        )
+
+    def _pace_rule(self) -> PaceRule:
+        """The pace rule the pacing controls set."""
+
+        return PaceRule(
+            limit_seconds=int(self.pace_slider.value),
+            on=not self.pace_off,
+            cost_per_10_seconds=round(float(self.cost_slider.value), 2),
         )
 
     def _save_schedule(self):
@@ -631,6 +701,7 @@ class TrainingScreen:
             turn_iterations=int(self.turn_slider.value),
             run_iterations=int(self.run_slider.value),
             exploiters=bool(self.exploiters),
+            pace=self._pace_rule(),
         )
 
     def _ask_delete(self, ship):
@@ -671,6 +742,8 @@ class TrainingScreen:
         editable = not self.locked
         self.turn_slider.enabled = editable
         self.run_slider.enabled = editable
+        self.pace_slider.enabled = editable and not self.pace_off
+        self.cost_slider.enabled = editable and not self.pace_off
         self.clear_button.enabled = not self.running and bool(
             self._scheduled_ships() or self.schedule.starts
         )
@@ -693,8 +766,8 @@ class TrainingScreen:
         if not editable:
             self.dragging = None
         self._update_enabled()
-        self.turn_slider.handle_event(event, self.sounds)
-        self.run_slider.handle_event(event, self.sounds)
+        for slider in self._sliders():
+            slider.handle_event(event, self.sounds)
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.handle_event(event, self.sounds)
             if self.dialog is not None:
@@ -711,6 +784,11 @@ class TrainingScreen:
             self._open_log()
             return
         if not editable:
+            return
+        if self.pace_off_rect.collidepoint(event.pos):
+            if self.sounds:
+                self.sounds.play_sound("menu")
+            self.pace_off = not self.pace_off
             return
         if self._header_rect("ship").collidepoint(event.pos):
             self._sort_by_name()
@@ -1121,18 +1199,16 @@ class TrainingScreen:
         for column, text in self._totals().items():
             self._text(text, column, totals_row, HEADING_COLOR)
         self._draw_status(mouse)
-        self.turn_slider.draw(self.screen, self.font)
-        self.run_slider.draw(self.screen, self.font)
+        for slider in self._sliders():
+            slider.draw(self.screen, self.font)
+        self._draw_pace_off(mouse, editable)
         if self.running:
             self.start_button.text = "Pausing..." if self.pausing else "Pause"
         else:
             self.start_button.text = "Start"
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.draw(self.screen, self.font, mouse)
-        if self.locked:
-            for slider in (self.turn_slider, self.run_slider):
-                if slider.rect.collidepoint(mouse):
-                    tooltip = (LOCKED_TOOLTIP, slider.rect, 420)
+        tooltip = self._strip_tooltip(mouse) or tooltip
         if tooltip is not None:
             ui.draw_tooltip(self.screen, self.small, tooltip[0], mouse, tooltip[1], max_width=tooltip[2])
         for column, text in HEADER_TOOLTIPS.items():
@@ -1198,6 +1274,37 @@ class TrainingScreen:
         left = (self.right_edges["iterations"] + self.columns["harm"]) // 2
         right = (self.right_edges["pace"] + self.columns["time"]) // 2
         return pygame.Rect(left, row.y, right - left, row.height)
+
+    def _sliders(self):
+        return (self.pace_slider, self.cost_slider, self.turn_slider, self.run_slider)
+
+    def _draw_pace_off(self, mouse, editable):
+        """The pace limit's Off box and its label, over its slider."""
+
+        hovered = editable and self.pace_off_rect.collidepoint(mouse)
+        self._draw_box(self.pace_off_box, bool(self.pace_off), editable)
+        color = (ui.WHITE if hovered or self.pace_off else ui.LIGHT_GREY) if editable else ui.GREY
+        label = self.font.render(PACE_OFF_LABEL, True, color)
+        self.screen.blit(label, label.get_rect(midleft=(self.pace_off_box.right + 5, self.pace_off_box.centery + 1)))
+
+    def _strip_tooltip(self, mouse):
+        """The tooltip for the strip's control under ``mouse``, if any:
+        while a run is under way, that its settings are fixed."""
+
+        if self.locked:
+            for slider in self._sliders():
+                if slider.rect.collidepoint(mouse):
+                    return LOCKED_TOOLTIP, slider.rect, 420
+            return None
+        if self.pace_slider.rect.collidepoint(mouse):
+            return PACE_LIMIT_TOOLTIP, self.pace_slider.rect, 460
+        if self.cost_slider.rect.collidepoint(mouse):
+            (low, low_ship), (high, high_ship) = crew_shares(float(self.cost_slider.value))
+            text = QUIET_COST_TOOLTIP.format(
+                cost=float(self.cost_slider.value), low=low, low_ship=low_ship, high=high, high_ship=high_ship
+            )
+            return text, self.cost_slider.rect, 460
+        return None
 
     def _outline(self, row):
         """The border of the row training now, inside it, so the rows above

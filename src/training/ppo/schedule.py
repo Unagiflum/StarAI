@@ -29,6 +29,7 @@ from typing import Any
 import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
 SCHEDULE_FILE_NAME = "pilot_training.json"
@@ -117,6 +118,8 @@ class Schedule:
     turn_iterations: int = DEFAULT_TURN_ITERATIONS
     run_iterations: int = DEFAULT_RUN_ITERATIONS
     exploiters: bool = True
+    # The pace rule the run's pilots and exploiters train under.
+    pace: PaceRule = DEFAULT_PACE
     # The run: each ship's iterations when it began (empty before the first
     # run and after a clear), and whether every ship has reached its target.
     starts: Mapping[str, int] = field(default_factory=dict)
@@ -181,6 +184,7 @@ class Schedule:
             turn_iterations=self.turn_iterations,
             run_iterations=self.run_iterations,
             exploiters=self.exploiters,
+            pace=self.pace,
         )
 
     def without(self, ship: str) -> "Schedule":
@@ -342,6 +346,7 @@ class Schedule:
         data["ships"] = list(self.ships)
         data["starts"] = dict(self.starts)
         data["seconds"] = dict(self.seconds)
+        data["pace"] = self.pace.to_json()
         data["version"] = SCHEDULE_VERSION
         return data
 
@@ -386,6 +391,7 @@ class Schedule:
             turn_iterations=number("turn_iterations", int, *TURN_ITERATIONS_RANGE),
             run_iterations=number("run_iterations", int, *RUN_ITERATIONS_RANGE),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
+            pace=PaceRule.from_json(data.get("pace")),
         )
         if data.get("version") != SCHEDULE_VERSION:
             return settings

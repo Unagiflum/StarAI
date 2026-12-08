@@ -5,9 +5,9 @@ pilot). While its ship is in play it records each standardized observation
 and the action it took. Its reward (spec D10) is harm dealt minus harm
 taken, measured as the deployment score measures harm (``harm.py``,
 limpets included), less a small cost for each frame it stays quiet past
-the pace limit (spec D11, ``QUIET_COST_PER_SECOND``). A life ends when an
-ordinary replacement takes its ship's place; harm until then, its own death
-included, is credited to the life's last decision.
+the pace limit (spec D11): the training screen's ``pace.PaceRule``. A life
+ends when an ordinary replacement takes its ship's place; harm until then,
+its own death included, is credited to the life's last decision.
 
 A decision is recorded whenever the battle flies the pilot's ship: whenever
 it is alive and not itself entering or awaiting rebirth. An opposing Pkunk's
@@ -38,6 +38,7 @@ from src.training.harm import (
     HARM_OWN_DEATH,
 )
 from src.training.pilot_network import PilotWeights
+from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
 DEALT = (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY)
@@ -46,14 +47,14 @@ TAKEN = (HARM_DAMAGE_TAKEN, HARM_OWN_DEATH)
 # fight (spec D2); evaluations use the game's default.
 DELAY_RANGE = (0, const.PERCEPTION_DELAY_MAX_FRAMES)
 EVALUATION_DELAY = const.DEFAULT_GAMEPLAY["perception_delay_frames"]
-# The training reward's cost of staying quiet (spec D11): for each second in
+# The default rule's cost of staying quiet (spec D11), for each second in
 # play past the pace limit without pressing the opponent. Sized so the
 # baselines would pay little (``work/ppo/quiet_cost.py``, 2026-12-05): over
 # 15 s in 18% of training fights, 1.85 s past it per fight, so 0.046 harm a
 # fight on average (Vux, the most, 0.11). Quiet from 15 s to the end of a
-# 50 s fight costs 0.875.
-QUIET_COST_PER_SECOND = 0.025
-QUIET_COST_PER_FRAME = QUIET_COST_PER_SECOND / const.FPS
+# 50 s fight costs 0.875. The training screen sets the rule (``PaceRule``).
+QUIET_COST_PER_SECOND = DEFAULT_PACE.cost_per_10_seconds / 10
+QUIET_COST_PER_FRAME = DEFAULT_PACE.cost_per_frame
 
 
 def net_harm(totals) -> float:
@@ -163,12 +164,10 @@ def observe(simulation, player: int = 1) -> np.ndarray:
     )
 
 
-def quiet_cost(watch: deployment.PressureWatch) -> float:
-    """The reward's cost for the frame ``watch`` last judged."""
+def quiet_cost(watch: deployment.PressureWatch, pace: PaceRule = DEFAULT_PACE) -> float:
+    """The reward's cost under ``pace`` for the frame ``watch`` last judged."""
 
-    if watch.quiet_frame and watch.pace.quiet > deployment.PACE_LIMIT:
-        return QUIET_COST_PER_FRAME
-    return 0.0
+    return pace.quiet_cost(watch)
 
 
 class PilotController:
@@ -202,8 +201,9 @@ class RecordingPilot(PilotController):
     ``fight`` returns the samples with the observation after the last frame.
     """
 
-    def __init__(self, pilot: PilotWeights, *, seed):
+    def __init__(self, pilot: PilotWeights, *, seed, pace: PaceRule = DEFAULT_PACE):
         super().__init__(pilot, seed=seed, greedy=False)
+        self.pace = pace
         self.observations: list[np.ndarray] = []
         self.actions: list[int] = []
         self.rewards: list[float] = []
@@ -229,7 +229,7 @@ class RecordingPilot(PilotController):
         if watch.observe(simulation) and self.rewards:
             if not self.ends[-1]:
                 found = watch.effects
-                cost = quiet_cost(watch)
+                cost = quiet_cost(watch, self.pace)
                 self.quiet_cost += cost
                 self.rewards[-1] += sum(
                     c.amount for c in found if c.component in DEALT
@@ -312,6 +312,7 @@ class RolloutJob:
     match: arena.ArenaMatch
     pilot_path: str
     opponent: Opponent = BASELINE
+    pace: PaceRule = DEFAULT_PACE
 
 
 def rollout(job: RolloutJob) -> Fight:
@@ -319,7 +320,7 @@ def rollout(job: RolloutJob) -> Fight:
 
     match = with_training_delays(job.match)
     key = battle_key(match)
-    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key)
+    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key, pace=job.pace)
     controllers = {1: pilot}
     on_step = pilot.on_step
     opponent = job.opponent.controller(key)

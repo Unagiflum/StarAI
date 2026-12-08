@@ -186,8 +186,12 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             replace_existing=True,
             pool=opponent_pool,
             status=_status(messages, ship),
+            pace=schedule.pace,
         )
-        log(f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {step.end}")
+        log(
+            f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {step.end}"
+            f" ({schedule.pace.describe()})"
+        )
         try:
             training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
             _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
@@ -212,13 +216,13 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     from src.training.ppo import trainer
     from src.training.ppo.schedule import load_schedule, save_schedule
 
-    _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER,
-          seconds=load_schedule(schedule_file).exploiter_seconds)
+    schedule = load_schedule(schedule_file)
+    _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER, seconds=schedule.exploiter_seconds)
     began = time.time()
     try:
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
-            status=_status(messages, ship),
+            status=_status(messages, ship), pace=schedule.pace,
         )
     except RuntimeError as error:
         # The ship has no copy to start from: its exploiter is skipped.

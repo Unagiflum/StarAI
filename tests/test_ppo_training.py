@@ -12,7 +12,7 @@ import numpy as np
 
 import src.const as const
 from src.training import torch_backend
-from src.training.baseline import arena
+from src.training.baseline import arena, deployment
 from src.training.contracts import OBSERVATION_INPUT_SIZE
 from src.training.harm import HARM_DAMAGE_ENEMY, HARM_DAMAGE_TAKEN, HARM_KILL_ENEMY, HARM_OWN_DEATH
 from src.persistence import atomic_write_json
@@ -146,6 +146,48 @@ class QuietCostTests(unittest.TestCase):
         self.assertAlmostEqual(recorded.net_harm, 0.0, places=5)
         # The cost starts after the limit: nothing before it.
         self.assertEqual(float(recorded.rewards[: deployment.PACE_LIMIT].sum()), 0.0)
+
+    def quiet_fight(self, frames, pace):
+        """A fight ``frames`` long in which the pilot never presses, under ``pace``."""
+
+        from types import SimpleNamespace
+
+        def ship(position):
+            return SimpleNamespace(name="Spathi", position=position, velocity=(0.0, 0.0), size=(20, 20),
+                                   currently_alive=True, current_hp=10, limpets_attached=0)
+
+        sim = SimpleNamespace(player1=ship((100.0, 100.0)), player2=ship((5000.0, 5000.0)),
+                              world=SimpleNamespace(objects=[]), training_event_ledger=SimpleNamespace(events=[]),
+                              entry=None, training_episode_deaths=(), training_episode_kills=())
+        recorder = RecordingPilot(random_pilot(width=16), seed=0, pace=pace)
+        recorder.on_step(sim)
+        for _ in range(frames):
+            recorder.rewards.append(0.0)
+            recorder.ends.append(0)
+            recorder.on_step(sim)
+        return recorder.fight()
+
+    def test_the_pace_rule_sets_where_the_quiet_cost_starts_and_its_rate(self):
+        from src.training.ppo.pace import PaceRule
+
+        pace = PaceRule(limit_seconds=10, cost_per_10_seconds=0.5)
+        extra = 30
+        recorded = self.quiet_fight(10 * const.FPS + extra, pace)
+
+        self.assertAlmostEqual(pace.cost_per_frame, 0.05 / const.FPS)
+        self.assertAlmostEqual(recorded.quiet_cost, extra * pace.cost_per_frame, places=6)
+        self.assertEqual(float(recorded.rewards[: 10 * const.FPS].sum()), 0.0)
+        # The default rule is the one training used before the screen set it.
+        self.assertAlmostEqual(PaceRule().cost_per_frame, rollout.QUIET_COST_PER_FRAME)
+        self.assertEqual(PaceRule().limit_frames, deployment.PACE_LIMIT)
+
+    def test_with_the_pace_rule_off_staying_quiet_costs_nothing(self):
+        from src.training.ppo.pace import PaceRule
+
+        recorded = self.quiet_fight(40 * const.FPS, PaceRule(on=False, cost_per_10_seconds=1.0))
+
+        self.assertEqual(recorded.quiet_cost, 0.0)
+        self.assertEqual(float(recorded.rewards.sum()), 0.0)
 
     def test_opponent_scores_count_harm_without_the_quiet_cost(self):
         from src.training.ppo import league

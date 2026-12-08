@@ -430,9 +430,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   between the columns. Right-aligned text is placed by its glyphs' advances,
   not its drawn width, which a last glyph's overhang changes. An entry wider
   than its cell is drawn in a smaller size.
-- The controls sit in a slimmer strip along the bottom: Iterations per Turn
-  (5–50), Run Iterations (each ship's iterations in a run), Clear Schedule,
-  Delete All, Start and Back.
+- The controls sit in a slimmer strip along the bottom. On the left, the
+  pacing controls (D11): Pace Limit (10–20 s) with an Off box in its corner,
+  and Quiet Cost (0–1.00 harm per 10 s); then Iterations per Turn (5–50) and
+  Run Iterations (each ship's iterations in a run); then Clear Schedule,
+  Delete All, Start and Back. Like the run's other settings, the pacing is
+  fixed while a run is under way.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
@@ -624,7 +627,13 @@ rule into training rather than rely on checks):
   Its regeneration counts as pressure, so it needs no longer window.
 - **The quiet cost.** Each frame a pilot spends in play past 15 s without
   pressure costs it `QUIET_COST_PER_SECOND` / 50 of reward
-  (`src/training/ppo/rollout.py`). The clock pauses while either side is out of
+  (`src/training/ppo/rollout.py`). Since 2026-12-08 the training screen sets
+  the limit (10–20 s), the cost (0–1.00 per 10 s) and whether the rule is on
+  at all (`pace.PaceRule`, kept in the schedule); 15 s and 0.25 per 10 s
+  stay the defaults. The rule changes only what a pilot is paid: the clock
+  input keeps its 15 s unit under any rule, so a pilot trained under one
+  rule can fly, or train on, under another. The baselines' screens keep
+  their fixed 15 s (`deployment.PACE_LIMIT`). The clock pauses while either side is out of
   play, and a new ship starts afresh. The cost is 0.025 harm per second,
   sized so the baselines would pay little (`work/ppo/quiet_cost.py`, 2,500
   baseline training fights, every pairing and cell). The baselines go over
@@ -642,7 +651,8 @@ rule into training rather than rely on checks):
   and older models don't read the clock, and get no watch.
 - **The checks stay.** Every check against the baseline (after the copy and
   every 10 iterations) compares pace: each fight's longest spell without
-  pressure, against the 15 s limit.
+  pressure, against the limit the pilot trains under. With the rule off the
+  P90s are still shown, but nothing counts as over.
   - The training screen's **Pace** column shows the pilot's 90th percentile
     and the baseline's, in brackets, from the same fights. It is red when the
     pilot is over the limit and quieter than the baseline. Hovering lists the

@@ -60,6 +60,7 @@ from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
 # An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
 # joins the opponent pool (spec D8).
+from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY
 from src.training.ppo.rollout import (
     CopyJob,
@@ -264,23 +265,25 @@ def paired_difference(base: Sequence[float], other: Sequence[float]) -> tuple[fl
     return float(differences.mean()), float(1.96 * differences.std(ddof=1) / math.sqrt(len(differences)))
 
 
-def pace_summary(ship: str, base, rows) -> dict[str, Any]:
+def pace_summary(ship: str, base, rows, pace: PaceRule = DEFAULT_PACE) -> dict[str, Any]:
     """How the pilot's longest quiet spells (``deployment.Pace``) compare
-    with the baseline's in the same fights: P90s and shares over the ship's
-    pace limit, in seconds, and the opponents where the pilot goes over the
-    limit in more fights than the baseline, most first."""
+    with the baseline's in the same fights: P90s and shares over the pace
+    limit the pilot trains under (``pace``), in seconds, and the opponents
+    where the pilot goes over the limit in more fights than the baseline,
+    most first. With the rule off there is no limit: the limit and the
+    shares are None and no opponent is listed."""
 
-    limit = deployment.pace_limit(ship)
+    limit = pace.limit_frames
 
     def over(row) -> bool:
-        return row.longest_gap > limit
+        return limit is not None and row.longest_gap > limit
 
     quieter = []
     for opponent in SHIP_TYPE_CATALOG_ORDER:
         mine = [row for row in rows if row.opponent == opponent]
         theirs = [row for row in base if row.opponent == opponent]
         mine_over, theirs_over = sum(map(over, mine)), sum(map(over, theirs))
-        if mine_over > theirs_over:
+        if limit is not None and mine_over > theirs_over:
             quieter.append([opponent, mine_over, theirs_over, len(mine)])
     quieter.sort(key=lambda item: item[2] - item[1])
     longest = []
@@ -295,11 +298,11 @@ def pace_summary(ship: str, base, rows) -> dict[str, Any]:
             ])
     longest.sort(key=lambda item: -item[1])
     return {
-        "limit": limit / const.FPS,
+        "limit": None if limit is None else limit / const.FPS,
         "pilot_p90": deployment.p90_gap(rows) / const.FPS,
         "baseline_p90": deployment.p90_gap(base) / const.FPS,
-        "pilot_over": deployment.cell_share(rows, over),
-        "baseline_over": deployment.cell_share(base, over),
+        "pilot_over": None if limit is None else deployment.cell_share(rows, over),
+        "baseline_over": None if limit is None else deployment.cell_share(base, over),
         "quieter": quieter,
         # The opponents the pilot is quiet against longest: the mean of each
         # fight's longest quiet spell, the pilot's and the baseline's.
@@ -377,8 +380,10 @@ class PilotChecks:
         log: Callable[[str], None] = print,
         status: Callable[[str, int | None, int | None], None] | None = None,
         store: Path | None = None,
+        pace: PaceRule = DEFAULT_PACE,
     ):
         self.ship = ship
+        self.pace = pace
         self.log = log
         self.status = status or (lambda text, done=None, total=None: None)
         self.store = Path(store) if store is not None else None
@@ -527,7 +532,7 @@ class PilotChecks:
             "dealt_difference": dealt_difference,
             "dealt_half_width": dealt_half,
             "by_opponent": by_opponent,
-            "pace": pace_summary(self.ship, base, rows),
+            "pace": pace_summary(self.ship, base, rows, self.pace),
             "nets": [float(row.net) for row in rows],
             "baseline_nets": [float(row.net) for row in base],
         }
@@ -543,9 +548,15 @@ class PilotChecks:
         pace = result["pace"]
         line = (
             f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
-            f"{pace['baseline_p90']:.1f}s, limit {pace['limit']:.0f}s); over the limit in "
-            f"{pace['pilot_over']:.0%} of fights (baseline {pace['baseline_over']:.0%})"
+            f"{pace['baseline_p90']:.1f}s, "
         )
+        if pace["limit"] is None:
+            line += "pace limit off)"
+        else:
+            line += (
+                f"limit {pace['limit']:.0f}s); over the limit in "
+                f"{pace['pilot_over']:.0%} of fights (baseline {pace['baseline_over']:.0%})"
+            )
         if pace["quieter"]:
             line += "; over it more often than the baseline vs " + ", ".join(
                 f"{opponent} {mine}/{count} (baseline {theirs})"
@@ -639,10 +650,12 @@ class ShipTraining:
         role: str = ROLE_MAIN,
         status: Callable[[str, int | None, int | None], None] | None = None,
         from_baseline: bool = False,
+        pace: PaceRule = DEFAULT_PACE,
     ):
         if ship not in SHIP_TYPE_CATALOG_ORDER:
             raise ValueError(f"unknown ship {ship!r}")
         self.ship = ship
+        self.pace = pace
         self.from_baseline = bool(from_baseline)
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
@@ -680,7 +693,7 @@ class ShipTraining:
             self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * started
         self.learner: ppo_learner.PPOLearner | None = None
         self.checks = PilotChecks(
-            ship, log=log, status=self.status, store=baseline_checks_directory(self.repository)
+            ship, log=log, status=self.status, store=baseline_checks_directory(self.repository), pace=pace
         )
         # When this training last saved (time.time()), or None: a pause
         # drops the work after it.
@@ -800,6 +813,7 @@ class ShipTraining:
             training={
                 "method": "ppo",
                 "note": note,
+                "pace": self.pace.to_json(),
                 "latest_evaluation": without_rows(latest),
                 "latest_panel": panel,
                 "playable": playable,
@@ -1046,7 +1060,7 @@ class ShipTraining:
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         opponents = self.opponents_for(matches)
         jobs = [
-            RolloutJob(match, pilot_path, opponent)
+            RolloutJob(match, pilot_path, opponent, self.pace)
             for match, (opponent, _name) in zip(matches, opponents)
         ]
         if self.role == ROLE_EXPLOITER:

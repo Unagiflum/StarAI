@@ -832,6 +832,19 @@ class PaceTests(unittest.TestCase):
         # Every ship has the same limit since 2026-12-05, the Mycon too.
         self.assertEqual(trainer.pace_summary("Mycon", base, mine)["limit"], 15.0)
 
+        # The limit is the one the pilot trains under.
+        from src.training.ppo.pace import PaceRule
+
+        strict = trainer.pace_summary("Yehat", base, mine, PaceRule(limit_seconds=20))
+        self.assertEqual(strict["limit"], 20.0)
+        self.assertEqual((strict["pilot_over"], strict["quieter"]), (0.0, []))
+        # Off, nothing is over: the P90s stay for comparison.
+        off = trainer.pace_summary("Yehat", base, mine, PaceRule(on=False))
+        self.assertIsNone(off["limit"])
+        self.assertIsNone(off["pilot_over"])
+        self.assertEqual(off["quieter"], [])
+        self.assertEqual(off["pilot_p90"], 20.0)
+
 
 class ScheduleTests(unittest.TestCase):
     def steps_of(self, schedule, iterations, *, limit=10_000):
@@ -1021,6 +1034,32 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(load_schedule(path).turn_iterations, DEFAULT_TURN_ITERATIONS)
         path.write_text("not json", encoding="utf-8")
         self.assertEqual(load_schedule(path), Schedule())
+
+    def test_the_schedule_keeps_its_pace_rule_within_range(self):
+        from src.training.ppo.pace import DEFAULT_PACE, PaceRule
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "pilot_training.json"
+        rule = PaceRule(limit_seconds=12, on=False, cost_per_10_seconds=0.6)
+        schedule = Schedule(ships=("Yehat",), pace=rule).start_run({"Yehat": 0})
+
+        save_schedule(schedule, path)
+        self.assertEqual(load_schedule(path).pace, rule)
+        # Clearing keeps it, as it keeps the other settings.
+        self.assertEqual(schedule.cleared().pace, rule)
+
+        # One saved before the rule could be set trains under the default.
+        path.write_text('{"version": 2, "ships": ["Yehat"]}', encoding="utf-8")
+        self.assertEqual(load_schedule(path).pace, DEFAULT_PACE)
+        path.write_text(
+            '{"version": 2, "pace": {"limit_seconds": 99, "cost_per_10_seconds": -1, "on": true}}',
+            encoding="utf-8",
+        )
+        self.assertEqual(load_schedule(path).pace, PaceRule(limit_seconds=20, cost_per_10_seconds=0.0))
+        path.write_text('{"version": 2, "pace": {"limit_seconds": "x", "cost_per_10_seconds": "nan"}}',
+                        encoding="utf-8")
+        self.assertEqual(load_schedule(path).pace, DEFAULT_PACE)
 
     def test_estimates_count_down_to_each_ships_target_and_the_exploiters(self):
         from src.training.ppo.schedule import ShipProgress, estimates, exploiter_estimate
