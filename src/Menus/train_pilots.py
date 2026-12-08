@@ -142,20 +142,13 @@ HEADER_TOOLTIPS = {
 # The fight controls, left of the run's: the fight length, the pace limit
 # with its Off box, and the quiet cost.
 FIGHT_LENGTH_TOOLTIP = (
-    "Seconds each training fight lasts. Longer fights reach more of a fight's late states "
-    "(low crew, replacement ships), but an iteration has the same number of fights, so "
-    "200 s fights take about four times as long as 50 s ones. Checks and panels stay at "
-    "{default} s fights, so their results compare across runs."
+    "Length of each training fight. Longer fights reach late-fight states but take "
+    "longer. Checks and panels stay at {default} s."
 ).format(default=DEFAULT_FIGHT_SECONDS)
-PACE_LIMIT_TOOLTIP = (
-    "Seconds a pilot may go without pressuring its opponent before each further second costs "
-    "it the quiet cost. Pilots see how long they have been quiet either way. Off: no limit "
-    "and no cost, and the Pace column marks nothing red."
-)
+PACE_LIMIT_TOOLTIP = "Seconds a pilot may go without pressuring before the quiet cost starts. Off: no limit."
 QUIET_COST_TOOLTIP = (
-    "What each 10 s past the pace limit costs a pilot, in harm: 1.0 is a kill of the "
-    "dearest ships (Chmmr, KohrAh, KzerZa). At {cost:.2f}, 10 s costs about as much as "
-    "losing {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of its own crew."
+    "Harm per 10 s past the pace limit. At {cost:.2f}: {low:.0%} ({low_ship}) to "
+    "{high:.0%} ({high_ship}) of a full crew."
 )
 PACE_OFF_LABEL = "Off"
 
@@ -1232,9 +1225,13 @@ class TrainingScreen:
             self.start_button.text = "Start"
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.draw(self.screen, self.font, mouse)
-        tooltip = self._strip_tooltip(mouse) or tooltip
         if tooltip is not None:
             ui.draw_tooltip(self.screen, self.small, tooltip[0], mouse, tooltip[1], max_width=tooltip[2])
+        # The strip's tooltips sit above it, clear of the sliders.
+        strip_tooltip = self._strip_tooltip(mouse)
+        if strip_tooltip is not None:
+            text, anchor, width = strip_tooltip
+            ui.draw_tooltip(self.screen, self.small, text, mouse, anchor, max_width=width, above=True)
         for column, text in HEADER_TOOLTIPS.items():
             anchor = self._header_rect(column)
             if column == "ship" and not editable:
@@ -1321,15 +1318,15 @@ class TrainingScreen:
                     return LOCKED_TOOLTIP, slider.rect, 420
             return None
         if self.fight_slider.rect.collidepoint(mouse):
-            return FIGHT_LENGTH_TOOLTIP, self.fight_slider.rect, 460
+            return FIGHT_LENGTH_TOOLTIP, self.fight_slider.rect, 360
         if self.pace_slider.rect.collidepoint(mouse):
-            return PACE_LIMIT_TOOLTIP, self.pace_slider.rect, 460
+            return PACE_LIMIT_TOOLTIP, self.pace_slider.rect, 360
         if self.cost_slider.rect.collidepoint(mouse):
             (low, low_ship), (high, high_ship) = crew_shares(float(self.cost_slider.value))
             text = QUIET_COST_TOOLTIP.format(
                 cost=float(self.cost_slider.value), low=low, low_ship=low_ship, high=high, high_ship=high_ship
             )
-            return text, self.cost_slider.rect, 460
+            return text, self.cost_slider.rect, 360
         return None
 
     def _outline(self, row):

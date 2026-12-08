@@ -186,8 +186,12 @@ def draw_tooltip(
     *,
     max_width=420,
     warning=None,
+    above=False,
 ):
-    """Draw a wrapped explanatory tooltip and return its screen rectangle."""
+    """Draw a wrapped explanatory tooltip and return its screen rectangle.
+
+    It hangs below the mouse, or with ``above`` sits clear above
+    ``anchor_rect``, so it never covers the control it explains."""
     padding_x, padding_y = Const.SHIP_TOOLTIP_PADDING
     max_text_width = max(1, min(
         int(max_width) - 2 * padding_x,
@@ -214,10 +218,13 @@ def draw_tooltip(
         text_width + 2 * padding_x,
         len(rendered_lines) * line_height + 2 * padding_y,
     )
-    rect.midtop = (
-        mouse_pos[0],
-        mouse_pos[1] + Const.SHIP_TOOLTIP_VERTICAL_OFFSET,
-    )
+    if above:
+        rect.midbottom = (mouse_pos[0], anchor_rect.top - 4)
+    else:
+        rect.midtop = (
+            mouse_pos[0],
+            mouse_pos[1] + Const.SHIP_TOOLTIP_VERTICAL_OFFSET,
+        )
     rect.clamp_ip(screen.get_rect())
 
     tooltip_surface = pygame.Surface(rect.size, pygame.SRCALPHA)

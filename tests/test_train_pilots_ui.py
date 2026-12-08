@@ -401,6 +401,13 @@ class TrainingScreenTests(unittest.TestCase):
         with mock.patch("pygame.mouse.get_pos", return_value=screen.fight_slider.rect.center),                 mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
             screen.draw()
         self.assertEqual([call.args[2] for call in draw.call_args_list], [train_pilots.FIGHT_LENGTH_TOOLTIP])
+        # The real tooltip sits above the slider, so it never covers it.
+        real, drawn = train_pilots.ui.draw_tooltip, []
+        with mock.patch("pygame.mouse.get_pos", return_value=screen.fight_slider.rect.center),                 mock.patch.object(train_pilots.ui, "draw_tooltip",
+                                  side_effect=lambda *a, **k: drawn.append(real(*a, **k))):
+            screen.draw()
+        (rect,) = drawn
+        self.assertLessEqual(rect.bottom, screen.fight_slider.rect.top)
 
         save_schedule(Schedule(ships=("Yehat",), fight_seconds=80).start_run({"Yehat": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
