@@ -3,11 +3,12 @@
 The screen starts a run (``Schedule.start_run``) and then ``run_schedule``
 in its own process. It trains the run one step at a time (a ship's turn, or
 an exploiter in an exploiter phase), using every CPU thread for fights and
-the GPU for learning. Setting ``stop`` pauses it within seconds: the fights
-not yet begun are cancelled, the ones under way finish, and the unsaved step
-is dropped (``trainer.Paused``); the worker processes close and the process
-ends. Starting again continues from the last save, flying the dropped step
-again.
+the GPU for learning. Setting ``stop`` pauses it: within a tenth of a second
+the fights under way are given up and the rest never start, and the unsaved
+step is dropped (``trainer.Paused``, ``trainer.FightPool``); the worker
+processes close and the process ends. A pause during learning waits for it
+(a few seconds at most). Starting again continues from the last save,
+flying the dropped step again.
 
 Every log line also goes to ``pilot_training.log`` beside the schedule, and
 each step's time adds up in the schedule: the ship's, or the exploiters'. A

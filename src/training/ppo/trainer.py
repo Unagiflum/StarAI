@@ -25,11 +25,12 @@ turn) that does at least as well as it on the same fights
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict
 import functools
 import hashlib
 import math
+import multiprocessing
 import os
 from pathlib import Path
 import random
@@ -94,6 +95,8 @@ EXPLOITER_SEED_BASE = 1_000_000
 EXPLOITER_SEED_STRIDE = 1_000
 EXPLOITER_SEED_STARTS = 1_000_000
 EVALUATION_SEEDS = (1000, 1001)
+# How often a pool flying fights asks whether the player has paused.
+POLL_SECONDS = 0.1
 FINAL_SEEDS = tuple(range(2000, 2010))
 # Copy rounds: the baseline alone on COPY_FIRST_SEEDS, then rounds where the
 # copy flies COPY_STUDENT_SHARE of the stretches.
@@ -159,12 +162,18 @@ class Paused(Exception):
 
 def collect(pool, function, jobs, should_abort: Callable[[], bool], each=None) -> list:
     """``pool.map(function, jobs)``, calling ``each`` with the count done
-    after every result. When ``should_abort`` says so, the fights not yet
-    begun are cancelled and ``Paused`` is raised: the workers finish only
-    the fights under way."""
+    after every result. When ``should_abort`` says so, ``Paused`` is raised.
+
+    A ``FightPool`` flies them (``FightPool.fly``), giving up the fights
+    under way. Any other pool (a plain executor, a test's stand-in) is
+    mapped: the fights not yet begun are cancelled, and the workers finish
+    the ones under way."""
 
     if should_abort():
         raise Paused()
+    fly = getattr(pool, "fly", None)
+    if fly is not None:
+        return fly(function, jobs, should_abort, each)
     results = []
     found = pool.map(function, jobs, chunksize=1)
     try:
@@ -242,7 +251,68 @@ def moved_line(repository: PilotRepository, ship: str, moved: Path | None) -> st
     return f"Moved the old {model_basename(ship)} to {shown}"
 
 
-def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
+class FightPool:
+    """The worker processes that fly fights (``open_pool``): a context
+    manager, as the executor it wraps. ``fly`` lets a pause take effect
+    within a fraction of a second."""
+
+    def __init__(self, executor, workers: int, abandon):
+        self.executor = executor
+        self.workers = max(1, int(workers))
+        # Set while the workers are to give up their fights
+        # (``arena.abandon_fights_on``).
+        self.abandon = abandon
+
+    def __enter__(self) -> "FightPool":
+        return self
+
+    def __exit__(self, *exception) -> bool:
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        return False
+
+    def map(self, function, jobs, chunksize: int = 1):
+        return self.executor.map(function, jobs, chunksize=chunksize)
+
+    def fly(self, function, jobs, should_abort: Callable[[], bool], each=None) -> list:
+        """``function`` over ``jobs`` in the workers, results in ``jobs``
+        order, calling ``each`` with the count done after every result.
+
+        Each worker is given one fight at a time, so none waits queued
+        where it can't be cancelled, and ``should_abort`` is asked every
+        ``POLL_SECONDS``, not only as results come. When it says so, or a
+        fight fails, the fights under way are given up (their step is
+        dropped, so their results would be thrown away) and, once they
+        have stopped, ``Paused`` (or the failure) is raised."""
+
+        jobs = list(jobs)
+        results: list = [None] * len(jobs)
+        running: dict = {}
+        started = finished = 0
+        self.abandon.clear()
+        try:
+            while finished < len(jobs):
+                while started < len(jobs) and len(running) < self.workers:
+                    running[self.executor.submit(function, jobs[started])] = started
+                    started += 1
+                done, _waiting = wait(running, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
+                for future in done:
+                    results[running.pop(future)] = future.result()
+                    finished += 1
+                    if each is not None:
+                        each(finished)
+                if should_abort():
+                    raise Paused()
+        except BaseException:
+            self.abandon.set()
+            # They stop within a few frames; a fight that ends meanwhile is
+            # thrown away all the same.
+            wait(running)
+            self.abandon.clear()
+            raise
+        return results
+
+
+def open_pool(workers: int | None = None) -> FightPool:
     """Worker processes for fights, below normal priority (``arena``)."""
 
     # Load torch first: it sizes its thread pool from OMP_NUM_THREADS when it
@@ -254,10 +324,16 @@ def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
     # Hash the game before the workers start and load it, so the baseline's
     # kept results are filed under the code they fly (``game_changed``).
     _game_as_loaded()
-    return ProcessPoolExecutor(
-        max_workers=int(workers or arena.DEFAULT_WORKERS),
+    count = int(workers or arena.DEFAULT_WORKERS)
+    context = multiprocessing.get_context()
+    abandon = context.Event()
+    executor = ProcessPoolExecutor(
+        max_workers=count,
+        mp_context=context,
         initializer=arena._worker_init,
+        initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon),
     )
+    return FightPool(executor, count, abandon)
 
 
 def paired_difference(base: Sequence[float], other: Sequence[float]) -> tuple[float, float]:

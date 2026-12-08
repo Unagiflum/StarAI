@@ -3,7 +3,7 @@
 Start begins a run: each checked ship gets the run's iterations more, in
 turns of a few iterations, top to bottom; exploiters train in phases
 between rounds (spec D8). Training runs in its own process and uses the
-whole CPU; Pause stops it within seconds and frees the CPU, dropping the
+whole CPU; Pause stops it in about a second and frees the CPU, dropping the
 step under way (its time isn't counted), which is flown again on resuming.
 Back leaves training running, to play its pilots meanwhile: the game's
 training session (``session``) holds it, and the other screens show a cue
@@ -656,7 +656,7 @@ class TrainingScreen:
     def _start_or_pause(self):
         if self.running:
             if self.session.pause():
-                self._log("Pausing: finishing the fights under way and dropping the unsaved step...")
+                self._log("Pausing: giving up the fights under way and dropping the unsaved step...")
             return
         if not self.schedule.in_run:
             if not self._scheduled_ships():

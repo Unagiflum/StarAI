@@ -220,6 +220,108 @@ class PausingWorkers(FakeWorkers):
         return one_at_a_time()
 
 
+class FightPoolTests(unittest.TestCase):
+    """``FightPool.fly``, with threads standing in for the worker processes
+    and the pool's abandon event read as ``arena.run_match`` reads it."""
+
+    def pool(self, workers=2):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from src.training.ppo import trainer
+
+        executor = ThreadPoolExecutor(max_workers=workers)
+        self.addCleanup(executor.shutdown, wait=True)
+        return trainer.FightPool(executor, workers, threading.Event())
+
+    def endless(self, pool, started):
+        """A fight that lasts until the pool's workers are told to give up."""
+
+        import time
+
+        def fly(job):
+            started.append(job)
+            while not pool.abandon.is_set():
+                time.sleep(0.005)
+            raise arena.FightAbandoned()
+
+        return fly
+
+    def test_results_come_in_the_jobs_order_and_each_is_counted(self):
+        import time
+
+        from src.training.ppo import trainer
+
+        pool = self.pool()
+        counts = []
+
+        def fly(job):
+            time.sleep(0.01 * (5 - job))
+            return job * 10
+
+        results = trainer.collect(pool, fly, range(5), lambda: False, counts.append)
+
+        self.assertEqual(results, [0, 10, 20, 30, 40])
+        self.assertEqual(counts, [1, 2, 3, 4, 5])
+        self.assertFalse(pool.abandon.is_set())
+
+    def test_a_pause_gives_up_the_fights_under_way_and_starts_no_more(self):
+        """2026-12-08: a pause used to wait for every fight under way, and
+        for those queued behind them, about 8 s in all."""
+
+        import time
+
+        from src.training.ppo import trainer
+
+        pool = self.pool(workers=2)
+        started = []
+        began = time.time()
+
+        with self.assertRaises(trainer.Paused):
+            pool.fly(self.endless(pool, started), range(6), lambda: len(started) >= 2)
+
+        self.assertLess(time.time() - began, 1.0)
+        # One fight per worker: none waited queued behind them.
+        self.assertEqual(sorted(started), [0, 1])
+        # The pool is ready for the next fights.
+        self.assertFalse(pool.abandon.is_set())
+
+    def test_a_failed_fight_gives_up_the_others_and_raises_its_error(self):
+        pool = self.pool(workers=2)
+        started = []
+        endless = self.endless(pool, started)
+
+        def fly(job):
+            if job == 1:
+                raise ValueError("fight 1 failed")
+            return endless(job)
+
+        with self.assertRaisesRegex(ValueError, "fight 1 failed"):
+            pool.fly(fly, range(4), lambda: False)
+        self.assertEqual(started, [0])
+
+    def test_the_workers_are_given_the_pools_abandon_event(self):
+        from src.training.ppo import trainer
+
+        made = {}
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(trainer.torch_backend, "require_torch"), \
+                mock.patch.object(trainer, "_game_as_loaded"), \
+                mock.patch.object(trainer, "ProcessPoolExecutor", side_effect=lambda **options: made.update(options)):
+            pool = trainer.open_pool(3)
+
+        self.assertEqual((pool.workers, made["max_workers"]), (3, 3))
+        self.assertIs(made["initializer"], arena._worker_init)
+        self.assertEqual(made["initargs"], (arena.DEFAULT_PERCEPTION_DELAY, pool.abandon))
+
+        self.addCleanup(arena.abandon_fights_on, None)
+        with mock.patch.object(arena, "request_current_process_below_normal_priority"), \
+                mock.patch.object(arena, "request_current_process_high_qos"), \
+                mock.patch.object(arena, "apply_arena_settings"):
+            arena._worker_init(*made["initargs"])
+        self.assertIs(arena._abandon, pool.abandon)
+
+
 class TrainerTestCase(unittest.TestCase):
     """A repository and opponent pool in a temporary folder."""
 

@@ -93,6 +93,37 @@ class ArenaFightTests(unittest.TestCase):
 
         self.assertEqual(run_match(match, frames=240), run_match(match, frames=240))
 
+    def test_a_worker_told_to_abandon_its_fights_gives_them_up_within_a_few_frames(self):
+        """A pause drops the step its fights belong to, so the workers give
+        them up rather than fly them out (2026-12-08)."""
+
+        import threading
+
+        match = ArenaMatch("Earthling", "Mycon", seed=1)
+        whole = run_match(match, frames=60)
+        event = threading.Event()
+        self.addCleanup(arena.abandon_fights_on, None)
+        arena.abandon_fights_on(event)
+        # Unset, it changes nothing.
+        self.assertEqual(run_match(match, frames=60), whole)
+
+        flown = []
+
+        def pause_at_frame_20(simulation):
+            flown.append(simulation.frame_id)
+            if len(flown) == 21:
+                event.set()
+
+        with self.assertRaises(arena.FightAbandoned):
+            run_match(match, frames=60, on_step=pause_at_frame_20)
+        self.assertLessEqual(len(flown), 21 + arena.ABANDON_CHECK_FRAMES)
+
+        # A fight that starts after the pause is given up at once.
+        flown.clear()
+        with self.assertRaises(arena.FightAbandoned):
+            run_match(match, frames=60, on_step=lambda simulation: flown.append(simulation.frame_id))
+        self.assertEqual(len(flown), 1)
+
     def test_fights_use_real_ship_assets_like_training(self):
         captured = {}
         original = arena._arena_resources

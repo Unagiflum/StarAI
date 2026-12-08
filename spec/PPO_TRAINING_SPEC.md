@@ -298,11 +298,18 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
   of fights on the CPU and 2 s of learning on the GPU. Several ships at once
   would share the CPU and finish no sooner.
-- Pausing takes seconds (decided 2026-12-06; it used to finish the iteration
-  and its check, up to two minutes): the fights not yet begun are cancelled,
-  the ones under way finish (a fight or two per worker, about 4-8 s), the
-  step under way is dropped unsaved (`trainer.Paused`), and the worker
-  processes close. The dropped step's time isn't counted in the run's times,
+- Pausing takes about a second (decided 2026-12-06; it used to finish the
+  iteration and its check, up to two minutes; until 2026-12-08 it finished
+  the fights under way, about 4-8 s). The step under way is dropped unsaved
+  (`trainer.Paused`), so its fights' results would be thrown away: the
+  workers give them up instead. `trainer.FightPool` gives each worker one
+  fight at a time, so none waits queued where it can't be cancelled, and
+  asks every 0.1 s whether to pause; then it sets the workers' abandon
+  event, and `arena.run_match` gives up its fight within 16 frames (about
+  60 ms; `arena.FightAbandoned`). Measured on 24 workers: 0.13 s from the
+  pause to the fights given up, 0.6 s for the workers to close, 0.3 s for
+  the training process to end. A pause during learning (about 2 s an
+  iteration) waits for it. The dropped step's time isn't counted in the run's times,
   which are of work kept: each turn counts its time up to its last save, and
   the log says how much was dropped. A pause costs at most the step under way
   (about a minute, two with a check), or a first turn's copy (about ten

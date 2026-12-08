@@ -66,6 +66,27 @@ DEFAULT_PERCEPTION_DELAY = const.DEFAULT_GAMEPLAY["perception_delay_frames"]
 # frames per second with 24 workers, 6,069 with 20, 5,718 with 16 and 5,126
 # with 12.
 DEFAULT_WORKERS = os.cpu_count() or 1
+# A worker gives up its fight within this many frames of being told to
+# (``abandon_fights_on``): about 60 ms at a worker's 270 frames a second.
+ABANDON_CHECK_FRAMES = 16
+
+
+class FightAbandoned(Exception):
+    """A fight given up part-way, because its result is no longer wanted
+    (``abandon_fights_on``)."""
+
+
+# This process's signal to give up its fights (``abandon_fights_on``).
+_abandon = None
+
+
+def abandon_fights_on(event) -> None:
+    """Give up every fight this process flies, part-way, while ``event``
+    (a multiprocessing event, or None for never) is set: ``run_match``
+    raises ``FightAbandoned``. A fight it doesn't stop is unchanged."""
+
+    global _abandon
+    _abandon = event
 
 STRONG = "strong"
 WEAK = "weak"
@@ -401,6 +422,10 @@ def run_match(
     flown. ``controllers`` flies a side (1 or 2) with something other than
     its baseline: anything with ``decide(observation) -> action index`` and
     ``reset()``, such as a PPO pilot.
+
+    While the process's abandon event is set (``abandon_fights_on``) the
+    fight is given up within ``ABANDON_CHECK_FRAMES`` frames, raising
+    ``FightAbandoned``.
     """
 
     from src.Battle.computer_control import guard_computer_controls
@@ -430,9 +455,12 @@ def run_match(
     still_frames = kills = deaths = planet_hits = 0
     frame_limit = max(1, int(frames))
     flown_frames = 0
+    abandon = _abandon
     if on_step is not None:
         on_step(simulation)
     for _ in range(frame_limit):
+        if abandon is not None and flown_frames % ABANDON_CHECK_FRAMES == 0 and abandon.is_set():
+            raise FightAbandoned()
         ships = {1: simulation.player1, 2: simulation.player2}
         for player, ship in ships.items():
             if ship is not flown[player]:
@@ -533,14 +561,15 @@ def build_matches(
     return matches
 
 
-def _worker_init(perception_delay: int = DEFAULT_PERCEPTION_DELAY) -> None:
+def _worker_init(perception_delay: int = DEFAULT_PERCEPTION_DELAY, abandon=None) -> None:
     # Arena sweeps use every CPU for hours: run below normal, as training
     # workers do, so the desktop stays responsive, and opt out of Eco QoS so
     # Windows doesn't throttle the workers to efficiency cores. Neither
-    # changes a fight's result.
+    # changes a fight's result. ``abandon``: ``abandon_fights_on``.
     request_current_process_below_normal_priority()
     request_current_process_high_qos()
     apply_arena_settings(perception_delay)
+    abandon_fights_on(abandon)
 
 
 def _run_one(arguments: tuple[ArenaMatch, int]) -> ArenaResult:

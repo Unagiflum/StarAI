@@ -32,12 +32,12 @@ CUE_LINE_GAP = 4
 CUE_FONT_FRACTION = 0.024
 LEFT_IN_BACKGROUND = "Training continues in the background. Quitting the game pauses it."
 QUIT_MESSAGE = (
-    "Training is running. Quitting the game pauses it: the fights under way finish and "
-    "the step not yet saved is dropped. Start on the Train AI screen carries on from the "
+    "Training is running. Quitting the game pauses it: the fights under way are given up "
+    "and the step not yet saved is dropped. Start on the Train AI screen carries on from the "
     "last save."
 )
 PAUSING_TITLE = "Pausing Training..."
-PAUSING_DETAIL = "Finishing the fights under way."
+PAUSING_DETAIL = "Dropping the step not yet saved."
 SCRIM_ALPHA = 170
 
 
