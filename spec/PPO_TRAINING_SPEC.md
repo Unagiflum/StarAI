@@ -168,10 +168,17 @@ the first run):
   decisions are recorded too. They used not to be: with strong ships against
   a Pkunk, 12% of a fight's frames (3–6 re-entries of 35 frames) went
   unrecorded and their harm was credited to the decision before.
-- A fight cut off at 50 s is not terminal: a real battle has no time limit,
-  and the pilot can't see the fight's clock. Its last decision bootstraps
-  from the critic's value of the observation after the last frame, so its
-  reward counts and it is trained on.
+- A fight cut off at its length is not terminal: a real battle has no time
+  limit, and the pilot can't see the fight's clock. Its last decision
+  bootstraps from the critic's value of the observation after the last
+  frame, so its reward counts and it is trained on.
+- Training fights last 50 s unless the training screen's Fight Length
+  (50–200 s in 10 s steps, kept in the schedule, 2026-12-08) says longer.
+  Turns and exploiters fly it; the copy, the checks and the panels keep the
+  50 s deployment, so their results compare across runs. Since the pilot
+  can't see the fight's clock, a pilot trained at one length flies or trains
+  at another. An iteration is a set number of fights, so 200 s fights take
+  about four times as long.
 - Each fight draws its sampled actions from its own seed (its opponent, seed
   and starting condition). The 100 fights sharing a seed number used to share
   one sequence of draws.
@@ -431,11 +438,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   not its drawn width, which a last glyph's overhang changes. An entry wider
   than its cell is drawn in a smaller size.
 - The controls sit in a slimmer strip along the bottom. On the left, the
-  pacing controls (D11): Pace Limit (10–20 s) with an Off box in its corner,
-  and Quiet Cost (0–1.00 harm per 10 s); then Iterations per Turn (5–50) and
-  Run Iterations (each ship's iterations in a run); then Clear Schedule,
-  Delete All, Start and Back. Like the run's other settings, the pacing is
-  fixed while a run is under way.
+  fight controls: Fight Length (50–200 s, D5) and the pacing (D11), Pace
+  Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–1.00 harm
+  per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
+  iterations in a run); then Clear Schedule, Delete All, Start and Back.
+  Like the run's other settings, they are fixed while a run is under way.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
@@ -628,11 +635,14 @@ rule into training rather than rely on checks):
 - **The quiet cost.** Each frame a pilot spends in play past 15 s without
   pressure costs it `QUIET_COST_PER_SECOND` / 50 of reward
   (`src/training/ppo/rollout.py`). Since 2026-12-08 the training screen sets
-  the limit (10–20 s), the cost (0–1.00 per 10 s) and whether the rule is on
+  the limit (10–30 s), the cost (0–1.00 per 10 s) and whether the rule is on
   at all (`pace.PaceRule`, kept in the schedule); 15 s and 0.25 per 10 s
   stay the defaults. The rule changes only what a pilot is paid: the clock
   input keeps its 15 s unit under any rule, so a pilot trained under one
-  rule can fly, or train on, under another. The baselines' screens keep
+  rule can fly, or train on, under another. The clock input reaches its cap
+  at 30 s, so a pilot sees every limit coming; past it the cost per frame is
+  flat. The pace limit doesn't scale with Fight Length: a quiet spell is as
+  long in any fight. The baselines' screens keep
   their fixed 15 s (`deployment.PACE_LIMIT`). The clock pauses while either side is out of
   play, and a new ship starts afresh. The cost is 0.025 harm per second,
   sized so the baselines would pay little (`work/ppo/quiet_cost.py`, 2,500

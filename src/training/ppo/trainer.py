@@ -651,11 +651,14 @@ class ShipTraining:
         status: Callable[[str, int | None, int | None], None] | None = None,
         from_baseline: bool = False,
         pace: PaceRule = DEFAULT_PACE,
+        fight_frames: int = arena.DEFAULT_FRAMES,
     ):
         if ship not in SHIP_TYPE_CATALOG_ORDER:
             raise ValueError(f"unknown ship {ship!r}")
         self.ship = ship
         self.pace = pace
+        # How long its training fights last; its checks keep the deployment cap.
+        self.fight_frames = int(fight_frames)
         self.from_baseline = bool(from_baseline)
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
@@ -814,6 +817,7 @@ class ShipTraining:
                 "method": "ppo",
                 "note": note,
                 "pace": self.pace.to_json(),
+                "fight_seconds": self.fight_frames / const.FPS,
                 "latest_evaluation": without_rows(latest),
                 "latest_panel": panel,
                 "playable": playable,
@@ -1060,7 +1064,7 @@ class ShipTraining:
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         opponents = self.opponents_for(matches)
         jobs = [
-            RolloutJob(match, pilot_path, opponent, self.pace)
+            RolloutJob(match, pilot_path, opponent, self.pace, self.fight_frames)
             for match, (opponent, _name) in zip(matches, opponents)
         ]
         if self.role == ROLE_EXPLOITER:

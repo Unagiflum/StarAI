@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+import math
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,15 @@ TURN_ITERATIONS_RANGE = (5, 50)
 # The iterations each ship gets in a run.
 DEFAULT_RUN_ITERATIONS = 200
 RUN_ITERATIONS_RANGE = (10, 1000)
+# How long each training fight lasts, in seconds (turns and exploiters). A
+# fight cut off there bootstraps from the critic, so the length sets which
+# states a pilot meets, not what it is paid. The checks and panels keep the
+# deployment cap (``deployment.deployment_frames``, 50 s), so their results
+# compare across runs. An iteration is a set number of fights, so 200 s
+# fights take about four times as long as 50 s ones.
+DEFAULT_FIGHT_SECONDS = 50
+FIGHT_SECONDS_RANGE = (50, 200)
+FIGHT_SECONDS_STEP = 10
 # An exploiter trains this many iterations, then joins the opponent pool.
 EXPLOITER_ITERATIONS = 30
 # Exploiter phases come after the round in which the run reaches this many
@@ -66,6 +76,21 @@ DEFAULT_COPY_SECONDS = 600.0
 DEFAULT_ITERATION_SECONDS = 65.0
 MAIN = "main"
 EXPLOITER = "exploiter"
+
+
+def fight_seconds(value) -> int:
+    """``value`` as a fight length: whole steps within its range, or the
+    default when it isn't a number."""
+
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_FIGHT_SECONDS
+    if not math.isfinite(seconds):
+        return DEFAULT_FIGHT_SECONDS
+    low, high = FIGHT_SECONDS_RANGE
+    steps = round((max(low, min(high, seconds)) - low) / FIGHT_SECONDS_STEP)
+    return int(low + steps * FIGHT_SECONDS_STEP)
 
 
 def schedule_path() -> Path:
@@ -120,6 +145,8 @@ class Schedule:
     exploiters: bool = True
     # The pace rule the run's pilots and exploiters train under.
     pace: PaceRule = DEFAULT_PACE
+    # How long their training fights last, in seconds.
+    fight_seconds: int = DEFAULT_FIGHT_SECONDS
     # The run: each ship's iterations when it began (empty before the first
     # run and after a clear), and whether every ship has reached its target.
     starts: Mapping[str, int] = field(default_factory=dict)
@@ -185,7 +212,14 @@ class Schedule:
             run_iterations=self.run_iterations,
             exploiters=self.exploiters,
             pace=self.pace,
+            fight_seconds=self.fight_seconds,
         )
+
+    @property
+    def fight_frames(self) -> int:
+        """The frames each training fight lasts."""
+
+        return int(self.fight_seconds) * const.FPS
 
     def without(self, ship: str) -> "Schedule":
         """The schedule once ``ship``'s pilot is gone: its time in the last
@@ -392,6 +426,7 @@ class Schedule:
             run_iterations=number("run_iterations", int, *RUN_ITERATIONS_RANGE),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
             pace=PaceRule.from_json(data.get("pace")),
+            fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
         )
         if data.get("version") != SCHEDULE_VERSION:
             return settings

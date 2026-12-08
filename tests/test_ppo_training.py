@@ -109,6 +109,22 @@ class RecordingTests(unittest.TestCase):
         self.assertTrue(rollout.flies(plain, 1))
         self.assertFalse(rollout.flies(plain, 2))
 
+    def test_a_training_fight_lasts_its_jobs_length(self):
+        from unittest import mock
+
+        (match,) = arena.build_matches(["Yehat"], ["Spathi"], [100_000])[:1]
+        lengths = []
+
+        def run_match(match, *, frames=arena.DEFAULT_FRAMES, **options):
+            lengths.append(frames)
+
+        with mock.patch.object(rollout, "load_pilot", return_value=random_pilot(width=16)), \
+                mock.patch.object(rollout.arena, "run_match", run_match):
+            rollout.rollout(rollout.RolloutJob(match, "pilot"))
+            rollout.rollout(rollout.RolloutJob(match, "pilot", frames=150 * const.FPS))
+
+        self.assertEqual(lengths, [arena.DEFAULT_FRAMES, 150 * const.FPS])
+
     def test_fights_that_share_a_seed_draw_their_own_actions(self):
         matches = arena.build_matches(["Yehat"], ["Spathi", "Vux"], [100_000])
         keys = {rollout.battle_key(match) for match in matches}

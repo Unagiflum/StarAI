@@ -38,10 +38,14 @@ from src.training.ppo import pilot_files
 from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
+    DEFAULT_FIGHT_SECONDS,
     EXPLOITER,
     EXPLOITER_ITERATIONS,
     EXPLOITERS_EVERY,
     EXPLOITERS_FIRST_AT,
+    FIGHT_SECONDS_RANGE,
+    FIGHT_SECONDS_STEP,
+    fight_seconds,
     MAIN,
     RUN_ITERATIONS_RANGE,
     panel_interval,
@@ -135,8 +139,14 @@ HEADER_TOOLTIPS = {
         "trained under, and quieter than the baseline. Hover a ship's pace for each opponent."
     ),
 }
-# The pacing controls, left of the run's: the pace limit with its Off box,
-# and the quiet cost.
+# The fight controls, left of the run's: the fight length, the pace limit
+# with its Off box, and the quiet cost.
+FIGHT_LENGTH_TOOLTIP = (
+    "Seconds each training fight lasts. Longer fights reach more of a fight's late states "
+    "(low crew, replacement ships), but an iteration has the same number of fights, so "
+    "200 s fights take about four times as long as 50 s ones. Checks and panels stay at "
+    "{default} s fights, so their results compare across runs."
+).format(default=DEFAULT_FIGHT_SECONDS)
 PACE_LIMIT_TOOLTIP = (
     "Seconds a pilot may go without pressuring its opponent before each further second costs "
     "it the quiet cost. Pilots see how long they have been quiet either way. Off: no limit "
@@ -382,17 +392,19 @@ class TrainingScreen:
         )
         strip_height = int(0.05 * height)
         strip_y = min(max(int(0.905 * height), self.status_rect.bottom + apart), height - strip_height - 4)
-        # The strip, left to right: the pacing controls, the run's sliders,
-        # then the buttons, each group set apart.
+        # The strip, left to right: the fight controls, the run's sliders,
+        # then the buttons, each group set apart. Start and Back, whose
+        # words are short, are narrower than the other two buttons.
         gap = int(0.0065 * width)
         group_gap = int(0.02 * width)
         button_width = int(0.085 * width)
+        short_width = int(0.068 * width)
         self.back_button = ui_button.Button(
-            self.table_right - button_width, strip_y, button_width, strip_height, "Back",
+            self.table_right - short_width, strip_y, short_width, strip_height, "Back",
             self._back, ui.CAN_RED, ui.CAN_RED_HI,
         )
         self.start_button = ui_button.Button(
-            self.back_button.rect.x - gap - button_width, strip_y, button_width, strip_height, "Start",
+            self.back_button.rect.x - gap - short_width, strip_y, short_width, strip_height, "Start",
             self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
         )
         self.delete_all_button = ui_button.Button(
@@ -403,33 +415,42 @@ class TrainingScreen:
             self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
             "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
-        room = self.clear_button.rect.x - group_gap - self.table_left
-        slider_width = (room - 2 * gap - group_gap) // 4
         pace = self.schedule.pace
+        # Each slider: its attribute, its settings, and the value whose
+        # label is widest.
+        sliders = (
+            ("fight_slider", (FIGHT_SECONDS_RANGE[0], FIGHT_SECONDS_RANGE[1], int(self.schedule.fight_seconds),
+                              "Fight Length"),
+             dict(is_int=True, step=FIGHT_SECONDS_STEP, value_suffix=" s"), FIGHT_SECONDS_RANGE[1]),
+            ("pace_slider", (LIMIT_SECONDS_RANGE[0], LIMIT_SECONDS_RANGE[1], int(pace.limit_seconds), "Pace Limit"),
+             dict(is_int=True, value_suffix=" s"), LIMIT_SECONDS_RANGE[1]),
+            ("cost_slider", (COST_RANGE[0], COST_RANGE[1], float(pace.cost_per_10_seconds), "Quiet Cost"),
+             dict(step=COST_STEP, decimal_places=2, value_suffix=" / 10 s"), COST_RANGE[1]),
+            ("turn_slider", (TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
+                             "Iterations per Turn"),
+             dict(is_int=True), TURN_ITERATIONS_RANGE[1]),
+            ("run_slider", (RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_SHOWN,
+                            min(RUN_ITERATIONS_SHOWN, self.schedule.run_iterations), "Run Iterations"),
+             dict(is_int=True, step=10), RUN_ITERATIONS_SHOWN),
+        )
+        # Each gets room for its widest label (the pace limit's beside its
+        # Off box), and an even share of what is left.
+        box = max(10, self.font.get_height() - 6)
+        off_width = 6 + box + 5 + self.font.size(PACE_OFF_LABEL)[0]
+        needs = []
+        for name, settings, options, widest in sliders:
+            probe = ui_slider.Slider(0, strip_y, 100, *settings, height=strip_height, **options)
+            probe.value = widest
+            need = self.font.size(f"{probe.label}: {probe.format_value()}")[0] + 2 * probe.padding_x + 4
+            needs.append(need + (off_width if name == "pace_slider" else 0))
+        room = self.clear_button.rect.x - group_gap - self.table_left - 3 * gap - group_gap
+        share = max(0, room - sum(needs)) // len(needs)
         x = self.table_left
-        self.pace_slider = ui_slider.Slider(
-            x, strip_y, slider_width,
-            LIMIT_SECONDS_RANGE[0], LIMIT_SECONDS_RANGE[1], int(pace.limit_seconds),
-            "Pace Limit", is_int=True, height=strip_height, value_suffix=" s",
-        )
-        x += slider_width + gap
-        self.cost_slider = ui_slider.Slider(
-            x, strip_y, slider_width,
-            COST_RANGE[0], COST_RANGE[1], float(pace.cost_per_10_seconds),
-            "Quiet Cost", step=COST_STEP, height=strip_height, decimal_places=2, value_suffix=" / 10 s",
-        )
-        x += slider_width + group_gap
-        self.turn_slider = ui_slider.Slider(
-            x, strip_y, slider_width,
-            TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
-            "Iterations per Turn", is_int=True, height=strip_height,
-        )
-        x += slider_width + gap
-        self.run_slider = ui_slider.Slider(
-            x, strip_y, slider_width,
-            RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_SHOWN, min(RUN_ITERATIONS_SHOWN, self.schedule.run_iterations),
-            "Run Iterations", is_int=True, step=10, height=strip_height,
-        )
+        for index, ((name, settings, options, _widest), need) in enumerate(zip(sliders, needs)):
+            slider = ui_slider.Slider(x, strip_y, need + share, *settings, height=strip_height, **options)
+            setattr(self, name, slider)
+            # The fight controls are the first three.
+            x = slider.rect.right + (group_gap if index == 2 else gap)
         # The pace limit's Off box sits in its slider's top right corner,
         # level with the slider's label.
         slider = self.pace_slider
@@ -601,6 +622,7 @@ class TrainingScreen:
             run_iterations=int(self.run_slider.value),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
+            fight_seconds=fight_seconds(self.fight_slider.value),
         )
 
     def _pace_rule(self) -> PaceRule:
@@ -702,6 +724,7 @@ class TrainingScreen:
             run_iterations=int(self.run_slider.value),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
+            fight_seconds=fight_seconds(self.fight_slider.value),
         )
 
     def _ask_delete(self, ship):
@@ -742,6 +765,7 @@ class TrainingScreen:
         editable = not self.locked
         self.turn_slider.enabled = editable
         self.run_slider.enabled = editable
+        self.fight_slider.enabled = editable
         self.pace_slider.enabled = editable and not self.pace_off
         self.cost_slider.enabled = editable and not self.pace_off
         self.clear_button.enabled = not self.running and bool(
@@ -1276,7 +1300,7 @@ class TrainingScreen:
         return pygame.Rect(left, row.y, right - left, row.height)
 
     def _sliders(self):
-        return (self.pace_slider, self.cost_slider, self.turn_slider, self.run_slider)
+        return (self.fight_slider, self.pace_slider, self.cost_slider, self.turn_slider, self.run_slider)
 
     def _draw_pace_off(self, mouse, editable):
         """The pace limit's Off box and its label, over its slider."""
@@ -1296,6 +1320,8 @@ class TrainingScreen:
                 if slider.rect.collidepoint(mouse):
                     return LOCKED_TOOLTIP, slider.rect, 420
             return None
+        if self.fight_slider.rect.collidepoint(mouse):
+            return FIGHT_LENGTH_TOOLTIP, self.fight_slider.rect, 460
         if self.pace_slider.rect.collidepoint(mouse):
             return PACE_LIMIT_TOOLTIP, self.pace_slider.rect, 460
         if self.cost_slider.rect.collidepoint(mouse):

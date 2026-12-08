@@ -337,10 +337,10 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, screen._exploiter_check_rect().center)
         self.assertFalse(screen.exploiters)
 
-    def test_the_pacing_controls_lead_the_strip_and_everything_fits_in_one_row(self):
+    def test_the_fight_controls_lead_the_strip_and_everything_fits_in_one_row(self):
         screen = train_pilots.TrainingScreen(self.surface)
         controls = [
-            screen.pace_slider, screen.cost_slider, screen.turn_slider, screen.run_slider,
+            screen.fight_slider, screen.pace_slider, screen.cost_slider, screen.turn_slider, screen.run_slider,
             screen.clear_button, screen.delete_all_button, screen.start_button, screen.back_button,
         ]
         rects = [control.rect for control in controls]
@@ -350,12 +350,13 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(rects[-1].right, screen.table_right)
         for left, right in zip(rects, rects[1:]):
             self.assertLess(left.right, right.left)
-        # The pacing pair stands apart from the run's sliders.
-        self.assertGreater(rects[2].left - rects[1].right, rects[1].left - rects[0].right)
+        # The fight controls stand apart from the run's sliders.
+        self.assertGreater(rects[3].left - rects[2].right, rects[1].left - rects[0].right)
+        self.assertEqual(rects[2].left - rects[1].right, rects[1].left - rects[0].right)
         self.assertTrue(screen.pace_slider.rect.contains(screen.pace_off_rect))
         # Every label fits its box, at the widest values.
-        for slider, value in ((screen.pace_slider, 20), (screen.cost_slider, 1.0), (screen.turn_slider, 50),
-                              (screen.run_slider, 400)):
+        for slider, value in ((screen.fight_slider, 200), (screen.pace_slider, 30), (screen.cost_slider, 1.0),
+                              (screen.turn_slider, 50), (screen.run_slider, 400)):
             slider.value = value
             label = screen.font.size(f"{slider.label}: {slider.format_value()}")[0]
             room = (screen.pace_off_box.left if slider is screen.pace_slider else slider.rect.right) - slider.line_rect.x
@@ -385,6 +386,27 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual((screen.pace_slider.value, screen.cost_slider.value), (12, 0.3))
         self.click(screen, screen.pace_off_rect.center)
         self.assertEqual(screen._plan().pace, PaceRule(limit_seconds=12, cost_per_10_seconds=0.3))
+
+    def test_the_fight_length_is_set_on_the_screen_and_fixed_by_a_run(self):
+        save_schedule(Schedule(ships=("Vux",)))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(screen._plan().fight_seconds, 50)
+        self.assertEqual(screen.fight_slider.max_val, 200)
+        screen.fight_slider.value = 150.00000000000003  # as the slider's steps may leave it
+        screen._back()
+        self.assertEqual(load_schedule().fight_seconds, 150)
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(screen.fight_slider.value, 150)
+        with mock.patch("pygame.mouse.get_pos", return_value=screen.fight_slider.rect.center),                 mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
+            screen.draw()
+        self.assertEqual([call.args[2] for call in draw.call_args_list], [train_pilots.FIGHT_LENGTH_TOOLTIP])
+
+        save_schedule(Schedule(ships=("Yehat",), fight_seconds=80).start_run({"Yehat": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        self.assertFalse(screen.fight_slider.enabled)
+        self.assertEqual(screen._plan().fight_seconds, 80)
 
     def test_a_run_fixes_its_pace_rule(self):
         from src.training.ppo.pace import PaceRule
@@ -946,14 +968,17 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         schedule_file = Path(directory.name) / "pilot_training.json"
         rule = PaceRule(limit_seconds=11, cost_per_10_seconds=0.7)
-        save_schedule(Schedule(ships=("Yehat",), pace=rule).start_run({"Yehat": 0}), schedule_file)
+        save_schedule(Schedule(ships=("Yehat",), pace=rule, fight_seconds=90).start_run({"Yehat": 0}),
+                      schedule_file)
         paces = []
+        lengths = []
 
         class Training:
             stage, iteration, saved_at = "ppo", 0, None
 
             def __init__(self, *args, **options):
                 paces.append(options.get("pace"))
+                lengths.append(options.get("fight_frames"))
 
             def run(self, pool, **options):
                 pass
@@ -975,7 +1000,8 @@ class ServiceTests(unittest.TestCase):
                                     lambda: False)
 
         self.assertEqual(paces, [rule, rule])
-        self.assertIn("pace limit 11 s, quiet cost 0.70 per 10 s", lines[0])
+        self.assertEqual(lengths, [90 * const.FPS, 90 * const.FPS])
+        self.assertIn("90 s fights, pace limit 11 s, quiet cost 0.70 per 10 s", lines[0])
 
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})

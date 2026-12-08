@@ -19,8 +19,10 @@ from typing import Any, Mapping
 
 import src.const as const
 
-# Seconds a pilot may go without pressing before the quiet cost starts.
-LIMIT_SECONDS_RANGE = (10, 20)
+# Seconds a pilot may go without pressing before the quiet cost starts. Up
+# to 30 s: the quiet clock input reaches its cap there (``observation``), so
+# a pilot sees every limit coming; past it the cost per frame is flat.
+LIMIT_SECONDS_RANGE = (10, 30)
 DEFAULT_LIMIT_SECONDS = 15
 # The quiet cost in harm per 10 s past the limit, and its steps. The default
 # was sized so the baselines would pay little (``work/ppo/quiet_cost.py``,

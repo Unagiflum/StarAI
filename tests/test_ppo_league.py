@@ -1056,10 +1056,34 @@ class ScheduleTests(unittest.TestCase):
             '{"version": 2, "pace": {"limit_seconds": 99, "cost_per_10_seconds": -1, "on": true}}',
             encoding="utf-8",
         )
-        self.assertEqual(load_schedule(path).pace, PaceRule(limit_seconds=20, cost_per_10_seconds=0.0))
+        self.assertEqual(load_schedule(path).pace, PaceRule(limit_seconds=30, cost_per_10_seconds=0.0))
         path.write_text('{"version": 2, "pace": {"limit_seconds": "x", "cost_per_10_seconds": "nan"}}',
                         encoding="utf-8")
         self.assertEqual(load_schedule(path).pace, DEFAULT_PACE)
+
+    def test_the_schedule_keeps_its_fight_length_in_whole_steps_within_range(self):
+        from src.training.baseline import arena
+        from src.training.ppo.schedule import DEFAULT_FIGHT_SECONDS
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "pilot_training.json"
+        # The default is the length training fights had before it could be set.
+        self.assertEqual(Schedule().fight_frames, arena.DEFAULT_FRAMES)
+        self.assertEqual(DEFAULT_FIGHT_SECONDS * const.FPS, arena.DEFAULT_FRAMES)
+
+        schedule = Schedule(ships=("Yehat",), fight_seconds=120).start_run({"Yehat": 0})
+        save_schedule(schedule, path)
+        self.assertEqual(load_schedule(path).fight_seconds, 120)
+        self.assertEqual(load_schedule(path).fight_frames, 120 * const.FPS)
+        self.assertEqual(schedule.cleared().fight_seconds, 120)
+
+        for saved, kept in (('"x"', 50), ("999", 200), ("10", 50), ("134", 130), ("136", 140),
+                            ('"nan"', 50), ("null", 50)):
+            path.write_text(f'{{"version": 2, "fight_seconds": {saved}}}', encoding="utf-8")
+            self.assertEqual(load_schedule(path).fight_seconds, kept, saved)
+        path.write_text('{"version": 2}', encoding="utf-8")
+        self.assertEqual(load_schedule(path).fight_seconds, DEFAULT_FIGHT_SECONDS)
 
     def test_estimates_count_down_to_each_ships_target_and_the_exploiters(self):
         from src.training.ppo.schedule import ShipProgress, estimates, exploiter_estimate

@@ -313,6 +313,8 @@ class RolloutJob:
     pilot_path: str
     opponent: Opponent = BASELINE
     pace: PaceRule = DEFAULT_PACE
+    # The fight's length (the training screen's Fight Length).
+    frames: int = arena.DEFAULT_FRAMES
 
 
 def rollout(job: RolloutJob) -> Fight:
@@ -327,7 +329,7 @@ def rollout(job: RolloutJob) -> Fight:
     if opponent is not None:
         controllers[2] = opponent
         on_step = _with_watch(on_step, deployment.PressureWatch(2))
-    arena.run_match(match, on_step=on_step, rebirth=True, controllers=controllers)
+    arena.run_match(match, frames=job.frames, on_step=on_step, rebirth=True, controllers=controllers)
     return pilot.fight()
 
 
