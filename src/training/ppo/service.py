@@ -164,15 +164,17 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
 
 
 def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping) -> None:
-    """A ship's turn to ``step.end``, ending with its panel; a pause leaves
-    it to finish next time."""
+    """A ship's turn to ``step.end``, ending with its panel when one is due
+    (always on its last turn of the run); a pause leaves it to finish next
+    time."""
 
     from src.training.ppo import trainer
     from src.training.ppo.schedule import load_schedule, save_schedule
 
     ship = step.ship
-    _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN,
-          seconds=load_schedule(schedule_file).seconds.get(ship, 0.0))
+    schedule = load_schedule(schedule_file)
+    last = step.end >= schedule.target(ship)
+    _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN, seconds=schedule.seconds.get(ship, 0.0))
     began = time.time()
     ended = False
     training = None
@@ -190,7 +192,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
             _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
             if not stopping():
-                training.end_turn(pool)
+                training.end_turn(pool, last=last)
                 _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
                 ended = True
         except trainer.Paused:

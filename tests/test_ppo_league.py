@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -101,7 +102,8 @@ class PoolTests(unittest.TestCase):
 
         self.assertAlmostEqual(scores["a"], 1.0 - league.SCORE_SMOOTHING * 2.0)
 
-    def test_the_panel_meets_every_baseline_and_version_and_compares_older_with_newer(self):
+    def test_the_panel_meets_every_version_but_no_baseline_and_compares_older_with_newer(self):
+        # The baselines are left to the check that ends every turn (2026-12-08).
         older = self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=1)
         newer = self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=2)
 
@@ -109,18 +111,20 @@ class PoolTests(unittest.TestCase):
         names = [name for _job, name in jobs]
 
         per_pairing = len(league.PANEL_SEEDS) * 4
-        self.assertEqual(names.count(league.baseline_name("Spathi")), per_pairing)
+        self.assertEqual(len(names), 2 * per_pairing)
         self.assertEqual(names.count(older.name), per_pairing)
-        self.assertTrue(all(job.opponent.greedy for job, name in jobs if name == older.name))
+        self.assertTrue(all(job.opponent.greedy for job, _name in jobs))
+        self.assertTrue(all(job.opponent.pilot_path for job, _name in jobs))
+        self.assertEqual(league.panel_jobs("Yehat", "pilot.npz", league.OpponentPool(self.pool.directory / "x")), [])
 
         def row(net):
             return Evaluation("", 0, "", dealt=max(net, 0), taken=max(-net, 0), frames=1, longest_gap=0)
 
-        rows = [row(-1.0 if name == older.name else 1.0 if name == newer.name else 0.5) for name in names]
+        rows = [row(-1.0 if name == older.name else 1.0) for name in names]
         summary = league.summarize_panel(names, rows, self.pool)
 
         self.assertEqual(summary["pool_versions"], 2)
-        self.assertAlmostEqual(summary["baselines"], 0.5)
+        self.assertNotIn("baselines", summary)
         self.assertAlmostEqual(summary["pool_older"], -1.0)
         self.assertAlmostEqual(summary["pool_newer"], 1.0)
         self.assertIsNone(summary["pool_kept"])
@@ -149,8 +153,10 @@ class PoolTests(unittest.TestCase):
         self.assertAlmostEqual(summary["pool_older"], 1.0)
         self.assertAlmostEqual(summary["pool_newer"], 1.0)
         self.assertEqual(summary["pool_versions"], league.POOL_VERSIONS + 1)
-        # 8 of 248 fights were 30 s quiet: the P90 is the rest's 1 s.
-        self.assertAlmostEqual(summary["pace_p90"], 1.0)
+        # 8 of 48 fights were 30 s quiet: more than a tenth, so the P90 is 30 s.
+        self.assertAlmostEqual(summary["pace_p90"], 30.0)
+        without_rows = [row(name) for name in without]
+        self.assertAlmostEqual(league.summarize_panel(without, without_rows, self.pool)["pace_p90"], 1.0)
 
 
 class FakeWorkers:
@@ -258,20 +264,61 @@ class TrainerLeagueTests(TrainerTestCase):
         summary = training.end_turn(workers)
 
         self.assertEqual([entry.iteration for entry in self.pool.entries("Yehat")], [12])
-        self.assertAlmostEqual(summary["baselines"], 0.25)
         self.assertAlmostEqual(summary["pool_newer"], 0.25)
         self.assertIsNone(summary["pool_older"])
+        # Only the pool's one version: the baselines are the check's.
         per_pairing = len(league.PANEL_SEEDS) * 4
-        self.assertEqual(len(workers.jobs), per_pairing * (len(SHIP_TYPE_CATALOG_ORDER) + 1))
+        self.assertEqual(len(workers.jobs), per_pairing)
         progress = read_progress("Yehat", self.repository.user_dir)
         self.assertEqual(progress.panel["pool_newer"], 0.25)
         self.assertNotIn("results", progress.panel)
 
-        # Too soon for another snapshot; the panel still flies.
+        # Too soon for another snapshot; the panel, due, still flies.
         training.state["iteration"] += league.SNAPSHOT_EVERY - 1
         training.end_turn(FakeWorkers())
         self.assertEqual(len(self.pool.entries("Yehat")), 1)
         self.assertEqual(len(training.state["panels"]), 2)
+
+    def test_the_panel_flies_once_training_has_flown_eight_times_its_fights(self):
+        from src.training.ppo import trainer
+
+        pilot = random_pilot(width=8)
+        for ship in SHIP_TYPE_CATALOG_ORDER:
+            for iteration in range(0, 50, 10):
+                self.pool.add(ship, pilot, kind=league.MAIN, iteration=iteration)
+        lines = []
+        training = self.trained(iteration=100)
+        training.log = lines.append
+        per_pairing = len(league.PANEL_SEEDS) * 4
+
+        # The first panel flies; the Yehat's snapshot pushes its oldest out.
+        self.assertIsNotNone(training.end_turn(FakeWorkers()))
+        fights = len(SHIP_TYPE_CATALOG_ORDER) * league.POOL_VERSIONS * per_pairing
+        multiple = league.PANEL_TRAINING_MULTIPLE
+        every = -(-multiple * fights // trainer.FIGHTS_PER_ITERATION)
+        self.assertEqual(every, 27)
+
+        # Turns of 10 fly the panel every third turn; the rest only snapshot.
+        flown = []
+        for _turn in range(6):
+            training.state["iteration"] += 10
+            workers = FakeWorkers()
+            flown.append(training.end_turn(workers) is not None)
+            self.assertEqual(self.pool.newest("Yehat").iteration, training.iteration)
+            self.assertEqual(len(workers.jobs), fights if flown[-1] else 0)
+        self.assertEqual(flown, [False, False, True, False, False, True])
+        self.assertIn("Yehat panel waits until about iteration 127", lines)
+        # A skipped panel still saves the turn: the screen shows the last one.
+        self.assertEqual(self.training().state["last_snapshot"], 160)
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).panel["iteration"], 160)
+
+        # The run's last turn always flies one, but never twice at an iteration.
+        training.state["iteration"] += 10
+        self.assertIsNotNone(training.end_turn(FakeWorkers(), last=True))
+        self.assertIsNone(training.end_turn(FakeWorkers(), last=True))
+        # A turn of 30 flies one every turn.
+        training.state["iteration"] += 30
+        self.assertIsNotNone(training.end_turn(FakeWorkers()))
 
     def test_an_iteration_records_how_the_pilot_did_against_each_opponent(self):
         self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=5)
@@ -308,8 +355,10 @@ class TrainerLeagueTests(TrainerTestCase):
         flew_kept = []
         for _ in range(league.PANEL_KEPT_EVERY + 1):
             workers = FakeWorkers()
-            training.end_turn(workers)
+            self.assertIsNotNone(training.end_turn(workers))
             flew_kept.append(any(job.opponent.pilot_path == str(kept) for job in workers.jobs))
+            # Far enough on for the next panel to be due.
+            training.state["iteration"] += 10
 
         self.assertEqual(flew_kept, [True] + [False] * (league.PANEL_KEPT_EVERY - 1) + [True])
         self.assertIsNotNone(training.state["panels"][0]["pool_kept"])
@@ -440,6 +489,103 @@ class TrainerLeagueTests(TrainerTestCase):
         exploiter._save(exploiter.learner.pilot(), note="test")
         resumed = self.training(role=trainer.ROLE_EXPLOITER)
         self.assertEqual(resumed.state["seed_base"], exploiter.state["seed_base"])
+
+
+class BaselineCheckStoreTests(unittest.TestCase):
+    """The baseline's half of a check is kept until the game changes
+    (2026-12-08)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.store = self.root / "baseline_checks"
+        self.statuses = []
+
+    def checks(self, ship="Yehat"):
+        from src.training.ppo import trainer
+
+        checks = trainer.PilotChecks(
+            ship, log=lambda _: None, store=self.store,
+            status=lambda text, done=None, total=None: self.statuses.append((text, done, total)),
+        )
+        self.addCleanup(checks.close)
+        return checks
+
+    def check(self, workers, seeds=None, ship="Yehat"):
+        """A check's result and how many baseline fights it flew."""
+
+        from src.training.ppo import trainer
+
+        result = self.checks(ship).evaluate_pilot(workers, "pilot.npz", seeds or trainer.EVALUATION_SEEDS)
+        return result, sum(job.pilot_path is None for job in workers.jobs)
+
+    def test_a_check_flies_the_baseline_once_until_the_game_changes(self):
+        from src.training.ppo import trainer
+
+        fights = trainer.FIGHTS_PER_ITERATION * len(trainer.EVALUATION_SEEDS) // trainer.SEEDS_PER_ITERATION
+        with mock.patch.object(trainer, "game_fingerprint", return_value="one"):
+            first, flown = self.check(FakeWorkers(net=0.25))
+            self.assertEqual(flown, fights)
+            self.assertEqual(self.statuses[-1], ("Checking", 2 * fights, 2 * fights))
+
+            # The next turn's check flies only the pilot, against the kept results.
+            workers = ExploiterWorkers()
+            second, flown = self.check(workers)
+            self.assertEqual((flown, len(workers.jobs)), (0, fights))
+            self.assertEqual(self.statuses[-1], ("Checking", fights, fights))
+            self.assertEqual(second["baseline_nets"], first["baseline_nets"])
+            self.assertAlmostEqual(second["net_difference"], 0.5 - 0.25)
+
+            # Other seeds and other ships are kept beside them.
+            _result, flown = self.check(FakeWorkers(), seeds=(7,))
+            self.assertEqual(flown, fights // 2)
+            self.assertEqual(self.check(FakeWorkers())[1], 0)
+            self.assertEqual(self.check(FakeWorkers(), seeds=(7,))[1], 0)
+            self.assertEqual(self.check(FakeWorkers(), ship="Vux")[1], fights)
+            self.assertEqual(sorted(path.name for path in self.store.iterdir()), ["Vux.json", "Yehat.json"])
+
+        # A changed game flies them again.
+        with mock.patch.object(trainer, "game_fingerprint", return_value="two"):
+            self.assertEqual(self.check(FakeWorkers())[1], fights)
+            self.assertEqual(self.check(FakeWorkers())[1], 0)
+            # A damaged file is flown again too.
+            (self.store / "Yehat.json").write_text("not json", encoding="utf-8")
+            self.assertEqual(self.check(FakeWorkers())[1], fights)
+
+    def test_without_a_store_a_check_keeps_the_baseline_only_while_it_lasts(self):
+        from src.training.ppo import trainer
+
+        checks = trainer.PilotChecks("Yehat", log=lambda _: None)
+        self.addCleanup(checks.close)
+        first, second = FakeWorkers(), FakeWorkers()
+        checks.evaluate_pilot(first, "pilot.npz")
+        checks.evaluate_pilot(second, "pilot.npz")
+
+        self.assertGreater(sum(job.pilot_path is None for job in first.jobs), 0)
+        self.assertEqual(sum(job.pilot_path is None for job in second.jobs), 0)
+        self.assertFalse(self.store.exists())
+
+    def test_the_fingerprint_follows_every_file_but_compiled_python(self):
+        from src.training.ppo import trainer
+
+        root = self.root / "src"
+        (root / "Objects").mkdir(parents=True)
+        (root / "battle.py").write_text("x = 1", encoding="utf-8")
+        (root / "Objects" / "ships.json").write_text("{}", encoding="utf-8")
+        executable = self.root / "game.exe"
+        executable.write_bytes(b"code")
+        first = trainer.fingerprint_files(root, [executable])
+
+        (root / "__pycache__").mkdir()
+        (root / "__pycache__" / "battle.cpython-312.pyc").write_bytes(b"compiled")
+        self.assertEqual(trainer.fingerprint_files(root, [executable]), first)
+        (root / "Objects" / "ships.json").write_text('{"speed": 2}', encoding="utf-8")
+        second = trainer.fingerprint_files(root, [executable])
+        self.assertNotEqual(second, first)
+        executable.write_bytes(b"other code")
+        self.assertNotEqual(trainer.fingerprint_files(root, [executable]), second)
+        self.assertRegex(trainer.game_fingerprint(), r"^[0-9a-f]{64}$")
 
 
 def check(iteration, nets, seeds=(1000, 1001)):

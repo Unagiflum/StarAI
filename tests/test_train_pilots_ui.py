@@ -776,6 +776,39 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual((saved.current, saved.next_index), (None, 0))
         self.assertIn("Dropped Yehat's unfinished step (00:01:00 not counted)", lines)
 
+    def test_a_ships_last_turn_of_the_run_always_ends_with_a_panel(self):
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import MAIN, Step
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        schedule_file = Path(directory.name) / "pilot_training.json"
+        schedule = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=200).start_run({"Yehat": 0})
+        save_schedule(schedule, schedule_file)
+        lasts = []
+
+        class Training:
+            stage, iteration, saved_at = "ppo", 0, None
+
+            def __init__(self, *args, **options):
+                pass
+
+            def run(self, pool, **options):
+                pass
+
+            def end_turn(self, pool, *, last=False):
+                lasts.append(last)
+
+            def close(self):
+                pass
+
+        with mock.patch.object(trainer, "ShipTraining", Training):
+            for end in (10, schedule.target("Yehat")):
+                service._ship_turn(Step(MAIN, "Yehat", end), schedule_file, None, None, None, lambda _: None,
+                                   None, lambda: False)
+
+        self.assertEqual(lasts, [False, True])
+
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})
         schedule = schedule.add_seconds("Yehat", 3600).add_seconds("Vux", 7200).add_exploiter_seconds(600, 30)

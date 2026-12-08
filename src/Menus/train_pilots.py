@@ -119,7 +119,10 @@ HEADER_TOOLTIPS = {
         "Net harm per fight (dealt minus taken), minus the baseline script's, in the same "
         "200 fights. ± is the 95% margin."
     ),
-    "panel": "Net harm per fight against the newer half of the opponent pool (every ship's recent pilots).",
+    "panel": (
+        "Net harm per fight against the newer half of the opponent pool (every ship's recent pilots), "
+        "from the latest panel, flown every few turns."
+    ),
     "pace": (
         "90th percentile of the pilot's longest spell without pressuring the opponent, in "
         "seconds; the baseline's in parentheses. Red: over the {limit:g} s limit and quieter "

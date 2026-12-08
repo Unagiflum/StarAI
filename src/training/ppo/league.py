@@ -7,10 +7,11 @@ iterations apart, so its pool reaches back through its history and later
 pilots can't forget how to beat what it used to do. A pilot's training
 fights are about half against baselines and half against pool versions of
 the opponent ship, drawn with harder ones (where the pilot has been doing
-worst) more often. After each turn the pilot also flies a fixed panel: every
-baseline and every newest version, and every few turns the kept older
-versions too, so going in circles shows up as beating recent versions while
-losing to older ones.
+worst) more often. Every few turns (``PANEL_TRAINING_MULTIPLE``) the pilot
+also flies a fixed panel: every newest version, and in every few panels the
+kept older versions too, so going in circles shows up as beating recent
+versions while losing to older ones. The baselines are left to the check
+that ends every turn.
 
 Files live in ``<models>/pilot_pool/<Ship>/``: one ``.npz`` per version and
 ``index.json`` listing them.
@@ -66,6 +67,10 @@ PANEL_SEEDS = (3000, 3001)
 # The panel flies the kept older versions in every this many of a ship's
 # panels (the first included), which keeps the rest short.
 PANEL_KEPT_EVERY = 3
+# A panel flies once training has flown at least this many times its fights
+# since the last one, so panels cost about an eighth of training whatever
+# the turn's length: every few turns of 10 iterations, every turn of 30.
+PANEL_TRAINING_MULTIPLE = 8
 
 
 @dataclass(frozen=True)
@@ -222,19 +227,19 @@ def update_scores(scores: dict[str, float], names: Sequence[str], fights: Sequen
 
 
 def panel_jobs(ship: str, pilot_path: str, pool: OpponentPool, *, include_kept: bool = True):
-    """The panel's fights: (job, opponent name) for every baseline and every
-    pool version (the kept older ones only with ``include_kept``)."""
+    """The panel's fights: (job, opponent name) for every pool version (the
+    kept older ones only with ``include_kept``). The baselines are left to
+    the check that ends every turn."""
 
     from src.training.ppo.rollout import EvaluationJob
 
     jobs = []
     for opponent_ship in SHIP_TYPE_CATALOG_ORDER:
+        entries = [entry for entry in pool.entries(opponent_ship) if include_kept or not entry.kept]
+        if not entries:
+            continue
         matches = arena.build_matches([ship], [opponent_ship], list(PANEL_SEEDS))
-        for match in matches:
-            jobs.append((EvaluationJob(match, pilot_path), baseline_name(opponent_ship)))
-        for entry in pool.entries(opponent_ship):
-            if entry.kept and not include_kept:
-                continue
+        for entry in entries:
             opponent = Opponent(pilot_path=str(entry.path(pool)), greedy=True)
             for match in matches:
                 jobs.append((EvaluationJob(match, pilot_path, opponent=opponent), entry.name))
@@ -244,16 +249,15 @@ def panel_jobs(ship: str, pilot_path: str, pool: OpponentPool, *, include_kept: 
 def summarize_panel(
     names: Sequence[str], rows, pool: OpponentPool, ship: str | None = None
 ) -> dict[str, Any]:
-    """Mean net harm per opponent, and across baselines, the older and the
-    newer halves of the newest versions, and the kept older versions
-    (``None`` where there is nothing to average); and the P90 of the pilot's
-    longest quiet spells, in seconds."""
+    """Mean net harm per opponent, and across the older and the newer halves
+    of the newest versions, and the kept older versions (``None`` where
+    there is nothing to average); and the P90 of the pilot's longest quiet
+    spells, in seconds."""
 
     per_name: dict[str, list[float]] = {}
     for name, row in zip(names, rows):
         per_name.setdefault(name, []).append(float(row.net))
     results = {name: [float(np.mean(values)), len(values)] for name, values in per_name.items()}
-    baselines = [value for name, values in per_name.items() if name.endswith(f":{BASELINE_NAME}") for value in values]
     entries = sorted(pool.all_entries(), key=lambda entry: entry.created)
     entries = [entry for entry in entries if entry.name in per_name]
     recent = [entry for entry in entries if not entry.kept]
@@ -267,7 +271,6 @@ def summarize_panel(
 
     return {
         "results": results,
-        "baselines": mean(baselines),
         "pool_older": mean(older),
         "pool_newer": mean(newer),
         "pool_kept": mean(kept),

@@ -258,7 +258,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   its own. (Before, the ship with the fewest iterations always went next, so a
   ship ticked later took every turn until it was level.)
 - A turn cut short by a pause is saved in the schedule and finishes first when
-  the run continues, panel included. A ship's first turn also makes its copy.
+  the run continues, panel (if due) included. A ship's first turn also makes its copy.
   The step the pause cut short (an iteration and its check, a panel, a copy,
   an exploiter's check) is flown again from the last save, on the same seeds;
   a panel flown again doesn't snapshot its pilot into the pool twice.
@@ -268,6 +268,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   200 fights to an iteration's 300, so short turns cost more: about a third
   more time at 2 per turn. Iterations per Turn therefore starts at 5 (about
   13% more); at 10 it costs what the old 10-iteration checks did.
+- The baseline's half of a check is kept (decided 2026-12-08). On the same
+  seeds the baseline flies the same fights the same way, so its results are
+  kept in `<models>/baseline_checks/<Ship>.json` under a fingerprint of the
+  game: every file under `src` (code, ship data, images) and, in the packaged
+  game, the executable. A check then flies only the pilot's 200 fights; when
+  the game changes, the fingerprint does and the baseline flies again. The
+  playable pilot is chosen on the pilot's fights alone, so a stale file could
+  only skew the reported difference and pace, never the choice.
 - While a run is under way, running or paused, its ships and settings are
   fixed: the sliders, the ticks (the exploiters' too), the order and the
   delete buttons are locked, and hovering over them says so. Clear Schedule
@@ -455,8 +463,9 @@ rules address both:
    baselines and half against the pool. Baselines never drop out entirely: they
    anchor sensible play and stop pilots drifting into strategies that only work
    against other pilots.
-5. **A fixed panel to measure progress.** After each turn, fly the pilot
-   against every pool member and every baseline and keep the results. A pilot
+5. **A fixed panel to measure progress.** Every few turns, fly the pilot
+   against every pool member and keep the results (the check that ends every
+   turn already meets every baseline). A pilot
    that beats recent opponents but loses to older ones is going in circles.
    Real progress is a gain across the whole panel. The training screen shows
    this.
@@ -499,8 +508,8 @@ How these are built (`src/training/ppo/league.py`):
     keeps exploiters to a sixth of the time, but it waits until past halfway,
     which this spec had already rejected (below). So the first phase comes at
     30.
-- A turn ends with a panel and a snapshot, so by the round that reaches 30
-  every ship's main pilot has 30 iterations and a version in the pool.
+- A turn ends with a snapshot, so by the round that reaches 30 every ship's
+  main pilot has 30 iterations and a version in the pool.
 - An exploiter flies fights of its own: its seeds start at 1,000,000, a
   thousand apart for each exploiter, past every main pilot's. It used to
   share its main pilot's seeds, so its first iterations replayed the main
@@ -536,6 +545,18 @@ How these are built (`src/training/ppo/league.py`):
   (the first included), which keeps the others to about 3 minutes. Their
   average is logged on its own line ("vs kept older versions"), so the halves
   of the newest versions compare like with like from turn to turn.
+- The panel is cut to scale (decided 2026-12-08). Flown after every turn, a
+  1,200-fight panel was more than a quarter of a 10-iteration turn (3,000
+  training fights), and it decides nothing: it only feeds the screen's vs Pool
+  column and the log. Now:
+  - It meets only pool versions. The baselines are left to the check that
+    ends every turn.
+  - It flies once training has flown at least 8 times its fights since the
+    last panel (`PANEL_TRAINING_MULTIPLE`), so it costs about an eighth of
+    training whatever the turn's length: about every third turn of 10
+    iterations, every turn of 30. A ship's first panel and its last turn of a
+    run always fly one, so a run ends with a fresh reading. Otherwise the log
+    says about when the next is due, and the screen keeps the latest.
 
 ### D9. The user plays against the Yehat before the other 24 ships train
 

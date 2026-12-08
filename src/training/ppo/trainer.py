@@ -27,11 +27,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
+import functools
+import hashlib
 import math
 import os
 from pathlib import Path
 import random
 import shutil
+import sys
 import tempfile
 import time
 from typing import Any, Sequence
@@ -60,6 +63,7 @@ from src.training.ppo import league as ppo_league
 from src.training.ppo.schedule import EXPLOITER_ITERATIONS
 from src.training.ppo.rollout import (
     CopyJob,
+    Evaluation,
     EvaluationJob,
     Opponent,
     RolloutJob,
@@ -109,6 +113,14 @@ STATUS_EVERY_SECONDS = 1.0
 AGREEMENT_FRAMES = 20_000
 # Opponents named in the pace summary's longest quiet spells.
 LONGEST_SHOWN = 5
+# The baseline flies a check's fights the same way every time until the game
+# changes, so its results are kept in this folder of the user's models, one
+# file per ship, under a fingerprint of the game (``game_fingerprint``): a
+# check then flies only the pilot.
+BASELINE_CHECKS_DIRECTORY = "baseline_checks"
+BASELINE_CHECKS_FORMAT = 1
+# Files are hashed in pieces of this many bytes.
+FINGERPRINT_CHUNK = 1 << 20
 
 
 def pilot_arrays(pilot: PilotWeights) -> dict[str, Any]:
@@ -304,12 +316,58 @@ def summarize(rows) -> dict[str, float]:
     }
 
 
+def fingerprint_files(root: Path, extra: Sequence[Path] = ()) -> str:
+    """A hash of every file under ``root`` (compiled Python left out), by
+    its path from ``root`` and its bytes, and of each ``extra`` file."""
+
+    root = Path(root)
+    digest = hashlib.sha256()
+
+    def add(name: str, path: Path) -> None:
+        digest.update(name.encode("utf-8") + b"\0")
+        with open(path, "rb") as handle:
+            while chunk := handle.read(FINGERPRINT_CHUNK):
+                digest.update(chunk)
+        digest.update(b"\0")
+
+    files = sorted(
+        path for path in root.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+    )
+    for path in files:
+        add(path.relative_to(root).as_posix(), path)
+    for path in extra:
+        add(f"extra:{Path(path).name}", Path(path))
+    return digest.hexdigest()
+
+
+@functools.cache
+def game_fingerprint() -> str:
+    """What the baseline's fights depend on: the game's code and data (its
+    ships, their abilities, their images) under ``const.SOURCE_ROOT``, and
+    in the packaged game the executable, which holds the code. Hashed once
+    per process."""
+
+    extra = [Path(sys.executable)] if getattr(sys, "frozen", False) else []
+    return fingerprint_files(Path(const.SOURCE_ROOT), extra)
+
+
+def baseline_checks_directory(repository: PilotRepository) -> Path:
+    return repository.user_dir / BASELINE_CHECKS_DIRECTORY
+
+
+def _seeds_key(seeds: Sequence[int]) -> str:
+    return ",".join(str(int(seed)) for seed in seeds)
+
+
 class PilotChecks:
     """A ship's pilot against every baseline, paired with the baseline flying
     the same fights. Needs no training state, so any pilot the game can play
     can be checked: the Default pilot, one installed by hand or in training.
 
-    ``status`` hears progress as ``ShipTraining``'s does.
+    ``status`` hears progress as ``ShipTraining``'s does. With ``store``, a
+    folder, the baseline's results are kept there and flown again only when
+    the game changes (``BASELINE_CHECKS_DIRECTORY``).
     """
 
     def __init__(
@@ -318,12 +376,15 @@ class PilotChecks:
         *,
         log: Callable[[str], None] = print,
         status: Callable[[str, int | None, int | None], None] | None = None,
+        store: Path | None = None,
     ):
         self.ship = ship
         self.log = log
         self.status = status or (lambda text, done=None, total=None: None)
+        self.store = Path(store) if store is not None else None
         self.work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
-        self._baseline_rows = None
+        # The baseline's results by seeds, once flown or read.
+        self._baseline_rows: dict[tuple[int, ...], list[Evaluation]] = {}
         # The player's pause: when it says so, fights stop part-way (``Paused``).
         self.should_abort: Callable[[], bool] = lambda: False
 
@@ -357,25 +418,88 @@ class PilotChecks:
         return results
 
     def baseline_rows(self, pool, seeds=EVALUATION_SEEDS, *, label="Checking", total=None):
-        if seeds == EVALUATION_SEEDS and self._baseline_rows is not None:
-            return self._baseline_rows
+        """The baseline's results on ``seeds``: kept from earlier, or flown
+        (and kept)."""
+
+        seeds = tuple(int(seed) for seed in seeds)
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        rows = self.fly(
-            pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
-            total=total or 2 * len(matches),
-        )
-        if seeds == EVALUATION_SEEDS:
-            self._baseline_rows = rows
+        rows = self._known_baseline_rows(seeds, matches)
+        if rows is None:
+            rows = self.fly(
+                pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
+                total=total or 2 * len(matches),
+            )
+            self._baseline_rows[seeds] = rows
+            self._store_baseline_rows(seeds, rows)
         return rows
+
+    def _known_baseline_rows(self, seeds: tuple[int, ...], matches) -> list[Evaluation] | None:
+        """The baseline's results on ``seeds`` from this process or the
+        store, or None if they must be flown."""
+
+        if seeds in self._baseline_rows:
+            return self._baseline_rows[seeds]
+        stored = self._read_store().get(_seeds_key(seeds))
+        if not isinstance(stored, list) or len(stored) != len(matches):
+            return None
+        try:
+            rows = [Evaluation(**row) for row in stored]
+        except TypeError:
+            return None
+        if any((row.opponent, row.seed) != (match.opponent, match.seed) for row, match in zip(rows, matches)):
+            return None
+        self._baseline_rows[seeds] = rows
+        return rows
+
+    def _store_path(self) -> Path | None:
+        return None if self.store is None else self.store / f"{self.ship}.json"
+
+    def _read_store(self) -> dict[str, Any]:
+        """The ship's kept baseline results by seeds, if the game they were
+        flown in is this one."""
+
+        path = self._store_path()
+        if path is None or not path.exists():
+            return {}
+        try:
+            found = read_json(path)
+        except EXPECTED_READ_ERRORS:
+            return {}
+        if (
+            not isinstance(found, Mapping)
+            or found.get("format") != BASELINE_CHECKS_FORMAT
+            or found.get("fingerprint") != game_fingerprint()
+            or not isinstance(found.get("checks"), Mapping)
+        ):
+            return {}
+        return dict(found["checks"])
+
+    def _store_baseline_rows(self, seeds: tuple[int, ...], rows) -> None:
+        path = self._store_path()
+        if path is None:
+            return
+        checks = self._read_store()
+        checks[_seeds_key(seeds)] = [asdict(row) for row in rows]
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(path, {
+                "format": BASELINE_CHECKS_FORMAT,
+                "fingerprint": game_fingerprint(),
+                "ship": self.ship,
+                "checks": checks,
+            })
+        except OSError as error:
+            self.log(f"{self.ship}: couldn't keep the baseline's check results ({error})")
 
     def evaluate_pilot(self, pool, pilot_path: str, seeds=EVALUATION_SEEDS, *, greedy=True, iteration=None):
         """The pilot against every baseline on ``seeds``, paired with the
-        baseline flying the same fights. ``nets`` and ``baseline_nets`` keep
-        each fight's net harm, in the same order every time, so two checks on
-        the same seeds pair fight by fight."""
+        baseline flying the same fights (or its kept results). ``nets`` and
+        ``baseline_nets`` keep each fight's net harm, in the same order every
+        time, so two checks on the same seeds pair fight by fight."""
 
+        seeds = tuple(int(seed) for seed in seeds)
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
-        fresh = not (seeds == EVALUATION_SEEDS and self._baseline_rows is not None)
+        fresh = self._known_baseline_rows(seeds, matches) is None
         total = len(matches) * (2 if fresh else 1)
         base = self.baseline_rows(pool, seeds, total=total)
         rows = self.fly(
@@ -555,7 +679,9 @@ class ShipTraining:
             started = int(time.time() // 60) % EXPLOITER_SEED_STARTS
             self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * started
         self.learner: ppo_learner.PPOLearner | None = None
-        self.checks = PilotChecks(ship, log=log, status=self.status)
+        self.checks = PilotChecks(
+            ship, log=log, status=self.status, store=baseline_checks_directory(self.repository)
+        )
         # When this training last saved (time.time()), or None: a pause
         # drops the work after it.
         self.saved_at: float | None = None
@@ -1073,17 +1199,43 @@ class ShipTraining:
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(path, checks)
 
-    def end_turn(self, pool) -> dict[str, Any] | None:
+    def panel_iteration(self) -> int | None:
+        """The iteration of the ship's last panel, or None."""
+
+        panels = self.state["panels"]
+        return int(panels[-1].get("iteration", 0)) if panels else None
+
+    def panel_due(self, fights: int) -> bool:
+        """Whether a panel of ``fights`` fights is due: training has flown
+        ``PANEL_TRAINING_MULTIPLE`` times as many since the last panel, or
+        there was none (or the pilot started again, below it)."""
+
+        since = self.panel_iteration()
+        if since is None or self.iteration < since:
+            return True
+        trained = (self.iteration - since) * FIGHTS_PER_ITERATION
+        return trained >= ppo_league.PANEL_TRAINING_MULTIPLE * int(fights)
+
+    def next_panel_iteration(self, fights: int) -> int:
+        """About when a panel of ``fights`` fights is next due."""
+
+        since = self.panel_iteration() or 0
+        return since + math.ceil(ppo_league.PANEL_TRAINING_MULTIPLE * int(fights) / FIGHTS_PER_ITERATION)
+
+    def end_turn(self, pool, *, last: bool = False) -> dict[str, Any] | None:
         """After a main pilot's turn: snapshot it into the opponent pool if it
-        has moved on enough, then fly the panel. Returns the panel summary."""
+        has moved on enough, then fly the panel if it is due
+        (``panel_due``), or with ``last`` (the ship's last turn of the run)
+        if it has anything new to show. Returns the panel summary, or None
+        if no panel flew."""
 
         if self.role != ROLE_MAIN or self.pool is None or self.stage != STAGE_PPO:
             return None
         began = time.time()
         self._ensure_learner()
         pilot = self.learner.pilot()
-        last = self.state.get("last_snapshot")
-        if last is None or self.iteration - int(last) >= ppo_league.SNAPSHOT_EVERY:
+        snapshot = self.state.get("last_snapshot")
+        if snapshot is None or self.iteration - int(snapshot) >= ppo_league.SNAPSHOT_EVERY:
             newest = self.pool.newest(self.ship, ROLE_MAIN)
             # A panel cut short by a pause has already added this snapshot.
             if newest is None or newest.iteration != self.iteration:
@@ -1092,6 +1244,14 @@ class ShipTraining:
         path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
         include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
         jobs = ppo_league.panel_jobs(self.ship, path, self.pool, include_kept=include_kept)
+        since = self.panel_iteration()
+        due = self.panel_due(len(jobs)) or (last and since != self.iteration)
+        if not jobs or not due:
+            if jobs:
+                self.log(f"{self.ship} panel waits until about iteration {self.next_panel_iteration(len(jobs))}")
+            self._spent(began)
+            self._save(pilot, note=f"PPO iteration {self.iteration}")
+            return None
         rows = self._fly(pool, evaluate, [job for job, _name in jobs], "Panel")
         summary = ppo_league.summarize_panel([name for _job, name in jobs], rows, self.pool)
         summary["iteration"] = self.iteration
@@ -1126,9 +1286,8 @@ def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:
     kept = summary.get("pool_kept")
     pace = summary.get("pace_p90")
     return (
-        f"{ship} panel at iteration {summary['iteration']}: net harm vs baselines "
-        f"{shown(summary['baselines'])}; vs the newest pool versions, older half "
-        f"{shown(summary['pool_older'])}, newer half {shown(summary['pool_newer'])}"
+        f"{ship} panel at iteration {summary['iteration']}: net harm vs the newest pool versions, "
+        f"older half {shown(summary['pool_older'])}, newer half {shown(summary['pool_newer'])}"
         + ("" if kept is None else f"; vs kept older versions {shown(kept)}")
         + f" ({summary['pool_versions']} versions); P90 quiet spell "
         + ("-" if pace is None else f"{pace:.1f}s")
@@ -1203,7 +1362,7 @@ def check_pilot(
                 f"{ship} has met the final seeds {len(earlier)} time(s) before: a pilot chosen "
                 "after seeing them is no longer fairly tested by them"
             )
-    checks = PilotChecks(ship, log=log)
+    checks = PilotChecks(ship, log=log, store=baseline_checks_directory(repository))
     try:
         seeds = FINAL_SEEDS if final else EVALUATION_SEEDS
         result = checks.evaluate_pilot(pool, checks.pilot_file(pilot, "evaluate"), seeds)
