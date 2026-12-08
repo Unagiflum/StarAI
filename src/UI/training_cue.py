@@ -31,13 +31,8 @@ CUE_MARGIN = 20
 CUE_LINE_GAP = 4
 CUE_FONT_FRACTION = 0.024
 LEFT_IN_BACKGROUND = "Training continues in the background. Quitting the game pauses it."
-QUIT_MESSAGE = (
-    "Training is running. Quitting the game pauses it: the fights under way are given up "
-    "and the step not yet saved is dropped. Start on the Train AI screen carries on from the "
-    "last save."
-)
+QUIT_MESSAGE = "Quit current training and exit program? Training can be resumed again with Start."
 PAUSING_TITLE = "Pausing Training..."
-PAUSING_DETAIL = "Dropping the step not yet saved."
 SCRIM_ALPHA = 170
 
 
@@ -120,7 +115,6 @@ def _pause_training(screen, session) -> None:
     scrim = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
     scrim.fill((0, 0, 0, SCRIM_ALPHA))
     title_font = _font(int(0.05 * const.SCREEN_HEIGHT))
-    detail_font = _font(int(0.03 * const.SCREEN_HEIGHT))
     center = screen.get_rect().center
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     session.pause()
@@ -130,9 +124,7 @@ def _pause_training(screen, session) -> None:
         screen.blit(background, (0, 0))
         screen.blit(scrim, (0, 0))
         title = title_font.render(PAUSING_TITLE, True, ui.WHITE)
-        screen.blit(title, title.get_rect(midbottom=center))
-        detail = detail_font.render(PAUSING_DETAIL, True, ui.LIGHT_GREY)
-        screen.blit(detail, detail.get_rect(midtop=(center[0], center[1] + 10)))
+        screen.blit(title, title.get_rect(center=center))
         pygame.display.flip()
         clock.tick()
         session.poll()
