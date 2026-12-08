@@ -86,7 +86,9 @@ class PilotWeightsTests(unittest.TestCase):
             np.testing.assert_allclose(
                 wider.logits(np.append(observation, [value] * added)),
                 pilot.logits(observation),
-                rtol=1e-6,
+                # Float32 sums over more columns round differently.
+                rtol=1e-5,
+                atol=1e-5,
             )
         with self.assertRaises(ValueError):
             wider.with_input_size(LEGACY_OBSERVATION_INPUT_SIZE)

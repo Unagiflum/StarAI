@@ -163,18 +163,18 @@ class TrainingObservationTests(unittest.TestCase):
             trainee.perception_delay_frames = 0
             none = encode_observation(trainee, enemy, frame_id=100)
 
-        self.assertEqual(PERCEPTION_DELAY_INDEX, OBSERVATION_INPUT_SIZE - 2)
+        self.assertEqual(PERCEPTION_DELAY_INDEX, CONTEXT_OFFSET)
         self.assertEqual(setting[PERCEPTION_DELAY_INDEX], 0.5)
         self.assertEqual(own[PERCEPTION_DELAY_INDEX], 1.0)
         self.assertEqual(none[PERCEPTION_DELAY_INDEX], 0.0)
 
-    def test_the_quiet_clock_is_the_last_input_in_units_of_the_pace_limit(self):
+    def test_the_quiet_clock_follows_the_delay_in_units_of_the_pace_limit(self):
         from src.training.contracts import QUIET_CLOCK_INDEX
         from src.training.observation import QUIET_CLOCK_ATTRIBUTE, QUIET_CLOCK_CAP, QUIET_CLOCK_UNIT_FRAMES
 
         trainee = _ship("Earthling")
         enemy = _ship("Mycon")
-        self.assertEqual(QUIET_CLOCK_INDEX, OBSERVATION_INPUT_SIZE - 1)
+        self.assertEqual(QUIET_CLOCK_INDEX, CONTEXT_OFFSET + 1)
         # No watch keeps a clock: 0.
         self.assertEqual(encode_observation(trainee, enemy, frame_id=100)[QUIET_CLOCK_INDEX], 0.0)
         for frames, expected in (
@@ -184,6 +184,80 @@ class TrainingObservationTests(unittest.TestCase):
         ):
             setattr(trainee, QUIET_CLOCK_ATTRIBUTE, frames)
             self.assertEqual(encode_observation(trainee, enemy, frame_id=100)[QUIET_CLOCK_INDEX], expected)
+
+    def test_the_planet_inputs_close_the_observation(self):
+        from src.training.contracts import PLANET_INPUT_COUNT, PLANET_INPUTS_INDEX
+
+        self.assertEqual(PLANET_INPUTS_INDEX, CONTEXT_OFFSET + 2)
+        self.assertEqual(PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT, OBSERVATION_INPUT_SIZE)
+        centre = list(const.PLANET_POSITION)
+        trainee = _ship(
+            "Earthling",
+            position=[centre[0] + 400.0, centre[1]],
+            velocity=[-20.0, 0.0],
+            current_hp=12,
+        )
+        enemy = _ship("Mycon", position=[100.0, 100.0])
+        planet = _obj("Planet", position=centre, gravity=1, diameter=300)
+
+        observation = encode_observation(trainee, enemy, game_objects=[trainee, enemy, planet])
+        without = encode_observation(trainee, enemy, game_objects=[trainee, enemy])
+
+        from src.training.observation import planet_inputs
+
+        self.assertEqual(
+            observation[PLANET_INPUTS_INDEX:],
+            planet_inputs(trainee, planet),
+        )
+        self.assertEqual(without[PLANET_INPUTS_INDEX:], [0.0] * PLANET_INPUT_COUNT)
+
+    def test_planet_inputs_read_the_coasting_path_the_well_and_a_hits_cost(self):
+        from src.training.observation import planet_inputs
+
+        centre = list(const.PLANET_POSITION)
+        planet = _obj("Planet", position=centre, gravity=1, diameter=300)
+
+        def inputs(offset, velocity, name="Earthling", **overrides):
+            ship = _ship(
+                name,
+                position=[centre[0] + offset[0], centre[1] + offset[1]],
+                velocity=list(velocity),
+                **overrides,
+            )
+            return planet_inputs(ship, planet)
+
+        urgency, closeness, depth, hit = inputs((400.0, 0.0), (-20.0, 0.0), current_hp=12)
+        self.assertGreater(urgency, 0.5)
+        self.assertEqual(closeness, 1.0)
+        self.assertAlmostEqual(depth, 1.0 - 400.0 / const.GRAVITY_RANGE)
+        # A quarter of 12 crew.
+        self.assertAlmostEqual(hit, -0.3)
+
+        # Closer in, on the same course: sooner.
+        self.assertGreater(inputs((250.0, 0.0), (-20.0, 0.0))[0], urgency)
+        # Fast across the planet's bearing: no hit, a near pass.
+        urgency, closeness, _, _ = inputs((400.0, 0.0), (0.0, 20.0))
+        self.assertEqual(urgency, 0.0)
+        self.assertGreater(closeness, 0.0)
+        self.assertLess(closeness, 1.0)
+        # Rotation doesn't change the path.
+        self.assertEqual(
+            inputs((400.0, 0.0), (0.0, 20.0), rotation=0),
+            inputs((400.0, 0.0), (0.0, 20.0), rotation=135),
+        )
+        # Far outside the well and still: nothing but a hit's cost.
+        self.assertEqual(
+            inputs((3000.0, 0.0), (0.0, 0.0), current_hp=2),
+            [0.0, 0.0, 0.0, -0.1],
+        )
+        # A ship that stops dead feels no pull.
+        self.assertEqual(inputs((900.0, 0.0), (0.0, 0.0), name="Arilou")[0], 0.0)
+        self.assertGreater(inputs((900.0, 0.0), (0.0, 0.0))[0], 0.0)
+        # A ship the catalog doesn't know still gets the well and the hit.
+        self.assertEqual(
+            inputs((400.0, 0.0), (-20.0, 0.0), name="Unknown", current_hp=8)[:2],
+            [0.0, 0.0],
+        )
 
     def test_ship_block_encodes_general_runtime_values(self):
         trainee = _ship(

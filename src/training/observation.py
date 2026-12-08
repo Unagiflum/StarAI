@@ -15,6 +15,8 @@ from src.training.contracts import (
     OBJECT_SLOT_SIZE,
     OBSERVATION_INPUT_SIZE,
     PERCEPTION_DELAY_INDEX,
+    PLANET_INPUT_COUNT,
+    PLANET_INPUTS_INDEX,
     QUIET_CLOCK_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
@@ -47,6 +49,9 @@ _FLOAT32_MAX = 3.4028234663852886e38
 QUIET_CLOCK_ATTRIBUTE = "pressure_quiet_frames"
 QUIET_CLOCK_UNIT_FRAMES = 15 * const.FPS
 QUIET_CLOCK_CAP = 2.0
+# The planet inputs (schema 10): pass closeness falls from 1, with the hull
+# on the surface, to 0 with this much space between them.
+PLANET_PASS_SCALE = 300.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +289,13 @@ def encode_observation(
     values[QUIET_CLOCK_INDEX] = quiet_clock_input(
         getattr(self_ship, QUIET_CLOCK_ATTRIBUTE, 0)
     )
+    values[PLANET_INPUTS_INDEX:PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT] = planet_inputs(
+        self_ship,
+        next(
+            (observed.obj for observed in context.observed_objects if observed.is_planet),
+            None,
+        ),
+    )
 
     if validate:
         _validate_observation(values)
@@ -307,6 +319,124 @@ def quiet_clock_input(frames) -> float:
     if not math.isfinite(frames) or frames <= 0.0:
         return 0.0
     return min(frames / QUIET_CLOCK_UNIT_FRAMES, QUIET_CLOCK_CAP)
+
+
+def planet_inputs(ship, planet) -> list[float]:
+    """The planet inputs for ``ship`` (all 0 with no planet):
+
+    - impact urgency: 0 when the path the ship is coasting on doesn't reach
+      the planet within the horizon rule 0 looks ahead
+      (``engine.planet_horizon_frames``), rising to 1 for a hit next frame;
+    - pass closeness: how close that path comes to the surface, 1 touching
+      it and 0 at ``PLANET_PASS_SCALE`` or more away;
+    - well depth: 0 outside the gravity well, rising to 1 at the centre;
+    - hit crew effect: the crew a hit would cost now, negative, over 10 as
+      the object slots give it (a quarter of the crew aboard, at least 1).
+
+    The path follows the baseline's rule 0 (``engine.simulate_planet_pass``):
+    the planet's pull, the speed caps and the hull's reach. Rule 0's own
+    clearance margin counts toward urgency, so urgency starts slightly
+    before contact.
+    """
+
+    if planet is None or not _has_position(ship) or not _has_position(planet):
+        return [0.0] * PLANET_INPUT_COUNT
+    dx, dy = wrapped_delta(_vector(ship, "position"), _vector(planet, "position"))
+    distance = math.hypot(dx, dy)
+    well_depth = max(0.0, 1.0 - distance / float(const.GRAVITY_RANGE))
+    crew = _number(ship, "current_hp")
+    hit = (
+        -max(1, math.floor(crew * const.PLANET_IMPACT_DAMAGE_PERCENT)) / 10.0
+        if crew > 0
+        else 0.0
+    )
+    urgency = closeness = 0.0
+    velocity = _vector(ship, "velocity")
+    speed = math.hypot(*velocity)
+    # Rule 0's test: a path that can't reach the well within the horizon
+    # can't reach the planet either. The longest horizon first, which spares
+    # most frames the ship's own.
+    spec = (
+        _flight_spec(ship)
+        if distance - speed * _planet_pass().longest_horizon <= const.GRAVITY_RANGE
+        else None
+    )
+    if spec is not None:
+        planet_pass = _planet_pass()
+        frames = planet_pass.horizon_frames(spec)
+        if distance - speed * frames <= const.GRAVITY_RANGE:
+            forward_unit, right_unit = _ship_axes(math.radians(_rotation_degrees(ship)))
+            # The ship's offset from the planet and its motion, in its own
+            # frame, as rule 0 passes them.
+            passed = planet_pass.simulate(
+                (-_dot((dx, dy), forward_unit), -_dot((dx, dy), right_unit)),
+                (_dot(velocity, forward_unit), _dot(velocity, right_unit)),
+                frames,
+                spec,
+            )
+            if math.isfinite(passed.impact_frame):
+                urgency = 1.0 - (passed.impact_frame - 1.0) / frames
+            gap = passed.closest - planet_pass.radius - spec.planet_reach
+            closeness = min(1.0, max(0.0, 1.0 - gap / PLANET_PASS_SCALE))
+    return [float(urgency), float(closeness), float(well_depth), float(hit)]
+
+
+@dataclass(frozen=True, slots=True)
+class _PlanetPass:
+    """The baseline's planet prediction, imported on first use: the
+    baseline engine is too heavy, and too entangled, to import with this
+    module."""
+
+    simulate: object
+    horizon_frames: object
+    radius: float
+    longest_horizon: int
+    ship_names: frozenset
+    ship_spec: object
+    forms: tuple
+
+
+_PLANET_PASS: _PlanetPass | None = None
+
+
+def _planet_pass() -> _PlanetPass:
+    global _PLANET_PASS
+    if _PLANET_PASS is None:
+        from src.Objects.Ships.catalog import SHIP_DEFINITIONS
+        from src.training.baseline import engine, ship_specs
+
+        _PLANET_PASS = _PlanetPass(
+            simulate=engine.simulate_planet_pass,
+            horizon_frames=engine.planet_horizon_frames,
+            radius=float(ship_specs.PLANET_RADIUS),
+            longest_horizon=int(round(engine.PLANET_HORIZON_MAX_SECONDS * const.FPS)),
+            ship_names=frozenset(SHIP_DEFINITIONS),
+            ship_spec=ship_specs.ship_spec,
+            forms=(
+                ship_specs.FORM_BASE,
+                ship_specs.FORM_BLAZER,
+                ship_specs.FORM_XFORM,
+                ship_specs.FORM_YWING,
+            ),
+        )
+    return _PLANET_PASS
+
+
+def _flight_spec(ship):
+    """The baseline's flight spec for ``ship`` in its current form, or None
+    for a ship the catalog doesn't know."""
+
+    planet_pass = _planet_pass()
+    name = getattr(ship, "name", None)
+    if name not in planet_pass.ship_names:
+        return None
+    base, blazer, xform, ywing = planet_pass.forms
+    form = base
+    if _is_androsynth_blazer(ship):
+        form = blazer
+    elif name == "Mmrnmrhm":
+        form = ywing if _is_mmrnmrhm_alternate_form(ship) else xform
+    return planet_pass.ship_spec(name, form)
 
 
 def perception_delay_from_input(value: float) -> int:

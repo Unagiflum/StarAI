@@ -7,18 +7,18 @@ from dataclasses import dataclass
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 
 
-# Schema 8 appended the viewer's perception delay, schema 9 its quiet clock.
-# Training continues only from the current schema; a model saved with a
-# legacy schema can still play, reading only its schema's first
-# OBSERVATION_INPUT_SIZES inputs.
-OBSERVATION_SCHEMA_VERSION = 9
+# Schema 8 appended the viewer's perception delay, schema 9 its quiet clock,
+# schema 10 its planet inputs. A model saved with a legacy schema can still
+# play, reading only its schema's first OBSERVATION_INPUT_SIZES inputs, and
+# its training state gains the newer inputs with zero weights.
+OBSERVATION_SCHEMA_VERSION = 10
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7, 8)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7, 8, 9)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 623
+OBSERVATION_INPUT_SIZE = 627
 # The oldest playable size (schemas 5 to 7).
 LEGACY_OBSERVATION_INPUT_SIZE = 621
 OBSERVATION_INPUT_SIZES = {
@@ -26,6 +26,7 @@ OBSERVATION_INPUT_SIZES = {
     6: LEGACY_OBSERVATION_INPUT_SIZE,
     7: LEGACY_OBSERVATION_INPUT_SIZE,
     8: 622,
+    9: 623,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
@@ -119,10 +120,22 @@ OBJECT_SLOT_FIELDS = (
 # Facts about the viewer rather than the battle: its controller's perception
 # delay, as a share of const.PERCEPTION_DELAY_MAX_FRAMES, and its quiet clock,
 # the time since it last pressed its opponent (spec D11), in units of
-# QUIET_CLOCK_UNIT_FRAMES up to QUIET_CLOCK_CAP.
-CONTEXT_FIELDS = ("perception_delay", "quiet_clock")
+# QUIET_CLOCK_UNIT_FRAMES up to QUIET_CLOCK_CAP. Then the planet as the
+# viewer stands to it (``observation.planet_inputs``): how soon its coasting
+# path hits the planet, how close that path passes, how deep in the gravity
+# well it is, and the crew a hit would cost it now.
+CONTEXT_FIELDS = (
+    "perception_delay",
+    "quiet_clock",
+    "planet_impact_urgency",
+    "planet_pass_closeness",
+    "planet_well_depth",
+    "planet_hit_crew_effect",
+)
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
 QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
+PLANET_INPUTS_INDEX = CONTEXT_OFFSET + 2
+PLANET_INPUT_COUNT = 4
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),

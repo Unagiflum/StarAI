@@ -87,9 +87,12 @@ Remove the Ship Directions setting. 64 becomes the only value.
   input (`ObservationView.perception_delay`). Observations from before the
   input existed fall back to the slider's value.
 - The input is observation schema 8 (622 inputs). Schema 9 (623 inputs)
-  added the quiet clock after it (D11). Older models still play, reading only
-  their own schema's first inputs (621 for schemas 5–7, 622 for schema 8), but
-  can't be trained further.
+  added the quiet clock after it (D11), and schema 10 (627 inputs) the planet
+  inputs (D13). Older models still play, reading only their own schema's
+  first inputs (621 for schemas 5–7, 622 for schema 8, 623 for schema 9).
+  Since schema 10, training state made for fewer inputs is widened when it is
+  read (`trainer.widen_state_inputs`), so training carries on; state for more
+  inputs than the game gives is refused.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -736,6 +739,36 @@ Decided 2026-12-06.
   baseline instead.
 - Not done: seeding the opponent pool (D8) with Default pilots.
 
+### D13. Pilots see the planet coming
+
+Decided 2026-12-08.
+
+Pilots hit the planet too readily. A hit costs a quarter of the crew aboard
+(at least 1), so 0.125·s of harm at full crew and less after, and the planet's
+slot showed no expected crew effect: the planet has no `current_damage`.
+Seeing a hit coming meant combining distance, closing and lateral speed,
+gravity and the hull's size, from situations that come up rarely.
+
+- **Four inputs close the observation** (schema 10, 627 inputs;
+  `observation.planet_inputs`), all 0 with no planet:
+  - *impact urgency*: 0 when the ship's coasting path doesn't reach the
+    planet within the horizon rule 0 looks ahead
+    (`engine.planet_horizon_frames`, 1–4 s by ship), rising to 1 for a hit
+    next frame. The path is rule 0's (`engine.simulate_planet_pass`): the
+    pull, the speed caps and the hull's reach, with rule 0's 20-unit margin;
+  - *pass closeness*: how near that path comes to the surface, 1 touching it
+    and 0 at 300 units or more;
+  - *well depth*: 0 outside the gravity well, 1 at the centre;
+  - *hit crew effect*: the crew a hit would cost now, over 10 and negative,
+    as object slots give theirs.
+- The planet slot's own crew effect stays 0: pilots trained on it read it
+  as 0, so filling it in would change what they see.
+- **Training carries on.** Pilots and training state of schema 9 gain the
+  inputs with zero weights (D2), so every pilot plays as before until it
+  learns to use them.
+- The baselines don't read the inputs: seeded arena fights are identical
+  with and without them, and about 2.5% slower (measured on a busy machine).
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -768,7 +801,7 @@ retraining it, so settle them first:
 2. The delay range and its observation input (D2)
 3. The repeat-key delay (D3)
 4. The reward (D10) and its quiet cost (D11)
-5. Any other observation or action change (the quiet clock is schema 9)
+5. Any other observation or action change (the planet inputs are schema 10)
 6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships

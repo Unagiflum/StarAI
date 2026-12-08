@@ -149,6 +149,54 @@ def pilot_from_arrays(arrays: Mapping[str, Any]) -> PilotWeights:
     )
 
 
+def widen_state_inputs(state: dict[str, Any], input_size: int = OBSERVATION_INPUT_SIZE) -> int | None:
+    """Give training state made for fewer observation inputs the ones added
+    since, in place, as ``PilotWeights.with_input_size`` gives a pilot
+    them: zero weights, a mean of 0 and a spread of 1, in the copy, the
+    champion, the policy, the teacher and the critic, and zero moments in
+    their optimizers. Every pilot in it plays as before and can learn to
+    use the new inputs. Returns the size it had, or None when unchanged.
+    State for more inputs is left for ``_check_inputs`` to refuse."""
+
+    copy = state.get("copy")
+    if copy is None:
+        return None
+    old = int(np.asarray(copy["mean"]).shape[0])
+    if old >= int(input_size):
+        return None
+    state["copy"] = pilot_arrays(pilot_from_arrays(copy).with_input_size(input_size))
+    champion = state.get("champion")
+    if champion:
+        champion["pilot"] = pilot_arrays(
+            pilot_from_arrays(champion["pilot"]).with_input_size(input_size)
+        )
+    learner = state.get("learner")
+    if learner is not None:
+        torch = torch_backend.require_torch()
+        extra = int(input_size) - old
+
+        def widened(tensor, fill: float = 0.0):
+            if not torch.is_tensor(tensor) or tensor.dim() not in (1, 2) or tensor.shape[-1] != old:
+                return tensor
+            padding = torch.full((*tensor.shape[:-1], extra), fill, dtype=tensor.dtype)
+            return torch.cat([tensor, padding.to(tensor.device)], dim=-1)
+
+        for name in ("policy", "teacher"):
+            network = learner[name]
+            network["input_mean"] = widened(network["input_mean"])
+            network["input_scale"] = widened(network["input_scale"], 1.0)
+            network["layers.0.weight"] = widened(network["layers.0.weight"])
+        learner["critic"]["0.weight"] = widened(learner["critic"]["0.weight"])
+        for name in ("policy_optimizer", "critic_optimizer"):
+            # Only the first layer's weight reads the inputs: its moments
+            # are the only ones of the inputs' width.
+            for moments in learner[name]["state"].values():
+                for key, value in moments.items():
+                    if torch.is_tensor(value) and value.dim() == 2:
+                        moments[key] = widened(value)
+    return old
+
+
 class PilotInUseError(RuntimeError):
     """The user's pilot file holds a model training didn't write; it must be
     moved first."""
@@ -898,8 +946,8 @@ class ShipTraining:
         }
 
     def _check_inputs(self) -> None:
-        """Refuse training state made for other observation inputs: its
-        pilot learned without the inputs added since (spec D11)."""
+        """Refuse training state made for more observation inputs than the
+        game gives (``_read_state`` widens state made for fewer)."""
 
         copy = self.state.get("copy")
         if copy is None:
@@ -1513,6 +1561,7 @@ def _read_state(path: Path) -> dict[str, Any]:
         ("panels", []), ("opponent_scores", {}), ("last_snapshot", None), ("copy_seconds", 0.0),
     ):
         state.setdefault(key, default)
+    widen_state_inputs(state)
     return state
 
 

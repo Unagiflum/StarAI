@@ -377,6 +377,81 @@ class LearnerTests(unittest.TestCase):
 
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class StateWideningTests(unittest.TestCase):
+    """Training state from before the planet inputs (schema 9) carries on."""
+
+    def old_fights(self, size, seed=0):
+        rng = np.random.default_rng(seed)
+        ends = np.zeros(30, np.float32)
+        ends[-1] = 1
+        return [
+            Fight(
+                observations=rng.normal(0, 1, (30, size)).astype(np.float16),
+                actions=rng.integers(0, 24, 30).astype(np.int64),
+                rewards=rng.normal(0, 1, 30).astype(np.float32),
+                ends=ends,
+            )
+        ]
+
+    def test_older_state_gains_the_new_inputs_and_plays_as_before(self):
+        from src.training.contracts import PLANET_INPUT_COUNT
+        from src.training.ppo import trainer
+        from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
+
+        old = OBSERVATION_INPUT_SIZE - PLANET_INPUT_COUNT
+        copy = random_pilot(input_size=old)
+        champion = random_pilot(seed=1, input_size=old)
+        learner = PPOLearner(copy, device="cpu")
+        # Both optimizers hold moments once the policy has learned too.
+        learner.update(self.old_fights(old), WARMUP_ITERATIONS)
+        policy = learner.pilot()
+        state = {
+            "format": trainer.STATE_FORMAT,
+            "version": trainer.STATE_VERSION,
+            "copy": trainer.pilot_arrays(copy),
+            "champion": {"iteration": 3, "pilot": trainer.pilot_arrays(champion)},
+            "learner": learner.state_dict(),
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Yehat-01.ppo.pth"
+            trainer._write_state(path, state)
+            widened = trainer._read_state(path)
+
+        self.assertIsNone(trainer.widen_state_inputs(widened))
+        observation = np.random.default_rng(5).normal(0, 1, old).astype(np.float32)
+        longer = np.append(observation, [0.7, 1.0, 0.4, -0.3]).astype(np.float32)
+        restored = PPOLearner(trainer.pilot_from_arrays(widened["copy"]), device="cpu")
+        restored.load_state_dict(widened["learner"])
+        for before, after in (
+            (copy, trainer.pilot_from_arrays(widened["copy"])),
+            (champion, trainer.pilot_from_arrays(widened["champion"]["pilot"])),
+            (policy, restored.pilot()),
+        ):
+            self.assertEqual(after.input_size, OBSERVATION_INPUT_SIZE)
+            np.testing.assert_allclose(after.logits(longer), before.logits(observation), rtol=1e-5, atol=1e-5)
+        # The critic values it as before, and training goes on.
+        torch = torch_backend.require_torch()
+        with torch.no_grad():
+            np.testing.assert_allclose(
+                restored.critic(torch.from_numpy(longer[None])).numpy(),
+                learner.critic(torch.from_numpy(observation[None])).numpy(),
+                rtol=1e-5,
+                atol=1e-5,
+            )
+        stats = restored.update(self.old_fights(OBSERVATION_INPUT_SIZE), WARMUP_ITERATIONS + 1)
+        self.assertTrue(stats.policy_updated)
+
+    def test_state_for_more_inputs_is_left_alone(self):
+        from src.training.ppo import trainer
+
+        copy = random_pilot(input_size=OBSERVATION_INPUT_SIZE + 1)
+        state = {"copy": trainer.pilot_arrays(copy)}
+        self.assertIsNone(trainer.widen_state_inputs(state))
+        self.assertEqual(np.asarray(state["copy"]["mean"]).shape[0], OBSERVATION_INPUT_SIZE + 1)
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class LearnerThreadTests(unittest.TestCase):
     def test_opening_the_fight_workers_leaves_the_learner_every_core(self):
@@ -506,7 +581,19 @@ class UserPilotTests(unittest.TestCase):
             trainer.pilot_from_arrays(resumed.state["copy"]).layers[0][0], copy.layers[0][0]
         )
 
-    def test_training_state_for_other_inputs_is_refused_by_name(self):
+    def test_training_state_for_more_inputs_is_refused_by_name(self):
+        from src.training.ppo import trainer
+
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        training.state["copy"] = trainer.pilot_arrays(random_pilot(input_size=OBSERVATION_INPUT_SIZE + 1, width=8))
+        training.state["stage"] = trainer.STAGE_PPO
+        trainer._write_state(training.state_path, training.state)
+
+        with self.assertRaisesRegex(RuntimeError, "delete it to start Yehat afresh"):
+            trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+
+    def test_training_state_for_fewer_inputs_resumes_with_them_added(self):
         from src.training.ppo import trainer
 
         training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
@@ -515,8 +602,11 @@ class UserPilotTests(unittest.TestCase):
         training.state["stage"] = trainer.STAGE_PPO
         trainer._write_state(training.state_path, training.state)
 
-        with self.assertRaisesRegex(RuntimeError, "delete it to start Yehat afresh"):
-            trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        resumed = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(resumed.close)
+        self.assertEqual(
+            trainer.pilot_from_arrays(resumed.state["copy"]).input_size, OBSERVATION_INPUT_SIZE
+        )
 
     def test_the_time_spent_on_a_ship_reaches_the_training_screen(self):
         from src.training.ppo import trainer
