@@ -68,6 +68,18 @@ class Utwig(SpaceShip):
 
         return super().process_controls(frame_id)
 
+    def shield_lost_for_good(self):
+        """Whether the shield can never rise again: too little battery to
+        raise it, the shield down, and no absorbed energy still to come. A
+        Utwig regenerates none and refills only by absorbing hits with the
+        shield (harm spec D18)."""
+
+        return (
+            self.current_energy < self.a2_cost
+            and not self.damage_shield_is_active()
+            and getattr(self, "_pending_shield_energy", 0) <= 0
+        )
+
     def queue_shield_energy(self, amount, gain_sound=None, *, source=None):
         self._pending_shield_energy += max(0, amount)
         if gain_sound is not None:

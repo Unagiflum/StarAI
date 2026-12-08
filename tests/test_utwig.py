@@ -187,6 +187,33 @@ class UtwigShieldTests(unittest.TestCase):
         ship.process_controls(12)
         self.assertFalse(ship.damage_shield_is_active())
 
+    def test_shield_is_lost_for_good_only_once_it_cannot_recover(self):
+        ship = create_ship("Utwig", 1)
+        ship.initialize_in_battle([500.0, 500.0], 0)
+        self.assertFalse(ship.shield_lost_for_good())
+        ship.current_energy = 1
+        ship.set_control_state("action2", True, 0)
+        shield = ship.process_controls(0)[0]
+        shield.gain_sound = mock.Mock()
+        self.assertEqual(ship.current_energy, 0)
+        # Still shielded: a hit absorbed now refills it.
+        self.assertFalse(ship.shield_lost_for_good())
+        ship.take_damage(2)
+        self.assertFalse(ship.shield_lost_for_good())
+        ship.process_controls(1)
+        self.assertEqual(ship.current_energy, 2)
+        ship.current_energy = 0
+        for frame in range(2, 13):
+            ship.process_controls(frame)
+        self.assertFalse(ship.damage_shield_is_active())
+        self.assertTrue(ship.shield_lost_for_good())
+        # With nothing left it can't raise the shield again.
+        ship.set_control_state("action2", False, 13)
+        ship.process_controls(13)
+        ship.set_control_state("action2", True, 14)
+        ship.process_controls(14)
+        self.assertFalse(ship.damage_shield_is_active())
+
 
 if __name__ == "__main__":
     unittest.main()

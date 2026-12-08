@@ -12,9 +12,9 @@ from src.training.model_registry import model_paths
 from test_pilot_network import random_pilot
 
 
-def write_pilot(directory, ship, *, iteration=30, checked=True, seed=0):
+def write_pilot(directory, ship, *, iteration=30, checked=True, seed=0, harm=None):
     """A pilot pair as training leaves it; ``checked`` gives it the playable
-    record a check writes."""
+    record a check writes, scored under ``harm`` (default: the current one)."""
 
     from src.persistence import atomic_write_json
     from src.training.checkpoint import save_training_checkpoint
@@ -25,7 +25,9 @@ def write_pilot(directory, ship, *, iteration=30, checked=True, seed=0):
     save_training_checkpoint(
         pth_path, pilot.to_network(), extra_state={"completed_batches": iteration}
     )
-    training = {"method": "ppo"}
+    from src.training.harm import HARM_VERSION
+
+    training = {"method": "ppo", "harm": HARM_VERSION if harm is None else harm}
     if checked:
         training["playable"] = {
             "iteration": iteration,
@@ -88,6 +90,17 @@ class ReleasePilotsTests(unittest.TestCase):
         self.assertEqual(manifest["pilots"][0]["sha256"], released[0].sha256)
         self.assertEqual(len(released[0].sha256), 64)
         self.assertFalse(self.release_dir.with_name("release.new").exists())
+
+    def test_a_margin_scored_under_another_harm_is_released_blank(self):
+        write_pilot(self.user_dir, "Yehat")
+        write_pilot(self.user_dir, "Vux", harm=1)
+
+        released = {pilot.ship: pilot for pilot in self.release()}
+
+        self.assertEqual(released["Yehat"].net_difference, 0.25)
+        self.assertIsNone(released["Vux"].net_difference)
+        self.assertIsNone(released["Vux"].net_half_width)
+        self.assertEqual(released["Vux"].playable_iteration, 30)
 
     def test_released_pilots_load_as_default_pilots(self):
         from src.training.model_loader import load_inference_model

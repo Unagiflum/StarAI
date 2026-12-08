@@ -605,10 +605,14 @@ class BaselineCheckStoreTests(unittest.TestCase):
         self.assertRegex(trainer.game_fingerprint(), r"^[0-9a-f]{64}$")
 
 
-def check(iteration, nets, seeds=(1000, 1001)):
-    """A check's result as ``PilotChecks.evaluate_pilot`` gives it."""
+def check(iteration, nets, seeds=(1000, 1001), harm=None):
+    """A check's result as ``PilotChecks.evaluate_pilot`` gives it, scored
+    under ``harm`` (default: the current one)."""
 
-    return {"iteration": iteration, "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
+    from src.training.harm import HARM_VERSION
+
+    return {"iteration": iteration, "harm": HARM_VERSION if harm is None else harm,
+            "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
             "net_difference": float(np.mean(nets)), "net_half_width": 0.1}
 
 
@@ -674,6 +678,42 @@ class PlayablePilotTests(TrainerTestCase):
                   and job.pilot_path and job.pilot_path.endswith("copy.npz")]
         self.assertEqual(len(copies), len(latest["nets"]))
         self.assertEqual(training.state["champion"]["iteration"], 10)
+
+    def test_a_playable_pilot_scored_under_another_harm_is_checked_again_first(self):
+        from src.training.harm import HARM_VERSION
+
+        lines = []
+        training = self.trained(iteration=9)
+        training.log = lines.append
+        old = random_pilot(width=512, seed=8)
+        stale = check(5, [2.0, 2.0], harm=HARM_VERSION - 1)
+        training.state["evaluations"].append(stale)
+        training.consider_playable(stale, old)
+        training._save(training.learner.pilot(), note="test")
+        # Its margin shows blank until it flies again, on the screen too.
+        metadata = self.repository.user_pilot("Yehat").metadata
+        self.assertIsNone(metadata["training"]["playable"]["net_difference"])
+        self.assertIsNone(read_progress("Yehat", self.repository.user_dir).net_difference)
+
+        workers = FakeWorkers(net=0.25)
+        training.iterate(workers, check=True)
+
+        latest = training.state["evaluations"][-1]
+        again = [job for job in workers.jobs if isinstance(job, rollout.EvaluationJob)
+                 and job.pilot_path and job.pilot_path.endswith("playable.npz")]
+        self.assertEqual(len(again), len(latest["nets"]))
+        self.assertTrue(any("checked again under the new harm" in line for line in lines))
+        # Compared like for like (both at 0.25, so the newer plays), and
+        # nothing is flown again at the next check.
+        self.assertEqual(training.state["champion"]["iteration"], 10)
+        self.assertEqual(training.state["champion"]["harm"], HARM_VERSION)
+        metadata = self.repository.user_pilot("Yehat").metadata
+        self.assertIsNotNone(metadata["training"]["playable"]["net_difference"])
+        self.assertIsNotNone(read_progress("Yehat", self.repository.user_dir).net_difference)
+        workers.jobs.clear()
+        training.iterate(workers, check=True)
+        self.assertFalse(any(isinstance(job, rollout.EvaluationJob) and job.pilot_path
+                             and job.pilot_path.endswith("playable.npz") for job in workers.jobs))
 
     def test_any_pilot_the_game_flies_can_be_checked_and_final_tests_are_counted(self):
         from src.training.ppo import trainer

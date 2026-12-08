@@ -30,6 +30,7 @@ from typing import Any
 import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import HARM_VERSION
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
@@ -528,6 +529,9 @@ def read_progress(ship: str, user_dir: Path, default_dir: Path | None = None) ->
     progress = metadata.get("progress", {}) if isinstance(metadata.get("progress"), Mapping) else {}
     training = metadata.get("training", {}) if isinstance(metadata.get("training"), Mapping) else {}
     latest = training.get("latest_evaluation") if isinstance(training.get("latest_evaluation"), Mapping) else {}
+    if training.get("harm") != HARM_VERSION:
+        # Scored under another harm: blank until the ship's next check.
+        latest = {key: value for key, value in latest.items() if key not in ("net_difference", "net_half_width")}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
     pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
     return ShipProgress(

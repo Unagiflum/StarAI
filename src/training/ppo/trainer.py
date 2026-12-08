@@ -46,6 +46,7 @@ from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
 from src.training import torch_backend
 from src.training.baseline import arena, deployment
 from src.training.contracts import OBSERVATION_INPUT_SIZE, SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import HARM_VERSION
 from src.training.model_registry import (
     PilotRepository,
     StoredPilot,
@@ -524,6 +525,7 @@ class PilotChecks:
             by_opponent[opponent] = paired_difference(theirs, mine)
         return {
             "iteration": iteration,
+            "harm": HARM_VERSION,
             "seeds": list(seeds),
             "pilot": summarize(rows),
             "baseline": summarize(base),
@@ -577,6 +579,22 @@ def without_rows(result: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if result is None:
         return None
     return {key: value for key, value in result.items() if key not in CHECK_ROW_KEYS}
+
+
+def current_harm(result: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """``result`` with its margins over the baseline blank if they were
+    scored under another harm (``HARM_VERSION``)."""
+
+    if result is None or result.get("harm") == HARM_VERSION:
+        return result
+    return {
+        **result,
+        "net_difference": None,
+        "net_half_width": None,
+        "dealt_difference": None,
+        "dealt_half_width": None,
+        "by_opponent": {},
+    }
 
 
 def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[float, float] | None:
@@ -796,17 +814,20 @@ class ShipTraining:
             "seconds": float(self.state.get("seconds", 0.0)),
             "copy_seconds": float(self.state.get("copy_seconds", 0.0)),
         }
-        latest = self.state["evaluations"][-1] if self.state["evaluations"] else None
+        latest = current_harm(self.state["evaluations"][-1]) if self.state["evaluations"] else None
         panel = None
         if self.state["panels"]:
             panel = {key: value for key, value in self.state["panels"][-1].items() if key != "results"}
         champion = self.state.get("champion")
         playable = None
         if champion:
+            # Scored under another harm, its margin shows blank until it is
+            # checked again (``_recheck_playable``).
+            scored = champion.get("harm") == HARM_VERSION
             playable = {
                 "iteration": int(champion["iteration"]),
-                "net_difference": champion.get("net_difference"),
-                "net_half_width": champion.get("net_half_width"),
+                "net_difference": champion.get("net_difference") if scored else None,
+                "net_half_width": champion.get("net_half_width") if scored else None,
             }
             note = f"{note}; flies {self.pilot_name(champion['iteration'])}"
         metadata = metadata_from_state(
@@ -815,6 +836,7 @@ class ShipTraining:
             architecture=pilot.architecture(),
             training={
                 "method": "ppo",
+                "harm": HARM_VERSION,
                 "note": note,
                 "pace": self.pace.to_json(),
                 "fight_seconds": self.fight_frames / const.FPS,
@@ -897,6 +919,7 @@ class ShipTraining:
             )
         self.state["champion"] = {
             "iteration": iteration,
+            "harm": result.get("harm"),
             "pilot": pilot_arrays(pilot),
             "seeds": list(result.get("seeds", ())),
             "nets": list(result.get("nets", ())),
@@ -904,6 +927,30 @@ class ShipTraining:
             "net_half_width": result.get("net_half_width"),
         }
         return True
+
+    def _recheck_playable(self, pool) -> None:
+        """Check the playable pilot again if its fights were scored under
+        another harm (``HARM_VERSION``), so the next checked pilot is
+        compared with it like for like. It flies only then, as part of that
+        check, never just to refresh its margin."""
+
+        champion = self.state.get("champion")
+        if not champion or champion.get("harm") == HARM_VERSION:
+            return
+        iteration = int(champion["iteration"])
+        pilot = pilot_from_arrays(champion["pilot"])
+        result = self.checks.evaluate_pilot(pool, self._pilot_file(pilot, "playable"), iteration=iteration)
+        champion.update(
+            harm=result["harm"],
+            seeds=list(result.get("seeds", ())),
+            nets=list(result.get("nets", ())),
+            net_difference=result.get("net_difference"),
+            net_half_width=result.get("net_half_width"),
+        )
+        self.log(
+            f"{self.ship} {self.pilot_name(iteration)}, the playable pilot, checked again under "
+            f"the new harm: {result['net_difference']:+.3f} ±{result['net_half_width']:.3f} vs baseline"
+        )
 
     def _check_copy_for_play(self, pool) -> None:
         """Training state from before pilots were chosen by their checks has
@@ -1092,6 +1139,7 @@ class ShipTraining:
         pilot = self.learner.pilot()
         if self.role == ROLE_MAIN and check:
             self._check_copy_for_play(pool)
+            self._recheck_playable(pool)
             result = self.evaluate_pilot(pool, self._pilot_file(pilot, f"evaluate_{self.iteration:04d}"))
             self.state["evaluations"].append(result)
             self._report(result, f"iteration {self.iteration}")

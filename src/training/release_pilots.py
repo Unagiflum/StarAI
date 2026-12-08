@@ -35,6 +35,7 @@ from typing import Any
 import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import HARM_VERSION
 
 
 MANIFEST_FILE = "manifest.json"
@@ -154,6 +155,9 @@ def _released(ship: str, origin: str, pth_path: Path, metadata: Mapping[str, Any
     progress = metadata.get("progress") if isinstance(metadata.get("progress"), Mapping) else {}
     training = metadata.get("training") if isinstance(metadata.get("training"), Mapping) else {}
     playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
+    if training.get("harm") != HARM_VERSION:
+        # Its margin was scored under another harm: blank until checked again.
+        playable = {key: value for key, value in playable.items() if key not in ("net_difference", "net_half_width")}
     return ReleasedPilot(
         ship=ship,
         origin=origin,

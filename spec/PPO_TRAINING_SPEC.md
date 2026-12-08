@@ -610,6 +610,10 @@ cost (staying slow for the rest of the battle, and dying sooner) went unseen.
   regeneration and Syreen pods it picks up give back harm taken. Damage to the
   opponent counts only when it takes the opponent's crew to a new low, so crew
   the opponent wins back must be taken again before it counts.
+- A Utwig that can never raise its shield again (no battery left) is
+  disarmed: half its kill, from any cause, on either side (harm spec D18).
+  Since then a playable pilot scored under the older harm is checked again
+  at its ship's next check before a new pilot is compared with it.
 - Staying quiet costs a little (D11). The cost is training only: every score
   the screen shows is net harm without it.
 

@@ -22,6 +22,12 @@ for the Pkunk (else 1):
 where each Pkunk death counts 0.5 and the n-th limpet on a ship adds
 0.25 * 0.5 ** (n - 1) to L.
 
+A Utwig whose shield is lost for good (no battery, the shield down and no
+absorbed energy to come: it regenerates none) is disarmed: worth half its
+kill (``DISARM_SHARES``), counted once per life from any cause, as damage.
+The kill pays the other half, plus the disarm if it hadn't happened, so
+killing one is worth s by any route (spec D18).
+
 A Chmmr's crew and satellites share the half a crew is worth on any other
 ship, and its hull and satellites share the kill. When a Chmmr dies, its
 surviving satellites' HP and kills are credited with the death, so killing
@@ -42,6 +48,7 @@ from typing import Any
 
 from src.training.event_ledger import (
     DEBUFF_LIMPET,
+    EVENT_BATTERY_CHANGED,
     EVENT_CREW_CHANGED,
     EVENT_DEBUFF_APPLIED,
     EVENT_OBJECT_HP_CHANGED,
@@ -67,6 +74,13 @@ SATELLITE_DAMAGE_WEIGHT = 0.5
 FIRST_LIMPET_WEIGHT = 0.25
 LIMPET_WEIGHT_RATIO = 0.5
 PKUNK_HARM_FACTOR = 0.5
+# The share of a ship's kill its disarming is worth (spec D18): a Utwig
+# with no battery can never raise its shield again.
+DISARM_SHARES = {"Utwig": 0.5}
+# Changes whenever a formula changes what a fight's harm comes to, so
+# results scored under another version aren't compared with new ones.
+# 2: the Utwig disarm (2026-12-08).
+HARM_VERSION = 2
 CHMMR_SATELLITE_NAME = "ChmmrSatellite"
 
 
@@ -79,6 +93,7 @@ class HarmProfile:
     satellite_hp: float = 0.0
     satellite_count: int = 0
     life_factor: float = 1.0
+    disarm_share: float = 0.0
 
     @property
     def has_satellites(self) -> bool:
@@ -124,7 +139,12 @@ class HarmProfile:
         )
 
     def ship_kill(self) -> float:
-        return self.scale * self.life_factor / self._kill_divisor
+        return self.scale * self.life_factor * (1.0 - self.disarm_share) / self._kill_divisor
+
+    def disarm(self) -> float:
+        """Worth of disarming the ship: its share of the kill."""
+
+        return self.scale * self.life_factor * self.disarm_share / self._kill_divisor
 
     def satellite_kill(self) -> float:
         if not self.has_satellites:
@@ -165,6 +185,7 @@ def harm_profile_for_name(name: str) -> HarmProfile | None:
         satellite_hp=satellite_count * satellite_hp,
         satellite_count=satellite_count,
         life_factor=PKUNK_HARM_FACTOR if name == "Pkunk" else 1.0,
+        disarm_share=DISARM_SHARES.get(name, 0.0),
     )
     _PROFILE_CACHE[name] = profile
     return profile
@@ -205,6 +226,18 @@ class _ShipHarm:
     # Set once a dead ship's surviving satellites have been credited; later
     # satellite events for it count for nothing.
     satellites_settled: bool = False
+    # Set once the ship is disarmed, or dies, or was disarmed before it was
+    # tracked: its disarm counts once.
+    disarmed: bool = False
+    # The last event that lowered its battery, to place the disarm on.
+    last_drain: TrainingBattleEvent | None = None
+
+
+def is_disarmed(ship) -> bool:
+    """Whether ``ship`` has lost its weapon for good (``DISARM_SHARES``)."""
+
+    check = getattr(ship, "shield_lost_for_good", None)
+    return bool(callable(check) and check())
 
 
 def _root(obj):
@@ -283,6 +316,8 @@ class HarmTracker:
             low=float(crew),
             limpets=max(0, int(limpets)),
         )
+        # A ship already disarmed when first seen was disarmed by no one here.
+        state.disarmed = state.profile.disarm_share <= 0.0 or is_disarmed(ship)
         self._ships[id(ship)] = state
         return state
 
@@ -359,6 +394,11 @@ class HarmTracker:
                         event,
                         relocate=delta < 0.0 and caused_by(event, trainee),
                     )
+            elif kind == EVENT_BATTERY_CHANGED:
+                if float(event.magnitude) < 0.0:
+                    for state in (enemy_state, trainee_state):
+                        if state is not None and event.target is state.ship:
+                            state.last_drain = event
             elif kind == EVENT_DEBUFF_APPLIED:
                 metadata = event.metadata if isinstance(event.metadata, Mapping) else {}
                 if metadata.get("debuff_type") != DEBUFF_LIMPET:
@@ -432,6 +472,9 @@ class HarmTracker:
                         emit if credited else None,
                         relocate=True,
                     )
+                    self._settle_disarm(
+                        enemy_state, event, HARM_KILL_ENEMY, emit if credited else None, relocate=True
+                    )
                 elif trainee_state is not None and event.target is trainee:
                     relocate = caused_by(event, trainee)
                     emit(
@@ -448,6 +491,7 @@ class HarmTracker:
                         emit,
                         relocate=relocate,
                     )
+                    self._settle_disarm(trainee_state, event, HARM_OWN_DEATH, emit, relocate=relocate)
             elif kind == EVENT_REBIRTH_COMPLETED:
                 ship = event.target
                 if ship is enemy or ship is trainee:
@@ -460,7 +504,37 @@ class HarmTracker:
                         enemy_state = state
                     else:
                         trainee_state = state
+        # Disarming counts from any cause, once the frame has left the ship
+        # unable to recover; it goes on the drain's action frame when that
+        # was the trainee's.
+        for state, component in ((enemy_state, HARM_DAMAGE_ENEMY), (trainee_state, HARM_DAMAGE_TAKEN)):
+            if (
+                state is None
+                or state.disarmed
+                or not getattr(state.ship, "currently_alive", True)
+                or not is_disarmed(state.ship)
+            ):
+                continue
+            state.disarmed = True
+            drain = state.last_drain
+            emit(
+                component,
+                state.profile.disarm(),
+                drain,
+                relocate=drain is not None and caused_by(drain, trainee),
+            )
         return found
+
+    @staticmethod
+    def _settle_disarm(state, event, kill_component, emit, *, relocate):
+        """Credit a dead ship's disarm with its death if it hadn't been
+        disarmed. ``emit`` is ``None`` when the death earns no credit."""
+
+        if state.disarmed:
+            return
+        state.disarmed = True
+        if emit is not None:
+            emit(kill_component, state.profile.disarm(), event, relocate)
 
     @staticmethod
     def _settle_satellites(state, event, damage_component, kill_component, emit, *, relocate):

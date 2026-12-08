@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from src.training.event_ledger import (
     DEBUFF_LIMPET,
+    EVENT_BATTERY_CHANGED,
     EVENT_CREW_CHANGED,
     EVENT_DEBUFF_APPLIED,
     EVENT_OBJECT_HP_CHANGED,
@@ -22,6 +23,36 @@ from src.training.harm import (
     HarmTracker,
     harm_profile_for_name,
 )
+
+
+class FakeUtwig:
+    """A Utwig whose shield is up, down or refilling as a test sets it."""
+
+    name = "Utwig"
+
+    def __init__(self, crew=20, energy=10):
+        self.current_hp = crew
+        self.limpets_attached = 0
+        self.current_energy = energy
+        self.shield_up = False
+        self.pending = 0
+        self.currently_alive = True
+
+    def shield_lost_for_good(self):
+        return self.current_energy < 1 and not self.shield_up and self.pending <= 0
+
+
+def drain(target, delta, source=None):
+    target.current_energy += delta
+    return TrainingBattleEvent(
+        frame_id=0,
+        event_type=EVENT_BATTERY_CHANGED,
+        owner=target,
+        target=target,
+        obj=source,
+        magnitude=float(delta),
+        metadata={"source": source} if source is not None else {},
+    )
 
 
 def ship(name, crew, *, limpets=0):
@@ -303,6 +334,85 @@ class HarmFormulaTests(unittest.TestCase):
             fight.total(HARM_DAMAGE_TAKEN), 0.5 * 0.5 * 12 / 8 * scale
         )
         self.assertAlmostEqual(fight.total(HARM_OWN_DEATH), 0.5 * scale)
+
+
+class UtwigDisarmTests(unittest.TestCase):
+    def setUp(self):
+        self.scale = harm_profile_for_name("Utwig").scale
+
+    def test_only_the_utwig_can_be_disarmed(self):
+        for name in ("Yehat", "Chmmr", "Druuge"):
+            self.assertEqual(harm_profile_for_name(name).disarm(), 0.0, name)
+        profile = harm_profile_for_name("Utwig")
+        self.assertAlmostEqual(profile.disarm(), 0.5 * self.scale)
+        self.assertAlmostEqual(profile.ship_kill(), 0.5 * self.scale)
+
+    def test_disarm_counts_once_from_any_cause_when_the_shield_cannot_recover(self):
+        trainee, enemy = ship("Spathi", 30), FakeUtwig()
+        fight = Fight(trainee, enemy)
+        enemy.shield_up = True
+        fight.frame_of(drain(enemy, -10, enemy))  # Its own shield's upkeep.
+        self.assertEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)  # Shield still up.
+        enemy.shield_up, enemy.pending = False, 3
+        fight.frame_of()
+        self.assertEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)  # Energy to come.
+        enemy.pending = 0
+        found = fight.frame_of()
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5 * self.scale)
+        self.assertEqual([c.relocate for c in found], [False])
+        fight.frame_of()
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5 * self.scale)
+        shot = weapon(trainee)
+        fight.frame_of(died(enemy, shot))
+        # The kill pays its other half: s in all.
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 0.5 * self.scale)
+
+    def test_a_dogi_drain_goes_on_the_trainees_action(self):
+        trainee, enemy = ship("Chenjesu", 36), FakeUtwig()
+        fight = Fight(trainee, enemy)
+        fight.frame_of()  # The tracker meets it armed.
+        found = fight.frame_of(drain(enemy, -10, weapon(trainee, "ChenjesuA2")))
+        self.assertEqual([(c.component, c.relocate) for c in found], [(HARM_DAMAGE_ENEMY, True)])
+
+    def test_killing_an_armed_utwig_pays_the_whole_kill(self):
+        trainee, enemy = ship("Spathi", 30), FakeUtwig()
+        fight = Fight(trainee, enemy)
+        fight.frame_of()
+        fight.frame_of(died(enemy, weapon(trainee)))
+        enemy.currently_alive, enemy.current_energy = False, 0
+        fight.frame_of()
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), self.scale)
+        self.assertEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)
+
+    def test_a_death_the_trainee_did_not_cause_pays_no_disarm(self):
+        trainee, enemy = ship("Spathi", 30), FakeUtwig()
+        fight = Fight(trainee, enemy)
+        fight.frame_of(died(enemy, SimpleNamespace(name="Planet", parent=None)))
+        enemy.current_energy = 0
+        fight.frame_of()
+        self.assertEqual(fight.total(HARM_KILL_ENEMY) + fight.total(HARM_DAMAGE_ENEMY), 0.0)
+
+    def test_a_utwig_disarmed_before_it_was_tracked_pays_nothing(self):
+        trainee, enemy = ship("Spathi", 30), FakeUtwig(energy=0)
+        fight = Fight(trainee, enemy)
+        fight.frame_of()
+        fight.frame_of(died(enemy, weapon(trainee)))
+        self.assertEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 0.5 * self.scale)
+
+    def test_a_utwig_trainee_takes_its_disarm(self):
+        trainee, enemy = FakeUtwig(), ship("Spathi", 30)
+        fight = Fight(trainee, enemy)
+        fight.frame_of()  # The tracker meets it armed.
+        found = fight.frame_of(drain(trainee, -10, weapon(trainee, "UtwigA2")))
+        self.assertEqual([(c.component, c.relocate) for c in found], [(HARM_DAMAGE_TAKEN, True)])
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_TAKEN), 0.5 * self.scale)
+        fight.frame_of(died(trainee, weapon(enemy)))
+        self.assertAlmostEqual(fight.total(HARM_OWN_DEATH), 0.5 * self.scale)
+
+        armed = Fight(FakeUtwig(), ship("Spathi", 30))
+        armed.frame_of(died(armed.trainee, weapon(armed.enemy)))
+        self.assertAlmostEqual(armed.total(HARM_OWN_DEATH), self.scale)
 
 
 class OpponentNewLowTests(unittest.TestCase):

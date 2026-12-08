@@ -717,6 +717,19 @@ Kill definitions:
   ledger records their HP on the death event
   (`SURVIVING_SATELLITE_HP_KEY`), before the dead ship's cleanup zeroes it.
   Satellite events after the death count for nothing.
+- **Utwig disarm** (D18): a Utwig regenerates no battery and refills only by
+  absorbing hits with its shield, so once it can't raise the shield it never
+  will again. It is disarmed when a frame leaves it with too little battery
+  for the shield, the shield down and no absorbed energy still to come
+  (`Utwig.shield_lost_for_good`); a shield still up at 0 can absorb a hit and
+  recover. The disarm is worth half its kill, `0.5 × s` (`DISARM_SHARES`),
+  counted as damage once per life from any cause: its own shield's upkeep,
+  a Dogi drain. The kill pays the other half, `0.5 × s`, plus the disarm if
+  it hadn't happened, credited with the death only when the trainee caused
+  it. A Utwig already disarmed when first tracked pays nothing for it. A
+  disarm goes on the trainee's action frame when the last drain carries the
+  trainee's credit (a Dogi), else on the frame it happens: shield upkeep
+  carries none.
 
 ### Checks of the formulas
 
@@ -725,6 +738,8 @@ Kill definitions:
     itself 1/2. Satellites still up when it dies count as killed with it, so
     every Chmmr kill pays 1.
   - The Pkunk's 0.5 per death averages about 0.93 kills per Pkunk.
+  - A Utwig kill pays 1 by any route: 0.5 for the disarm and 0.5 for the
+    death, or both with the death if it was never disarmed.
 - **Damage:**
   - Killing all crew gives 0.5 × D × s. A Chmmr's crew and satellites share
     that half: (0.5 + 0.5) ÷ 2 = 0.5, whether its satellites were shot down or
@@ -3335,6 +3350,7 @@ Recorded 2026-11-20.
 | D15 | Collision sounds | Recorded 2026-11-26, from play testing. Bands unchanged (1: `boom1`, 2–3: `boom2`, 4–5: `boom4`, 6+: `boom6`). Between two shot-like objects (shots, marines, fighters, satellites): if both can damage the other, the sound follows the larger HP lost, a destroyed object losing all it had (a Kzer-Za blast destroying a 1 HP Shofixti shot sounds 1); if only one can, its full damage (a Kzer-Za blast into a marine sounds 6); if neither can, or neither loses HP, no sound. A shot into a ship (shielded or nearly dead too), asteroid or planet sounds its full damage; a laser its own damage on whatever stops it; 0 damage, no sound. A destroyed ship also plays `shipdies.wav`. Ramming, planet and area-blast sounds unchanged, and a ship ramming a shot that hits it keeps both sounds. Sound only: the same seeded fights give identical results (`contact_sound_damage` in `collision_responses.py`; `tests/test_collision_sounds.py`). |
 | D16 | Chmmr harm parity | Recorded 2026-11-29. Killing a Chmmr is worth what killing a Kohr-Ah is (both cost 30), by any route. Crew and satellite damage are divided by 2 (was 1.5), so the two share the half crew is worth on other ships; limpets are no longer divided. When a Chmmr dies, its surviving satellites' HP and kills are credited with the death (for the opponent only when the trainee caused it), and on the penalty side for a Chmmr trainee. `harm.py`; `tests/test_harm_reward.py`. Earlier harm measurements against or by the Chmmr used the old split. |
 | D17 | Pressure fixes | Recorded 2026-12-08. A marine or fighter launch at an untrackable (cloaked) opponent earns no launch credit. Only the evaluated ship's own Syreen pod pickups are its pressure, not the opponent's (replacing item 3 of the 2026-11-28 notes from play). Any crew loss it causes the opponent is pressure, even above the opponent's low, while harm still counts new lows only. An opponent Utwig's battery falling over a frame is pressure. A hit a Utwig shield absorbs still counts as defended: the shield's upkeep already makes every shielded frame pressure. `deployment.py`; tests in `tests/test_deployment.py`. |
+| D18 | Utwig disarm | Recorded 2026-12-08. A Utwig that can never raise its shield again (no battery, shield down, no absorbed energy to come) is disarmed, worth 0.5 × s of its kill, from any cause: a competent Utwig loses battery only under weapon pressure or to avoid a planet. The kill keeps the other half, and pays the disarm too if it never happened, so a Utwig is still worth 1.5 × s in all. Both sides: a disarmed Utwig trainee takes it as harm. Fight harm is versioned (`HARM_VERSION` 2): a playable pilot scored under another version is checked again, at the ship's next check, before a new pilot is compared with it, and margins scored under another version show blank until then. `harm.py`, `Utwig.py`, `trainer.py`; tests in `tests/test_harm_reward.py`, `tests/test_utwig.py`, `tests/test_ppo_league.py`, `tests/test_release_pilots.py`. |
 
 ---
 
