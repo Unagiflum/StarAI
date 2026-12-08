@@ -590,6 +590,57 @@ class BaselineCheckStoreTests(unittest.TestCase):
             (self.store / "Yehat.json").write_text("not json", encoding="utf-8")
             self.assertEqual(self.check(FakeWorkers())[1], fights)
 
+    def test_after_the_game_on_disk_changes_the_baseline_is_neither_reused_nor_kept(self):
+        """The workers fly the code they loaded, so once ``src`` is edited
+        during a run their results mustn't be filed under the edited game,
+        nor checked against results kept for it (2026-12-08)."""
+
+        from src.training.ppo import trainer
+
+        fights = trainer.FIGHTS_PER_ITERATION * len(trainer.EVALUATION_SEEDS) // trainer.SEEDS_PER_ITERATION
+        lines = []
+        with mock.patch.object(trainer, "_game_as_loaded", return_value=("loaded", ("stamp",))):
+            with mock.patch.object(trainer, "_game_files_stamp", return_value=("stamp",)):
+                self.assertEqual(self.check(FakeWorkers())[1], fights)
+                self.assertEqual(self.check(FakeWorkers())[1], 0)
+            kept = (self.store / "Yehat.json").read_bytes()
+
+            with mock.patch.object(trainer, "_game_files_stamp", return_value=("edited",)):
+                checks = trainer.PilotChecks("Yehat", log=lines.append, store=self.store)
+                self.addCleanup(checks.close)
+                for seeds in (trainer.EVALUATION_SEEDS, (7,), trainer.EVALUATION_SEEDS):
+                    workers = FakeWorkers()
+                    checks.evaluate_pilot(workers, "pilot.npz", seeds)
+                    self.assertGreater(sum(job.pilot_path is None for job in workers.jobs), 0)
+                    # Flown once, it is reused while the process lasts.
+                    workers = FakeWorkers()
+                    checks.evaluate_pilot(workers, "pilot.npz", seeds)
+                    self.assertEqual(sum(job.pilot_path is None for job in workers.jobs), 0)
+                    checks._baseline_rows.clear()
+                # Nothing was filed, and the log heard of it once.
+                self.assertEqual((self.store / "Yehat.json").read_bytes(), kept)
+                self.assertEqual(sum("has changed since training started" in line for line in lines), 1)
+                self.assertEqual(self.check(FakeWorkers(), ship="Vux")[1], fights)
+                self.assertFalse((self.store / "Vux.json").exists())
+
+            # The packaged game can't change under a running process.
+            with mock.patch.object(trainer, "_game_files_stamp", return_value=("edited",)), \
+                    mock.patch.object(trainer.sys, "frozen", True, create=True):
+                self.assertFalse(trainer.game_changed())
+                self.assertEqual(self.check(FakeWorkers())[1], 0)
+
+    def test_the_pool_hashes_the_game_before_its_workers_load_it(self):
+        from src.training.ppo import trainer
+
+        order = []
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(trainer.torch_backend, "require_torch"), \
+                mock.patch.object(trainer, "_game_as_loaded", side_effect=lambda: order.append("hash")), \
+                mock.patch.object(trainer, "ProcessPoolExecutor", side_effect=lambda **_: order.append("workers")):
+            trainer.open_pool(1)
+
+        self.assertEqual(order, ["hash", "workers"])
+
     def test_without_a_store_a_check_keeps_the_baseline_only_while_it_lasts(self):
         from src.training.ppo import trainer
 
@@ -617,7 +668,13 @@ class BaselineCheckStoreTests(unittest.TestCase):
         (root / "__pycache__").mkdir()
         (root / "__pycache__" / "battle.cpython-312.pyc").write_bytes(b"compiled")
         self.assertEqual(trainer.fingerprint_files(root, [executable]), first)
+        with mock.patch.object(trainer.const, "SOURCE_ROOT", root):
+            stamp = trainer._game_files_stamp()
+            self.assertEqual({name for name, _size, _time in stamp}, {"Objects/ships.json", "battle.py"})
+            self.assertEqual(trainer._game_files_stamp(), stamp)
         (root / "Objects" / "ships.json").write_text('{"speed": 2}', encoding="utf-8")
+        with mock.patch.object(trainer.const, "SOURCE_ROOT", root):
+            self.assertNotEqual(trainer._game_files_stamp(), stamp)
         second = trainer.fingerprint_files(root, [executable])
         self.assertNotEqual(second, first)
         executable.write_bytes(b"other code")

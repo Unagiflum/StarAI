@@ -251,6 +251,9 @@ def open_pool(workers: int | None = None) -> ProcessPoolExecutor:
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         # One thread per worker: they share the CPUs.
         os.environ.setdefault(name, "1")
+    # Hash the game before the workers start and load it, so the baseline's
+    # kept results are filed under the code they fly (``game_changed``).
+    _game_as_loaded()
     return ProcessPoolExecutor(
         max_workers=int(workers or arena.DEFAULT_WORKERS),
         initializer=arena._worker_init,
@@ -334,26 +337,70 @@ def fingerprint_files(root: Path, extra: Sequence[Path] = ()) -> str:
                 digest.update(chunk)
         digest.update(b"\0")
 
-    files = sorted(
-        path for path in root.rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
-    )
-    for path in files:
+    for path in _fingerprinted_files(root):
         add(path.relative_to(root).as_posix(), path)
     for path in extra:
         add(f"extra:{Path(path).name}", Path(path))
     return digest.hexdigest()
 
 
-@functools.cache
-def game_fingerprint() -> str:
-    """What the baseline's fights depend on: the game's code and data (its
-    ships, their abilities, their images) under ``const.SOURCE_ROOT``, and
-    in the packaged game the executable, which holds the code. Hashed once
-    per process."""
+def _fingerprinted_files(root: Path) -> list[Path]:
+    """Every file under ``root`` but compiled Python, in a fixed order."""
 
+    return sorted(
+        path for path in Path(root).rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+    )
+
+
+def _game_files_stamp() -> tuple:
+    """Each game file's path, size and modification time: a quick look
+    (a quarter of a second, where hashing takes one and a half) at whether
+    the game on disk has changed. A file saved unchanged reads as a change,
+    which costs only flying the baseline again."""
+
+    root = Path(const.SOURCE_ROOT)
+    stamp = []
+    for path in _fingerprinted_files(root):
+        try:
+            status = path.stat()
+        except OSError:
+            continue
+        stamp.append((path.relative_to(root).as_posix(), status.st_size, status.st_mtime_ns))
+    return tuple(stamp)
+
+
+@functools.cache
+def _game_as_loaded() -> tuple[str, tuple]:
+    """The game as this process loaded it: its fingerprint (``fingerprint_files``
+    of the game's code and data under ``const.SOURCE_ROOT``, and in the
+    packaged game the executable, which holds the code) and its files' stamp
+    (``_game_files_stamp``), taken first so an edit while hashing reads as a
+    change. ``open_pool`` takes it before the workers start, so it is the
+    code they fly."""
+
+    stamp = _game_files_stamp()
     extra = [Path(sys.executable)] if getattr(sys, "frozen", False) else []
-    return fingerprint_files(Path(const.SOURCE_ROOT), extra)
+    return fingerprint_files(Path(const.SOURCE_ROOT), extra), stamp
+
+
+def game_fingerprint() -> str:
+    """The fingerprint the baseline's kept results are filed under: the game
+    this process and its workers loaded (``_game_as_loaded``)."""
+
+    return _game_as_loaded()[0]
+
+
+def game_changed() -> bool:
+    """Whether the game on disk has changed since this process loaded it
+    (``_game_as_loaded``), as when ``src`` is edited during a run. Its
+    workers still fly the code they loaded, so their results must not be
+    filed under the edited game, nor checked against results kept for it.
+    The packaged game can't change under a running process."""
+
+    if getattr(sys, "frozen", False):
+        return False
+    return _game_files_stamp() != _game_as_loaded()[1]
 
 
 def baseline_checks_directory(repository: PilotRepository) -> Path:
@@ -391,6 +438,8 @@ class PilotChecks:
         self.work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
         # The baseline's results by seeds, once flown or read.
         self._baseline_rows: dict[tuple[int, ...], list[Evaluation]] = {}
+        # Whether the log has heard that the game changed (``_game_changed``).
+        self._told_changed = False
         # The player's pause: when it says so, fights stop part-way (``Paused``).
         self.should_abort: Callable[[], bool] = lambda: False
 
@@ -460,9 +509,10 @@ class PilotChecks:
     def _store_path(self) -> Path | None:
         return None if self.store is None else self.store / f"{self.ship}.json"
 
-    def _read_store(self) -> dict[str, Any]:
+    def _read_store(self, *, check_disk: bool = True) -> dict[str, Any]:
         """The ship's kept baseline results by seeds, if the game they were
-        flown in is this one."""
+        flown in is the one this process loaded and, with ``check_disk``,
+        still the one on disk (``game_changed``)."""
 
         path = self._store_path()
         if path is None or not path.exists():
@@ -478,13 +528,30 @@ class PilotChecks:
             or not isinstance(found.get("checks"), Mapping)
         ):
             return {}
+        if check_disk and self._game_changed():
+            return {}
         return dict(found["checks"])
+
+    def _game_changed(self) -> bool:
+        """``game_changed``, said once in the log."""
+
+        changed = game_changed()
+        if changed and not self._told_changed:
+            self._told_changed = True
+            self.log(
+                f"{self.ship}: the game on disk has changed since training started, so the baseline's "
+                "check results are neither reused nor kept until training starts again"
+            )
+        return changed
 
     def _store_baseline_rows(self, seeds: tuple[int, ...], rows) -> None:
         path = self._store_path()
         if path is None:
             return
-        checks = self._read_store()
+        if self._game_changed():
+            # These were flown by code that is no longer on disk.
+            return
+        checks = self._read_store(check_disk=False)
         checks[_seeds_key(seeds)] = [asdict(row) for row in rows]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
