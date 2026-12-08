@@ -629,7 +629,11 @@ rule into training rather than rely on checks):
 
 - **Pressure** is what the baselines are measured by (`deployment.py`): a hit,
   a hit a shield took, a shot on its way, closing in to ram, Mycon
-  regeneration, or a crew pickup from Syreen pods by either ship.
+  regeneration, or a crew pickup from Syreen pods. Since 2026-12-08: only
+  the ship's own pickups count, any crew it takes from the opponent counts
+  even when harm doesn't credit it again, an opponent Utwig's falling
+  battery counts, and marines or fighters launched at a cloaked Ilwrath
+  don't (harm spec D17).
 - **Every ship has a 15 s pace limit and a 50 s deployment, the Mycon too.**
   Its regeneration counts as pressure, so it needs no longer window.
 - **The quiet cost.** Each frame a pilot spends in play past 15 s without

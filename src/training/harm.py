@@ -250,7 +250,7 @@ def surviving_satellite_hp(event: TrainingBattleEvent) -> tuple[float, ...]:
     )
 
 
-def _is_escrow_event(event: TrainingBattleEvent) -> bool:
+def is_escrow_event(event: TrainingBattleEvent) -> bool:
     metadata = event.metadata if isinstance(event.metadata, Mapping) else {}
     return bool(
         metadata.get("launched_crew_escrow_debit")
@@ -299,7 +299,7 @@ class HarmTracker:
                 for event in events
                 if event.event_type == EVENT_CREW_CHANGED
                 and event.target is ship
-                and not _is_escrow_event(event)
+                and not is_escrow_event(event)
             )
         if limpets is None:
             limpets = int(getattr(ship, "limpets_attached", 0) or 0)
@@ -335,7 +335,7 @@ class HarmTracker:
         for event in events:
             kind = event.event_type
             if kind == EVENT_CREW_CHANGED:
-                if _is_escrow_event(event):
+                if is_escrow_event(event):
                     continue
                 delta = float(event.magnitude)
                 if enemy_state is not None and event.target is enemy:

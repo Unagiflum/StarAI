@@ -137,6 +137,9 @@ class LaunchJudgementTests(unittest.TestCase):
         for unit in (marine, fighter):
             self.assertEqual(deployment.attack_frames(unit, me, enemy, self.world()),
                              deployment.LAUNCH_CREDIT_FRAMES)
+        enemy.trackable = False  # A cloaked Ilwrath: they can't steer for it.
+        for unit in (marine, fighter):
+            self.assertIsNone(deployment.attack_frames(unit, me, enemy, self.world()))
 
     def test_blazer_rams_on_course(self):
         me = ship("Androsynth", position=(100.0, 100.0), velocity=(40.0, 0.0), is_blazer=True)
@@ -217,7 +220,7 @@ class ObserverTests(unittest.TestCase):
             observer.on_step(sim)
             self.assertEqual(observer.pace.pressure, expected, name)
 
-    def test_a_crew_pickup_by_either_ship_is_pressure(self):
+    def test_only_its_own_crew_pickup_is_pressure(self):
         from src.training.event_ledger import BattleEventLedger
 
         class SyreenCrew:
@@ -228,7 +231,7 @@ class ObserverTests(unittest.TestCase):
 
         for picker, source, expected in (
             ("me", SyreenCrew, 1),
-            ("enemy", SyreenCrew, 1),
+            ("enemy", SyreenCrew, 0),  # The opponent's gain is not.
             ("me", SpathiA1, 0),  # Crew from anything else is not.
         ):
             with self.subTest(picker=picker, source=source.__name__):
@@ -242,6 +245,50 @@ class ObserverTests(unittest.TestCase):
                 target = me if picker == "me" else enemy
                 ledger.record_crew_changed(target, 1, actor=enemy, source=source())
                 observer.on_step(sim)
+                observer.on_step(sim)
+                self.assertEqual(observer.pace.pressure, expected)
+
+    def test_taking_regained_crew_is_pressure(self):
+        from src.training.event_ledger import BattleEventLedger
+
+        me, enemy = ship(), ship("Mycon", position=(5000.0, 5000.0))
+        sim = self.sim(me, enemy)
+        ledger = BattleEventLedger()
+        sim.training_event_ledger = ledger
+        observer = deployment.Deployment()
+        observer.on_step(sim)
+        ledger.record_crew_changed(enemy, -4, actor=me, source=obj("SpathiA1", parent=me))
+        enemy.current_hp -= 4
+        observer.on_step(sim)  # A new low: harm.
+        ledger.record_crew_changed(enemy, 4, actor=enemy, source=enemy)
+        enemy.current_hp += 4
+        observer.on_step(sim)  # Its regeneration: nothing for me.
+        ledger.record_crew_changed(enemy, -2, actor=me, source=obj("SpathiA1", parent=me))
+        enemy.current_hp -= 2
+        observer.on_step(sim)  # No harm, but still pressure.
+        ledger.record_crew_changed(enemy, -2, actor=enemy, source=obj("Planet"))
+        enemy.current_hp -= 2
+        observer.on_step(sim)  # A loss I didn't cause is not.
+        self.assertEqual(observer.pace.pressure, 2)
+
+    def test_a_falling_utwig_battery_is_pressure(self):
+        from src.training.event_ledger import BattleEventLedger
+
+        for name, changes, expected in (
+            ("Utwig", (-1,), 1),  # Shield upkeep.
+            ("Utwig", (-1, 3), 0),  # Upkeep outweighed by a hit absorbed.
+            ("Utwig", (2,), 0),
+            ("Yehat", (-1,), 0),  # Other ships regenerate.
+        ):
+            with self.subTest(name=name, changes=changes):
+                me, enemy = ship(), ship(name, position=(5000.0, 5000.0))
+                sim = self.sim(me, enemy)
+                ledger = BattleEventLedger()
+                sim.training_event_ledger = ledger
+                observer = deployment.Deployment()
+                observer.on_step(sim)
+                for change in changes:
+                    ledger.record_battery_changed(enemy, change, actor=enemy)
                 observer.on_step(sim)
                 self.assertEqual(observer.pace.pressure, expected)
 

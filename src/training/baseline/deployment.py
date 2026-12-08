@@ -32,20 +32,29 @@ evaluated ship's starting hull:
     nearer opponent, and a slow turner nearer still;
   - an Orz **marine** or Kzer-Za **fighter** launch, for
     ``LAUNCH_CREDIT_SECONDS``; after that only the harm it deals counts, so
-    a ship cannot launch and then idle;
+    a ship cannot launch and then idle. A launch at an untrackable (cloaked)
+    opponent earns nothing: marines and fighters can't steer for it;
 - **ramming**: the Androsynth blazer is on course to touch the opponent or
   a live satellite within ``PRESSURE_LOOKAHEAD`` frames;
+- **wounding**: it cost the opponent crew at any level. Harm counts only
+  new lows, so crew a Mycon regenerated or a Syreen picked back up earns
+  no harm when taken again, but taking it is still pressure;
 - **regenerating**: the crew of a ship in ``REGENERATING_SHIPS`` (the
   Mycon) rose;
-- **crew pickup**: either ship picked up crew from a Syreen pod
-  (``CREW_PICKUP_OBJECTS``), the evaluated ship's own pods or the
-  opponent's, credited on the frame its crew rises.
+- **crew pickup**: the evaluated ship picked up crew from a Syreen pod
+  (``CREW_PICKUP_OBJECTS``), its own crew or the opponent's, credited on
+  the frame its crew rises. The opponent's pickups gain the evaluated ship
+  nothing;
+- **draining**: the battery of an opponent in ``BATTERY_PRESSURE_SHIPS``
+  (the Utwig) fell over the frame. A Utwig can't regenerate; it raises its
+  shield when threatened, and the shield's upkeep or a Dogi drain empties
+  it for good.
 
 Lasers and area weapons strike in the frame they fire, so only harm and
 defence count for them. Effects that cause no Phase 5 harm (Chenjesu Dogi
-battery drain, Melnorme confusion, the Chmmr tractor, Slylandro asteroid
-harvest) are not attacks. Launches while either side is out of play earn
-nothing.
+battery drain on any ship but the Utwig, Melnorme confusion, the Chmmr
+tractor, Slylandro asteroid harvest) are not attacks. Launches while either
+side is out of play earn nothing.
 
 The quiet clock pauses while either side is out of play: dead, awaiting a
 rebirth, entering, or the forced wait for the next opponent.
@@ -74,8 +83,14 @@ import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
 from src.toroidal import wrapped_delta
 from src.training.baseline import arena
-from src.training.event_ledger import EVENT_CREW_CHANGED
-from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY, HarmTracker
+from src.training.event_ledger import EVENT_BATTERY_CHANGED, EVENT_CREW_CHANGED
+from src.training.harm import (
+    HARM_DAMAGE_ENEMY,
+    HARM_KILL_ENEMY,
+    HarmTracker,
+    caused_by,
+    is_escrow_event,
+)
 from src.training.observation import QUIET_CLOCK_ATTRIBUTE
 
 PRESSURE_LOOKAHEAD = const.FPS / 2
@@ -88,9 +103,13 @@ PACE_LIMITS: dict[str, int] = {}
 # Ships whose own regeneration counts as pressure: it makes the opponent
 # press the attack.
 REGENERATING_SHIPS = frozenset({"Mycon"})
-# Objects whose crew a ship picks up (the Syreen's pods): a pickup by either
-# ship counts as pressure, for the crew are fought over.
+# Objects whose crew a ship picks up (the Syreen's pods): the evaluated
+# ship's own pickups count as pressure, for they gain it crew for good.
 CREW_PICKUP_OBJECTS = frozenset({"SyreenCrew"})
+# Opponents whose falling battery counts as pressure. The Utwig regenerates
+# none; it refills only by absorbing hits, and with none left its shield is
+# gone for good (user decision, 2026-12-08).
+BATTERY_PRESSURE_SHIPS = frozenset({"Utwig"})
 # How much slower than an incumbent that misses the pace limit a
 # challenger that misses it too may be and still count as no slower.
 NO_SLOWER_ALLOWANCE = 1 * const.FPS
@@ -282,7 +301,8 @@ def attack_frames(obj, ship, enemy, world) -> int | None:
     if kind is None:
         return None
     if kind in (BOARDING, FIGHTER):
-        return LAUNCH_CREDIT_FRAMES
+        # Marines and fighters only steer for a trackable opponent.
+        return LAUNCH_CREDIT_FRAMES if getattr(enemy, "trackable", True) else None
     targets = [(enemy, straight_path(enemy))]
     if getattr(enemy, "name", None) == "Chmmr":
         targets.extend((s, satellite_path(s)) for s in live_satellites(world, enemy))
@@ -333,6 +353,34 @@ def crew_picked_up(events, ships) -> bool:
         and any(event.target is ship for ship in ships)
         for event in events
     )
+
+
+def wounded(events, ship, enemy) -> bool:
+    """Whether ``ship`` cost ``enemy`` crew among ``events``, at any crew
+    level; launched crew leaving or coming home is no loss."""
+
+    return any(
+        event.event_type == EVENT_CREW_CHANGED
+        and event.magnitude < 0
+        and event.target is enemy
+        and not is_escrow_event(event)
+        and caused_by(event, ship)
+        for event in events
+    )
+
+
+def battery_drained(events, enemy) -> bool:
+    """Whether ``enemy``, a ship in ``BATTERY_PRESSURE_SHIPS``, ended
+    ``events`` with less battery than it began them."""
+
+    if getattr(enemy, "name", None) not in BATTERY_PRESSURE_SHIPS:
+        return False
+    change = sum(
+        float(event.magnitude)
+        for event in events
+        if event.event_type == EVENT_BATTERY_CHANGED and event.target is enemy
+    )
+    return change < 0.0
 
 
 def _in_play(simulation, ship, player) -> bool:
@@ -448,8 +496,12 @@ class PressureWatch:
             and getattr(ship, "name", None) in REGENERATING_SHIPS
             and ship.current_hp > self.before.self_crew
         )
-        picked_up = crew_picked_up(events, (ship, self.before.enemy_ship))
-        pressed = dealt or self.defended or self.ram or attempting or regenerated or picked_up
+        enemy = self.before.enemy_ship
+        picked_up = crew_picked_up(events, (ship,))
+        pressed = (
+            dealt or self.defended or self.ram or attempting or regenerated or picked_up
+            or wounded(events, ship, enemy) or battery_drained(events, enemy)
+        )
         self.pace.step(self.can_fight, pressed)
         self.quiet_frame = self.can_fight and not pressed
         self.effects = effects
