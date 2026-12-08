@@ -653,6 +653,9 @@ class TrainingScreenTests(unittest.TestCase):
         details = train_pilots.pace_details(progress)
         self.assertIn("Arilou 19.0s (9.5)", details)
         self.assertIn("Arilou 3/8 (1)", details)
+        # Without an opponent over the limit, only the longest spells.
+        calm = replace(progress, pace_quieter=())
+        self.assertEqual(train_pilots.pace_details(calm).splitlines()[1:], ["  Arilou 19.0s (9.5)"])
         self.assertEqual(train_pilots.pace_details(ShipProgress("Vux")), "")
         screen = train_pilots.TrainingScreen(self.surface)
         screen.progress["Vux"] = progress
@@ -808,6 +811,10 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(text.endswith("..."))
         self.assertGreater(left, box.left)
         self.assertLessEqual(left + train_pilots._advance(font, text), box.right)
+        # Its tooltip gives the whole line only when the box cuts it.
+        self.assertEqual(screen.status_tooltip(), f"{screen._status_line()}\n\n{train_pilots.STATUS_TOOLTIP}")
+        with mock.patch.object(screen, "_status_line", return_value="Schedule cleared."):
+            self.assertEqual(screen.status_tooltip(), train_pilots.STATUS_TOOLTIP)
         with mock.patch.object(screen, "_open_log") as opened:
             self.click(screen, box.center)
         opened.assert_called_once()

@@ -124,19 +124,18 @@ HEADER_TOOLTIPS = {
         "drag a handle to reorder; X deletes a ship's trained pilot."
     ),
     "harm": (
-        "Net harm per fight (dealt minus taken), minus the baseline script's, in the same "
-        "200 fights. ± is the 95% margin."
+        "Net harm per fight (dealt minus taken), minus the baseline script's in the same "
+        "fights. ± is the 95% margin."
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
-        "Net harm per fight against the newer half of the opponent pool (every ship's recent pilots), "
-        "from the latest panel. A ship flies one on its first turn, every {every} iterations, "
-        "and on its last turn of a run."
+        "Net harm per fight against the newer half of the opponent pool. Measured on a "
+        "ship's first turn, every {every} iterations, and its last turn of a run."
     ),
     "pace": (
-        "90th percentile of the pilot's longest spell without pressuring the opponent, in "
-        "seconds; the baseline's in parentheses. Red: over the pace limit the pilot last "
-        "trained under, and quieter than the baseline. Hover a ship's pace for each opponent."
+        "90th percentile of the pilot's longest spell without pressuring, in seconds; the "
+        "baseline's in parentheses. Red: over the pace limit it trained under, and quieter "
+        "than the baseline. Hover a ship's pace to see which opponents it is quiet against."
     ),
 }
 # The fight controls, left of the run's: the fight length, the pace limit
@@ -158,24 +157,19 @@ SHIP_LOCKED_TOOLTIP = (
     "Clear Schedule."
 )
 EXPLOITER_TOOLTIP = (
-    "Exploiters: once the run reaches {first} iterations, and every {every} after, each "
-    "checked ship's exploiter trains {length} iterations to hunt the other ships' current "
-    "pilots, then joins the opponent pool."
+    "Each checked ship's exploiter trains {length} iterations against every ship's newest "
+    "pilot, then joins the opponent pool. First at {first} run iterations, then every {every}."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
 FOUND_TOOLTIP = (
-    "The newest exploiter's check: its ship; its net harm per fight against every ship's "
-    "newest pilot, minus its baseline's in the same fights (± 95% margin); and the ship "
-    "it gained most against."
+    "The newest exploiter against every ship's newest pilot: net harm per fight minus its "
+    "baseline's (± 95% margin), and the ship it gained most against."
 )
-LOCKED_TOOLTIP = (
-    "A run is in progress, so its ships and settings are fixed. To change them, pause "
-    "the run, then Clear Schedule."
-)
+LOCKED_TOOLTIP = "Fixed while a run is under way. To change, pause the run, then Clear Schedule."
 # A result (net harm per fight) is shaded from white this far towards green
 # or red: fully at RESULT_FULL_COLOR, on a square-root curve so small but
 # clear results still show (0.25 a third of the way, 0.5 halfway).
 RESULT_FULL_COLOR = 2.0
-STATUS_TOOLTIP = "{line}\n\nThe training log's latest line. Click to open the whole log:\n{path}"
+STATUS_TOOLTIP = "Click to open the training log."
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # Read from the end of the log for its latest line.
 LOG_TAIL_BYTES = 4096
@@ -236,14 +230,11 @@ def pace_details(progress) -> str:
         if lines:
             lines.append("Checked with the pace limit off.")
         return "\n".join(lines)
-    limit_text = f"{float(limit):.0f} s"
     if progress.pace_quieter:
-        lines.append(f"Over the {limit_text} limit in more fights than the baseline, pilot (baseline):")
+        lines.append(f"Over the {float(limit):.0f} s limit more often than the baseline, fights (baseline):")
         for row in progress.pace_quieter:
             name, mine, theirs, count = row[0], row[1], row[2], row[3]
             lines.append(f"  {name} {mine}/{count} ({theirs})")
-    elif lines:
-        lines.append(f"No opponent where it is over the {limit_text} limit in more fights than the baseline.")
     return "\n".join(lines)
 
 
@@ -1241,11 +1232,7 @@ class TrainingScreen:
             if anchor.collidepoint(mouse):
                 ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
         if self.status_rect.collidepoint(mouse):
-            ui.draw_tooltip(
-                self.screen, self.small,
-                STATUS_TOOLTIP.format(line=self._status_line(), path=log_path(schedule_path())),
-                mouse, self.status_rect, max_width=640,
-            )
+            ui.draw_tooltip(self.screen, self.small, self.status_tooltip(), mouse, self.status_rect, max_width=640)
         if self.dialog is not None:
             self.dialog.draw(self.screen)
         pygame.display.flip()
@@ -1351,6 +1338,21 @@ class TrainingScreen:
     def _status_line(self):
         return self.log_lines[-1] if self.log_lines else STATUS_PLACEHOLDER
 
+    def _status_text(self):
+        """The log's latest line, cut to fit its box, and the left padding."""
+
+        pad = _advance(self.table_font, "0")
+        width = self.status_rect.width - 2 * pad
+        return fit_text(self._status_line(), width, lambda value: _advance(self.table_font, value)), pad
+
+    def status_tooltip(self):
+        """The log box's tooltip: the whole line, when the box cuts it."""
+
+        line = self._status_line()
+        if self._status_text()[0] == line:
+            return STATUS_TOOLTIP
+        return f"{line}\n\n{STATUS_TOOLTIP}"
+
     def _draw_status(self, mouse):
         """The log's latest line in a box like a button, which opens the log
         when clicked. The line is cut to fit the box."""
@@ -1361,8 +1363,7 @@ class TrainingScreen:
         pygame.draw.rect(box, STATUS_BAND_HI if hovered else STATUS_BAND, box.get_rect(), border_radius=5)
         pygame.draw.rect(box, ui.WHITE if hovered else ui.GREY, box.get_rect(), 1, border_radius=5)
         self.screen.blit(box, rect.topleft)
-        pad = _advance(self.table_font, "0")
-        text = fit_text(self._status_line(), rect.width - 2 * pad, lambda value: _advance(self.table_font, value))
+        text, pad = self._status_text()
         self._blit(self.table_font, text, rect.x + pad, rect, ui.WHITE)
 
     def run(self):
