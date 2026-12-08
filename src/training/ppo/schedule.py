@@ -53,6 +53,12 @@ EXPLOITER_ITERATIONS = 30
 # early in the run (spec D8).
 EXPLOITERS_FIRST_AT = 30
 EXPLOITERS_EVERY = 150
+# A ship's main pilot flies its panel (spec D8) on the turn that reaches a
+# multiple of this many iterations, rounded up to whole turns
+# (``panel_interval``), and always on its first turn and its last turn of a
+# run. At a full pool a panel is 1,000 to 1,400 fights: an eighth to a sixth
+# of the 9,000 training fights between panels.
+PANEL_EVERY = 30
 # Time estimates before a ship has measured its own (spec D7): a copy, and
 # an iteration with its share of checks and panels.
 DEFAULT_COPY_SECONDS = 600.0
@@ -84,6 +90,14 @@ def whole_turns(iterations: int, turn: int) -> int:
 
     turn = max(1, int(turn))
     return -(-max(0, int(iterations)) // turn) * turn
+
+
+def panel_interval(turn_iterations: int) -> int:
+    """The iterations between a ship's panels: ``PANEL_EVERY`` rounded up to
+    whole turns, so panels land on its multiples (every turn ends on a
+    multiple of the turn): 30 for turns of 5, 10 or 15, 40 for turns of 20."""
+
+    return whole_turns(PANEL_EVERY, turn_iterations)
 
 
 @dataclass(frozen=True)

@@ -343,7 +343,16 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     stood out too little against white); no tooltip explains it. Green and red mean a result: vs Baseline (and the exploiters'
     Found) clearly better or worse, and red a fleeing pace, on ticked rows
     only, the row training now included; otherwise a result takes its row's
-    colour. vs Pool is never coloured.
+    colour.
+  - Results are shaded by size (decided 2026-12-08). A clear vs Baseline (or
+    Found) result, and any vs Pool result other than zero (it has no margin),
+    goes from white towards the green or red by its size: fully at 2.0 net
+    harm per fight, on a square-root curve (0.25 a third of the way, 0.5
+    halfway, 1.0 seven tenths), so the usual results of 0.2–0.5 still show
+    against white. A result whose margin is wider than it stays white. vs
+    Baseline and vs Pool share the scale, though vs Pool is the pilot's own
+    net harm, not a difference from the baseline's: zero there means even
+    with the pool.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
@@ -551,12 +560,23 @@ How these are built (`src/training/ppo/league.py`):
   column and the log. Now:
   - It meets only pool versions. The baselines are left to the check that
     ends every turn.
-  - It flies once training has flown at least 8 times its fights since the
-    last panel (`PANEL_TRAINING_MULTIPLE`), so it costs about an eighth of
-    training whatever the turn's length: about every third turn of 10
-    iterations, every turn of 30. A ship's first panel and its last turn of a
-    run always fly one, so a run ends with a fresh reading. Otherwise the log
-    says about when the next is due, and the screen keeps the latest.
+  - It flies on the turn that reaches a multiple of 30 iterations
+    (`PANEL_EVERY`), rounded up to whole turns so it lands on the multiples:
+    30 for turns of 5, 10 or 15, 35 for turns of 7, 40 for turns of 20 (every
+    turn ends on a multiple of the turn). A ship's first turn and its last
+    turn of a run always fly one, so vs Pool has a value from the start and
+    a run ends with a fresh reading. Otherwise the log says when the next is
+    due, and the screen keeps the latest; vs Pool's tooltip gives the
+    interval. A ship resumed at an odd count (37, from an earlier run's
+    last turn) flies its next on the turn that passes the next multiple.
+  - The interval replaced a budget (decided 2026-12-08, the same day): a
+    panel once training had flown 8 times its fights since the last. The
+    panel grows with the pool, so its interval wandered from every turn to
+    27 or 38 iterations, rounded up to turns, and the screen couldn't say
+    when. At a full pool (25 ships' 5 versions, 8 fights each, about 1,000
+    fights; 1,400 with the kept versions) a panel every 30 iterations costs
+    an eighth to a sixth of the 9,000 training fights between them, about
+    what the budget did; less early on.
 
 ### D9. The user plays against the Yehat before the other 24 ships train
 

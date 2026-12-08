@@ -491,11 +491,11 @@ class TrainingScreenTests(unittest.TestCase):
         check = {"net_difference": 0.42, "net_half_width": 0.2, "by_opponent": {"Spathi": [1.1, 0.4], "Vux": [-0.2, 0.3]}}
         before, result, clear, after = train_pilots.exploiter_found("Orz", check)
         self.assertEqual(before + result + after, "Orz: +0.42 ±0.20, best vs Spathi +1.10")
-        self.assertEqual(clear, ui.BRIGHT_GREEN)
+        self.assertEqual(clear, train_pilots.result_color(0.42, 0.2))
         unclear = {"net_difference": 0.05, "net_half_width": 0.2}
         self.assertEqual(train_pilots.exploiter_found("Orz", unclear), ("Orz: ", "+0.05 ±0.20", None, ""))
         self.assertEqual(train_pilots.exploiter_found("Orz", {}), ("Orz: ", "-", None, ""))
-        # Drawn from vs Baseline, one piece after another, only the result in green.
+        # Drawn from vs Baseline, one piece after another, only the result shaded green.
         screen = train_pilots.TrainingScreen(self.surface)
         screen.exploiter_check = ("Orz", check)
         drawn = []
@@ -507,7 +507,32 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(orz[1], screen.columns["harm"])
         self.assertEqual(result[1], orz[1] + train_pilots._advance(orz[0], "Orz: "))
         self.assertEqual(best[1], result[1] + train_pilots._advance(orz[0], "+0.42 ±0.20"))
-        self.assertEqual((orz[2], result[2], best[2]), (ui.WHITE, ui.BRIGHT_GREEN, ui.WHITE))
+        self.assertEqual((orz[2], result[2], best[2]), (ui.WHITE, clear, ui.WHITE))
+
+    def test_results_shade_from_white_to_green_or_red_by_size_unless_unclear(self):
+        from src.UI import ui
+
+        color = train_pilots.result_color
+        full = train_pilots.RESULT_FULL_COLOR
+        # Unclear (the margin reaches past zero) or zero: the row's colour.
+        self.assertIsNone(color(0.15, 0.2))
+        self.assertIsNone(color(-0.2, 0.2))
+        self.assertIsNone(color(0.0))
+        # Fully green or red at the full size and beyond.
+        self.assertEqual(color(full), ui.BRIGHT_GREEN)
+        self.assertEqual(color(3 * full, 0.2), ui.BRIGHT_GREEN)
+        self.assertEqual(color(-full), ui.RED)
+        # Halfway at a quarter of it (a square-root curve), whatever the margin.
+        self.assertEqual(color(full / 4), (202, 255, 178))
+        self.assertEqual(color(-full / 4, 0.1), (255, 128, 128))
+        # Bigger results are further from white.
+        greens = [color(value) for value in (0.05, 0.25, 0.5, 1.0, 1.5, 2.0)]
+        reds = [color(-value) for value in (0.05, 0.25, 0.5, 1.0, 1.5, 2.0)]
+        self.assertEqual(greens, sorted(greens, key=lambda shade: -shade[2]))
+        self.assertEqual(len(set(greens)), len(greens))
+        self.assertEqual(reds, sorted(reds, key=lambda shade: -shade[1]))
+        self.assertEqual(len(set(reds)), len(reds))
+        self.assertTrue(all(shade[0] == 255 for shade in reds))
 
     def test_hovering_a_pace_names_the_opponents_it_is_quiet_against(self):
         from src.training.ppo.schedule import ShipProgress
@@ -595,22 +620,26 @@ class TrainingScreenTests(unittest.TestCase):
         def row(ship):
             return rows[screen._row_rect(screen.order.index(ship)).top]
 
-        # Training: white like any ticked row, a clear result green and a
-        # fleeing pace red; vs Pool is never coloured. A yellow border marks it.
+        # Training: white like any ticked row, a clear result and vs Pool
+        # shaded green by their size and a fleeing pace red. A yellow border marks it.
         yehat = row("Yehat")
-        for column in ("ship", "state", "iterations", "panel", "time", "remaining"):
+        for column in ("ship", "state", "iterations", "time", "remaining"):
             self.assertEqual(yehat[column][1], ui.WHITE, column)
         for ship, outlined in (("Yehat", True), ("Vux", False)):
             rect = screen._row_rect(screen.order.index(ship))
             edge = self.surface.get_at((rect.centerx, rect.bottom - 1))
             self.assertEqual(tuple(edge[:3]) == train_pilots.ACTIVE_BORDER, outlined, ship)
-        self.assertEqual((yehat["harm"][1], yehat["pace"][1]), (ui.BRIGHT_GREEN, ui.RED))
+        shaded = train_pilots.result_color
+        self.assertEqual(
+            (yehat["harm"][1], yehat["panel"][1], yehat["pace"][1]),
+            (shaded(0.5, 0.1), shaded(0.3), ui.RED),
+        )
         # Only the pilot's pace is red: the baseline's, in parentheses, is not a verdict.
         self.assertEqual(yehat["pace:1"], (" (11.0)", ui.WHITE))
         # A ticked row is white, with red for a result clearly worse.
         vux, arilou = row("Vux"), row("Arilou")
         self.assertEqual({color for _text, color in vux.values()}, {ui.WHITE})
-        self.assertEqual(arilou["harm"][1], ui.RED)
+        self.assertEqual(arilou["harm"][1], shaded(-0.5, 0.1))
         # An unticked row is grey throughout, its results kept but not coloured.
         spathi = row("Spathi")
         self.assertEqual(spathi["harm"][0], "-0.50 ±0.10")
@@ -705,6 +734,24 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(screen.locked)
         self.assertEqual(shown(screen, "ship"), [train_pilots.SHIP_LOCKED_TOOLTIP])
 
+    def test_vs_pools_heading_says_how_often_the_panel_flies_at_the_turn_length_set(self):
+        def shown(screen):
+            with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect("panel").center), \
+                    mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
+                screen.draw()
+            return [call.args[2] for call in draw.call_args_list]
+
+        for turn, every in ((10, 30), (20, 40), (7, 35)):
+            save_schedule(Schedule(ships=("Vux",), turn_iterations=turn))
+            screen = train_pilots.TrainingScreen(self.surface)
+            [text] = shown(screen)
+            self.assertIn(f"every {every} iterations", text)
+            self.assertIn("first turn", text)
+            self.assertIn("last turn of a run", text)
+        # It follows the slider before a run starts.
+        screen.turn_slider.value = 25
+        self.assertIn("every 50 iterations", shown(screen)[0])
+
 
 class ServiceTests(unittest.TestCase):
     def test_an_empty_schedule_reports_and_stops(self):
@@ -796,8 +843,8 @@ class ServiceTests(unittest.TestCase):
             def run(self, pool, **options):
                 pass
 
-            def end_turn(self, pool, *, last=False):
-                lasts.append(last)
+            def end_turn(self, pool, *, last=False, every=None):
+                lasts.append((last, every))
 
             def close(self):
                 pass
@@ -807,7 +854,8 @@ class ServiceTests(unittest.TestCase):
                 service._ship_turn(Step(MAIN, "Yehat", end), schedule_file, None, None, None, lambda _: None,
                                    None, lambda: False)
 
-        self.assertEqual(lasts, [False, True])
+        # Turns of 10: a panel every 30 iterations.
+        self.assertEqual(lasts, [(False, 30), (True, 30)])
 
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})

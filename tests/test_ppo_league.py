@@ -273,14 +273,14 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertEqual(progress.panel["pool_newer"], 0.25)
         self.assertNotIn("results", progress.panel)
 
-        # Too soon for another snapshot; the panel, due, still flies.
+        # Too soon for another snapshot; the panel, due (12 to 21 passes 20), still flies.
         training.state["iteration"] += league.SNAPSHOT_EVERY - 1
-        training.end_turn(FakeWorkers())
+        training.end_turn(FakeWorkers(), every=10)
         self.assertEqual(len(self.pool.entries("Yehat")), 1)
         self.assertEqual(len(training.state["panels"]), 2)
 
-    def test_the_panel_flies_once_training_has_flown_eight_times_its_fights(self):
-        from src.training.ppo import trainer
+    def test_the_panel_flies_on_multiples_of_its_interval_and_on_first_and_last_turns(self):
+        from src.training.ppo.schedule import PANEL_EVERY
 
         pilot = random_pilot(width=8)
         for ship in SHIP_TYPE_CATALOG_ORDER:
@@ -290,35 +290,52 @@ class TrainerLeagueTests(TrainerTestCase):
         training = self.trained(iteration=100)
         training.log = lines.append
         per_pairing = len(league.PANEL_SEEDS) * 4
-
-        # The first panel flies; the Yehat's snapshot pushes its oldest out.
-        self.assertIsNotNone(training.end_turn(FakeWorkers()))
         fights = len(SHIP_TYPE_CATALOG_ORDER) * league.POOL_VERSIONS * per_pairing
-        multiple = league.PANEL_TRAINING_MULTIPLE
-        every = -(-multiple * fights // trainer.FIGHTS_PER_ITERATION)
-        self.assertEqual(every, 27)
+        self.assertEqual(PANEL_EVERY, 30)
 
-        # Turns of 10 fly the panel every third turn; the rest only snapshot.
+        # The first panel flies, though 100 is no multiple; the Yehat's
+        # snapshot pushes its oldest out.
+        self.assertIsNotNone(training.end_turn(FakeWorkers(), every=30))
+
+        # Turns of 10 fly it on the turns that reach 120 and 150; the rest only snapshot.
         flown = []
         for _turn in range(6):
             training.state["iteration"] += 10
             workers = FakeWorkers()
-            flown.append(training.end_turn(workers) is not None)
+            flown.append(training.end_turn(workers, every=30) is not None)
             self.assertEqual(self.pool.newest("Yehat").iteration, training.iteration)
             self.assertEqual(len(workers.jobs), fights if flown[-1] else 0)
-        self.assertEqual(flown, [False, False, True, False, False, True])
-        self.assertIn("Yehat panel waits until about iteration 127", lines)
+        self.assertEqual(flown, [False, True, False, False, True, False])
+        self.assertIn("Yehat panel waits until iteration 180", lines)
         # A skipped panel still saves the turn: the screen shows the last one.
         self.assertEqual(self.training().state["last_snapshot"], 160)
-        self.assertEqual(read_progress("Yehat", self.repository.user_dir).panel["iteration"], 160)
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).panel["iteration"], 150)
 
         # The run's last turn always flies one, but never twice at an iteration.
+        training.state["iteration"] += 7
+        self.assertIsNotNone(training.end_turn(FakeWorkers(), last=True, every=30))
+        self.assertIsNone(training.end_turn(FakeWorkers(), last=True, every=30))
+        # Resumed at 167, the next flies on the turn that passes 180.
         training.state["iteration"] += 10
-        self.assertIsNotNone(training.end_turn(FakeWorkers(), last=True))
-        self.assertIsNone(training.end_turn(FakeWorkers(), last=True))
-        # A turn of 30 flies one every turn.
-        training.state["iteration"] += 30
+        self.assertIsNone(training.end_turn(FakeWorkers(), every=30))
+        training.state["iteration"] += 10
+        self.assertIsNotNone(training.end_turn(FakeWorkers(), every=30))
+        # Left out, the interval is PANEL_EVERY.
+        training.state["iteration"] = 209
+        self.assertIsNone(training.end_turn(FakeWorkers()))
+        training.state["iteration"] = 210
         self.assertIsNotNone(training.end_turn(FakeWorkers()))
+
+    def test_the_panel_interval_is_rounded_up_to_whole_turns(self):
+        from src.training.ppo.schedule import TURN_ITERATIONS_RANGE, panel_interval
+
+        self.assertEqual(
+            [panel_interval(turn) for turn in (5, 6, 7, 10, 15, 20, 25, 30, 40, 50)],
+            [30, 30, 35, 30, 30, 40, 50, 30, 40, 50],
+        )
+        for turn in range(TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1] + 1):
+            self.assertEqual(panel_interval(turn) % turn, 0, turn)
+            self.assertGreaterEqual(panel_interval(turn), 30, turn)
 
     def test_an_iteration_records_how_the_pilot_did_against_each_opponent(self):
         self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=5)
@@ -358,7 +375,7 @@ class TrainerLeagueTests(TrainerTestCase):
             self.assertIsNotNone(training.end_turn(workers))
             flew_kept.append(any(job.opponent.pilot_path == str(kept) for job in workers.jobs))
             # Far enough on for the next panel to be due.
-            training.state["iteration"] += 10
+            training.state["iteration"] += 30
 
         self.assertEqual(flew_kept, [True] + [False] * (league.PANEL_KEPT_EVERY - 1) + [True])
         self.assertIsNotNone(training.state["panels"][0]["pool_kept"])

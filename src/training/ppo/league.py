@@ -7,7 +7,7 @@ iterations apart, so its pool reaches back through its history and later
 pilots can't forget how to beat what it used to do. A pilot's training
 fights are about half against baselines and half against pool versions of
 the opponent ship, drawn with harder ones (where the pilot has been doing
-worst) more often. Every few turns (``PANEL_TRAINING_MULTIPLE``) the pilot
+worst) more often. Every few turns (``schedule.PANEL_EVERY``) the pilot
 also flies a fixed panel: every newest version, and in every few panels the
 kept older versions too, so going in circles shows up as beating recent
 versions while losing to older ones. The baselines are left to the check
@@ -67,10 +67,6 @@ PANEL_SEEDS = (3000, 3001)
 # The panel flies the kept older versions in every this many of a ship's
 # panels (the first included), which keeps the rest short.
 PANEL_KEPT_EVERY = 3
-# A panel flies once training has flown at least this many times its fights
-# since the last one, so panels cost about an eighth of training whatever
-# the turn's length: every few turns of 10 iterations, every turn of 30.
-PANEL_TRAINING_MULTIPLE = 8
 
 
 @dataclass(frozen=True)

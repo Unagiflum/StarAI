@@ -60,7 +60,7 @@ from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
 # An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
 # joins the opponent pool (spec D8).
-from src.training.ppo.schedule import EXPLOITER_ITERATIONS
+from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY
 from src.training.ppo.rollout import (
     CopyJob,
     Evaluation,
@@ -1205,29 +1205,29 @@ class ShipTraining:
         panels = self.state["panels"]
         return int(panels[-1].get("iteration", 0)) if panels else None
 
-    def panel_due(self, fights: int) -> bool:
-        """Whether a panel of ``fights`` fights is due: training has flown
-        ``PANEL_TRAINING_MULTIPLE`` times as many since the last panel, or
-        there was none (or the pilot started again, below it)."""
+    def panel_due(self, every: int) -> bool:
+        """Whether a panel is due: the pilot has reached a multiple of
+        ``every`` iterations since the last panel, or there was none (or the
+        pilot started again, below it)."""
 
         since = self.panel_iteration()
         if since is None or self.iteration < since:
             return True
-        trained = (self.iteration - since) * FIGHTS_PER_ITERATION
-        return trained >= ppo_league.PANEL_TRAINING_MULTIPLE * int(fights)
+        every = max(1, int(every))
+        return self.iteration // every > since // every
 
-    def next_panel_iteration(self, fights: int) -> int:
-        """About when a panel of ``fights`` fights is next due."""
+    def next_panel_iteration(self, every: int) -> int:
+        """The multiple of ``every`` iterations at which the next panel is due."""
 
-        since = self.panel_iteration() or 0
-        return since + math.ceil(ppo_league.PANEL_TRAINING_MULTIPLE * int(fights) / FIGHTS_PER_ITERATION)
+        every = max(1, int(every))
+        return ((self.panel_iteration() or 0) // every + 1) * every
 
-    def end_turn(self, pool, *, last: bool = False) -> dict[str, Any] | None:
+    def end_turn(self, pool, *, last: bool = False, every: int = PANEL_EVERY) -> dict[str, Any] | None:
         """After a main pilot's turn: snapshot it into the opponent pool if it
-        has moved on enough, then fly the panel if it is due
-        (``panel_due``), or with ``last`` (the ship's last turn of the run)
-        if it has anything new to show. Returns the panel summary, or None
-        if no panel flew."""
+        has moved on enough, then fly the panel if it is due every ``every``
+        iterations (``panel_due``; the schedule's ``panel_interval``), or
+        with ``last`` (the ship's last turn of the run) if it has anything
+        new to show. Returns the panel summary, or None if no panel flew."""
 
         if self.role != ROLE_MAIN or self.pool is None or self.stage != STAGE_PPO:
             return None
@@ -1245,10 +1245,10 @@ class ShipTraining:
         include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
         jobs = ppo_league.panel_jobs(self.ship, path, self.pool, include_kept=include_kept)
         since = self.panel_iteration()
-        due = self.panel_due(len(jobs)) or (last and since != self.iteration)
+        due = self.panel_due(every) or (last and since != self.iteration)
         if not jobs or not due:
             if jobs:
-                self.log(f"{self.ship} panel waits until about iteration {self.next_panel_iteration(len(jobs))}")
+                self.log(f"{self.ship} panel waits until iteration {self.next_panel_iteration(every)}")
             self._spent(began)
             self._save(pilot, note=f"PPO iteration {self.iteration}")
             return None

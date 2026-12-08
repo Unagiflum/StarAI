@@ -15,8 +15,10 @@ survive closing the game. The training log is a file
 that opens the log when clicked.
 
 The row training now has a yellow border; checked rows are white and
-unchecked rows grey. Green and red mark clear results (vs Baseline, the
-exploiters' check) and red a fleeing pace, except on unchecked rows.
+unchecked rows grey. Results (vs Baseline, vs Pool, the exploiters' check)
+shade from white towards green when better and red when worse, the more the
+bigger they are, unless their margin is wider than they are (``result_color``);
+red marks a fleeing pace. Unchecked rows are grey throughout.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from src.training.ppo.schedule import (
     EXPLOITERS_FIRST_AT,
     MAIN,
     RUN_ITERATIONS_RANGE,
+    panel_interval,
     STAGE_DEFAULT,
     TURN_ITERATIONS_RANGE,
     Estimate,
@@ -119,9 +122,11 @@ HEADER_TOOLTIPS = {
         "Net harm per fight (dealt minus taken), minus the baseline script's, in the same "
         "200 fights. ± is the 95% margin."
     ),
+    # {every}: the iterations between panels at the turn length set.
     "panel": (
         "Net harm per fight against the newer half of the opponent pool (every ship's recent pilots), "
-        "from the latest panel, flown every few turns."
+        "from the latest panel. A ship flies one on its first turn, every {every} iterations, "
+        "and on its last turn of a run."
     ),
     "pace": (
         "90th percentile of the pilot's longest spell without pressuring the opponent, in "
@@ -148,6 +153,10 @@ LOCKED_TOOLTIP = (
     "A run is in progress, so its ships and settings are fixed. To change them, pause "
     "the run, then Clear Schedule."
 )
+# A result (net harm per fight) is shaded from white this far towards green
+# or red: fully at RESULT_FULL_COLOR, on a square-root curve so small but
+# clear results still show (0.25 a third of the way, 0.5 halfway).
+RESULT_FULL_COLOR = 2.0
 STATUS_TOOLTIP = "{line}\n\nThe training log's latest line. Click to open the whole log:\n{path}"
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # Read from the end of the log for its latest line.
@@ -245,17 +254,31 @@ def counted_down(estimate: Estimate, since: float) -> float:
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
 
+def result_color(value, half=0.0) -> tuple | None:
+    """The colour of a result of ``value`` net harm per fight with a margin
+    of ``half``: None (the row's colour) when the margin reaches past zero
+    or the result is zero, else white shaded towards green (better) or red
+    (worse) by the result's size (``RESULT_FULL_COLOR``)."""
+
+    value, half = float(value), abs(float(half))
+    if abs(value) <= half or value == 0:
+        return None
+    target = ui.BRIGHT_GREEN if value > 0 else ui.RED
+    share = math.sqrt(min(1.0, abs(value) / RESULT_FULL_COLOR))
+    return tuple(round(white + (end - white) * share) for white, end in zip(ui.WHITE, target))
+
+
 def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
     """The exploiter row's line for ``ship``'s exploiter check, in three
     pieces, such as "ZoqFotPik: ", "+0.06 ±0.14" and ", best vs Earthling
-    +1.42", with the result's colour when it is clear (green, red), else
-    None."""
+    +1.42", with the result's colour when it is clear (``result_color``),
+    else None."""
 
     difference = check.get("net_difference")
     if difference is None:
         return f"{ship}: ", "-", None, ""
     difference, half = float(difference), float(check.get("net_half_width") or 0.0)
-    clear = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else None)
+    clear = result_color(difference, half)
     gains = check.get("by_opponent") if isinstance(check.get("by_opponent"), dict) else {}
     best = None
     for opponent, values in gains.items():
@@ -1067,11 +1090,12 @@ class TrainingScreen:
             if progress.net_difference is not None:
                 difference = float(progress.net_difference)
                 half = float(progress.net_half_width or 0.0)
-                clear = ui.BRIGHT_GREEN if difference - half > 0 else (ui.RED if difference + half < 0 else None)
+                clear = result_color(difference, half)
                 self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._valence(clear, color, ticked))
             pool_net = progress.panel.get("pool_newer") if progress.panel else None
             if pool_net is not None:
-                self._text(f"{float(pool_net):+.2f}", "panel", row, color)
+                pool_net = float(pool_net)
+                self._text(f"{pool_net:+.2f}", "panel", row, self._valence(result_color(pool_net), color, ticked))
             pace = self._pace_label(progress)
             if pace is not None:
                 pilot, baseline, fleeing = pace
@@ -1115,6 +1139,8 @@ class TrainingScreen:
             anchor = self._header_rect(column)
             if column == "ship" and not editable:
                 text = SHIP_LOCKED_TOOLTIP
+            elif column == "panel":
+                text = self.panel_tooltip()
             if anchor.collidepoint(mouse):
                 ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
         if self.status_rect.collidepoint(mouse):
@@ -1179,10 +1205,16 @@ class TrainingScreen:
 
         pygame.draw.rect(self.screen, ACTIVE_BORDER, row, ACTIVE_BORDER_WIDTH)
 
+    def panel_tooltip(self):
+        """vs Pool's heading's tooltip, with the iterations between panels at
+        the turn length set (the run's, while one is under way)."""
+
+        return HEADER_TOOLTIPS["panel"].format(every=panel_interval(int(self.turn_slider.value)))
+
     @staticmethod
     def _valence(clear, color, ticked):
-        """A result's colour: ``clear`` (green or red, when the result is
-        clear) on a checked row, else the row's ``color``."""
+        """A result's colour: ``clear`` (``result_color``, when the result
+        is clear) on a checked row, else the row's ``color``."""
 
         return clear if clear is not None and ticked else color
 
