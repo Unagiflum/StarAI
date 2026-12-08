@@ -486,6 +486,26 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertAlmostEqual(checks[0]["net_difference"], 0.4)
         self.assertIn("found an edge", trainer._exploiter_check_line("Yehat", checks[0]))
 
+    def test_a_pause_cuts_an_exploiters_fights_short_too(self):
+        from src.training.ppo import trainer
+
+        self.trained(iteration=40)
+        exploiter = self.training(role=trainer.ROLE_EXPLOITER)
+        exploiter.iterate(FakeWorkers())
+        saved_at = exploiter.saved_at
+        workers = PausingWorkers(after=1)
+
+        with self.assertRaises(trainer.Paused):
+            exploiter.run(workers, should_abort=workers.paused)
+
+        # One fight came back and the rest were cancelled (2026-12-08: the
+        # exploiter used to fly all of them, then learn from and save them).
+        self.assertEqual(workers.returned, 1)
+        self.assertTrue(workers.closed)
+        self.assertEqual(exploiter.iteration, 1)
+        self.assertEqual(exploiter.saved_at, saved_at)
+        self.assertEqual(self.training(role=trainer.ROLE_EXPLOITER).iteration, 1)
+
     def test_an_exploiter_flies_fights_its_main_pilot_never_flew(self):
         from src.training.ppo import trainer
 

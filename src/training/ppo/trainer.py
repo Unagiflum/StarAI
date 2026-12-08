@@ -1115,9 +1115,10 @@ class ShipTraining:
             for match, (opponent, _name) in zip(matches, opponents)
         ]
         if self.role == ROLE_EXPLOITER:
-            # An exploiter's turn reports its iterations, not its fights.
+            # An exploiter's turn reports its iterations, not its fights. A
+            # pause still cuts the fights short, as a main pilot's.
             self.status("Exploiter", iteration + 1, EXPLOITER_ITERATIONS)
-            fights = list(pool.map(rollout, jobs, chunksize=1))
+            fights = collect(pool, rollout, jobs, self.checks.should_abort)
         else:
             fights = self._fly(pool, rollout, jobs, "Training")
         flown = time.time() - began
