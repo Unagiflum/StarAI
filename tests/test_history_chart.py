@@ -67,6 +67,22 @@ class HistoryChartTests(unittest.TestCase):
             self.chart.handle_event(event)
             self.assertTrue(self.chart.closed)
 
+    def test_dots_are_coloured_as_the_screen_colours_results(self):
+        self.assertTrue(history_chart.verdict((10, 0.3, 0.2)))
+        self.assertFalse(history_chart.verdict((10, -0.3, 0.2)))
+        self.assertIsNone(history_chart.verdict((10, 0.1, 0.2)))
+        # Without a margin, any result but zero is clear.
+        self.assertTrue(history_chart.verdict((10, 0.01)))
+        self.assertIsNone(history_chart.verdict((10, 0.0)))
+        self.assertEqual(self.chart.color((10, 0.1, 0.2)), history_chart.UNCLEAR_COLOR)
+        self.assertIn("not clear", self.chart.point_text((10, 0.1, 0.2)))
+
+    def test_the_summary_gives_the_latest_result_and_the_pilot_flown(self):
+        self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.25)], playable=10)
+        self.assertEqual(self.chart.summary(), "Latest +0.40 ±0.25 at iteration 20   ·   the game flies iteration 10")
+        self.chart.set_data([(30, -0.05)])
+        self.assertEqual(self.chart.summary(), "Latest -0.05 at iteration 30")
+
     def test_an_empty_history_draws(self):
         self.chart.set_data([])
         self.chart.draw(self.surface, mouse=(0, 0))

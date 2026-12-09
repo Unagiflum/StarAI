@@ -222,10 +222,10 @@ CHART_OLDER = {
     "harm": "{count} earlier check{s} scored under an older harm not shown.",
     "panel": "{count} earlier panel{s} scored under an older harm not shown.",
 }
-# A result with a history lights as a button under the mouse, in the
-# buttons' colour, faint enough to read the result through.
-CHART_CELL_COLOR = ui.MENU_BUTTON_COLOR
-CHART_CELL_BORDER = ui.MENU_BUTTON_COLOR_HI
+# A result with a history is a button in the buttons' colour, faint enough
+# to read the result through, and lit under the mouse.
+CHART_CELL_COLORS = ((0, 175, 175, 45), ui.MENU_BUTTON_COLOR)
+CHART_CELL_BORDERS = ((0, 175, 175, 90), ui.MENU_BUTTON_COLOR_HI)
 # Read from the end of the log for its latest line.
 LOG_TAIL_BYTES = 4096
 
@@ -1022,13 +1022,14 @@ class TrainingScreen:
         return progress.check_history if column == "harm" else progress.panel_history
 
     def _result_rect(self, index, column):
-        """Row ``index``'s result in ``column``, as a button: the column's
-        width, inside the row."""
+        """Row ``index``'s result in ``column``, as a button: as wide as the
+        column's widest result, inside the row."""
 
         row = self._row_rect(index)
-        pad = max(2, _advance(self.table_font, "0") // 2)
-        left = self.columns[column] - pad
-        return pygame.Rect(left, row.y + 2, self.right_edges[column] + pad - left, row.height - 4)
+        advance = _advance(self.table_font, "0")
+        pad = max(2, advance // 2)
+        width = len(WIDEST_ENTRIES[column][0]) * advance
+        return pygame.Rect(self.columns[column] - pad, row.y + 2, width + 2 * pad, row.height - 4)
 
     def _charted_at(self, position):
         """The (ship, column) of the result with a history at ``position``, if any."""
@@ -1062,14 +1063,16 @@ class TrainingScreen:
         self.chart.set_data(self._history(ship, column), note=note, playable=playable)
 
     def _draw_result_button(self, index, ship, column, mouse):
-        """A result with a history is a button: lit while the mouse is over it."""
+        """A result with a history is a button, whether training runs or
+        not and its ship is checked or not: lit while the mouse is over it."""
 
-        rect = self._result_rect(index, column)
-        if not rect.collidepoint(mouse) or not self._history(ship, column):
+        if not self._history(ship, column):
             return
+        rect = self._result_rect(index, column)
+        lit = int(rect.collidepoint(mouse))
         fill = pygame.Surface(rect.size, pygame.SRCALPHA)
-        pygame.draw.rect(fill, CHART_CELL_COLOR, fill.get_rect(), border_radius=5)
-        pygame.draw.rect(fill, CHART_CELL_BORDER, fill.get_rect(), 1, border_radius=5)
+        pygame.draw.rect(fill, CHART_CELL_COLORS[lit], fill.get_rect(), border_radius=5)
+        pygame.draw.rect(fill, CHART_CELL_BORDERS[lit], fill.get_rect(), 1, border_radius=5)
         self.screen.blit(fill, rect.topleft)
 
     def _sort_by_name(self):
