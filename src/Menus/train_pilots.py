@@ -64,6 +64,7 @@ from src.training.ppo.schedule import (
     save_schedule,
     schedule_path,
     update_schedule,
+    whole_turns,
 )
 from src.UI import ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
@@ -91,7 +92,7 @@ DELETE_ALL_COLORS = ((150, 60, 0, 75), (150, 60, 0, 255))
 WIDEST_TIME = "9999:59:59"
 RUN_ITERATIONS_SHOWN = 400
 HEADERS = (
-    ("ship", "Ship"), ("state", "State"), ("iterations", "Iterations"),
+    ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
     ("harm", "vs Baseline"), ("panel", "vs Pool"), ("pace", "Pace"),
     ("time", "Time"), ("remaining", "Remaining"),
 )
@@ -102,6 +103,7 @@ RIGHT_ALIGNED = ("time", "remaining")
 # and the rows, and an entry wider than its cell is drawn smaller.
 WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
+    "run": ("99999/99999",),
     "iterations": ("99999/99999",),
     "harm": ("-9.99 ±9.99",),
     "panel": ("-9.99",),
@@ -118,6 +120,8 @@ TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
 # Iteration counts keep their slash in place, with room for 5 digits on
 # each side, both numbers right-aligned so their digits line up.
 ITERATION_DIGITS = 5
+# The columns of iteration counts: the run's, and the ships' all told.
+COUNT_COLUMNS = ("run", "iterations")
 # The least room between columns, in characters.
 COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
@@ -501,8 +505,12 @@ class TrainingScreen:
             self.columns[column] = int(round(x))
             self.right_edges[column] = int(round(x + chars[column] * advance))
             x += chars[column] * advance + gap
-        # The slash of an iteration count, with room for its digits before it.
-        self.slash_x = self.columns["iterations"] + ITERATION_DIGITS * advance
+        # Each count's slash, with room for its digits before it, and where
+        # the digits after it end: from the column's left, under its heading.
+        self.slashes = {column: self.columns[column] + ITERATION_DIGITS * advance for column in COUNT_COLUMNS}
+        self.count_ends = {
+            column: self.slashes[column] + (ITERATION_DIGITS + 1) * advance for column in COUNT_COLUMNS
+        }
 
     def _row_rect(self, index):
         """Row ``index``: -1 the headings, then the ships, the exploiters'
@@ -998,6 +1006,23 @@ class TrainingScreen:
             return "Waiting", ui.WHITE
         return "Paused", ui.WHITE
 
+    def _run_label(self, ship):
+        """A ship's iterations this run, of the run's length (as Run
+        Iterations sets it), counted from its start brought to a whole turn,
+        where the run's first round takes it; None for a ship not in it."""
+
+        plan = self._plan()
+        if ship not in plan.ships:
+            return None
+        done, length = self._run_count(plan, ship)
+        return f"{done}/{length}"
+
+    def _run_count(self, plan, ship) -> tuple[int, int]:
+        progress = self.progress[ship]
+        start = whole_turns(plan.start_of(ship, progress.iteration), plan.turn_iterations)
+        done = progress.iteration if progress.copied else 0
+        return max(0, min(plan.run_length, done - start)), plan.run_length
+
     def _iterations_label(self, ship):
         progress = self.progress[ship]
         plan = self._plan()
@@ -1012,7 +1037,7 @@ class TrainingScreen:
         """The exploiters' row: its name and colour, state, and iterations.
         Training, the state names the ship whose exploiter it is, with the
         iteration under way; waiting, it counts the ships' iterations
-        before the next phase. Iterations count the run's exploiter
+        before the next phase. Its Ship Iterations count the run's exploiter
         iterations, every phase's."""
 
         plan = self._plan()
@@ -1058,12 +1083,15 @@ class TrainingScreen:
         return {ship: progress.iteration if progress.copied else 0 for ship, progress in self.progress.items()}
 
     def _totals(self):
-        """The totals row: iterations done and wanted for the run's ships
-        and exploiters, the run's time (ships and exploiters) and the time
+        """The totals row: the run's iterations done and wanted for its
+        ships; iterations done and wanted for the run's ships and
+        exploiters; the run's time (ships and exploiters) and the time
         left."""
 
         plan = self._plan()
         ships = list(plan.ships)
+        counts = [self._run_count(plan, ship) for ship in ships]
+        run = f"{sum(done for done, _length in counts)}/{sum(length for _done, length in counts)}"
         done = sum(self._done()[ship] for ship in ships)
         wanted = sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
         exploiters = self._exploiter_counts(plan)
@@ -1077,6 +1105,7 @@ class TrainingScreen:
         shown = [value for value in times if value is not None]
         exploiter = self.exploiter_time()
         return {
+            "run": run,
             "iterations": f"{done}/{wanted}",
             "time": format_clock(sum(shown) + (exploiter or 0.0)) if self.schedule.starts else "",
             "remaining": format_clock(remaining) if ships else "-",
@@ -1106,8 +1135,8 @@ class TrainingScreen:
         line up on their slash. Text wider than its cell is drawn smaller.
         ``through`` is the last column the text may run over."""
 
-        if column == "iterations":
-            self._count(text, row, color)
+        if column in COUNT_COLUMNS:
+            self._count(text, column, row, color)
             return
         room = self.right_edges[through or column] - self.columns[column]
         font = self._fitting(lambda font: _advance(font, text) <= room)
@@ -1127,24 +1156,25 @@ class TrainingScreen:
                 self._blit(font, text, left, row, color)
                 left += _advance(font, text)
 
-    def _count(self, text, row, color):
-        """An iteration count, ``done/wanted`` or ``done``, with its slash
-        in the column's place, ``done`` right-aligned to it and ``wanted``
-        to the column's right edge, so every row's digits line up: smaller
-        if its digits overflow their room."""
+    def _count(self, text, column, row, color):
+        """An iteration count in ``column``, ``done/wanted`` or ``done``,
+        with its slash in the column's place, ``done`` right-aligned to it
+        and ``wanted`` to the count's end, so every row's digits line up:
+        smaller if its digits overflow their room."""
 
         before, slash, after = text.partition("/")
-        room_before = self.slash_x - self.columns["iterations"]
-        room_after = self.right_edges["iterations"] - self.slash_x
+        slash_x, end = self.slashes[column], self.count_ends[column]
+        room_before = slash_x - self.columns[column]
+        room_after = end - slash_x
 
         def fits(font):
             return _advance(font, before) <= room_before and _advance(font, slash + after) <= room_after
 
         font = self._fitting(fits)
-        self._blit(font, before, self.slash_x - _advance(font, before), row, color)
+        self._blit(font, before, slash_x - _advance(font, before), row, color)
         if slash:
-            self._blit(font, slash, self.slash_x, row, color)
-            self._blit(font, after, self.right_edges["iterations"] - _advance(font, after), row, color)
+            self._blit(font, slash, slash_x, row, color)
+            self._blit(font, after, end - _advance(font, after), row, color)
 
     def _fitting(self, fits):
         """The table's font, or the largest smaller size that ``fits``."""
@@ -1226,6 +1256,9 @@ class TrainingScreen:
             self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
+            run = self._run_label(ship)
+            if run is not None:
+                self._text(run, "run", row, color)
             iterations = self._iterations_label(ship)
             if iterations is not None:
                 self._text(iterations, "iterations", row, color)

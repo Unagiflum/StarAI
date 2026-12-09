@@ -304,8 +304,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - When every ship reaches its target the run is finished, the log sums it up
   (each ship's iterations and time, the exploiters', the total), and the
   screen unlocks. Its times stay on screen until the next Start, which starts
-  a new run; meanwhile Iterations and Remaining preview the next run as the
-  ticks and sliders stand. A schedule saved before runs (version 1) keeps its
+  a new run; meanwhile the iteration counts and Remaining preview the next
+  run as the ticks and sliders stand. A schedule saved before runs (version 1) keeps its
   ships and settings but starts no run.
 
 - One ship already uses all 24 threads. Each iteration takes about 50 s: 48 s
@@ -361,7 +361,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   baseline. The Yehat prototype is retrained this way, with the new reward
   (D10), rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
-  Iterations, vs Baseline, vs Pool, Pace, Time and Remaining. The headings are
+  Run Iterations, Ship Iterations, vs Baseline, vs Pool, Pace, Time and
+  Remaining. The headings are
   bright yellow on a dark band and explain themselves when hovered.
   - Colours (decided 2026-12-06): ticked rows are white; unticked rows are
     grey throughout, their latest results kept. The row training now (a
@@ -384,11 +385,16 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
     exploiter (iteration of 30).
-  - **Iterations**: done of the ship's target in the run, such as 50/350;
+  - **Run Iterations** (added 2026-12-09): the ship's iterations this run, of
+    the run's length, such as 40/120: the number the Run Iterations slider
+    sets, counted from the ship's start brought to a whole turn. Ships not in
+    the run and the exploiters' row leave it empty; the total sums the ships'.
+  - **Ship Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
     shows its iterations alone. Counts have no thousands commas; the slash
     keeps its place, with room for 5 digits on each side, and both numbers
     are right-aligned, so every row's digits line up, the totals' included.
+    Both counts start at their column's left, under the heading.
   - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
     against the newer pool versions (D8), side by side.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
@@ -408,7 +414,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The exploiters have a row of their own, always last and on their own
   band, with their own tick box (which replaced a Train Exploiters
   checkbox), named just "Exploiter"; its text is coloured like a ship's row.
-  Its Iterations count the run's exploiter iterations, every phase's, such
+  Its Ship Iterations count the run's exploiter iterations, every phase's, such
   as 34/120 (2 phases of 2 ships' 30); an exploiter skipped for want of a
   copy counts as done. While one trains, State names its ship and the
   iteration under way, such as "Vux 5/30" (or the check under way). Otherwise State reads "Waiting (n)", n the ships' training

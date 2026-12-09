@@ -269,6 +269,10 @@ class TrainingScreenTests(unittest.TestCase):
 
         totals = screen._totals()
         self.assertEqual(totals["iterations"], "40/240")
+        # The run's count: each ship's 100 from its start, none trained yet.
+        self.assertEqual(totals["run"], "0/200")
+        self.assertEqual(screen._run_label("Yehat"), "0/100")
+        self.assertIsNone(screen._run_label("Spathi"))
         self.assertEqual(totals["time"], "01:01:05")
         # Yehat: 100 iterations at its 60 s; Vux: a copy at Yehat's 600 s
         # and 100 iterations at the average 60 s.
@@ -279,6 +283,23 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen._iterations_label("Spathi"), "30")
         self.assertIsNone(screen.ship_time("Spathi"))
         self.assertEqual(screen.ship_time("Yehat"), 3600.0)
+
+    def test_the_run_column_counts_from_each_ships_start_brought_to_a_whole_turn(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=100, exploiters=False)
+        save_schedule(schedule.start_run({"Yehat": 47, "Vux": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 48)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 20)
+        # The first round only brings the Yehat to 50: none of its run yet.
+        self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Yehat")), ("0/100", "48/150"))
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 73)
+
+        self.assertEqual(screen._run_label("Yehat"), "23/100")
+        self.assertEqual(screen._run_label("Vux"), "20/100")
+        self.assertEqual(screen._totals()["run"], "43/200")
+        screen.draw()
 
     def test_a_turn_under_way_counts_its_ships_time_every_second(self):
         schedule = Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 100)
@@ -367,6 +388,8 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIn("Run changed to 80 iterations a ship (was 120).", screen.log_lines)
         self.assertIn("Run changed to 80 iterations a ship (was 120).",
                       log_path(schedule_path()).read_text(encoding="utf-8"))
+        # The table's Run Iterations column counts to the same length.
+        self.assertEqual(screen._run_label("Vux"), "0/80")
         screen.draw()
 
     def test_the_fight_controls_lead_the_strip_and_everything_fits_in_one_row(self):
@@ -598,23 +621,28 @@ class TrainingScreenTests(unittest.TestCase):
 
         screen.screen = mock.Mock(blit=blit)
         row = screen._row_rect(0)
-        right = screen.right_edges["iterations"]
-        for text in ("9/200", "121/200", "99999/99999", "30"):
+        digit = train_pilots._advance(font, "0")
+        for column in ("run", "iterations"):
+            slash, end = screen.slashes[column], screen.count_ends[column]
+            for text in ("9/200", "121/200", "99999/99999", "30"):
+                drawn.clear()
+                screen._text(text, column, row)
+                done, _slash, wanted = text.partition("/")
+                # Both numbers end in the same place on every row.
+                self.assertEqual(drawn[0][2] + train_pilots._advance(font, done), slash)
+                if wanted:
+                    self.assertEqual(drawn[1][2], slash)
+                    self.assertEqual(drawn[2][2] + train_pilots._advance(font, wanted), end)
+                    self.assertEqual(drawn[2][1], font.get_height())
+            # From the column's left, under its heading, and within it.
+            self.assertEqual(slash - screen.columns[column], 5 * digit)
+            self.assertEqual(end - slash, 6 * digit)
+            self.assertLessEqual(end, screen.right_edges[column])
             drawn.clear()
-            screen._text(text, "iterations", row)
-            done, _slash, wanted = text.partition("/")
-            # Both numbers end in the same place on every row.
-            self.assertEqual(drawn[0][2] + train_pilots._advance(font, done), screen.slash_x)
-            if wanted:
-                self.assertEqual(drawn[1][2], screen.slash_x)
-                self.assertEqual(drawn[2][2] + train_pilots._advance(font, wanted), right)
-                self.assertEqual(drawn[2][1], font.get_height())
-        self.assertEqual(screen.slash_x - screen.columns["iterations"], 5 * train_pilots._advance(font, "0"))
-        drawn.clear()
-        screen._text("123456/200000", "iterations", row)
-        self.assertEqual(drawn[1][2], screen.slash_x)
-        self.assertLess(drawn[0][1], font.get_height())
-        self.assertLessEqual(drawn[0][0], screen.slash_x - screen.columns["iterations"])
+            screen._text("123456/200000", column, row)
+            self.assertEqual(drawn[1][2], slash)
+            self.assertLess(drawn[0][1], font.get_height())
+            self.assertLessEqual(drawn[0][0], slash - screen.columns[column])
 
     def test_waiting_exploiters_count_the_iterations_before_their_phase(self):
         from src.training.ppo.schedule import ShipProgress
@@ -805,6 +833,7 @@ class TrainingScreenTests(unittest.TestCase):
         exploiters = self.drawn_texts(screen)[screen._exploiter_rect().top]
         self.assertEqual({color for _text, color in exploiters.values()}, {train_pilots.INACTIVE_COLOR})
         self.assertNotIn("iterations", exploiters)
+        self.assertNotIn("run", exploiters)
         self.assertEqual(screen._totals()["iterations"], "0/200")
 
     def test_the_exploiters_row_and_the_total_count_the_runs_exploiter_iterations(self):
