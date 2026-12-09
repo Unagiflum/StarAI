@@ -291,6 +291,16 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   delete buttons are locked, and hovering over them says so. Clear Schedule
   (confirmed) ends the run: it unticks every ship and sets the run's times to
   zero, but keeps every pilot and its iterations. Delete All also clears it.
+- Only the run's length can change while it is under way (decided
+  2026-12-09). Run Iterations then moves in whole turns, up freely, and down
+  no further than the round after the one under way, so every ship's end
+  stays ahead of it and none has flown what would have been its last turn.
+  Targets, Remaining and the exploiter phases follow: phases past a shorter
+  run's end fall away, and a longer run gains its phases as it reaches them.
+  The change is made when the slider is let go, and logged. The screen and
+  the training process each hold the schedule (a lock file beside it) while
+  they read, change and save it, and a ship's turn decides whether it was
+  the ship's last (for its panel) as the run stands when the turn ends.
 - When every ship reaches its target the run is finished, the log sums it up
   (each ship's iterations and time, the exploiters', the total), and the
   screen unlocks. Its times stay on screen until the next Start, which starts

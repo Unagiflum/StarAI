@@ -337,6 +337,38 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, screen._exploiter_check_rect().center)
         self.assertFalse(screen.exploiters)
 
+    def test_a_runs_length_can_change_while_it_is_under_way_but_not_end_before_the_next_round(self):
+        from src.training.ppo.schedule import log_path, schedule_path
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200, exploiters=False)
+        save_schedule(replace(schedule.start_run({"Yehat": 0, "Vux": 0}), round=7, next_index=1))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        slider = screen.run_slider
+        self.assertTrue(slider.enabled)
+        self.assertFalse(screen.turn_slider.enabled)
+        self.assertEqual((slider.value, slider.step, slider.floor), (200, 10, 80))
+        text, _rect, _width = screen._strip_tooltip(slider.rect.center)
+        self.assertIn("80 iterations", text)
+
+        # Dragging shows the run it would be, and changes it when let go.
+        handle = slider.get_handle_rect().center
+        to = (slider.value_to_position(120), handle[1])
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=handle))
+        screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=to, rel=(0, 0), buttons=(1, 0, 0)))
+        self.assertEqual(screen._plan().target("Vux"), 120)
+        self.assertEqual(load_schedule().run_length, 200)
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=to))
+        self.assertEqual(load_schedule().run_length, 120)
+
+        # The far left of the track goes no lower than the round after this one.
+        self.click(screen, (slider.line_rect.x + 1, slider.line_rect.centery))
+        self.assertEqual((load_schedule().run_length, slider.value), (80, 80))
+        self.assertIn("Run changed to 80 iterations a ship (was 120).", screen.log_lines)
+        self.assertIn("Run changed to 80 iterations a ship (was 120).",
+                      log_path(schedule_path()).read_text(encoding="utf-8"))
+        screen.draw()
+
     def test_the_fight_controls_lead_the_strip_and_everything_fits_in_one_row(self):
         screen = train_pilots.TrainingScreen(self.surface)
         controls = [
@@ -972,6 +1004,40 @@ class ServiceTests(unittest.TestCase):
 
         # Turns of 10: a panel every 30 iterations.
         self.assertEqual(lasts, [(False, 30), (True, 30)])
+
+    def test_a_turn_knows_whether_it_was_the_last_from_the_run_as_it_ends(self):
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import MAIN, Step, update_schedule
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        schedule_file = Path(directory.name) / "pilot_training.json"
+        save_schedule(Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=200).start_run({"Yehat": 0}),
+                      schedule_file)
+        lasts = []
+
+        class Training:
+            stage, iteration, saved_at = "ppo", 0, None
+
+            def __init__(self, *args, **options):
+                pass
+
+            def run(self, pool, **options):
+                # The screen shortens the run while the turn trains.
+                update_schedule(lambda schedule: schedule.with_run_length(10), schedule_file)
+
+            def end_turn(self, pool, *, last=False, every=None):
+                lasts.append(last)
+
+            def close(self):
+                pass
+
+        with mock.patch.object(trainer, "ShipTraining", Training):
+            service._ship_turn(Step(MAIN, "Yehat", 10), schedule_file, None, None, None, lambda _: None,
+                               None, lambda: False)
+
+        self.assertEqual(lasts, [True])
+        self.assertEqual(load_schedule(schedule_file).next_index, 1)
 
     def test_turns_and_exploiters_train_under_the_schedules_pace_rule(self):
         from src.training.ppo import trainer

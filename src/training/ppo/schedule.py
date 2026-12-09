@@ -9,6 +9,12 @@ ahead. The first round only brings each ship to a multiple of the turn, so
 after it every ship has the same iterations left and they all finish in the
 same round.
 
+A run's length can change while it is under way, in whole turns, but never
+to end before the round after the one under way (``shortest_run``): every
+ship's end stays ahead of it, so no ship has already flown what would have
+been its last turn. Exploiter phases follow: those past a shorter run's end
+fall away, and a longer run gains its phases as it reaches them.
+
 Exploiter phases (spec D8) come after the round in which the run reaches
 ``EXPLOITERS_FIRST_AT`` iterations, then after every ``EXPLOITERS_EVERY``
 more, but never after the last round: every checked ship's exploiter trains
@@ -21,14 +27,14 @@ The schedule and its place survive closing the game: it lives in
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 import math
 from pathlib import Path
 from typing import Any
 
 import src.const as const
-from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
+from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, file_lock, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import HARM_VERSION
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
@@ -189,6 +195,32 @@ class Schedule:
     @property
     def last_round(self) -> int:
         return self.run_length // max(1, int(self.turn_iterations))
+
+    @property
+    def shortest_run(self) -> int:
+        """The fewest iterations a ship can get in the run under way: whole
+        turns through the round after the one under way, so every ship's end
+        stays ahead of where it has trained to. In the run's last round that
+        is more than the run already has: then it can only grow."""
+
+        turn = max(1, int(self.turn_iterations))
+        return min(self.run_length, (self.round + 1) * turn)
+
+    def with_run_length(self, iterations: int) -> "Schedule":
+        """The run under way with ``iterations`` a ship, in whole turns:
+        rounded to the nearest turn, within ``RUN_ITERATIONS_RANGE``, and no
+        fewer than ``shortest_run``. Not in a run, just the setting."""
+
+        low, high = RUN_ITERATIONS_RANGE
+        try:
+            wanted = max(low, min(high, int(iterations)))
+        except (TypeError, ValueError):
+            return self
+        if not self.in_run:
+            return replace(self, run_iterations=wanted)
+        turn = max(1, int(self.turn_iterations))
+        wanted = max(turn, min(high // turn * turn, round(wanted / turn) * turn))
+        return replace(self, run_iterations=max(self.shortest_run, wanted))
 
     def with_ships(self, ships: Sequence[str]) -> "Schedule":
         ships = tuple(ship for ship in dict.fromkeys(ships) if ship in SHIP_TYPE_CATALOG_ORDER)
@@ -461,6 +493,25 @@ def load_schedule(path: Path | None = None) -> Schedule:
 
 def save_schedule(schedule: Schedule, path: Path | None = None) -> None:
     atomic_write_json(Path(path or schedule_path()), schedule.to_json())
+
+
+def schedule_lock(path: Path | None = None):
+    """Hold the schedule while it is read, changed and saved. During a run
+    the training process and the screen (changing the run's length) both
+    change it; each holds this so neither saves over the other's change."""
+
+    path = Path(path or schedule_path())
+    return file_lock(path.with_name(path.name + ".lock"))
+
+
+def update_schedule(change: Callable[[Schedule], Schedule], path: Path | None = None) -> Schedule:
+    """Load the schedule, ``change`` it and save it, holding it throughout
+    (``schedule_lock``); the schedule saved."""
+
+    with schedule_lock(path):
+        schedule = change(load_schedule(path))
+        save_schedule(schedule, path)
+    return schedule
 
 
 @dataclass(frozen=True)

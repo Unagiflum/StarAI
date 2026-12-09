@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -81,6 +82,66 @@ def atomic_write_json(path: Path, value: Any) -> None:
                 temporary_path.unlink()
             except OSError:
                 pass
+
+
+# How long ``file_lock`` waits for another process to let go.
+LOCK_WAIT_SECONDS = 5.0
+LOCK_RETRY_SECONDS = 0.01
+
+
+@contextmanager
+def file_lock(path: Path, wait: float = LOCK_WAIT_SECONDS) -> Iterator[bool]:
+    """Hold ``path`` (a lock file, made if missing) against other processes
+    for the ``with`` block. It yields whether the lock was got: after
+    ``wait`` seconds it goes ahead without it rather than hang, as a lock is
+    only ever held for a read and a write. The system lets go of a lock when
+    its process ends, so a crash leaves none behind."""
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a+b")
+    locked = False
+    try:
+        deadline = time.monotonic() + max(0.0, float(wait))
+        while True:
+            try:
+                _lock_file(handle)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(LOCK_RETRY_SECONDS)
+        yield locked
+    finally:
+        if locked:
+            try:
+                _unlock_file(handle)
+            except OSError:
+                pass
+        handle.close()
+
+
+if os.name == "nt":
+    import msvcrt
+
+    def _lock_file(handle) -> None:
+        # Both sides lock the file's first byte.
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock_file(handle) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _lock_file(handle) -> None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock_file(handle) -> None:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def atomic_copy_file(source: Path, destination: Path) -> None:

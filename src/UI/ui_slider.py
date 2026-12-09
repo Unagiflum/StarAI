@@ -50,6 +50,9 @@ class Slider:
             if len(self.values) < 2 or start_val not in self.values:
                 raise ValueError("Slider values must contain the starting value")
 
+        # The lowest value the slider can be moved to, when it can't go as
+        # low as its scale: the scale stays, and the part below is shaded.
+        self.floor = None
         self.dragging = False
         self.bg_color = (*bg_color, 255) if len(bg_color) == 3 else bg_color
         self.hover_color = (*hover_color, 255) if len(hover_color) == 3 else hover_color
@@ -79,7 +82,10 @@ class Slider:
             return self.values[index]
         value = self.min_val + ratio * (self.max_val - self.min_val)
         value = round(value / self.step) * self.step
-        return max(self.min_val, min(self.max_val, value))
+        return self._above_floor(max(self.min_val, min(self.max_val, value)))
+
+    def _above_floor(self, value):
+        return value if self.floor is None else max(self.floor, value)
 
     def adjust_value(self, increment):
         if self.values is not None:
@@ -89,7 +95,7 @@ class Slider:
             self.handle_x = self.value_to_position(self.value)
             return
         new_value = self.value + (self.step if increment else -self.step)
-        self.value = max(self.min_val, min(self.max_val, new_value))
+        self.value = self._above_floor(max(self.min_val, min(self.max_val, new_value)))
         self.handle_x = self.value_to_position(self.value)
 
     def handle_event(self, event, sound_manager=None):
@@ -151,6 +157,10 @@ class Slider:
 
         # Draw slider line and handle
         pygame.draw.rect(surface, ui.SLIDER_LINE, self.line_rect)
+        if self.floor is not None and self.values is None and self.floor > self.min_val:
+            below = self.line_rect.copy()
+            below.width = max(0, min(self.line_rect.width, self.value_to_position(self.floor) - self.line_rect.x))
+            pygame.draw.rect(surface, ui.DARK_GREY, below)
         pygame.draw.circle(
             surface,
             ui.HANDLE_COLOR if self.enabled else ui.GREY,

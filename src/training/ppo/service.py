@@ -14,6 +14,11 @@ Every log line also goes to ``pilot_training.log`` beside the schedule, and
 each step's time adds up in the schedule: the ship's, or the exploiters'. A
 dropped step's time is not counted: the run's times are of work kept.
 
+The screen can change the run's length while this trains it, so every read,
+change and save of the schedule here holds it (``schedule_lock``), and a
+ship's turn reads the schedule again when it ends to know whether it was the
+ship's last.
+
 Messages to the screen are dictionaries with a ``kind``:
 
 - ``log``: ``text``, a line for the log.
@@ -53,14 +58,10 @@ def run_schedule(
 ) -> None:
     """Train the schedule's run until it is finished or ``stop`` is set."""
 
-    from src.training.ppo.schedule import log_path
-
     schedule_file = Path(schedule_file)
-    log_file = log_path(schedule_file)
 
     def log(text: str) -> None:
-        stamp = time.strftime("%Y-%m-%d %H:%M")
-        _append_log(log_file, [f"{stamp} {line}" for line in str(text).splitlines() or [""]])
+        write_log(schedule_file, text)
         _post(messages, kind="log", text=f"{time.strftime('%H:%M')} {text}")
 
     error = None
@@ -71,6 +72,15 @@ def run_schedule(
         log(f"Training stopped by an error:\n{error}")
     finally:
         _post(messages, kind="stopped", error=error)
+
+
+def write_log(schedule_file, text: str) -> None:
+    """Add ``text`` to the training log beside ``schedule_file``, dated."""
+
+    from src.training.ppo.schedule import log_path
+
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    _append_log(log_path(schedule_file), [f"{stamp} {line}" for line in str(text).splitlines() or [""]])
 
 
 def _append_log(path: Path, lines) -> None:
@@ -128,7 +138,7 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
     from src.training.model_registry import PilotRepository
     from src.training.ppo import trainer
     from src.training.ppo.league import OpponentPool
-    from src.training.ppo.schedule import EXPLOITER, load_schedule, read_progress, save_schedule
+    from src.training.ppo.schedule import EXPLOITER, load_schedule, read_progress, save_schedule, schedule_lock
     from src.training.windows_qos import request_current_process_below_normal_priority
 
     request_current_process_below_normal_priority()
@@ -144,15 +154,16 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
 
     with trainer.open_pool(workers) as pool:
         while not stopping():
-            schedule = load_schedule(schedule_file)
-            if not schedule.ships:
-                log("No ships are scheduled.")
-                return
-            done = iterations(schedule)
-            if not schedule.in_run:
-                schedule = schedule.start_run(done)
-            step, schedule = schedule.next_step(done)
-            save_schedule(schedule, schedule_file)
+            with schedule_lock(schedule_file):
+                schedule = load_schedule(schedule_file)
+                if not schedule.ships:
+                    log("No ships are scheduled.")
+                    return
+                done = iterations(schedule)
+                if not schedule.in_run:
+                    schedule = schedule.start_run(done)
+                step, schedule = schedule.next_step(done)
+                save_schedule(schedule, schedule_file)
             if step is None:
                 log("Every scheduled ship has reached its target.")
                 log(run_summary(schedule, done))
@@ -167,14 +178,14 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
 def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping) -> None:
     """A ship's turn to ``step.end``, ending with its panel when one is due
     (every ``panel_interval`` iterations, and always on its last turn of the
-    run); a pause leaves it to finish next time."""
+    run, as the run stands when the turn ends); a pause leaves it to finish
+    next time."""
 
     from src.training.ppo import trainer
-    from src.training.ppo.schedule import load_schedule, panel_interval, save_schedule
+    from src.training.ppo.schedule import load_schedule, panel_interval, update_schedule
 
     ship = step.ship
     schedule = load_schedule(schedule_file)
-    last = step.end >= schedule.target(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN, seconds=schedule.seconds.get(ship, 0.0))
     began = time.time()
     ended = False
@@ -198,6 +209,8 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
             _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
             if not stopping():
+                # The run's length may have changed during the turn.
+                last = step.end >= load_schedule(schedule_file).target(ship)
                 training.end_turn(pool, last=last, every=panel_interval(schedule.turn_iterations))
                 _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
                 ended = True
@@ -207,8 +220,12 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
         if training is not None:
             training.close()
         seconds = time.time() - began if ended else useful_seconds(began, training, f"{ship}'s", log)
-        schedule = load_schedule(schedule_file).add_seconds(ship, seconds)
-        save_schedule(schedule.turn_done() if ended else schedule, schedule_file)
+
+        def counted(schedule):
+            schedule = schedule.add_seconds(ship, seconds)
+            return schedule.turn_done() if ended else schedule
+
+        update_schedule(counted, schedule_file)
 
 
 def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping) -> None:
@@ -216,7 +233,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     to continue next time."""
 
     from src.training.ppo import trainer
-    from src.training.ppo.schedule import load_schedule, save_schedule
+    from src.training.ppo.schedule import load_schedule, update_schedule
 
     schedule = load_schedule(schedule_file)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER, seconds=schedule.exploiter_seconds)
@@ -229,7 +246,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     except RuntimeError as error:
         # The ship has no copy to start from: its exploiter is skipped.
         log(f"{ship} exploiter skipped: {error}")
-        save_schedule(load_schedule(schedule_file).exploiter_done(), schedule_file)
+        update_schedule(lambda schedule: schedule.exploiter_done(), schedule_file)
         return
     first = training.iteration
     finished = False
@@ -248,9 +265,13 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
             seconds = time.time() - began
         else:
             seconds = useful_seconds(began, training, f"the {ship} exploiter's", log)
-        schedule = load_schedule(schedule_file).add_exploiter_seconds(seconds, training.iteration - first)
-        schedule = schedule.exploiter_done() if finished else schedule.exploiter_paused(training.iteration)
-        save_schedule(schedule, schedule_file)
+        reached = training.iteration
+
+        def counted(schedule):
+            schedule = schedule.add_exploiter_seconds(seconds, reached - first)
+            return schedule.exploiter_done() if finished else schedule.exploiter_paused(reached)
+
+        update_schedule(counted, schedule_file)
 
 
 class TrainingProcess:

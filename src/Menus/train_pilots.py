@@ -9,8 +9,10 @@ Back leaves training running, to play its pilots meanwhile: the game's
 training session (``session``) holds it, and the other screens show a cue
 while it runs. Quitting the game pauses it.
 While a run is under way (running or paused) its ships and settings are
-fixed: Clear Schedule ends it. The schedule and every ship's progress
-survive closing the game. The training log is a file
+fixed: Clear Schedule ends it. Only its length can change: the Run
+Iterations slider then moves in whole turns, down to the round after the
+one under way (``Schedule.shortest_run``). The schedule and every ship's
+progress survive closing the game. The training log is a file
 (``pilot_training.log``); the screen shows its latest line, in a box
 that opens the log when clicked.
 
@@ -36,6 +38,7 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
 from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
+from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
     DEFAULT_FIGHT_SECONDS,
@@ -60,6 +63,7 @@ from src.training.ppo.schedule import (
     read_progress,
     save_schedule,
     schedule_path,
+    update_schedule,
 )
 from src.UI import ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
@@ -165,6 +169,11 @@ FOUND_TOOLTIP = (
     "baseline's (± 95% margin), and the ship it gained most against."
 )
 LOCKED_TOOLTIP = "Fixed while a run is under way. To change, pause the run, then Clear Schedule."
+# The run's length can change while it is under way.
+RUN_LENGTH_TOOLTIP = (
+    "Each ship's iterations this run, in whole turns. It can't end before the round after "
+    "the one under way: {shortest} iterations."
+)
 # A result (net harm per fight) is shaded from white this far towards green
 # or red: fully at RESULT_FULL_COLOR, on a square-root curve so small but
 # clear results still show (0.25 a third of the way, 0.5 halfway).
@@ -599,6 +608,9 @@ class TrainingScreen:
         checks and settings for the next run."""
 
         if self.locked:
+            if self.schedule.in_run and self.run_slider.dragging:
+                # The length being dragged to, until it is let go.
+                return self.schedule.with_run_length(int(self.run_slider.value))
             return self.schedule
         return replace(
             self.schedule.with_ships(self._scheduled_ships()),
@@ -748,7 +760,8 @@ class TrainingScreen:
     def _update_enabled(self):
         editable = not self.locked
         self.turn_slider.enabled = editable
-        self.run_slider.enabled = editable
+        self.run_slider.enabled = editable or self.schedule.in_run
+        self._fit_run_slider()
         self.fight_slider.enabled = editable
         self.pace_slider.enabled = editable and not self.pace_off
         self.cost_slider.enabled = editable and not self.pace_off
@@ -757,6 +770,48 @@ class TrainingScreen:
         )
         self.delete_all_button.enabled = not self.running and any(self.trained.values())
         self.start_button.enabled = not self.pausing
+
+    def _fit_run_slider(self):
+        """While a run is under way, its slider moves in whole turns, from
+        the shortest the run can be up, and shows the run's length; it
+        follows the run but for a drag under way. Otherwise it moves in tens
+        within its usual range."""
+
+        slider = self.run_slider
+        if self.schedule.in_run:
+            turn = max(1, int(self.schedule.turn_iterations))
+            length = self.schedule.run_length
+            slider.step = turn
+            slider.max_val = max(RUN_ITERATIONS_SHOWN // turn * turn, length)
+            slider.floor = self.schedule.shortest_run
+            if not slider.dragging:
+                slider.value = length
+        else:
+            slider.step = 10
+            slider.max_val = RUN_ITERATIONS_SHOWN
+            slider.floor = None
+            slider.value = max(slider.min_val, min(slider.max_val, int(slider.value)))
+        slider.handle_x = slider.value_to_position(slider.value)
+
+    def _change_run(self):
+        """Once the run slider is let go at a new length, change the run
+        under way to it, holding the schedule while the training process
+        may be saving it too (``update_schedule``), and log the change."""
+
+        slider = self.run_slider
+        if not self.schedule.in_run or slider.dragging or int(slider.value) == self.schedule.run_length:
+            return
+        before = self.schedule.run_length
+        wanted = int(slider.value)
+        self.schedule = update_schedule(
+            lambda schedule: schedule.with_run_length(wanted) if schedule.in_run else schedule
+        )
+        self._fit_run_slider()
+        after = self.schedule.run_length
+        if self.schedule.in_run and after != before:
+            text = f"Run changed to {after} iterations a ship (was {before})."
+            self._log(text)
+            training_service.write_log(schedule_path(), text)
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
@@ -776,6 +831,7 @@ class TrainingScreen:
         self._update_enabled()
         for slider in self._sliders():
             slider.handle_event(event, self.sounds)
+        self._change_run()
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.handle_event(event, self.sounds)
             if self.dialog is not None:
@@ -1300,6 +1356,9 @@ class TrainingScreen:
         while a run is under way, that its settings are fixed."""
 
         if self.locked:
+            if self.schedule.in_run and self.run_slider.rect.collidepoint(mouse):
+                text = RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run)
+                return text, self.run_slider.rect, 420
             for slider in self._sliders():
                 if slider.rect.collidepoint(mouse):
                     return LOCKED_TOOLTIP, slider.rect, 420

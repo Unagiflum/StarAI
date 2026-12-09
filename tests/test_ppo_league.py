@@ -1207,6 +1207,90 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(schedule.phases, 1)
         self.assertEqual(schedule.exploiter_iterations_left(), 2 * 30)
 
+    def walk(self, schedule, iterations, count):
+        """``schedule`` after ``count`` steps, with ``iterations`` moved on
+        as if each trained fully."""
+
+        from src.training.ppo.schedule import EXPLOITER
+
+        for _ in range(count):
+            step, schedule = schedule.next_step(iterations)
+            if step.kind == EXPLOITER:
+                schedule = schedule.exploiter_done()
+            else:
+                iterations[step.ship] = step.end
+                schedule = schedule.turn_done()
+        return schedule
+
+    def test_a_run_under_way_can_be_shortened_but_not_to_end_before_the_next_round(self):
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
+        iterations = {"Yehat": 0, "Vux": 0}
+        # Rounds 1 to 3, the exploiter phase after the third, then the Yehat's turn in round 4.
+        schedule = self.walk(schedule.start_run(iterations), iterations, 9)
+        self.assertEqual((schedule.round, iterations), (4, {"Yehat": 40, "Vux": 30}))
+        self.assertEqual(schedule.shortest_run, 50)
+
+        # Whole turns, and no end before round 5.
+        self.assertEqual(schedule.with_run_length(10).run_length, 50)
+        self.assertEqual(schedule.with_run_length(124).run_length, 120)
+        self.assertEqual(schedule.with_run_length(5000).run_length, 1000)
+        shorter = schedule.with_run_length(120)
+        self.assertEqual((shorter.target("Yehat"), shorter.target("Vux")), (120, 120))
+
+        steps, finished = self.steps_of(shorter, iterations)
+
+        self.assertEqual(iterations, {"Yehat": 120, "Vux": 120})
+        self.assertTrue(finished.finished)
+        # The phase after 180 is past the shorter run's end; the one after 30 was flown.
+        self.assertFalse(any(kind == "exploiter" for kind, _ship, _end in steps))
+        self.assertEqual(shorter.exploiter_phases(), 1)
+        self.assertEqual(shorter.exploiter_iterations_left(), 0)
+
+    def test_a_run_under_way_can_grow_and_gains_the_exploiter_phases_it_reaches(self):
+        schedule = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=30)
+        iterations = {"Yehat": 0}
+        schedule = self.walk(schedule.start_run(iterations), iterations, 3)
+        # The last round is under way: the run can't be shorter, only longer.
+        self.assertEqual((schedule.round, schedule.shortest_run), (3, 30))
+        self.assertEqual(schedule.with_run_length(10).run_length, 30)
+
+        longer = schedule.with_run_length(200)
+        steps, _finished = self.steps_of(longer, iterations)
+
+        self.assertEqual(iterations, {"Yehat": 200})
+        self.assertEqual([step for step in steps if step[0] == "exploiter"], [("exploiter", "Yehat", 30)] * 2)
+        self.assertEqual(longer.exploiter_phases(), 2)
+
+    def test_a_runs_length_moves_in_whole_turns_only_while_it_is_under_way(self):
+        schedule = Schedule(ships=("Yehat",), turn_iterations=15, run_iterations=200)
+        self.assertEqual(schedule.with_run_length(215).run_iterations, 215)
+        self.assertEqual(schedule.with_run_length(5).run_iterations, 10)
+        under_way = schedule.start_run({"Yehat": 0})
+        self.assertEqual(under_way.with_run_length(215).run_iterations, 210)
+        self.assertEqual(under_way.with_run_length(10).run_iterations, 15)
+        self.assertEqual(under_way.with_run_length(5000).run_iterations, 990)
+
+    def test_the_schedule_is_held_while_it_is_changed(self):
+        from src.persistence import file_lock
+        from src.training.ppo.schedule import schedule_lock, update_schedule
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "pilot_training.json"
+        save_schedule(Schedule(ships=("Yehat",)), path)
+
+        with schedule_lock(path) as held:
+            self.assertTrue(held)
+            # Another holder waits, then goes ahead without it.
+            with file_lock(path.with_name("pilot_training.json.lock"), wait=0.05) as other:
+                self.assertFalse(other)
+        changed = update_schedule(lambda schedule: schedule.with_run_length(120), path)
+
+        self.assertEqual(changed.run_iterations, 120)
+        self.assertEqual(load_schedule(path).run_iterations, 120)
+        with schedule_lock(path) as held:
+            self.assertTrue(held)
+
     def test_clearing_ends_the_run_and_keeps_the_settings(self):
         schedule = Schedule(ships=("Yehat",), turn_iterations=5, run_iterations=50, exploiters=False)
         schedule = schedule.start_run({"Yehat": 3}).add_seconds("Yehat", 90).add_exploiter_seconds(30, 2)
