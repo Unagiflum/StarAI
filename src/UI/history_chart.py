@@ -2,16 +2,16 @@
 that keeps running beneath it, like ``ConfirmDialog``.
 
 Each result is a dot at its iteration, with its margin as an error bar when
-it has one, coloured as the training screen colours results: green when
-clearly better, red when clearly worse, else neutral. The axes fit the
-results, and the value axis always reaches zero, the line between doing
-better and worse. The playable pilot's dot is ringed. Hovering a dot shows its numbers. Escape, Close or a click outside
+it has one, each coloured by the screen's rule for its own result (the
+``color`` given). The axes fit the results, and the value axis always
+reaches zero, the line between doing better and worse. The selected
+(playable) pilot's dot is ringed. Hovering a dot shows its numbers. Escape, Close or a click outside
 the chart closes it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import math
 
 import pygame
@@ -20,40 +20,31 @@ import pygame.gfxdraw
 from src.UI import ui, ui_button
 
 SCRIM_ALPHA = 170
-PANEL_COLOR = (22, 24, 34)
-PANEL_BORDER_COLOR = (85, 90, 115)
+PANEL_COLOR = (0, 0, 0)
+PANEL_BORDER_COLOR = (225, 225, 235)
 SHADOW = (0, 0, 0, 120)
 SHADOW_OFFSET = 8
-# Recessive structure; results coloured as the training screen colours
-# them: clearly better, clearly worse (the margin clear of zero), or not
-# clear; the playable pilot's ring in the screen's heading yellow.
-GRID_COLOR = (45, 48, 64)
-AXIS_COLOR = (95, 100, 125)
-ZERO_COLOR = (175, 178, 195)
-GUIDE_COLOR = (120, 125, 150)
-BETTER_COLOR = (110, 215, 120)
-WORSE_COLOR = (235, 95, 95)
-UNCLEAR_COLOR = (150, 165, 200)
-TRAIL_COLOR = (80, 88, 115)
+# Lines near white; the selected pilot's ring in the screen's heading yellow.
+GRID_COLOR = (105, 105, 115)
+AXIS_COLOR = (215, 215, 225)
+ZERO_COLOR = (240, 240, 245)
+GUIDE_COLOR = (170, 170, 180)
+TRAIL_COLOR = (150, 150, 160)
 PLAYABLE_COLOR = (255, 255, 0)
-HOVER_COLOR = ui.WHITE
-# Bars in their dot's colour, this much darker.
-BAR_SHADE = 0.7
+DOT_COLOR = ui.WHITE
+# Error bars: as wide as caps would be, see-through, without caps.
+BAR_WIDTH = 8
+BAR_ALPHA = round(0.65 * 255)
 DOT_RADIUS = 5
 HOVER_RADIUS = 7
 PLAYABLE_RADIUS = 10
-CAP_HALF = 4
 # A dot answers the mouse this far away, in pixels.
 HIT_RADIUS = 12
 TICKS = 6
 PAD = 28
 # Room under the title and summary for this many lines of notes.
 NOTE_LINES = 2
-PLAYABLE_LABEL = "Flown in the game"
-KEYS = {
-    True: (("Clearly better", BETTER_COLOR), ("Not clear", UNCLEAR_COLOR), ("Clearly worse", WORSE_COLOR)),
-    False: (("Better", BETTER_COLOR), ("Worse", WORSE_COLOR)),
-}
+PLAYABLE_LABEL = "Selected Pilot"
 
 
 def nice_ticks(low: float, high: float, count: int = TICKS, *, whole: bool = False) -> list[float]:
@@ -107,27 +98,17 @@ def _format_value(value: float) -> str:
     return f"{value:+.2f}" if value else "0"
 
 
-def verdict(point) -> bool | None:
-    """Whether a result is clearly better (True), clearly worse (False), or
-    not clear (None): a margin reaching past zero, or a result of zero."""
-
-    margin = point[2] if len(point) > 2 else 0.0
-    if point[1] == 0 or abs(point[1]) <= margin:
-        return None
-    return point[1] > 0
-
-
-def _shaded(color, share):
-    return tuple(round(channel * share) for channel in color)
-
-
 class HistoryChart:
     """A chart of ``points``, each (iteration, value) or (iteration, value,
     margin). ``set_data`` replaces them, so the chart follows training while
     it is open."""
 
-    def __init__(self, screen_rect: pygame.Rect, title: str, font, small, *, value_label: str):
+    def __init__(
+        self, screen_rect: pygame.Rect, title: str, font, small, *, value_label: str,
+        color: Callable[[tuple], tuple] = lambda _point: DOT_COLOR,
+    ):
         self.title = title
+        self.color = color
         self.font = font
         self.small = small
         self.title_font = pygame.font.SysFont(None, round(screen_rect.height * 0.036), bold=True)
@@ -153,7 +134,7 @@ class HistoryChart:
         bottom = self.close_button.rect.y - 18 - 2 * small_line - 8
         label_room = small.size("+9.99")[0] + small_line + 24
         self.plot = pygame.Rect(self.rect.x + PAD + label_room, top, 0, 0)
-        self.plot.width = self.rect.right - PAD - small.size("better")[0] - 14 - self.plot.x
+        self.plot.width = self.rect.right - PAD - self.plot.x
         self.plot.height = max(40, bottom - top)
         self.scrim = pygame.Surface(screen_rect.size, pygame.SRCALPHA)
         self.scrim.fill((0, 0, 0, SCRIM_ALPHA))
@@ -162,10 +143,6 @@ class HistoryChart:
         self.points = tuple(points)
         self.note = note
         self.playable = playable
-
-    @property
-    def margins(self) -> bool:
-        return any(len(point) > 2 for point in self.points)
 
     def close(self) -> None:
         self.closed = True
@@ -208,12 +185,6 @@ class HistoryChart:
                 best, nearest = point, distance
         return best
 
-    def color(self, point):
-        """A result's colour, by its ``verdict``."""
-
-        found = verdict(point)
-        return UNCLEAR_COLOR if found is None else (BETTER_COLOR if found else WORSE_COLOR)
-
     def summary(self) -> str:
         """The latest result, and the pilot the game flies."""
 
@@ -225,7 +196,7 @@ class HistoryChart:
             text += f" ±{latest[2]:.2f}"
         text += f" at iteration {latest[0]}"
         if self.playable is not None and any(point[0] == self.playable for point in self.points):
-            text += f"   ·   the game flies iteration {self.playable}"
+            text += f"   ·   {PLAYABLE_LABEL}: iteration {self.playable}"
         return text
 
     # ----- drawing --------------------------------------------------------
@@ -283,8 +254,6 @@ class HistoryChart:
             self._text(surface, self.small, f"{iteration:.0f}", ui.LIGHT_GREY, midtop=(x, plot.bottom + 8))
         zero = round(y_at(0.0))
         pygame.draw.line(surface, ZERO_COLOR, (plot.x, zero), (plot.right, zero), 1)
-        self._text(surface, self.small, "better", BETTER_COLOR, bottomleft=(plot.right + 8, zero - 2))
-        self._text(surface, self.small, "worse", WORSE_COLOR, topleft=(plot.right + 8, zero + 2))
         self._text(
             surface, self.small, "Iteration", ui.LIGHT_GREY,
             midtop=(plot.centerx, plot.bottom + 10 + self.small.get_linesize()),
@@ -300,18 +269,18 @@ class HistoryChart:
             pygame.draw.line(surface, GUIDE_COLOR, (x, plot.y), (x, plot.bottom), 1)
         if len(centres) > 1:
             pygame.draw.aalines(surface, TRAIL_COLOR, False, centres)
+        bars = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         for point, (x, y) in zip(self.points, centres):
             if len(point) > 2 and point[2] > 0:
-                color = _shaded(self.color(point), BAR_SHADE)
                 top, bottom = y_at(point[1] + point[2]), y_at(point[1] - point[2])
-                pygame.draw.line(surface, color, (x, top), (x, bottom), 2)
-                pygame.draw.line(surface, color, (x - CAP_HALF, top), (x + CAP_HALF, top), 2)
-                pygame.draw.line(surface, color, (x - CAP_HALF, bottom), (x + CAP_HALF, bottom), 2)
+                bar = pygame.Rect(round(x - BAR_WIDTH / 2), round(top), BAR_WIDTH, max(1, round(bottom - top)))
+                pygame.draw.rect(bars, (*self.color(point)[:3], BAR_ALPHA), bar)
+        surface.blit(bars, (0, 0))
         for point, centre in zip(self.points, centres):
             radius = HOVER_RADIUS if point is hovered else DOT_RADIUS
             # A ring of the panel's colour keeps overlapping dots apart.
             self._dot(surface, centre, radius + 2, PANEL_COLOR)
-            self._dot(surface, centre, radius, HOVER_COLOR if point is hovered else self.color(point))
+            self._dot(surface, centre, radius, self.color(point))
             if self.playable is not None and point[0] == self.playable:
                 self._ring(surface, centre, PLAYABLE_RADIUS + (radius - DOT_RADIUS), PLAYABLE_COLOR)
         surface.set_clip(clip)
@@ -322,30 +291,19 @@ class HistoryChart:
             ui.draw_tooltip(surface, self.small, self.point_text(hovered), mouse, anchor)
 
     def _draw_key(self, surface):
-        """What the dots' colours mean, and the playable pilot's ring, left
-        of Close."""
+        """The selected pilot's ring, named, left of Close."""
 
+        if self.playable is None or not any(point[0] == self.playable for point in self.points):
+            return
         middle = self.close_button.rect.centery
-        x = self.rect.x + PAD
-        entries = list(KEYS[self.margins])
-        playable = self.playable is not None and any(point[0] == self.playable for point in self.points)
-        for label, color in entries + ([(PLAYABLE_LABEL, None)] if playable else []):
-            if color is None:
-                self._ring(surface, (x + PLAYABLE_RADIUS, middle), PLAYABLE_RADIUS, PLAYABLE_COLOR)
-                x += 2 * PLAYABLE_RADIUS + 8
-            else:
-                self._dot(surface, (x + DOT_RADIUS, middle), DOT_RADIUS, color)
-                x += 2 * DOT_RADIUS + 8
-            rendered = self.small.render(label, True, ui.LIGHT_GREY)
-            surface.blit(rendered, rendered.get_rect(midleft=(x, middle)))
-            x += rendered.get_width() + 26
+        left = self.rect.x + PAD + PLAYABLE_RADIUS
+        self._ring(surface, (left, middle), PLAYABLE_RADIUS, PLAYABLE_COLOR)
+        self._text(surface, self.small, PLAYABLE_LABEL, ui.LIGHT_GREY, midleft=(left + PLAYABLE_RADIUS + 8, middle))
 
     def point_text(self, point) -> str:
         text = f"Iteration {point[0]}: {point[1]:+.2f}"
         if len(point) > 2:
             text += f" ±{point[2]:.2f}"
-            found = verdict(point)
-            text += {True: ", clearly better", False: ", clearly worse", None: ", not clear"}[found]
         if self.playable is not None and point[0] == self.playable:
-            text += "\nThe game flies this pilot."
+            text += "\n" + PLAYABLE_LABEL
         return text

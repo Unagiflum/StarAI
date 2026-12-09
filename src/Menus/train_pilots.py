@@ -355,6 +355,13 @@ def result_color(value, half=0.0) -> tuple | None:
     return tuple(round(white + (end - white) * share) for white, end in zip(ui.WHITE, target))
 
 
+def chart_color(point) -> tuple:
+    """A charted result's colour, (iteration, value[, margin]): as its text
+    on its button (``result_color``, else white)."""
+
+    return result_color(point[1], point[2] if len(point) > 2 else 0.0) or ui.WHITE
+
+
 def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
     """The exploiter row's line for ``ship``'s exploiter check, in three
     pieces, such as "ZoqFotPik: ", "+0.06 ±0.14" and ", best vs Earthling
@@ -1043,7 +1050,7 @@ class TrainingScreen:
     def _open_chart(self, ship, column):
         self.chart = HistoryChart(
             self.screen.get_rect(), CHART_TITLES[column].format(ship=ship), self.font, self.small,
-            value_label=CHART_VALUE_LABEL,
+            value_label=CHART_VALUE_LABEL, color=chart_color,
         )
         self.charted = ship, column
         self._chart_data()
@@ -1540,11 +1547,12 @@ class TrainingScreen:
                 difference = float(progress.net_difference)
                 half = float(progress.net_half_width or 0.0)
                 clear = result_color(difference, half)
-                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._valence(clear, color, ticked))
+                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._result_ink(ship, "harm", clear, color, ticked))
             pool_net = progress.panel.get("pool_newer") if progress.panel else None
             if pool_net is not None:
                 pool_net = float(pool_net)
-                self._text(f"{pool_net:+.2f}", "panel", row, self._valence(result_color(pool_net), color, ticked))
+                ink = self._result_ink(ship, "panel", result_color(pool_net), color, ticked)
+                self._text(f"{pool_net:+.2f}", "panel", row, ink)
             pace = self._pace_label(progress)
             if pace is not None:
                 pilot, baseline, fleeing = pace
@@ -1708,6 +1716,14 @@ class TrainingScreen:
         the turn length set (the run's, while one is under way)."""
 
         return HEADER_TOOLTIPS["panel"].format(every=panel_interval(int(self.turn_slider.value)))
+
+    def _result_ink(self, ship, column, clear, color, ticked):
+        """A result's colour: on its chart button, always clickable, as on a
+        checked row (``clear``, else white); otherwise ``_valence``."""
+
+        if self._history(ship, column):
+            return clear or ui.WHITE
+        return self._valence(clear, color, ticked)
 
     @staticmethod
     def _valence(clear, color, ticked):

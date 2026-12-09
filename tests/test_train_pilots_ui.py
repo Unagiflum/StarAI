@@ -1115,6 +1115,14 @@ class TrainingScreenTests(unittest.TestCase):
         )
         screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, net_difference=0.1, net_half_width=0.2)
         yehat, vux = screen.order.index("Yehat"), screen.order.index("Vux")
+        # On an unchecked row a result on its button keeps its colour; one
+        # without a history greys with its row.
+        self.assertFalse(screen.included["Yehat"])
+        clear = train_pilots.result_color(0.4, 0.2)
+        grey = train_pilots.INACTIVE_COLOR
+        self.assertEqual(screen._result_ink("Yehat", "harm", clear, grey, False), clear)
+        self.assertEqual(screen._result_ink("Yehat", "harm", None, grey, False), train_pilots.ui.WHITE)
+        self.assertEqual(screen._result_ink("Vux", "harm", clear, grey, False), grey)
         # A result without a history isn't a button.
         self.click(screen, screen._result_rect(vux, "harm").center)
         self.assertIsNone(screen.chart)
@@ -1126,6 +1134,9 @@ class TrainingScreenTests(unittest.TestCase):
         screen.draw()
         self.assertEqual(screen.chart.points, ((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2)))
         self.assertEqual(screen.chart.playable, 20)
+        # Each point is coloured as its result would be on the button.
+        self.assertEqual(screen.chart.color((30, 0.4, 0.2)), train_pilots.result_color(0.4, 0.2))
+        self.assertEqual(screen.chart.color((10, 0.1, 0.2)), train_pilots.ui.WHITE)
         self.assertIn("2 earlier checks", screen.chart.note)
         # It follows the ship's progress as training saves.
         screen.progress["Yehat"] = replace(

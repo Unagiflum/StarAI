@@ -50,7 +50,7 @@ class HistoryChartTests(unittest.TestCase):
         dot = (round(x_at(20)), round(y_at(0.4)))
         self.assertEqual(self.chart.point_at(dot), (20, 0.4, 0.2))
         self.assertIsNone(self.chart.point_at((dot[0] + 3 * history_chart.HIT_RADIUS, dot[1])))
-        self.assertIn("flies this pilot", self.chart.point_text((20, 0.4, 0.2)))
+        self.assertIn("Selected Pilot", self.chart.point_text((20, 0.4, 0.2)))
         self.assertEqual(self.chart.point_text((10, 0.1)), "Iteration 10: +0.10")
         self.chart.draw(self.surface, mouse=dot)
 
@@ -67,19 +67,29 @@ class HistoryChartTests(unittest.TestCase):
             self.chart.handle_event(event)
             self.assertTrue(self.chart.closed)
 
-    def test_dots_are_coloured_as_the_screen_colours_results(self):
-        self.assertTrue(history_chart.verdict((10, 0.3, 0.2)))
-        self.assertFalse(history_chart.verdict((10, -0.3, 0.2)))
-        self.assertIsNone(history_chart.verdict((10, 0.1, 0.2)))
-        # Without a margin, any result but zero is clear.
-        self.assertTrue(history_chart.verdict((10, 0.01)))
-        self.assertIsNone(history_chart.verdict((10, 0.0)))
-        self.assertEqual(self.chart.color((10, 0.1, 0.2)), history_chart.UNCLEAR_COLOR)
-        self.assertIn("not clear", self.chart.point_text((10, 0.1, 0.2)))
+    def test_each_dot_and_bar_takes_the_colour_of_its_own_result(self):
+        seen = []
+
+        def color(point):
+            seen.append(point)
+            return (0, 255, 0) if point[1] > 0.2 else (255, 255, 255)
+
+        font = pygame.font.SysFont(None, 24)
+        chart = HistoryChart(self.surface.get_rect(), "Yehat", font, font, value_label="Net harm", color=color)
+        chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.1)])
+        chart.draw(self.surface, mouse=(0, 0))
+        self.assertIn((10, 0.1, 0.2), seen)
+        (_xl, _xh, x_at), (_yl, _yh, y_at) = chart._scales()
+        self.assertEqual(self.surface.get_at((round(x_at(20)), round(y_at(0.4))))[:3], (0, 255, 0))
+        self.assertEqual(self.surface.get_at((round(x_at(10)), round(y_at(0.1))))[:3], (255, 255, 255))
+        # The bar is see-through: green over the black panel, darker than the dot.
+        below = self.surface.get_at((round(x_at(20)), round(y_at(0.33))))[:3]
+        self.assertEqual(below[0], 0)
+        self.assertTrue(100 < below[1] < 255)
 
     def test_the_summary_gives_the_latest_result_and_the_pilot_flown(self):
         self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.25)], playable=10)
-        self.assertEqual(self.chart.summary(), "Latest +0.40 ±0.25 at iteration 20   ·   the game flies iteration 10")
+        self.assertEqual(self.chart.summary(), "Latest +0.40 ±0.25 at iteration 20   ·   Selected Pilot: iteration 10")
         self.chart.set_data([(30, -0.05)])
         self.assertEqual(self.chart.summary(), "Latest -0.05 at iteration 30")
 
