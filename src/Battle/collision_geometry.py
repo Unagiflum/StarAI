@@ -44,19 +44,27 @@ def geometry_cache_active():
     return _geometry_cache.get() is not None
 
 
-def _cached_geometry_value(obj, key, factory):
+def _cached_geometry_value(obj, key, factory, *arguments):
+    """``factory(obj, *arguments)``, kept for the frame while a cache is
+    active. The factory is a plain function so a cached lookup builds no
+    closure."""
+
     cache = _geometry_cache.get()
     if cache is None:
-        return factory()
+        return factory(obj, *arguments)
     identity = id(obj)
     entry = cache.get(identity)
     if entry is None or entry[0] is not obj:
         entry = (obj, {})
         cache[identity] = entry
     values = entry[1]
-    if key not in values:
-        values[key] = factory()
-    return values[key]
+    value = values.get(key, _MISSING)
+    if value is _MISSING:
+        value = values[key] = factory(obj, *arguments)
+    return value
+
+
+_MISSING = object()
 
 
 def laser_hit_info(laser, target, *, raw_segments=None):
@@ -592,36 +600,39 @@ def objects_overlap_at_positions(obj, other, obj_position, other_position):
 
 
 def get_collision_mask(obj):
-    def lookup():
-        if isinstance(obj, Object):
-            return obj.get_collision_mask()
+    return _cached_geometry_value(obj, "mask", _collision_mask_lookup)
 
-        # Compatibility boundary for collision test doubles.
-        get_mask = getattr(obj, "get_collision_mask", None)
-        return get_mask() if get_mask is not None else None
 
-    return _cached_geometry_value(obj, "mask", lookup)
+def _collision_mask_lookup(obj):
+    if isinstance(obj, Object):
+        return obj.get_collision_mask()
+
+    # Compatibility boundary for collision test doubles.
+    get_mask = getattr(obj, "get_collision_mask", None)
+    return get_mask() if get_mask is not None else None
 
 
 def collision_mask_size(obj, mask=None):
-    def lookup():
-        collision_mask = mask if mask is not None else get_collision_mask(obj)
-        return collision_mask.get_size() if collision_mask is not None else None
+    return _cached_geometry_value(obj, "mask_size", _collision_mask_size_lookup, mask)
 
-    return _cached_geometry_value(obj, "mask_size", lookup)
+
+def _collision_mask_size_lookup(obj, mask):
+    collision_mask = mask if mask is not None else get_collision_mask(obj)
+    return collision_mask.get_size() if collision_mask is not None else None
 
 
 def collision_size(obj):
-    def lookup():
-        if isinstance(obj, Planet):
-            return [obj.diameter, obj.diameter]
-        size = getattr(obj, "size", None)
-        if size is not None:
-            return size
-        mask = get_collision_mask(obj)
-        return mask.get_size() if mask is not None else [0, 0]
+    return _cached_geometry_value(obj, "size", _collision_size_lookup)
 
-    return _cached_geometry_value(obj, "size", lookup)
+
+def _collision_size_lookup(obj):
+    if isinstance(obj, Planet):
+        return [obj.diameter, obj.diameter]
+    size = getattr(obj, "size", None)
+    if size is not None:
+        return size
+    mask = get_collision_mask(obj)
+    return mask.get_size() if mask is not None else [0, 0]
 
 
 def mask_broadphase_overlap(obj, other):
@@ -716,26 +727,29 @@ def segment_direction(start, end):
 
 
 def radius(obj):
-    def lookup():
-        if isinstance(obj, Planet):
-            return obj.diameter / 2
-        return max(collision_size(obj)) / 2
+    return _cached_geometry_value(obj, "radius", _radius_lookup)
 
-    return _cached_geometry_value(obj, "radius", lookup)
+
+def _radius_lookup(obj):
+    if isinstance(obj, Planet):
+        return obj.diameter / 2
+    return max(collision_size(obj)) / 2
 
 
 def mask_radius(obj):
-    def lookup():
-        size = collision_size(obj)
-        return math.hypot(size[0], size[1]) / 2
+    return _cached_geometry_value(obj, "mask_radius", _mask_radius_lookup)
 
-    return _cached_geometry_value(obj, "mask_radius", lookup)
+
+def _mask_radius_lookup(obj):
+    size = collision_size(obj)
+    return math.hypot(size[0], size[1]) / 2
 
 
 def mask_canvas_radius(obj):
     """Return the current mask canvas radius for conservative spatial bounds."""
-    def lookup():
-        size = collision_mask_size(obj)
-        return math.hypot(size[0], size[1]) / 2 if size is not None else 0.0
+    return _cached_geometry_value(obj, "mask_canvas_radius", _mask_canvas_radius_lookup)
 
-    return _cached_geometry_value(obj, "mask_canvas_radius", lookup)
+
+def _mask_canvas_radius_lookup(obj):
+    size = collision_mask_size(obj)
+    return math.hypot(size[0], size[1]) / 2 if size is not None else 0.0

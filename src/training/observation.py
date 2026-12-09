@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import src.const as const
 from src.toroidal import wrapped_delta
@@ -84,6 +84,12 @@ class ObservationFrameContext:
     floating_orz_counts: dict[int, int]
     # The world's current frame, which ages objects for the perception delay.
     frame_id: int | None = None
+    # Values that don't depend on who is looking, worked out by the first
+    # observation of the frame and reused by the other: a ship block without
+    # its object counts, keyed ("ship", id(ship), id(opponent)), and an object
+    # slot's own values, keyed id(object). A context lives for one frame, and
+    # a viewer's context (``_context_for_viewer``) shares its frame's.
+    shared: dict = field(default_factory=dict, compare=False, repr=False)
 
     def owned_live_count(self, ship, name: str, *, floating_orz: bool = False) -> float:
         counts = self.floating_orz_counts if floating_orz else self.owned_live_counts
@@ -196,6 +202,7 @@ def _context_for_viewer(
         owned_live_counts=owned_live_counts,
         floating_orz_counts=floating_orz_counts,
         frame_id=context.frame_id,
+        shared=context.shared,
     )
 
 
@@ -452,6 +459,31 @@ def _ship_block(
     context: ObservationFrameContext,
     frame_id: int | None,
 ) -> list[float]:
+    # Both observations of a frame hold both ship blocks; all but the object
+    # counts (which the perception delay may thin for one viewer) are the
+    # same in each.
+    key = ("ship", id(ship), id(opponent), frame_id)
+    own = context.shared.get(key)
+    if own is None:
+        own = context.shared[key] = _ship_block_own(ship, opponent, frame_id=frame_id)
+    block = [
+        *own[0],
+        context.owned_live_count(ship, "OrzA3", floating_orz=True) / 8.0,
+        own[1],
+        context.owned_live_count(ship, "KzerZaA2") / 25.0,
+        context.owned_live_count(ship, "ChmmrSatellite") / 3.0,
+        context.owned_live_count(ship, "ChenjesuA2") / 4.0,
+        context.owned_live_count(ship, "KohrAhA1") / 8.0,
+    ]
+    if len(block) != SHIP_BLOCK_SIZE:
+        raise RuntimeError(f"ship block must contain {SHIP_BLOCK_SIZE} values")
+    return block
+
+
+def _ship_block_own(ship, opponent, *, frame_id: int | None) -> tuple[list[float], float]:
+    """A ship block's values that don't depend on the viewer: those before
+    the object counts, and the marines it has aboard ``opponent``."""
+
     velocity = _vector(ship, "velocity")
     speed = math.hypot(velocity[0], velocity[1])
     rotation = _rotation_degrees(ship)
@@ -506,16 +538,11 @@ def _ship_block(
         _flag(cloak_transition_direction != 0),
         float(cloak_transition_direction),
         *_orz_turret_relative_angle(ship),
-        context.owned_live_count(ship, "OrzA3", floating_orz=True) / 8.0,
-        _boarded_marines_on_opponent(ship, opponent) / 8.0,
-        context.owned_live_count(ship, "KzerZaA2") / 25.0,
-        context.owned_live_count(ship, "ChmmrSatellite") / 3.0,
-        context.owned_live_count(ship, "ChenjesuA2") / 4.0,
-        context.owned_live_count(ship, "KohrAhA1") / 8.0,
     ]
-    if len(block) != SHIP_BLOCK_SIZE:
-        raise RuntimeError(f"ship block must contain {SHIP_BLOCK_SIZE} values")
-    return [float(value) for value in block]
+    return (
+        [float(value) for value in block],
+        float(_boarded_marines_on_opponent(ship, opponent) / 8.0),
+    )
 
 
 def _object_snapshot(self_ship, enemy_ship, game_objects) -> tuple:
@@ -566,9 +593,14 @@ def _object_slots(
     self_position = _vector(self_ship, "position")
     self_velocity = _vector(self_ship, "velocity")
     self_rotation = _rotation_degrees(self_ship)
+    axes = _ship_axes(math.radians(self_rotation))
+    shared = context.shared
     for group_name, count in OBJECT_SLOT_GROUPS:
         selected = _nearest_objects(self_position, groups[group_name], count)
         for observed in selected:
+            own = shared.get(id(observed.obj))
+            if own is None:
+                own = shared[id(observed.obj)] = _object_slot_own(observed.obj)
             slots.extend(
                 _encode_object_slot(
                     self_ship,
@@ -577,10 +609,12 @@ def _object_slots(
                     self_position=self_position,
                     self_velocity=self_velocity,
                     self_rotation=self_rotation,
+                    axes=axes,
+                    own=own,
                 )
             )
-        for _ in range(count - len(selected)):
-            slots.extend([0.0] * OBJECT_SLOT_SIZE)
+        if count > len(selected):
+            slots.extend([0.0] * (OBJECT_SLOT_SIZE * (count - len(selected))))
     return slots
 
 
@@ -626,6 +660,8 @@ def _nearest_objects(
     objects: list[_ObservedObject],
     count: int,
 ) -> list[_ObservedObject]:
+    if len(objects) <= 1:
+        return list(objects[:count])
     indexed = list(enumerate(objects))
     indexed.sort(
         key=lambda item: (
@@ -648,7 +684,12 @@ def _encode_object_slot(
     self_position: tuple[float, float],
     self_velocity: tuple[float, float],
     self_rotation: float,
+    axes: tuple[tuple[float, float], tuple[float, float]] | None = None,
+    own: tuple[float, float, float, float, float] | None = None,
 ) -> list[float]:
+    """One object's slot. ``axes`` (the viewer's ``_ship_axes``) and ``own``
+    (``_object_slot_own``) may be given worked out already."""
+
     obj = observed.obj
     dx, dy = wrapped_delta(self_position, observed.position)
     distance = math.hypot(dx, dy)
@@ -664,8 +705,7 @@ def _encode_object_slot(
     # forward and right relative to the observing ship. Line-of-sight components
     # make interception direct: closing is positive toward the ship and lateral
     # is positive in the direction of increasing clockwise bearing.
-    rotation_radians = math.radians(self_rotation)
-    forward_unit, right_unit = _ship_axes(rotation_radians)
+    forward_unit, right_unit = axes or _ship_axes(math.radians(self_rotation))
     relative_forward_velocity = _dot(relative_velocity, forward_unit)
     relative_right_velocity = _dot(relative_velocity, right_unit)
     if distance > 0.0:
@@ -680,17 +720,11 @@ def _encode_object_slot(
         relative_closing_speed = 0.0
         relative_lateral_velocity = 0.0
     velocity_scale = _velocity_scale()
-
-    expires = _object_expires(obj)
-    crew_effect, battery_effect = _expected_contact_effects(
-        obj,
-        self_ship=self_ship,
-        enemy_ship=enemy_ship,
-    )
+    expiry, timer, crew, battery, hit_points = own or _object_slot_own(obj)
     return [
         1.0,
-        _flag(expires),
-        _remaining_timer_value(obj) if expires else 5.0,
+        expiry,
+        timer,
         math.sin(relative_bearing),
         math.cos(relative_bearing),
         5.0 if distance <= 0 else min(5.0, 100.0 / distance),
@@ -698,10 +732,26 @@ def _encode_object_slot(
         relative_right_velocity / velocity_scale,
         relative_closing_speed / velocity_scale,
         relative_lateral_velocity / velocity_scale,
+        crew,
+        battery,
+        hit_points,
+    ]
+
+
+def _object_slot_own(obj) -> tuple[float, float, float, float, float]:
+    """An object slot's values that don't depend on the viewer: expiry flag,
+    time left, crew and battery effects of contact, and crew aboard."""
+
+    expires = _object_expires(obj)
+    # The contact effects are the object's own, whoever touches it.
+    crew_effect, battery_effect = _expected_contact_effects(obj, self_ship=None, enemy_ship=None)
+    return (
+        _flag(expires),
+        _remaining_timer_value(obj) if expires else 5.0,
         crew_effect / 10.0,
         battery_effect / 10.0,
         _number(obj, "current_hp", 0.0) / 50.0,
-    ]
+    )
 
 
 def _has_position(obj) -> bool:

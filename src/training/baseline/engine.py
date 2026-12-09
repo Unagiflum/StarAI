@@ -1184,8 +1184,11 @@ class BaselineContext:
             )
             return path, judge_move(tracks, path, reach, planet=planet_centre, **kwargs)
 
-        _, held = judge(lambda flight: (None, held_thrust, False))
-        coast_path, coast = judge(lambda flight: (None, False, False))
+        held_path, held = judge(lambda flight: (None, held_thrust, False))
+        # Without thrust held, the held path is the coasting one.
+        coast_path, coast = (
+            judge(lambda flight: (None, False, False)) if held_thrust else (held_path, held)
+        )
         active = "evade" in self.memory.sides
         if held.damage <= 0.0 and coast.damage <= 0.0:
             if not active or min(held.clearance, coast.clearance) >= EVADE_RELEASE_MARGIN:
