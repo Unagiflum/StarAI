@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -41,11 +42,30 @@ class HistoryChartTests(unittest.TestCase):
     def test_the_joining_line_is_drawn_smooth_and_see_through(self):
         surface = pygame.Surface((60, 60))
         area = pygame.Rect(0, 0, 60, 60)
-        history_chart.HistoryChart._draw_trail(surface, area, [(5.0, 30.0), (55.0, 30.0)])
+        surface.blit(history_chart.trail_layer(area, [(5.0, 30.0), (55.0, 30.0)]), (0, 0))
         middle = surface.get_at((30, 30))[:3]
         expected = tuple(round(channel * history_chart.TRAIL_ALPHA / 255) for channel in history_chart.TRAIL_COLOR)
-        self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(middle, expected)), middle)
+        self.assertTrue(all(abs(a - b) <= 5 for a, b in zip(middle, expected)), middle)
         self.assertEqual(surface.get_at((30, 40))[:3], (0, 0, 0))
+        # Its edge fades towards black in its own hue, without dark specks
+        # inside the line.
+        for y in (32, 33):
+            edge = surface.get_at((30, y))[:3]
+            self.assertTrue(all(channel <= limit + 2 for channel, limit in zip(edge, middle)), edge)
+            # Its hue holds: blue the most, red the least.
+            self.assertTrue(edge[2] >= edge[1] >= edge[0], edge)
+        row = [surface.get_at((x, 30))[:3] for x in range(10, 50)]
+        self.assertTrue(all(abs(sum(pixel) - sum(middle)) <= 6 for pixel in row), row)
+
+    def test_the_smoothed_line_is_kept_until_the_dots_move(self):
+        self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.2)])
+        with mock.patch.object(history_chart, "trail_layer", wraps=history_chart.trail_layer) as made:
+            self.chart.draw(self.surface, mouse=(0, 0))
+            self.chart.draw(self.surface, mouse=self.chart.plot.center)
+            self.assertEqual(made.call_count, 1)
+            self.chart.set_data([(10, 0.1, 0.2), (20, 0.5, 0.2)])
+            self.chart.draw(self.surface, mouse=(0, 0))
+            self.assertEqual(made.call_count, 2)
 
     def test_checks_at_uneven_spacing_sit_at_their_iterations(self):
         # Every 10 to 300, then every 15.

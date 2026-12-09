@@ -39,6 +39,11 @@ GUIDE_COLOR = (170, 170, 180)
 TRAIL_COLOR = (150, 200, 255)
 TRAIL_ALPHA = round(0.65 * 255)
 TRAIL_WIDTH = 4
+# The line is drawn this many times larger, then shrunk smoothly.
+TRAIL_SUPERSAMPLE = 3
+# The zero line, between doing better and worse.
+ZERO_COLOR = (255, 255, 0)
+ZERO_WIDTH = 3
 PLAYABLE_COLOR = (255, 255, 0)
 DOT_COLOR = ui.WHITE
 # Error bars: see-through, without caps.
@@ -124,6 +129,27 @@ def _format_value(value: float) -> str:
     return f"{value:+.2f}" if value else "0"
 
 
+def trail_layer(area: pygame.Rect, centres) -> pygame.Surface:
+    """The line joining ``centres`` over ``area``: drawn solid
+    ``TRAIL_SUPERSAMPLE`` times larger, with round joints, then shrunk
+    smoothly, which smooths its edges, and made see-through as a whole, so
+    overlaps don't darken. Its clear pixels carry the line's colour, so the
+    edges don't darken as they fade."""
+
+    scale = TRAIL_SUPERSAMPLE
+    large = pygame.Surface((area.width * scale, area.height * scale), pygame.SRCALPHA)
+    large.fill((*TRAIL_COLOR, 0))
+    points = [((x - area.x) * scale, (y - area.y) * scale) for x, y in centres]
+    width = TRAIL_WIDTH * scale
+    if len(points) > 1:
+        pygame.draw.lines(large, (*TRAIL_COLOR, 255), False, points, width)
+    for point in points:
+        pygame.draw.circle(large, (*TRAIL_COLOR, 255), point, width / 2)
+    layer = pygame.transform.smoothscale(large, area.size)
+    layer.set_alpha(TRAIL_ALPHA)
+    return layer
+
+
 class HistoryChart:
     """A chart of ``points``, each (iteration, value) or (iteration, value,
     margin). ``set_data`` replaces them, so the chart follows training while
@@ -143,6 +169,8 @@ class HistoryChart:
         self.points: tuple = ()
         self.note = ""
         self.playable: int | None = None
+        # The smoothed joining line, kept until the dots move: (key, layer).
+        self._trail = None
         width = min(int(screen_rect.width * 0.72), 1320)
         height = min(int(screen_rect.height * 0.72), 800)
         self.rect = pygame.Rect(0, 0, width, height)
@@ -243,29 +271,14 @@ class HistoryChart:
         for r in (radius, radius - 1):
             pygame.gfxdraw.aacircle(surface, x, y, r, color)
 
-    @staticmethod
-    def _draw_trail(surface, area, centres):
-        """The line joining the dots, ``TRAIL_WIDTH`` wide and smoothed: each
-        segment a smoothed band, each joint a smoothed disc, drawn solid on a
-        layer over ``area`` that is then made see-through whole, so overlaps
-        don't darken."""
+    def _draw_trail(self, surface, area, centres):
+        """The line joining the dots, ``TRAIL_WIDTH`` wide, smoothed and
+        see-through (``trail_layer``), kept until the dots move."""
 
-        layer = pygame.Surface(area.size, pygame.SRCALPHA)
-        points = [(x - area.x, y - area.y) for x, y in centres]
-        half = TRAIL_WIDTH / 2
-        for (x1, y1), (x2, y2) in zip(points, points[1:]):
-            length = math.hypot(x2 - x1, y2 - y1)
-            if length < 1e-6:
-                continue
-            nx, ny = -(y2 - y1) / length * half, (x2 - x1) / length * half
-            band = [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)]
-            pygame.gfxdraw.filled_polygon(layer, band, TRAIL_COLOR)
-            pygame.gfxdraw.aapolygon(layer, band, TRAIL_COLOR)
-        for x, y in points:
-            pygame.gfxdraw.filled_circle(layer, round(x), round(y), round(half), TRAIL_COLOR)
-            pygame.gfxdraw.aacircle(layer, round(x), round(y), round(half), TRAIL_COLOR)
-        layer.set_alpha(TRAIL_ALPHA)
-        surface.blit(layer, area.topleft)
+        key = (tuple(area), tuple((round(x, 1), round(y, 1)) for x, y in centres))
+        if self._trail is None or self._trail[0] != key:
+            self._trail = key, trail_layer(area, centres)
+        surface.blit(self._trail[1], area.topleft)
 
     def _draw_panel(self, surface):
         surface.blit(self.scrim, (0, 0))
@@ -312,6 +325,8 @@ class HistoryChart:
             self._text(surface, self.small, _format_value(value), ui.LIGHT_GREY, midright=(plot.x - 10, y))
         # The axes, and a border along the top and right.
         pygame.draw.rect(surface, AXIS_COLOR, plot, 1)
+        zero = round(y_at(0.0))
+        pygame.draw.line(surface, ZERO_COLOR, (plot.x, zero), (plot.right - 1, zero), ZERO_WIDTH)
         for iteration in nice_ticks(x_low, x_high, whole=True):
             x = round(x_at(iteration))
             pygame.draw.line(surface, AXIS_COLOR, (x, plot.bottom), (x, plot.bottom + 5), 1)
