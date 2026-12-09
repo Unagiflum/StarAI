@@ -20,20 +20,29 @@ import pygame.gfxdraw
 from src.UI import ui, ui_button
 
 SCRIM_ALPHA = 170
-PANEL_COLOR = (0, 0, 0)
+# The popup dark grey; the plot itself, inside its axes, black.
+PANEL_COLOR = (38, 38, 42)
+PLOT_COLOR = (0, 0, 0)
 PANEL_BORDER_COLOR = (225, 225, 235)
 SHADOW = (0, 0, 0, 120)
 SHADOW_OFFSET = 8
-# Lines near white; the selected pilot's ring in the screen's heading yellow.
-GRID_COLOR = (105, 105, 115)
+# Lines near white: the major value lines white, and fainter ones every
+# MINOR_STEP between them; the selected pilot's ring in the screen's
+# heading yellow.
+MAJOR_COLOR = ui.WHITE
+MINOR_COLOR = (255, 255, 255, round(0.30 * 255))
+MINOR_STEP = 0.10
+# Fainter lines only while they are at least this far apart, in pixels.
+MINOR_SPACING = 6
 AXIS_COLOR = (215, 215, 225)
-ZERO_COLOR = (240, 240, 245)
 GUIDE_COLOR = (170, 170, 180)
-TRAIL_COLOR = (150, 150, 160)
+# The line joining the dots.
+TRAIL_COLOR = (255, 255, 255, round(0.65 * 255))
+TRAIL_WIDTH = 4
 PLAYABLE_COLOR = (255, 255, 0)
 DOT_COLOR = ui.WHITE
-# Error bars: as wide as caps would be, see-through, without caps.
-BAR_WIDTH = 8
+# Error bars: see-through, without caps.
+BAR_WIDTH = 6
 BAR_ALPHA = round(0.65 * 255)
 DOT_RADIUS = 5
 HOVER_RADIUS = 7
@@ -44,7 +53,7 @@ TICKS = 6
 PAD = 28
 # Room under the title and summary for this many lines of notes.
 NOTE_LINES = 2
-PLAYABLE_LABEL = "Selected Pilot"
+PLAYABLE_LABEL = "Pilot Selected"
 
 
 def nice_ticks(low: float, high: float, count: int = TICKS, *, whole: bool = False) -> list[float]:
@@ -241,19 +250,30 @@ class HistoryChart:
             return
         (x_low, x_high, x_at), (y_low, y_high, y_at) = self._scales()
         plot = self.plot
-        # Horizontal grid with the values; the iterations ticked on the axis.
-        for value in nice_ticks(y_low, y_high):
+        pygame.draw.rect(surface, PLOT_COLOR, plot)
+        # Value lines: fainter ones every MINOR_STEP, the major ones white
+        # with their values; the iterations ticked on the axis.
+        majors = nice_ticks(y_low, y_high)
+        if y_at(0.0) - y_at(MINOR_STEP) >= MINOR_SPACING:
+            minors = pygame.Surface(plot.size, pygame.SRCALPHA)
+            index = math.ceil(y_low / MINOR_STEP - 1e-9)
+            while index * MINOR_STEP <= y_high:
+                value = index * MINOR_STEP
+                if all(abs(value - major) > MINOR_STEP * 1e-6 for major in majors):
+                    y = round(y_at(value)) - plot.y
+                    pygame.draw.line(minors, MINOR_COLOR, (0, y), (plot.width, y), 1)
+                index += 1
+            surface.blit(minors, plot.topleft)
+        for value in majors:
             y = round(y_at(value))
-            if value:
-                pygame.draw.line(surface, GRID_COLOR, (plot.x, y), (plot.right, y), 1)
+            pygame.draw.line(surface, MAJOR_COLOR, (plot.x, y), (plot.right - 1, y), 1)
             self._text(surface, self.small, _format_value(value), ui.LIGHT_GREY, midright=(plot.x - 10, y))
         pygame.draw.line(surface, AXIS_COLOR, plot.bottomleft, plot.bottomright, 1)
+        pygame.draw.line(surface, AXIS_COLOR, plot.topleft, plot.bottomleft, 1)
         for iteration in nice_ticks(x_low, x_high, whole=True):
             x = round(x_at(iteration))
             pygame.draw.line(surface, AXIS_COLOR, (x, plot.bottom), (x, plot.bottom + 5), 1)
             self._text(surface, self.small, f"{iteration:.0f}", ui.LIGHT_GREY, midtop=(x, plot.bottom + 8))
-        zero = round(y_at(0.0))
-        pygame.draw.line(surface, ZERO_COLOR, (plot.x, zero), (plot.right, zero), 1)
         self._text(
             surface, self.small, "Iteration", ui.LIGHT_GREY,
             midtop=(plot.centerx, plot.bottom + 10 + self.small.get_linesize()),
@@ -268,7 +288,12 @@ class HistoryChart:
             x = round(x_at(hovered[0]))
             pygame.draw.line(surface, GUIDE_COLOR, (x, plot.y), (x, plot.bottom), 1)
         if len(centres) > 1:
-            pygame.draw.aalines(surface, TRAIL_COLOR, False, centres)
+            trail = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+            pygame.draw.lines(trail, TRAIL_COLOR, False, centres, TRAIL_WIDTH)
+            # Round the joints, so the thick line has no notches.
+            for centre in centres[1:-1]:
+                pygame.draw.circle(trail, TRAIL_COLOR, centre, TRAIL_WIDTH / 2)
+            surface.blit(trail, (0, 0))
         bars = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         for point, (x, y) in zip(self.points, centres):
             if len(point) > 2 and point[2] > 0:
@@ -278,8 +303,8 @@ class HistoryChart:
         surface.blit(bars, (0, 0))
         for point, centre in zip(self.points, centres):
             radius = HOVER_RADIUS if point is hovered else DOT_RADIUS
-            # A ring of the panel's colour keeps overlapping dots apart.
-            self._dot(surface, centre, radius + 2, PANEL_COLOR)
+            # A ring of the plot's colour keeps overlapping dots apart.
+            self._dot(surface, centre, radius + 2, PLOT_COLOR)
             self._dot(surface, centre, radius, self.color(point))
             if self.playable is not None and point[0] == self.playable:
                 self._ring(surface, centre, PLAYABLE_RADIUS + (radius - DOT_RADIUS), PLAYABLE_COLOR)

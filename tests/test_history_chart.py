@@ -50,7 +50,7 @@ class HistoryChartTests(unittest.TestCase):
         dot = (round(x_at(20)), round(y_at(0.4)))
         self.assertEqual(self.chart.point_at(dot), (20, 0.4, 0.2))
         self.assertIsNone(self.chart.point_at((dot[0] + 3 * history_chart.HIT_RADIUS, dot[1])))
-        self.assertIn("Selected Pilot", self.chart.point_text((20, 0.4, 0.2)))
+        self.assertIn("Pilot Selected", self.chart.point_text((20, 0.4, 0.2)))
         self.assertEqual(self.chart.point_text((10, 0.1)), "Iteration 10: +0.10")
         self.chart.draw(self.surface, mouse=dot)
 
@@ -89,7 +89,7 @@ class HistoryChartTests(unittest.TestCase):
 
     def test_the_summary_gives_the_latest_result_and_the_pilot_flown(self):
         self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.25)], playable=10)
-        self.assertEqual(self.chart.summary(), "Latest +0.40 ±0.25 at iteration 20   ·   Selected Pilot: iteration 10")
+        self.assertEqual(self.chart.summary(), "Latest +0.40 ±0.25 at iteration 20   ·   Pilot Selected: iteration 10")
         self.chart.set_data([(30, -0.05)])
         self.assertEqual(self.chart.summary(), "Latest -0.05 at iteration 30")
 
