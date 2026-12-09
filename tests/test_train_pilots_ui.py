@@ -411,7 +411,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(screen.pace_slider.rect.contains(screen.pace_off_rect))
         # Every label fits its box, at the widest values.
         for slider, value in ((screen.fight_slider, 200), (screen.pace_slider, 30), (screen.cost_slider, 1.0),
-                              (screen.turn_slider, 50), (screen.run_slider, 400)):
+                              (screen.turn_slider, 50), (screen.run_slider, 500)):
             slider.value = value
             label = screen.font.size(f"{slider.label}: {slider.format_value()}")[0]
             room = (screen.pace_off_box.left if slider is screen.pace_slider else slider.rect.right) - slider.line_rect.x
@@ -894,6 +894,107 @@ class TrainingScreenTests(unittest.TestCase):
             (screen._cell_rect(len(SHIP_TYPE_CATALOG_ORDER), "state").center, train_pilots.EXPLOITER_TOOLTIP),
         ):
             self.assertEqual(screen._draw_exploiter_row(plan, point, True)[0], expected)
+
+    def test_the_ship_heading_is_a_sort_button_whose_word_stays_put_when_the_order_is_fixed(self):
+        save_schedule(Schedule(ships=("Vux", "Arilou")))
+        screen = train_pilots.TrainingScreen(self.surface)
+        button, word = screen._sort_button_rect(), screen._header_rect("ship")
+        self.assertEqual(button.left, screen.columns["ship"])
+        self.assertLess(button.right, screen.columns["state"])
+        self.assertTrue(screen._row_rect(-1).contains(button))
+        self.assertTrue(button.contains(word))
+        # The word is centred with its arrows, so it sits left of the middle.
+        self.assertLess(word.centerx, button.centerx)
+        self.assertGreater(word.left, button.left)
+
+        # Anywhere on the button sorts, A to Z, then Z to A.
+        self.assertEqual(screen._sorting(), 0)
+        with mock.patch("pygame.mouse.get_pos", return_value=(button.left + 2, button.centery)):
+            screen.draw()
+        self.click(screen, (button.left + 2, button.centery))
+        self.assertEqual((screen._sorting(), screen.order[:2]), (1, ["Arilou", "Vux"]))
+        self.click(screen, (button.right - 2, button.centery))
+        self.assertEqual((screen._sorting(), screen.order[:2]), (-1, ["Vux", "Arilou"]))
+        screen.draw()
+
+        # While a run is under way it is a plain heading, its word where it was.
+        save_schedule(Schedule(ships=("Vux", "Arilou")).start_run({"Vux": 0, "Arilou": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        self.assertEqual(screen._header_rect("ship"), word)
+        self.click(screen, (button.left + 2, button.centery))
+        self.assertEqual(screen.order[:2], ["Vux", "Arilou"])
+
+    def test_the_fight_controls_warn_of_short_fights_and_a_pace_limit_that_never_applies(self):
+        from src.training.ppo.pace import PaceRule
+
+        red = train_pilots.ui.RED
+
+        def warnings(screen):
+            screen.draw()
+            return screen.fight_slider.label_color, screen.pace_slider.label_color
+
+        def tooltip(screen, slider):
+            return screen._strip_tooltip(slider.rect.center)[0]
+
+        save_schedule(Schedule(ships=("Vux",), fight_seconds=50, pace=PaceRule(limit_seconds=30)))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(warnings(screen), (None, None))
+        self.assertEqual(tooltip(screen, screen.fight_slider), train_pilots.FIGHT_LENGTH_TOOLTIP)
+        self.assertEqual(tooltip(screen, screen.pace_slider), train_pilots.PACE_LIMIT_TOOLTIP)
+
+        screen.fight_slider.value = 35
+        self.assertEqual(warnings(screen), (red, None))
+        self.assertEqual(
+            tooltip(screen, screen.fight_slider),
+            f"{train_pilots.FIGHT_LENGTH_TOOLTIP}\n{train_pilots.FIGHT_SHORT_WARNING}",
+        )
+        screen.fight_slider.value = 30
+        self.assertEqual(warnings(screen), (red, red))
+        self.assertEqual(
+            tooltip(screen, screen.pace_slider),
+            f"{train_pilots.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
+        )
+        # Off, the limit never applies anyway.
+        self.click(screen, screen.pace_off_rect.center)
+        self.assertEqual(warnings(screen), (red, None))
+
+        # A run's fixed controls keep their warnings, their red halfway to grey.
+        rule = PaceRule(limit_seconds=25)
+        save_schedule(Schedule(ships=("Vux",), fight_seconds=25, pace=rule).start_run({"Vux": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(warnings(screen), (red, red))
+        self.assertFalse(screen.pace_slider.enabled)
+        self.assertEqual(screen.pace_slider._label_color(), (177, 50, 50))
+        self.assertEqual(
+            tooltip(screen, screen.pace_slider),
+            f"{train_pilots.LOCKED_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
+        )
+
+    def test_run_iterations_move_in_whole_turns_and_keep_the_length_asked_for(self):
+        save_schedule(Schedule(ships=("Vux",), turn_iterations=10, run_iterations=200))
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.run_slider
+        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (200, 10, 10, 500))
+
+        # Another turn length shows the length asked for in its whole turns,
+        # and going back finds it unchanged.
+        screen.turn_slider.value = 15
+        screen.draw()
+        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (210, 15, 15, 495))
+        self.assertEqual(screen._plan().run_length, 210)
+        screen.turn_slider.value = 10
+        screen.draw()
+        self.assertEqual(slider.value, 200)
+
+        # The far left is a single turn, and a length set is the one asked for.
+        self.click(screen, (slider.line_rect.x + 1, slider.line_rect.centery))
+        self.assertEqual((slider.value, screen.run_wanted), (10, 10))
+        screen.turn_slider.value = 5
+        screen.draw()
+        self.assertEqual(slider.value, 10)
+        screen._back()
+        self.assertEqual(load_schedule().run_iterations, 10)
 
     def test_headings_explain_only_what_needs_it_and_the_ships_only_what_can_be_done(self):
         def shown(screen, column):

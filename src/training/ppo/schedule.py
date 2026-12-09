@@ -52,18 +52,20 @@ SCHEDULE_VERSION = 2
 STAGE_DEFAULT = "default"
 DEFAULT_TURN_ITERATIONS = 10
 TURN_ITERATIONS_RANGE = (5, 50)
-# The iterations each ship gets in a run.
+# The iterations each ship gets in a run: as few as one of the shortest turns.
 DEFAULT_RUN_ITERATIONS = 200
-RUN_ITERATIONS_RANGE = (10, 1000)
+RUN_ITERATIONS_RANGE = (TURN_ITERATIONS_RANGE[0], 1000)
 # How long each training fight lasts, in seconds (turns and exploiters). A
 # fight cut off there bootstraps from the critic, so the length sets which
 # states a pilot meets, not what it is paid. The checks and panels keep the
 # deployment cap (``deployment.deployment_frames``, 50 s), so their results
 # compare across runs. An iteration is a set number of fights, so 200 s
-# fights take about four times as long as 50 s ones.
+# fights take about four times as long as 50 s ones. Fights shorter than the
+# checks' never reach the rest of the fight the pilot is judged on: the
+# screen warns of them.
 DEFAULT_FIGHT_SECONDS = 50
-FIGHT_SECONDS_RANGE = (50, 200)
-FIGHT_SECONDS_STEP = 10
+FIGHT_SECONDS_RANGE = (20, 200)
+FIGHT_SECONDS_STEP = 5
 # An exploiter trains this many iterations, then joins the opponent pool.
 EXPLOITER_ITERATIONS = 30
 # Exploiter phases come after the round in which the run reaches this many

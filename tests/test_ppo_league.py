@@ -1264,7 +1264,7 @@ class ScheduleTests(unittest.TestCase):
     def test_a_runs_length_moves_in_whole_turns_only_while_it_is_under_way(self):
         schedule = Schedule(ships=("Yehat",), turn_iterations=15, run_iterations=200)
         self.assertEqual(schedule.with_run_length(215).run_iterations, 215)
-        self.assertEqual(schedule.with_run_length(5).run_iterations, 10)
+        self.assertEqual(schedule.with_run_length(1).run_iterations, 5)
         under_way = schedule.start_run({"Yehat": 0})
         self.assertEqual(under_way.with_run_length(215).run_iterations, 210)
         self.assertEqual(under_way.with_run_length(10).run_iterations, 15)
@@ -1381,7 +1381,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(load_schedule(path).fight_frames, 120 * const.FPS)
         self.assertEqual(schedule.cleared().fight_seconds, 120)
 
-        for saved, kept in (('"x"', 50), ("999", 200), ("10", 50), ("134", 130), ("136", 140),
+        for saved, kept in (('"x"', 50), ("999", 200), ("10", 20), ("132", 130), ("133", 135),
                             ('"nan"', 50), ("null", 50)):
             path.write_text(f'{{"version": 2, "fight_seconds": {saved}}}', encoding="utf-8")
             self.assertEqual(load_schedule(path).fight_seconds, kept, saved)

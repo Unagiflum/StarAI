@@ -9,9 +9,9 @@ Back leaves training running, to play its pilots meanwhile: the game's
 training session (``session``) holds it, and the other screens show a cue
 while it runs. Quitting the game pauses it.
 While a run is under way (running or paused) its ships and settings are
-fixed: Clear Schedule ends it. Only its length can change: the Run
-Iterations slider then moves in whole turns, down to the round after the
-one under way (``Schedule.shortest_run``). The schedule and every ship's
+fixed: Clear Schedule ends it. Only its length can change, down to the
+round after the one under way (``Schedule.shortest_run``). The Run
+Iterations slider always moves in whole turns. The schedule and every ship's
 progress survive closing the game. The training log is a file
 (``pilot_training.log``); the screen shows its latest line, in a box
 that opens the log when clicked.
@@ -20,7 +20,9 @@ The row training now has a yellow border; checked rows are white and
 unchecked rows grey. Results (vs Baseline, vs Pool, the exploiters' check)
 shade from white towards green when better and red when worse, the more the
 bigger they are, unless their margin is wider than they are (``result_color``);
-red marks a fleeing pace. Unchecked rows are grey throughout.
+red marks a fleeing pace. Unchecked rows are grey throughout. A fight
+control's label is red when its setting may not train usefully: fights
+shorter than the checks', or a pace limit that never ends before the fight.
 """
 
 from __future__ import annotations
@@ -75,6 +77,10 @@ TITLE = "Train AI Pilots"
 PROGRESS_REFRESH_SECONDS = 5.0
 HEADING_COLOR = (255, 255, 0)
 HEADER_BAND = (0, 0, 0, 170)
+# The Ship heading is a button that sorts the turn order, coloured like the
+# screen's other buttons; its arrows say how the order is sorted.
+SORT_BUTTON_COLORS = (ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI)
+SORT_ARROW_GAP = 0.6  # in the table font's digit widths
 ROW_BANDS = ((40, 40, 60, 150), (25, 25, 40, 150))
 DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
@@ -90,7 +96,7 @@ STATUS_BAND_HI = (0, 0, 0, 240)
 DELETE_ALL_COLORS = ((150, 60, 0, 75), (150, 60, 0, 255))
 # The widest time the clock columns make room for, right-aligned.
 WIDEST_TIME = "9999:59:59"
-RUN_ITERATIONS_SHOWN = 400
+RUN_ITERATIONS_SHOWN = 500
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
     ("harm", "vs Baseline"), ("panel", "vs Pool"), ("pace", "Pace"),
@@ -153,6 +159,11 @@ FIGHT_LENGTH_TOOLTIP = (
     "longer. Checks and panels stay at {default} s."
 ).format(default=DEFAULT_FIGHT_SECONDS)
 PACE_LIMIT_TOOLTIP = "Seconds a pilot may go without pressuring before the quiet cost starts. Off: no limit."
+# Each shown under its control's tooltip, whose label is then red.
+FIGHT_SHORT_WARNING = (
+    "Shorter than the checks' {default} s fights: very short fights may not give useful results."
+).format(default=DEFAULT_FIGHT_SECONDS)
+PACE_PAST_FIGHT_WARNING = "At or past the fight length: the quiet cost never applies."
 QUIET_COST_TOOLTIP = (
     "Harm per 10 s past the pace limit. At {cost:.2f}: {low:.0%} ({low_ship}) to "
     "{high:.0%} ({high_ship}) of a full crew."
@@ -350,6 +361,9 @@ class TrainingScreen:
         self.included = {ship: ship in chosen for ship in SHIP_TYPE_CATALOG_ORDER}
         self.exploiters = self.schedule.exploiters
         self.pace_off = not self.schedule.pace.on
+        # The run length asked for, shown in whole turns of the length set:
+        # kept as asked, so changing the turn length doesn't wear it down.
+        self.run_wanted = int(self.schedule.run_iterations)
         self.progress = {}
         self.trained = {}
         self.exploiter_check = None
@@ -458,6 +472,7 @@ class TrainingScreen:
         self.pace_off_rect = pygame.Rect(
             self.pace_off_box.x - 3, self.pace_off_box.y - 3, right - self.pace_off_box.x + 6, box + 6
         )
+        self._fit_run_slider()
 
     def _column_characters(self):
         """Each column's width in characters: its heading and its widest
@@ -623,11 +638,18 @@ class TrainingScreen:
         return replace(
             self.schedule.with_ships(self._scheduled_ships()),
             turn_iterations=int(self.turn_slider.value),
-            run_iterations=int(self.run_slider.value),
+            run_iterations=self._run_iterations(),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
             fight_seconds=fight_seconds(self.fight_slider.value),
         )
+
+    def _run_iterations(self) -> int:
+        """The run length asked for in whole turns of the turn length set,
+        from one turn to the most that fit in ``RUN_ITERATIONS_SHOWN``."""
+
+        turn = max(1, int(self.turn_slider.value))
+        return max(turn, min(RUN_ITERATIONS_SHOWN // turn * turn, whole_turns(self.run_wanted, turn)))
 
     def _pace_rule(self) -> PaceRule:
         """The pace rule the pacing controls set."""
@@ -725,7 +747,7 @@ class TrainingScreen:
         return replace(
             self.schedule,
             turn_iterations=int(self.turn_slider.value),
-            run_iterations=int(self.run_slider.value),
+            run_iterations=self._run_iterations(),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
             fight_seconds=fight_seconds(self.fight_slider.value),
@@ -773,32 +795,45 @@ class TrainingScreen:
         self.fight_slider.enabled = editable
         self.pace_slider.enabled = editable and not self.pace_off
         self.cost_slider.enabled = editable and not self.pace_off
+        short, past = self._fight_warnings()
+        self.fight_slider.label_color = ui.RED if short else None
+        self.pace_slider.label_color = ui.RED if past else None
         self.clear_button.enabled = not self.running and bool(
             self._scheduled_ships() or self.schedule.starts
         )
         self.delete_all_button.enabled = not self.running and any(self.trained.values())
         self.start_button.enabled = not self.pausing
 
+    def _fight_warnings(self) -> tuple[bool, bool]:
+        """Whether the fights are shorter than the checks', and whether the
+        pace limit, when on, is as long as the fights or longer."""
+
+        plan = self._plan()
+        seconds = int(plan.fight_seconds)
+        return seconds < DEFAULT_FIGHT_SECONDS, plan.pace.on and int(plan.pace.limit_seconds) >= seconds
+
     def _fit_run_slider(self):
-        """While a run is under way, its slider moves in whole turns, from
-        the shortest the run can be up, and shows the run's length; it
-        follows the run but for a drag under way. Otherwise it moves in tens
-        within its usual range."""
+        """The run slider moves in whole turns, from one turn up. While a
+        run is under way it moves from the shortest the run can be, and shows
+        the run's length, following the run but for a drag under way;
+        otherwise it shows the length asked for (``_run_iterations``)."""
 
         slider = self.run_slider
         if self.schedule.in_run:
             turn = max(1, int(self.schedule.turn_iterations))
             length = self.schedule.run_length
-            slider.step = turn
             slider.max_val = max(RUN_ITERATIONS_SHOWN // turn * turn, length)
             slider.floor = self.schedule.shortest_run
             if not slider.dragging:
                 slider.value = length
+                # The next run starts from this one's length.
+                self.run_wanted = length
         else:
-            slider.step = 10
-            slider.max_val = RUN_ITERATIONS_SHOWN
+            turn = max(1, int(self.turn_slider.value))
+            slider.max_val = RUN_ITERATIONS_SHOWN // turn * turn
             slider.floor = None
-            slider.value = max(slider.min_val, min(slider.max_val, int(slider.value)))
+            slider.value = self._run_iterations()
+        slider.min_val = slider.step = turn
         slider.handle_x = slider.value_to_position(slider.value)
 
     def _change_run(self):
@@ -837,8 +872,11 @@ class TrainingScreen:
         if not editable:
             self.dragging = None
         self._update_enabled()
+        asked = self.run_slider.value
         for slider in self._sliders():
             slider.handle_event(event, self.sounds)
+        if not self.schedule.in_run and self.run_slider.value != asked:
+            self.run_wanted = int(self.run_slider.value)
         self._change_run()
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.handle_event(event, self.sounds)
@@ -862,7 +900,9 @@ class TrainingScreen:
                 self.sounds.play_sound("menu")
             self.pace_off = not self.pace_off
             return
-        if self._header_rect("ship").collidepoint(event.pos):
+        if self._sort_button_rect().collidepoint(event.pos):
+            if self.sounds:
+                self.sounds.play_sound("menu")
             self._sort_by_name()
             return
         if self._check_all_rect().inflate(8, 4).collidepoint(event.pos):
@@ -966,8 +1006,44 @@ class TrainingScreen:
         font = self.table_font
         width = _advance(font, text)
         row = self._row_rect(-1)
-        left = self.right_edges[column] - width if column in RIGHT_ALIGNED else self.columns[column]
+        if column == "ship":
+            left = self._sort_label_left()
+        elif column in RIGHT_ALIGNED:
+            left = self.right_edges[column] - width
+        else:
+            left = self.columns[column]
         return pygame.Rect(left, self._text_top(font, row), width, font.get_height())
+
+    def _sort_button_rect(self):
+        """The Ship heading's button: the column's width, inside the
+        heading row."""
+
+        row = self._row_rect(-1)
+        left = self.columns["ship"]
+        return pygame.Rect(left, row.y + 2, self.right_edges["ship"] - left, row.height - 4)
+
+    def _sort_arrow_size(self) -> tuple[int, int]:
+        """The sort arrows' width, and the gap before them."""
+
+        cap = self.table_font.metrics("H")[0][3]
+        return max(5, round(cap * 0.8)), max(2, round(SORT_ARROW_GAP * _advance(self.table_font, "0")))
+
+    def _sort_label_left(self) -> int:
+        """Where the Ship heading's word starts: with its arrows, centred
+        in the button; it stays there when the button is a plain heading."""
+
+        width, gap = self._sort_arrow_size()
+        group = _advance(self.table_font, dict(HEADERS)["ship"]) + gap + width
+        return self._sort_button_rect().centerx - group // 2
+
+    def _sorting(self) -> int:
+        """How the turn order is sorted by name: 1 A to Z, -1 Z to A, 0 not."""
+
+        if self.order == sorted_by_name(self.order, self.included):
+            return 1
+        if self.order == sorted_by_name(self.order, self.included, reverse=True):
+            return -1
+        return 0
 
     def _pace_label(self, progress):
         """The pilot's pace P90 and the baseline's, padded so every row's
@@ -1197,6 +1273,32 @@ class TrainingScreen:
             inner = box.inflate(-8, -8)
             pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, inner.inflate(0, -inner.height + 3))
 
+    def _draw_sort_button(self, mouse, editable):
+        """The Ship heading's button and its arrows: up when sorted A to Z,
+        down when Z to A, both when in an order of the user's own. While the
+        order is fixed it is a plain heading, its word where it was."""
+
+        if not editable:
+            return
+        rect = self._sort_button_rect()
+        color = SORT_BUTTON_COLORS[1] if rect.collidepoint(mouse) else SORT_BUTTON_COLORS[0]
+        fill = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(fill, color, fill.get_rect(), border_radius=5)
+        self.screen.blit(fill, rect.topleft)
+        width, gap = self._sort_arrow_size()
+        left = self._sort_label_left() + _advance(self.table_font, dict(HEADERS)["ship"]) + gap
+        middle = self._row_rect(-1).centery
+        cap = self.table_font.metrics("H")[0][3]
+        sorting = self._sorting()
+        if sorting:
+            half = max(2, round(cap * 0.35))
+            tips = ((middle - half, middle + half),) if sorting > 0 else ((middle + half, middle - half),)
+        else:
+            half = max(2, round(cap * 0.22))
+            tips = ((middle - 1 - 2 * half, middle - 1), (middle + 1 + 2 * half, middle + 1))
+        for tip, base in tips:
+            pygame.draw.polygon(self.screen, HEADING_COLOR, ((left, base), (left + width, base), (left + width / 2, tip)))
+
     def _draw_handle(self, rect, hovered):
         color = ui.WHITE if hovered else ui.GREY
         width = max(6, rect.width - 10)
@@ -1230,6 +1332,7 @@ class TrainingScreen:
         plan = self._plan()
         found = self._estimates(plan)
         self._shade(self._row_rect(-1), HEADER_BAND)
+        self._draw_sort_button(mouse, editable)
         for column, text in HEADERS:
             self._blit(self.table_font, text, self._header_rect(column).x, self._row_rect(-1), HEADING_COLOR)
         ticked = sum(self.included.values())
@@ -1314,7 +1417,9 @@ class TrainingScreen:
             ui.draw_tooltip(self.screen, self.small, text, mouse, anchor, max_width=width, above=True)
         for column, text in HEADER_TOOLTIPS.items():
             anchor = self._header_rect(column)
-            if column == "ship" and not editable:
+            if column == "ship" and editable:
+                anchor = self._sort_button_rect()
+            elif column == "ship":
                 text = SHIP_LOCKED_TOOLTIP
             elif column == "panel":
                 text = self.panel_tooltip()
@@ -1388,18 +1493,28 @@ class TrainingScreen:
         """The tooltip for the strip's control under ``mouse``, if any:
         while a run is under way, that its settings are fixed."""
 
+        short, past = self._fight_warnings()
+        warnings = {
+            self.fight_slider: FIGHT_SHORT_WARNING if short else None,
+            self.pace_slider: PACE_PAST_FIGHT_WARNING if past else None,
+        }
+
+        def warned(text, slider):
+            warning = warnings.get(slider)
+            return text if warning is None else f"{text}\n{warning}"
+
         if self.locked:
             if self.schedule.in_run and self.run_slider.rect.collidepoint(mouse):
                 text = RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run)
                 return text, self.run_slider.rect, 420
             for slider in self._sliders():
                 if slider.rect.collidepoint(mouse):
-                    return LOCKED_TOOLTIP, slider.rect, 420
+                    return warned(LOCKED_TOOLTIP, slider), slider.rect, 420
             return None
         if self.fight_slider.rect.collidepoint(mouse):
-            return FIGHT_LENGTH_TOOLTIP, self.fight_slider.rect, 360
+            return warned(FIGHT_LENGTH_TOOLTIP, self.fight_slider), self.fight_slider.rect, 360
         if self.pace_slider.rect.collidepoint(mouse):
-            return PACE_LIMIT_TOOLTIP, self.pace_slider.rect, 360
+            return warned(PACE_LIMIT_TOOLTIP, self.pace_slider), self.pace_slider.rect, 360
         if self.cost_slider.rect.collidepoint(mouse):
             (low, low_ship), (high, high_ship) = crew_shares(float(self.cost_slider.value))
             text = QUIET_COST_TOOLTIP.format(

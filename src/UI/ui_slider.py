@@ -65,6 +65,9 @@ class Slider:
                 abs(len(str(self.step).split(".")[-1])) if "." in str(self.step) and "e" not in str(self.step) else 0
             )
         self.value_suffix = value_suffix
+        # The label's colour in place of white, such as red for a warning;
+        # disabled, it is shown halfway to grey.
+        self.label_color = None
         self.handle_x = self.value_to_position(self.value)
 
     def value_to_position(self, value):
@@ -170,12 +173,18 @@ class Slider:
 
         # Draw label
         label_text = f"{self.label}: {self.format_value()}"
-        label_color = ui.WHITE if self.enabled else ui.GREY
-        label_surf = font.render(label_text, True, label_color)
+        label_surf = font.render(label_text, True, self._label_color())
         label_rect = label_surf.get_rect(
             topleft=(self.line_rect.x, self.rect.y + self.padding_y)
         )
         surface.blit(label_surf, label_rect)
+
+    def _label_color(self):
+        if self.label_color is None:
+            return ui.WHITE if self.enabled else ui.GREY
+        if self.enabled:
+            return self.label_color
+        return tuple((own + grey) // 2 for own, grey in zip(self.label_color, ui.GREY))
 
     def format_value(self):
         if self.is_int:
