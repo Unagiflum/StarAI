@@ -621,6 +621,40 @@ class UserPilotTests(unittest.TestCase):
         self.assertEqual((progress.seconds, progress.copy_seconds), (900.0, 500.0))
         self.assertEqual(progress.seconds_per_iteration, 100.0)
 
+    def test_every_check_and_panel_reaches_the_training_screen_under_its_harm(self):
+        from src.training.harm import HARM_VERSION
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import read_progress
+
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        # Two checks from before checks recorded their harm, then two under
+        # the current one; the panels recorded none until now, so each takes
+        # its turn's check's.
+        training.state.update(stage=trainer.STAGE_PPO, iteration=40)
+        training.state["evaluations"] = [
+            {"iteration": 0, "net_difference": -0.1, "net_half_width": 0.2, "nets": [1.0]},
+            {"iteration": 10, "net_difference": 0.0, "net_half_width": 0.2},
+            {"iteration": 20, "harm": HARM_VERSION, "net_difference": 0.3, "net_half_width": 0.25},
+            {"iteration": 30, "harm": HARM_VERSION, "net_difference": 0.4, "net_half_width": 0.2},
+        ]
+        training.state["panels"] = [
+            {"iteration": 10, "pool_newer": 0.2, "results": {}},
+            {"iteration": 20, "pool_newer": 0.15},
+            {"iteration": 30, "pool_newer": None},
+            {"iteration": 40, "harm": HARM_VERSION, "pool_newer": 0.1},
+        ]
+        pilot = random_pilot(width=8)
+        training.state["champion"] = {"iteration": 20, "harm": HARM_VERSION, "pilot": trainer.pilot_arrays(pilot)}
+        training._save(pilot, note="test")
+
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertEqual(progress.check_history, ((20, 0.3, 0.25), (30, 0.4, 0.2)))
+        self.assertEqual(progress.older_checks, 2)
+        self.assertEqual(progress.panel_history, ((20, 0.15), (40, 0.1)))
+        self.assertEqual(progress.older_panels, 1)
+        self.assertEqual(progress.playable_iteration, 20)
+
     def test_a_prototype_pilot_installs_with_the_delay_input(self):
         from src.training.model_loader import load_inference_model
         from src.training.ppo import trainer

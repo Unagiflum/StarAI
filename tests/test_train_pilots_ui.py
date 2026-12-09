@@ -1102,6 +1102,57 @@ class TrainingScreenTests(unittest.TestCase):
         screen.turn_slider.value = 25
         self.assertIn("every 50 iterations", shown(screen)[0])
 
+    def test_a_ships_results_open_a_chart_of_their_history_that_follows_training(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress(
+            "Yehat", "ppo", 30, net_difference=0.4, net_half_width=0.2,
+            panel={"pool_newer": 0.1},
+            check_history=((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2)),
+            panel_history=((10, 0.2), (30, 0.1)),
+            older_checks=2, playable_iteration=20,
+        )
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, net_difference=0.1, net_half_width=0.2)
+        yehat, vux = screen.order.index("Yehat"), screen.order.index("Vux")
+        # A result without a history isn't a button.
+        self.click(screen, screen._result_rect(vux, "harm").center)
+        self.assertIsNone(screen.chart)
+
+        # Open while a run is under way too.
+        screen.session.process = FakeProcess()
+        self.click(screen, screen._result_rect(yehat, "harm").center)
+        self.assertEqual(screen.charted, ("Yehat", "harm"))
+        screen.draw()
+        self.assertEqual(screen.chart.points, ((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2)))
+        self.assertEqual(screen.chart.playable, 20)
+        self.assertIn("2 earlier checks", screen.chart.note)
+        # It follows the ship's progress as training saves.
+        screen.progress["Yehat"] = replace(
+            screen.progress["Yehat"], check_history=((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2), (40, 0.5, 0.2))
+        )
+        screen.draw()
+        self.assertEqual(len(screen.chart.points), 4)
+        # A click on the chart is the chart's, not the table's beneath it.
+        included = dict(screen.included)
+        self.click(screen, screen.chart.plot.center)
+        self.assertIsNotNone(screen.chart)
+        self.assertEqual(screen.included, included)
+        # Escape closes the chart, not the screen.
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+        self.assertIsNone(screen.chart)
+        self.assertFalse(screen.finished)
+        screen.session.process = None
+
+        self.click(screen, screen._result_rect(yehat, "panel").center)
+        screen.draw()
+        self.assertEqual(screen.chart.points, ((10, 0.2), (30, 0.1)))
+        self.assertIsNone(screen.chart.playable)
+        self.assertNotIn("earlier", screen.chart.note)
+        # A click outside the chart closes it.
+        self.click(screen, (1, 1))
+        self.assertIsNone(screen.chart)
+
 
 class ServiceTests(unittest.TestCase):
     def test_an_empty_schedule_reports_and_stops(self):

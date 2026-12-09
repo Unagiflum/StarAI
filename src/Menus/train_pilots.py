@@ -18,7 +18,9 @@ progress survive closing the game. The training log is a file
 that opens the log when clicked.
 
 The row training now has a yellow border; checked rows are white and
-unchecked rows grey. Results (vs Baseline, vs Pool, the exploiters' check)
+unchecked rows grey. A ship's vs Baseline and vs Pool results are buttons
+that chart its whole history of them (``HistoryChart``). Results (vs
+Baseline, vs Pool, the exploiters' check)
 shade from white towards green when better and red when worse, the more the
 bigger they are, unless their margin is wider than they are (``result_color``);
 red marks a fleeing pace. Unchecked rows are grey throughout. A fight
@@ -71,6 +73,7 @@ from src.training.ppo.schedule import (
 )
 from src.UI import ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
+from src.UI.history_chart import HistoryChart
 from src.UI.training_cue import LEFT_IN_BACKGROUND, quit_game
 
 
@@ -146,12 +149,13 @@ HEADER_TOOLTIPS = {
     ),
     "harm": (
         "Net harm per fight (dealt minus taken), minus the baseline script's in the same "
-        "fights. ± is the 95% margin."
+        "fights. ± is the 95% margin. Click a ship's result to chart its history."
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
         "Net harm per fight against the newer half of the opponent pool. Measured on a "
-        "ship's first turn, every {every} iterations, and its last turn of a run."
+        "ship's first turn, every {every} iterations, and its last turn of a run. Click a "
+        "ship's result to chart its history."
     ),
     "pace": (
         "90th percentile of the pilot's longest spell without pressuring, in seconds; the "
@@ -202,6 +206,26 @@ RUN_LENGTH_TOOLTIP = (
 RESULT_FULL_COLOR = 2.0
 STATUS_TOOLTIP = "Click to open the training log."
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
+# A ship's results chart their history (``HistoryChart``): the columns, the
+# chart's title and its notes.
+CHARTED = ("harm", "panel")
+CHART_TITLES = {"harm": "{ship} vs Baseline", "panel": "{ship} vs Pool"}
+CHART_VALUE_LABEL = "Net harm per fight"
+CHART_NOTES = {
+    "harm": "Net harm per fight minus the baseline script's in the same fights; bars are 95% margins.",
+    "panel": (
+        "Net harm per fight against the newer half of the opponent pool, which grows stronger as "
+        "training goes on: a level line can still be progress."
+    ),
+}
+CHART_OLDER = {
+    "harm": "{count} earlier check{s} scored under an older harm not shown.",
+    "panel": "{count} earlier panel{s} scored under an older harm not shown.",
+}
+# A result with a history lights as a button under the mouse, in the
+# buttons' colour, faint enough to read the result through.
+CHART_CELL_COLOR = ui.MENU_BUTTON_COLOR
+CHART_CELL_BORDER = ui.MENU_BUTTON_COLOR_HI
 # Read from the end of the log for its latest line.
 LOG_TAIL_BYTES = 4096
 
@@ -392,6 +416,9 @@ class TrainingScreen:
         self.finished = False
         self.dragging = None
         self.dialog = None
+        # The history chart open, and its ship and column.
+        self.chart = None
+        self.charted = None
         self._baselines = {}
         self._build_controls()
         self._refresh_progress(force=True)
@@ -912,6 +939,11 @@ class TrainingScreen:
             if self.dialog is not None and self.dialog.closed:
                 self.dialog = None
             return
+        if self.chart is not None:
+            self.chart.handle_event(event, self.sounds)
+            if self.chart.closed:
+                self.chart = self.charted = None
+            return
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             self._back()
             return
@@ -945,6 +977,12 @@ class TrainingScreen:
         if self.status_rect.collidepoint(event.pos):
             self._open_log()
             return
+        charted = self._charted_at(event.pos)
+        if charted is not None:
+            if self.sounds:
+                self.sounds.play_sound("menu")
+            self._open_chart(*charted)
+            return
         if not editable:
             return
         if self.pace_off_rect.collidepoint(event.pos):
@@ -974,6 +1012,65 @@ class TrainingScreen:
             if self.trained.get(ship) and self._delete_rect(index).collidepoint(event.pos):
                 self._ask_delete(ship)
                 return
+
+    def _history(self, ship, column) -> tuple:
+        """``ship``'s results in ``column`` (``CHARTED``) under the current harm."""
+
+        progress = self.progress.get(ship)
+        if progress is None:
+            return ()
+        return progress.check_history if column == "harm" else progress.panel_history
+
+    def _result_rect(self, index, column):
+        """Row ``index``'s result in ``column``, as a button: the column's
+        width, inside the row."""
+
+        row = self._row_rect(index)
+        pad = max(2, _advance(self.table_font, "0") // 2)
+        left = self.columns[column] - pad
+        return pygame.Rect(left, row.y + 2, self.right_edges[column] + pad - left, row.height - 4)
+
+    def _charted_at(self, position):
+        """The (ship, column) of the result with a history at ``position``, if any."""
+
+        for index, ship in enumerate(self.order):
+            for column in CHARTED:
+                if self._result_rect(index, column).collidepoint(position) and self._history(ship, column):
+                    return ship, column
+        return None
+
+    def _open_chart(self, ship, column):
+        self.chart = HistoryChart(
+            self.screen.get_rect(), CHART_TITLES[column].format(ship=ship), self.font, self.small,
+            value_label=CHART_VALUE_LABEL,
+        )
+        self.charted = ship, column
+        self._chart_data()
+
+    def _chart_data(self):
+        """The open chart's results, as they stand now."""
+
+        if self.chart is None:
+            return
+        ship, column = self.charted
+        progress = self.progress[ship]
+        older = progress.older_checks if column == "harm" else progress.older_panels
+        note = CHART_NOTES[column]
+        if older:
+            note += "\n" + CHART_OLDER[column].format(count=older, s="" if older == 1 else "s")
+        playable = progress.playable_iteration if column == "harm" else None
+        self.chart.set_data(self._history(ship, column), note=note, playable=playable)
+
+    def _draw_result_button(self, index, ship, column, mouse):
+        """A result with a history is a button: lit while the mouse is over it."""
+
+        rect = self._result_rect(index, column)
+        if not rect.collidepoint(mouse) or not self._history(ship, column):
+            return
+        fill = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(fill, CHART_CELL_COLOR, fill.get_rect(), border_radius=5)
+        pygame.draw.rect(fill, CHART_CELL_BORDER, fill.get_rect(), 1, border_radius=5)
+        self.screen.blit(fill, rect.topleft)
 
     def _sort_by_name(self):
         """Sort the turn order by name; sorting a sorted order reverses it."""
@@ -1395,7 +1492,7 @@ class TrainingScreen:
         else:
             self.screen.fill(ui.BG_COLOR)
         ui.draw_title(self.screen, TITLE, self.title_font_size, int(0.045 * const.SCREEN_HEIGHT))
-        mouse = pygame.mouse.get_pos() if self.dialog is None else (-1, -1)
+        mouse = pygame.mouse.get_pos() if self.dialog is None and self.chart is None else (-1, -1)
         editable = not self.locked
         self._update_enabled()
         plan = self._plan()
@@ -1434,6 +1531,8 @@ class TrainingScreen:
             iterations = self._iterations_label(ship)
             if iterations is not None:
                 self._text(iterations, "iterations", row, color)
+            for column in CHARTED:
+                self._draw_result_button(index, ship, column, mouse)
             if progress.net_difference is not None:
                 difference = float(progress.net_difference)
                 half = float(progress.net_half_width or 0.0)
@@ -1496,6 +1595,9 @@ class TrainingScreen:
                 ui.draw_tooltip(self.screen, self.small, text, mouse, anchor)
         if self.status_rect.collidepoint(mouse):
             ui.draw_tooltip(self.screen, self.small, self.status_tooltip(), mouse, self.status_rect, max_width=640)
+        if self.chart is not None:
+            self._chart_data()
+            self.chart.draw(self.screen)
         if self.dialog is not None:
             self.dialog.draw(self.screen)
         pygame.display.flip()

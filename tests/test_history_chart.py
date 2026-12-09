@@ -1,0 +1,76 @@
+"""The popup chart of a pilot's results over its training."""
+
+import os
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+
+from src.UI import history_chart
+from src.UI.history_chart import HistoryChart, iteration_range, nice_ticks, value_range
+
+
+class HistoryChartTests(unittest.TestCase):
+    def setUp(self):
+        pygame.init()
+        self.surface = pygame.Surface((1600, 900))
+        font = pygame.font.SysFont(None, 24)
+        self.chart = HistoryChart(self.surface.get_rect(), "Yehat vs Baseline", font, font, value_label="Net harm")
+
+    def test_ticks_are_round_and_cover_the_range(self):
+        self.assertEqual(nice_ticks(0, 100, 5), [0, 20, 40, 60, 80, 100])
+        self.assertEqual(nice_ticks(-0.3, 0.6, 6), [-0.2, 0.0, 0.2, 0.4, 0.6])
+        self.assertTrue(all(float(tick).is_integer() for tick in nice_ticks(-3, 7.5, 6, whole=True)))
+
+    def test_the_value_axis_reaches_zero_and_the_margins(self):
+        low, high = value_range([(10, 0.5, 0.2), (20, 0.8, 0.3)])
+        self.assertLess(low, 0.0)
+        self.assertGreater(high, 1.1)
+        low, high = value_range([(10, -0.4)])
+        self.assertLess(low, -0.4)
+        self.assertGreater(high, 0.0)
+        # One result still has room on both sides.
+        low, high = iteration_range([(40, 0.1)])
+        self.assertLess(low, 40)
+        self.assertGreater(high, 40)
+
+    def test_checks_at_uneven_spacing_sit_at_their_iterations(self):
+        # Every 10 to 300, then every 15.
+        points = [(i, 0.1, 0.05) for i in range(10, 301, 10)] + [(i, 0.2, 0.05) for i in range(315, 601, 15)]
+        self.chart.set_data(points, playable=300)
+        (_low, _high, x_at), _values = self.chart._scales()
+        self.assertAlmostEqual(x_at(315) - x_at(300), 1.5 * (x_at(300) - x_at(290)))
+        self.chart.draw(self.surface, mouse=(round(x_at(300)), 0))
+
+    def test_hovering_a_dot_finds_it_and_says_whether_it_plays(self):
+        self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.2)], playable=20)
+        (_xl, _xh, x_at), (_yl, _yh, y_at) = self.chart._scales()
+        dot = (round(x_at(20)), round(y_at(0.4)))
+        self.assertEqual(self.chart.point_at(dot), (20, 0.4, 0.2))
+        self.assertIsNone(self.chart.point_at((dot[0] + 3 * history_chart.HIT_RADIUS, dot[1])))
+        self.assertIn("flies this pilot", self.chart.point_text((20, 0.4, 0.2)))
+        self.assertEqual(self.chart.point_text((10, 0.1)), "Iteration 10: +0.10")
+        self.chart.draw(self.surface, mouse=dot)
+
+    def test_escape_close_or_a_click_outside_closes_it(self):
+        self.chart.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=self.chart.plot.center))
+        self.assertFalse(self.chart.closed)
+        self.chart.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(1, 1)))
+        self.assertTrue(self.chart.closed)
+        for event in (
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=self.chart.close_button.rect.center),
+        ):
+            self.chart.closed = False
+            self.chart.handle_event(event)
+            self.assertTrue(self.chart.closed)
+
+    def test_an_empty_history_draws(self):
+        self.chart.set_data([])
+        self.chart.draw(self.surface, mouse=(0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

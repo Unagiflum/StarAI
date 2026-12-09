@@ -788,6 +788,37 @@ def current_harm(result: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     }
 
 
+def result_history(evaluations, panels) -> dict[str, list[dict[str, Any]]]:
+    """Every check's and panel's result, for the pilot's metadata and the
+    training screen's chart: each with its iteration and the harm it was
+    scored under (``HARM_VERSION``; None before checks recorded it). A
+    panel from before panels recorded it takes its turn's check's: the
+    latest check at or before its iteration."""
+
+    checks = []
+    for result in evaluations:
+        if result.get("net_difference") is None:
+            continue
+        checks.append({
+            "iteration": int(result.get("iteration") or 0),
+            "harm": result.get("harm"),
+            "net_difference": float(result["net_difference"]),
+            "net_half_width": float(result.get("net_half_width") or 0.0),
+        })
+    pools = []
+    for panel in panels:
+        if panel.get("pool_newer") is None:
+            continue
+        iteration = int(panel.get("iteration") or 0)
+        if "harm" in panel:
+            harm = panel["harm"]
+        else:
+            earlier = [check for check in checks if check["iteration"] <= iteration]
+            harm = earlier[-1]["harm"] if earlier else None
+        pools.append({"iteration": iteration, "harm": harm, "pool_newer": float(panel["pool_newer"])})
+    return {"checks": checks, "panels": pools}
+
+
 def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[float, float] | None:
     """The paired difference of ``result`` over the playable pilot's check,
     fight by fight, or None if they didn't fly the same fights."""
@@ -1034,6 +1065,7 @@ class ShipTraining:
                 "latest_evaluation": without_rows(latest),
                 "latest_panel": panel,
                 "playable": playable,
+                "history": result_history(self.state["evaluations"], self.state["panels"]),
             },
             progress=progress,
         )
@@ -1513,6 +1545,7 @@ class ShipTraining:
         rows = self._fly(pool, evaluate, [job for job, _name in jobs], "Panel")
         summary = ppo_league.summarize_panel([name for _job, name in jobs], rows, self.pool)
         summary["iteration"] = self.iteration
+        summary["harm"] = HARM_VERSION
         self.state["panels"].append(summary)
         self.log(_panel_line(self.ship, summary))
         self._spent(began)

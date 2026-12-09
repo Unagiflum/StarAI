@@ -601,6 +601,15 @@ class ShipProgress:
     pace_longest: tuple = ()
     pace_quieter: tuple = ()
     panel: Mapping[str, Any] = field(default_factory=dict)
+    # Every check and panel under the current harm, for the screen's chart:
+    # (iteration, net difference, margin) and (iteration, net vs the pool);
+    # and how many earlier ones were scored under another harm.
+    check_history: tuple = ()
+    panel_history: tuple = ()
+    older_checks: int = 0
+    older_panels: int = 0
+    # The iteration of the pilot the game flies, if a check chose one.
+    playable_iteration: int | None = None
     # Time spent on the ship in all its training, and on its copy: for the
     # estimates. The screen shows the run's time from the schedule.
     seconds: float = 0.0
@@ -650,6 +659,10 @@ def read_progress(ship: str, user_dir: Path, default_dir: Path | None = None) ->
         latest = {key: value for key, value in latest.items() if key not in ("net_difference", "net_half_width")}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
     pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
+    history = training.get("history") if isinstance(training.get("history"), Mapping) else {}
+    checks, older_checks = _history(history.get("checks"), ("net_difference", "net_half_width"))
+    panels, older_panels = _history(history.get("panels"), ("pool_newer",))
+    playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
     return ShipProgress(
         ship=ship,
         stage=str(progress.get("stage", "ppo")),
@@ -662,6 +675,11 @@ def read_progress(ship: str, user_dir: Path, default_dir: Path | None = None) ->
         pace_longest=_rows(pace.get("longest")),
         pace_quieter=_rows(pace.get("quieter")),
         panel=panel,
+        check_history=checks,
+        panel_history=panels,
+        older_checks=older_checks,
+        older_panels=older_panels,
+        playable_iteration=_optional_iteration(playable.get("iteration")),
         seconds=_seconds(progress.get("seconds")),
         copy_seconds=_seconds(progress.get("copy_seconds")),
         saved_at=saved_at,
@@ -687,6 +705,36 @@ def _default_progress(ship: str, default_dir: Path) -> ShipProgress:
     except (TypeError, ValueError):
         iteration = 0
     return ShipProgress(ship=ship, stage=STAGE_DEFAULT, iteration=iteration)
+
+
+def _history(entries, keys) -> tuple[tuple, int]:
+    """The entries of a pilot's result history (``trainer.result_history``)
+    scored under the current harm, as (iteration, *``keys``) in iteration
+    order, and how many were scored under another. Entries that can't be
+    read are left out."""
+
+    kept, older = [], 0
+    for entry in entries if isinstance(entries, (list, tuple)) else ():
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            row = (int(entry["iteration"]), *(float(entry[key]) for key in keys))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) for value in row[1:]):
+            continue
+        if entry.get("harm") == HARM_VERSION:
+            kept.append(row)
+        else:
+            older += 1
+    return tuple(sorted(kept, key=lambda row: row[0])), older
+
+
+def _optional_iteration(value) -> int | None:
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _rows(value) -> tuple:
