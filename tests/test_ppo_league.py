@@ -947,64 +947,33 @@ def write_default_pilot(repository, ship, pilot, iteration=30):
 
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
-class DefaultStartTests(TrainerTestCase):
-    """A new pilot starts from the ship's Default pilot (spec D12)."""
+class DefaultPilotTests(TrainerTestCase):
+    """Default pilots play no part in training (spec D12)."""
 
-    def played(self):
-        from src.training.model_loader import load_inference_model
-        from src.training.pilot_network import PilotWeights
+    def test_a_new_pilot_copies_the_baseline_though_the_ship_has_a_default_pilot(self):
+        from src.training.ppo import trainer
 
-        loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
-        return PilotWeights.from_network(loaded.model)
+        write_default_pilot(self.repository, "Yehat", random_pilot(width=16, seed=5), iteration=30)
+        copies = []
+        training = self.training()
 
-    def test_a_new_pilot_starts_from_the_default_pilot_and_must_beat_it(self):
-        from src.training.ppo import learner, trainer
+        def copy(pool, should_stop):
+            copies.append(pool)
+            return False
 
-        default = random_pilot(width=16, seed=5)
-        write_default_pilot(self.repository, "Yehat", default, iteration=30)
-        lines = []
-        training = self.training(log=lines.append)
+        training.make_copy = copy
+        training.run(FakeWorkers(), target_iterations=30, should_stop=lambda: False)
 
-        training.run(FakeWorkers(net=0.25), target_iterations=30)
+        self.assertEqual(len(copies), 1)
+        self.assertEqual((training.stage, training.iteration), (trainer.STAGE_COPY, 0))
+        self.assertFalse(self.repository.user_pilot("Yehat").is_user)
 
-        self.assertEqual((training.stage, training.iteration), (trainer.STAGE_PPO, 30))
-        self.assertEqual(training.state["champion"]["iteration"], 30)
-        np.testing.assert_array_equal(self.played().layers[0][0], default.layers[0][0])
-        np.testing.assert_array_equal(
-            trainer.pilot_from_arrays(training.state["copy"]).layers[0][0], default.layers[0][0]
-        )
-        self.assertIn("Yehat starts from the Default pilot at iteration 30", lines)
-        self.assertTrue(any("Default pilot: net harm" in line for line in lines))
-        self.assertEqual(training.pilot_name(30), "the Default pilot")
-        # The critic is new: the policy waits for it, counted from here.
-        self.assertEqual(training.warmup_until(), 30 + learner.WARMUP_ITERATIONS)
-        # The schedule reads where the ship stands from its pilot, now its own.
-        self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, 30)
-
-    def test_the_schedule_counts_a_ship_without_a_pilot_from_its_default_one(self):
+    def test_the_schedule_counts_a_ship_without_a_pilot_of_its_own_from_nothing(self):
         write_default_pilot(self.repository, "Yehat", random_pilot(width=16), iteration=30)
 
-        progress = read_progress("Yehat", self.repository.user_dir, self.repository.default_dir)
+        progress = read_progress("Yehat", self.repository.user_dir)
 
-        self.assertEqual((progress.stage, progress.iteration, progress.copied), ("default", 30, True))
-        self.assertEqual(read_progress("Yehat", self.repository.user_dir).stage, "waiting")
-        self.assertEqual(read_progress("Vux", self.repository.user_dir, self.repository.default_dir).stage, "waiting")
-
-    def test_training_can_start_from_the_baseline_instead(self):
-        write_default_pilot(self.repository, "Yehat", random_pilot(width=16))
-
-        self.assertIsNone(self.training(from_baseline=True).default_start())
-        self.assertIsNotNone(self.training().default_start())
-
-    def test_a_default_pilot_that_will_not_load_leaves_the_copy(self):
-        from src.training.model_registry import model_paths
-
-        write_default_pilot(self.repository, "Yehat", random_pilot(width=16))
-        model_paths(self.repository.default_dir, "Yehat")[0].write_bytes(b"damaged")
-        lines = []
-
-        self.assertIsNone(self.training(log=lines.append).default_start())
-        self.assertTrue(any("copying the baseline instead" in line for line in lines))
+        self.assertEqual((progress.stage, progress.iteration, progress.copied), ("waiting", 0, False))
 
     def test_a_default_pilot_never_stops_training_the_users_pilot(self):
         # Released pilots used to be read-only slots that blocked training.
@@ -1016,7 +985,6 @@ class DefaultStartTests(TrainerTestCase):
 
         resumed = self.training()
         self.assertEqual(resumed.iteration, 12)
-        self.assertIsNone(resumed.state.get("default_iteration"))
         self.assertTrue(self.repository.user_pilot("Yehat").is_user)
         trainer.install_pilot("Vux", random_pilot(width=16), repository=self.repository)
 

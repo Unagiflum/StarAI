@@ -366,10 +366,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   schedule is `pilot_training.json` in the user's data; a ship's training
   state is `<Ship>-01.ppo.pth` beside its model.
 - A ship's first turn moves whatever the user's pilot file holds (an old
-  network, or a pilot installed by hand) to `models_backup`, then starts from
-  the ship's Default pilot if it has one (D12), or makes a fresh copy of its
-  baseline. The Yehat prototype is retrained this way, with the new reward
-  (D10), rather than continued.
+  network, or a pilot installed by hand) to `models_backup`, then makes a
+  fresh copy of its baseline; Default pilots play no part in training (D12).
+  The Yehat prototype is retrained this way, with the new reward (D10),
+  rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
   Run Iterations, Ship Iterations, vs Baseline, vs Pool, Pace, Time and
   Remaining. The headings are
@@ -449,8 +449,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - A red x at the right of a ship with training of its own deletes it, after a
   confirmation, when no run is under way: the user's pilot, metadata, previous
   save and training state, and the ship's opponent-pool folder (its
-  snapshots, exploiter and exploiter checks). The game flies the Default pilot
-  again, if the ship has one. Delete All (typing "Yes" to confirm) does it for every ship, removes
+  snapshots, exploiter and exploiter checks). User-Trained falls back to the
+  Default pilot, if the ship has one, and the ship's next training starts
+  from a new copy of its baseline. Delete All (typing "Yes" to confirm) does it for every ship, removes
   the whole pool and clears the schedule. Pilots installed by hand, without
   training state, stay.
 - The rows are the turn order: ticked ships train top to bottom, numbered
@@ -746,26 +747,32 @@ Decided 2026-12-06.
   source runs fly them, and the AI builds package them at the same place in
   the bundle (`const.DEFAULT_PILOTS_PATH`). The plain build has no PyTorch to
   fly them and packages none.
-- **Releasing.** `python -m src.training.release_pilots` refreshes the folder
-  from the user's pilots. A pilot qualifies once a check has chosen it
-  (`training.playable`) and the game still reads its observations and actions;
-  a ship whose pilot doesn't keeps its earlier Default pilot. Every copy is
-  read back, and a pair that changed while it was copied (training may be
-  running) is copied again, up to 3 times. Any fault stops the release and
-  leaves the folder as it was. `manifest.json` records each pilot's origin,
-  iteration, check and SHA-256. `--keep` only checks the folder.
-- **The AI builds release first.** `build.ps1` runs the release before
-  PyInstaller for StarAI_CPUAI and StarAI_Train; `-KeepPilots` checks the
-  released pilots without refreshing them. The packaged smoke test loads every
-  Default pilot.
-- **Training starts from the Default pilot** when the ship has one and no
-  pilot of the user's: it skips the copy, warms the critic up for 3
-  iterations from there, and the Default pilot is the first champion, so the
-  user's pilot replaces it only by doing at least as well fight by fight
-  (D6). The schedule counts the Default pilot's iterations as done.
-  `python -m src.training.ppo train <Ship> --from-baseline` copies the
-  baseline instead.
-- Not done: seeding the opponent pool (D8) with Default pilots.
+- **Releasing is a developer's step of its own** (decided 2026-12-09).
+  `python -m src.training.release_pilots` copies each ship's selected
+  User-Trained pilot (the one User-Trained flies, which a check has chosen:
+  `training.playable`) into the folder; naming ships (`release_pilots Yehat`)
+  releases just those and keeps every other Default pilot. A pilot qualifies
+  once a check has chosen it and the game still reads its observations and
+  actions. Releasing every ship skips, with a note, a ship whose pilot doesn't
+  qualify, which keeps its earlier Default pilot; a ship named that doesn't
+  qualify stops the release. Every copy is read back, and a pair that changed
+  while it was copied (training may be running) is copied again, up to 3
+  times. Any fault stops the release and leaves the folder as it was.
+  `manifest.json` records each pilot's origin, iteration, check and SHA-256.
+  `--keep` only checks the folder.
+- **A release can be undone.** The Default pilots a release replaces are kept
+  in `pilots/release.previous` (the last release's only); `--undo` swaps them
+  back, and undoing again redoes the release. VS Code tasks (`.vscode/tasks.json`,
+  Terminal > Run Task, "Pilots: …") release one ship picked from a list or
+  every ship, undo, and check.
+- **The AI builds package the Default pilots as they are.** `build.ps1` checks
+  them (`--keep`) before PyInstaller for StarAI_CPUAI and StarAI_Train, and
+  never releases. The packaged smoke test loads every Default pilot.
+- **Default pilots play no part in training** (decided 2026-12-09). They are
+  a finished version's pilots, for play. Every new pilot starts from a copy
+  of its baseline, and the copy is the first champion (D6); a ship without a
+  pilot of its own counts from 0 on the training screen. (Training used to
+  start from a ship's Default pilot.)
 
 ### D13. Pilots see the planet coming
 

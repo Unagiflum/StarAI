@@ -54,8 +54,6 @@ SCHEDULE_VERSION = 2
 # A turn trains a ship this many iterations: about 10 minutes on most ships,
 # longer on slow ones. Every turn ends with a check against the baseline, so
 # short turns cost more checks (spec D7).
-# A ship training will start from its Default pilot (``ShipProgress``).
-STAGE_DEFAULT = "default"
 DEFAULT_TURN_ITERATIONS = 10
 TURN_ITERATIONS_RANGE = (5, 50)
 # The iterations each ship gets in a run: as few as one of the shortest turns.
@@ -582,9 +580,9 @@ def update_schedule(change: Callable[[Schedule], Schedule], path: Path | None = 
 @dataclass(frozen=True)
 class ShipProgress:
     """What the training screen shows for a ship, read from its pilot's
-    metadata. ``stage`` is ``"waiting"`` (no pilot), ``"copy"``, ``"ppo"``,
-    or ``"default"``: no pilot of the player's own yet, so training will
-    start from the Default pilot at its ``iteration`` (spec D12)."""
+    metadata. ``stage`` is ``"waiting"`` (no pilot of the player's own: its
+    training will start with a copy of the baseline), ``"copy"`` or
+    ``"ppo"``. Default pilots play no part in training (spec D12)."""
 
     ship: str
     stage: str = "waiting"
@@ -619,8 +617,8 @@ class ShipProgress:
 
     @property
     def copied(self) -> bool:
-        """Past the copy: training, or starting from the Default pilot."""
-        return self.stage in ("ppo", STAGE_DEFAULT)
+        """Past the copy: training."""
+        return self.stage == "ppo"
 
     @property
     def seconds_per_iteration(self) -> float | None:
@@ -631,18 +629,14 @@ class ShipProgress:
         return max(0.0, self.seconds - self.copy_seconds) / self.iteration
 
 
-def read_progress(ship: str, user_dir: Path, default_dir: Path | None = None) -> ShipProgress:
-    """A ship's progress from its pilot's metadata (no PyTorch needed). With
-    ``default_dir``, a ship without a pilot of the player's own stands where
-    its Default pilot is, which training starts from."""
+def read_progress(ship: str, user_dir: Path) -> ShipProgress:
+    """A ship's progress from its pilot's metadata (no PyTorch needed)."""
 
     from src.training.model_registry import model_paths
     from src.training.pilot_network import is_pilot_architecture
 
     _model, metadata_path = model_paths(Path(user_dir), ship)
     if not metadata_path.exists():
-        if default_dir is not None:
-            return _default_progress(ship, Path(default_dir))
         return ShipProgress(ship)
     try:
         metadata = read_json(metadata_path)
@@ -684,27 +678,6 @@ def read_progress(ship: str, user_dir: Path, default_dir: Path | None = None) ->
         copy_seconds=_seconds(progress.get("copy_seconds")),
         saved_at=saved_at,
     )
-
-
-def _default_progress(ship: str, default_dir: Path) -> ShipProgress:
-    from src.training.model_registry import model_paths
-    from src.training.pilot_network import is_pilot_architecture
-
-    model_path, metadata_path = model_paths(default_dir, ship)
-    if not model_path.exists() or not metadata_path.exists():
-        return ShipProgress(ship)
-    try:
-        metadata = read_json(metadata_path)
-    except EXPECTED_READ_ERRORS:
-        return ShipProgress(ship)
-    if not isinstance(metadata, Mapping) or not is_pilot_architecture(metadata.get("architecture")):
-        return ShipProgress(ship)
-    progress = metadata.get("progress", {}) if isinstance(metadata.get("progress"), Mapping) else {}
-    try:
-        iteration = max(0, int(progress.get("completed_batches", 0) or 0))
-    except (TypeError, ValueError):
-        iteration = 0
-    return ShipProgress(ship=ship, stage=STAGE_DEFAULT, iteration=iteration)
 
 
 def _history(entries, keys) -> tuple[tuple, int]:

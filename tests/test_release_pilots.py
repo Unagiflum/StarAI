@@ -181,6 +181,86 @@ class ReleasePilotsTests(unittest.TestCase):
         self.assertEqual(self.released_names(), before)
         self.assertFalse(self.release_dir.with_name("release.new").exists())
 
+    def test_named_ships_are_released_and_every_other_default_is_kept(self):
+        write_pilot(self.release_dir, "Arilou", iteration=10, seed=1)
+        write_pilot(self.release_dir, "Yehat", iteration=10, seed=2)
+        write_pilot(self.user_dir, "Yehat", iteration=50, seed=3)
+        write_pilot(self.user_dir, "Arilou", iteration=60, seed=4)
+        write_pilot(self.user_dir, "Vux", iteration=70, seed=5)
+
+        released = {pilot.ship: pilot for pilot in self.release(ships=["yehat"])}
+
+        self.assertEqual(set(released), {"Arilou", "Yehat"})
+        self.assertEqual((released["Yehat"].origin, released["Yehat"].iteration), ("user", 50))
+        self.assertEqual((released["Arilou"].origin, released["Arilou"].iteration), ("kept", 10))
+
+    def test_a_named_ship_that_cannot_be_released_stops_the_release(self):
+        from src.training.release_pilots import ReleaseError
+
+        write_pilot(self.release_dir, "Yehat", iteration=10)
+        write_pilot(self.user_dir, "Vux", checked=False)
+        before = {path.name: path.read_bytes() for path in self.release_dir.iterdir()}
+
+        for ships, named in ((["Vux"], "no check"), (["Arilou"], "no pilot of your own")):
+            with self.assertRaises(ReleaseError) as caught:
+                self.release(ships=ships)
+            self.assertIn(named, str(caught.exception))
+        with self.assertRaises(ReleaseError) as caught:
+            self.release(ships=["Enterprise"])
+        self.assertIn("Not a ship: Enterprise", str(caught.exception))
+
+        after = {path.name: path.read_bytes() for path in self.release_dir.iterdir()}
+        self.assertEqual(after, before)
+        self.assertFalse(self.release_dir.with_name("release.previous").exists())
+
+    def test_a_release_keeps_the_defaults_it_replaced_and_undo_swaps_them_back(self):
+        from src.training.release_pilots import ReleaseError, undo_release
+
+        old_pth, _ = write_pilot(self.release_dir, "Yehat", iteration=10, seed=1)
+        old = old_pth.read_bytes()
+        new_pth, _ = write_pilot(self.user_dir, "Yehat", iteration=50, seed=2)
+        new = new_pth.read_bytes()
+        previous = self.release_dir.with_name("release.previous")
+
+        self.release()
+        self.assertEqual((self.release_dir / "Yehat-01.pth").read_bytes(), new)
+        self.assertEqual((previous / "Yehat-01.pth").read_bytes(), old)
+
+        undo_release(self.release_dir)
+        self.assertEqual((self.release_dir / "Yehat-01.pth").read_bytes(), old)
+        # Undone again, the release is back.
+        undo_release(self.release_dir)
+        self.assertEqual((self.release_dir / "Yehat-01.pth").read_bytes(), new)
+        self.assertFalse(self.release_dir.with_name("release.swap").exists())
+
+        # Only the last release's are kept.
+        write_pilot(self.user_dir, "Yehat", iteration=60, seed=3)
+        self.release()
+        self.assertEqual((previous / "Yehat-01.pth").read_bytes(), new)
+
+        import shutil
+        shutil.rmtree(previous)
+        with self.assertRaises(ReleaseError):
+            undo_release(self.release_dir)
+
+    def test_main_releases_named_ships_and_undoes(self):
+        from src.training.release_pilots import main
+
+        folders = ["--source", str(self.user_dir), "--target", str(self.release_dir)]
+
+        with mock.patch("builtins.print"):
+            write_pilot(self.user_dir, "Yehat", iteration=10, seed=1)
+            self.assertEqual(main(folders), 0)
+            write_pilot(self.user_dir, "Yehat", iteration=50, seed=2)
+            self.assertEqual(main(["Yehat", *folders]), 0)
+            manifest = json.loads((self.release_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["pilots"][0]["iteration"], 50)
+            self.assertEqual(main(["--undo", *folders]), 0)
+            manifest = json.loads((self.release_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["pilots"][0]["iteration"], 10)
+            with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+                main(["Yehat", "--keep", *folders])
+
     def test_main_reports_a_failed_release(self):
         from src.training.release_pilots import main
 
@@ -195,6 +275,23 @@ class ReleasePilotsTests(unittest.TestCase):
                 ])
 
         self.assertEqual(result, 1)
+
+
+class ReleaseTasksTests(unittest.TestCase):
+    def test_the_editors_release_task_offers_every_ship(self):
+        from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+
+        path = Path(__file__).resolve().parents[1] / ".vscode" / "tasks.json"
+        # The editor's JSON allows whole-line comments.
+        text = "\n".join(
+            line for line in path.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("//")
+        )
+        tasks = json.loads(text)
+        (ship,) = [item for item in tasks["inputs"] if item["id"] == "ship"]
+        self.assertEqual(tuple(ship["options"]), tuple(SHIP_TYPE_CATALOG_ORDER))
+        commands = [task["args"] for task in tasks["tasks"]]
+        self.assertIn(["-m", "src.training.release_pilots", "${input:ship}"], commands)
+        self.assertIn(["-m", "src.training.release_pilots", "--undo"], commands)
 
 
 if __name__ == "__main__":

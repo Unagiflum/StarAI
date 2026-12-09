@@ -125,13 +125,14 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
         self.assertNotIn("pilots", spec)
         self.assertNotIn('".pth"', spec)
 
-    def test_build_script_releases_pilots_for_ai_builds_only(self):
+    def test_build_script_checks_the_default_pilots_for_ai_builds_without_releasing_them(self):
         script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
 
-        self.assertIn("[switch]$KeepPilots", script)
+        # Releasing pilots is a step of its own, never part of a build.
+        self.assertNotIn("KeepPilots", script)
         self.assertIn('if ($BuildName -ne "StarAI")', script)
         self.assertIn("-m src.training.release_pilots --keep", script)
-        self.assertIn("-m src.training.release_pilots\n", script.replace("\r\n", "\n"))
+        self.assertNotIn("-m src.training.release_pilots\n", script.replace("\r\n", "\n"))
         self.assertLess(
             script.index("src.training.release_pilots"),
             script.index("-m PyInstaller"),

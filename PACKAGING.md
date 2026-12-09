@@ -37,23 +37,29 @@ fly the coded AI only. Trained pilots need one of the AI builds:
   only training is slower.
 - `buildgpu.cmd` makes `StarAI_Train` with CUDA PyTorch from `.venv`.
 
-Before packaging, both release this machine's trained pilots as the game's
-Default pilots (spec D12): `python -m src.training.release_pilots` copies each
-ship's own pilot that a training check has chosen into `pilots\release`, keeps
-the earlier Default pilot for the other ships, and writes
-`pilots\release\manifest.json` recording where each came from, how far it
-trained and its SHA-256. The build stops if a pilot can't be released. Pause
-training first, or a pilot saved mid-copy is copied again.
+Both package the game's Default pilots in `pilots\release` as they are (spec
+D12): the build checks them and stops if one can't be flown, but never
+changes them. `pilots\release` is git-ignored: the pilots come from this
+machine, not from the commit. The packaged smoke test loads every Default
+pilot.
 
-`pilots\release` is git-ignored: the pilots come from this machine, not from
-the commit. To package the pilots already there without refreshing them, pass
-`-KeepPilots`:
+Releasing a pilot as a Default pilot is a step of its own, before the build.
+It copies the ship's selected User-Trained pilot (the one User-Trained flies,
+which a training check chose), keeps the other ships' Default pilots, and
+writes `pilots\release\manifest.json` recording where each came from, how far
+it trained and its SHA-256. Pause training first, or a pilot saved mid-copy is
+copied again.
 
 ```powershell
-.\buildcpu.cmd -KeepPilots
+.\.venv\Scripts\python.exe -m src.training.release_pilots Yehat   # one ship (or several)
+.\.venv\Scripts\python.exe -m src.training.release_pilots         # every ship that qualifies
+.\.venv\Scripts\python.exe -m src.training.release_pilots --undo  # back to the Defaults it replaced
+.\.venv\Scripts\python.exe -m src.training.release_pilots --keep  # just check them
 ```
 
-The packaged smoke test loads every Default pilot.
+A release keeps the Default pilots it replaced in `pilots\release.previous`
+(the last release's only), which `--undo` swaps back. In VS Code the same
+commands are tasks: Terminal > Run Task > "Pilots: …".
 
 ## Notes
 

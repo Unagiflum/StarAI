@@ -1,19 +1,28 @@
-"""Release the user's checked pilots as the game's Default pilots (spec D12).
+"""Release the user's selected pilots as the game's Default pilots (spec D12).
 
 The Default pilots live in ``pilots/release`` beside ``src`` (git-ignored);
-source runs fly them and the AI builds package them. Releasing refreshes the
-folder from the user's own pilots, for the ships whose pilot qualifies, and
+source runs fly them and the AI builds package them. Training never reads
+them: releasing is a developer's step of its own, which copies the pilot
+User-Trained flies (the one its checks selected) for each ship asked for, and
 keeps the earlier Default pilot of every other ship::
 
-    python -m src.training.release_pilots          # refresh, then check
-    python -m src.training.release_pilots --keep   # check what is there
+    python -m src.training.release_pilots               # every ship that qualifies
+    python -m src.training.release_pilots Yehat Vux     # just these ships
+    python -m src.training.release_pilots --keep        # check what is there
+    python -m src.training.release_pilots --undo        # back to the last Defaults
 
 A pilot qualifies once training has checked it (its metadata names the
 playable pilot) and the game can still read its observations and actions.
-Every pilot released is read back from its copy, so a pair split by a save
-landing part-way through the copy (training can run meanwhile) is copied
-again rather than shipped. Anything wrong stops the release and leaves the
-folder as it was.
+Releasing every ship leaves out, with a note, those whose pilot doesn't
+qualify; a ship named that doesn't qualify stops the release. Every pilot
+released is read back from its copy, so a pair split by a save landing
+part-way through the copy (training can run meanwhile) is copied again
+rather than shipped. Anything wrong stops the release and leaves the folder
+as it was.
+
+A release keeps the Default pilots it replaced in ``pilots/release.previous``
+(only the last release's), and ``--undo`` swaps them back, so an undo can be
+undone too.
 
 ``manifest.json`` in the folder says where each pilot came from, how far it
 was trained, how its check went and its file's SHA-256: the release depends
@@ -45,6 +54,8 @@ COPY_ATTEMPTS = 3
 COPY_RETRY_SECONDS = 1.0
 ORIGIN_USER = "user"
 ORIGIN_KEPT = "kept"
+# Beside the release folder: the Default pilots the last release replaced.
+PREVIOUS_SUFFIX = ".previous"
 
 
 class ReleaseError(RuntimeError):
@@ -83,6 +94,21 @@ def unreleasable(metadata: Any) -> str | None:
     if not isinstance(training, Mapping) or not isinstance(training.get("playable"), Mapping):
         return "no check has chosen it yet"
     return None
+
+
+NO_USER_PILOT = "there is no pilot of your own"
+
+
+def _user_pilot_problem(pth_path: Path, metadata_path: Path) -> str | None:
+    """Why the user's pilot at these paths can't be released
+    (``NO_USER_PILOT`` if there is none), or None if it can."""
+
+    if not (pth_path.exists() and metadata_path.exists()):
+        return NO_USER_PILOT
+    try:
+        return unreleasable(read_json(metadata_path))
+    except EXPECTED_READ_ERRORS:
+        return "its metadata can't be read"
 
 
 def _file_state(path: Path) -> tuple[int, int]:
@@ -170,19 +196,42 @@ def _released(ship: str, origin: str, pth_path: Path, metadata: Mapping[str, Any
     )
 
 
+def ship_names(names) -> tuple[str, ...]:
+    """``names`` as the catalog spells them, in catalog order, whatever
+    their case; ``ReleaseError`` for a name that isn't a ship."""
+
+    known = {ship.lower(): ship for ship in SHIP_TYPE_CATALOG_ORDER}
+    unknown = [name for name in names if str(name).lower() not in known]
+    if unknown:
+        raise ReleaseError(f"Not a ship: {', '.join(unknown)}. Ships: {', '.join(SHIP_TYPE_CATALOG_ORDER)}")
+    wanted = {known[str(name).lower()] for name in names}
+    return tuple(ship for ship in SHIP_TYPE_CATALOG_ORDER if ship in wanted)
+
+
+def previous_dir(release_dir: Path) -> Path:
+    release_dir = Path(release_dir)
+    return release_dir.with_name(release_dir.name + PREVIOUS_SUFFIX)
+
+
 def release_pilots(
     user_dir: Path,
     release_dir: Path,
     *,
     keep: bool = False,
+    ships=None,
     log: Callable[[str], None] = print,
 ) -> list[ReleasedPilot]:
-    """Refresh ``release_dir`` from the user's pilots in ``user_dir`` (with
-    ``keep``, only check what is there). Returns what the folder holds."""
+    """Refresh ``release_dir`` from the user's pilots in ``user_dir``: those
+    of ``ships``, or every ship whose pilot qualifies (with ``keep``, only
+    check what is there). The Default pilots replaced go to
+    ``previous_dir``. Returns what the folder holds."""
 
     from src.training.model_registry import model_paths
 
     user_dir, release_dir = Path(user_dir), Path(release_dir)
+    named = None if ships is None else ship_names(ships)
+    if keep and named:
+        raise ReleaseError("Checking the Default pilots releases none: name no ships with --keep.")
     staging = release_dir.with_name(release_dir.name + ".new")
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -191,17 +240,17 @@ def release_pilots(
     try:
         for ship in SHIP_TYPE_CATALOG_ORDER:
             origin = None
-            if not keep:
+            if not keep and (named is None or ship in named):
                 pth_path, metadata_path = model_paths(user_dir, ship)
-                if pth_path.exists() and metadata_path.exists():
-                    try:
-                        reason = unreleasable(read_json(metadata_path))
-                    except EXPECTED_READ_ERRORS:
-                        reason = "its metadata can't be read"
-                    if reason is None:
-                        origin = ORIGIN_USER
-                    else:
-                        log(f"{ship}: your pilot stays out of the release: {reason}")
+                reason = _user_pilot_problem(pth_path, metadata_path)
+                if reason is None:
+                    origin = ORIGIN_USER
+                elif named is not None:
+                    # A ship asked for by name is released, or nothing is.
+                    problems.append(f"{ship}: your pilot can't be released: {reason}")
+                    continue
+                elif reason != NO_USER_PILOT:
+                    log(f"{ship}: your pilot stays out of the release: {reason}")
             if origin is None:
                 pth_path, metadata_path = model_paths(release_dir, ship)
                 if not pth_path.exists():
@@ -234,12 +283,31 @@ def release_pilots(
 
 
 def _replace_folder(new: Path, target: Path) -> None:
-    old = target.with_name(target.name + ".old")
-    shutil.rmtree(old, ignore_errors=True)
+    """Put ``new`` in place of ``target``, which becomes the previous
+    release (``previous_dir``) in place of the one before."""
+
+    previous = previous_dir(target)
     if target.exists():
-        target.rename(old)
+        shutil.rmtree(previous, ignore_errors=True)
+        target.rename(previous)
     new.rename(target)
-    shutil.rmtree(old, ignore_errors=True)
+
+
+def undo_release(release_dir: Path) -> None:
+    """Swap the Default pilots with those the last release replaced, so
+    undoing twice puts them back."""
+
+    release_dir = Path(release_dir)
+    previous = previous_dir(release_dir)
+    if not previous.is_dir():
+        raise ReleaseError(f"No earlier release to go back to: {previous} doesn't exist.")
+    swap = release_dir.with_name(release_dir.name + ".swap")
+    shutil.rmtree(swap, ignore_errors=True)
+    if release_dir.exists():
+        release_dir.rename(swap)
+    previous.rename(release_dir)
+    if swap.exists():
+        swap.rename(previous)
 
 
 def manifest_lines(released: list[ReleasedPilot]) -> list[str]:
@@ -259,16 +327,29 @@ def manifest_lines(released: list[ReleasedPilot]) -> list[str]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.training.release_pilots", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--keep", action="store_true", help="Check the released pilots without refreshing them.")
+    parser.add_argument(
+        "ships", nargs="*", metavar="SHIP",
+        help="Release these ships' pilots and keep the other Default pilots (default: every ship whose pilot qualifies).",
+    )
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--keep", action="store_true", help="Check the released pilots without refreshing them.")
+    action.add_argument("--undo", action="store_true", help="Go back to the Default pilots the last release replaced.")
     parser.add_argument("--source", type=Path, default=const.MODELS_PATH, help="The user's pilots.")
     parser.add_argument("--target", type=Path, default=const.DEFAULT_PILOTS_PATH, help="The Default pilots.")
     arguments = parser.parse_args(argv)
+    if arguments.ships and (arguments.keep or arguments.undo):
+        parser.error("name no ships with --keep or --undo")
     try:
-        released = release_pilots(arguments.source, arguments.target, keep=arguments.keep)
+        if arguments.undo:
+            undo_release(arguments.target)
+        released = release_pilots(
+            arguments.source, arguments.target,
+            keep=arguments.keep or arguments.undo, ships=arguments.ships or None,
+        )
     except ReleaseError as exc:
         print(f"Pilot release failed:\n{exc}", file=sys.stderr)
         return 1
-    action = "Checked" if arguments.keep else "Released"
+    action = "Restored" if arguments.undo else "Checked" if arguments.keep else "Released"
     print(f"{action} {len(released)} Default pilot(s) in {arguments.target}")
     for line in manifest_lines(released):
         print(line)

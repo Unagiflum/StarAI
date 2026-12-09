@@ -51,7 +51,6 @@ from src.training.harm import HARM_VERSION
 from src.training.model_registry import (
     PilotRepository,
     StoredPilot,
-    has_weights,
     metadata_from_state,
     model_basename,
     model_paths,
@@ -253,17 +252,6 @@ def flyable_pilot(stored: StoredPilot) -> PilotWeights:
     loaded = load_inference_model(stored, device_choice="cpu")
     network = getattr(loaded.model, "inner", loaded.model)
     return PilotWeights.from_network(network).with_input_size(OBSERVATION_INPUT_SIZE)
-
-
-def stored_iteration(stored: StoredPilot) -> int:
-    """The iteration a stored pilot's metadata says it reached."""
-
-    metadata = stored.metadata if isinstance(stored.metadata, Mapping) else {}
-    progress = metadata.get("progress") if isinstance(metadata.get("progress"), Mapping) else {}
-    try:
-        return max(0, int(progress.get("completed_batches", 0) or 0))
-    except (TypeError, ValueError):
-        return 0
 
 
 def back_up_user_pilot(repository: PilotRepository, ship: str) -> Path | None:
@@ -865,8 +853,8 @@ def sample_evenly(count: int, most: int) -> np.ndarray:
 class ShipTraining:
     """One ship's pilot training, into the user's pilot files.
 
-    A new pilot starts from the ship's Default pilot when it has one (spec
-    D12), or with ``from_baseline`` from a copy of its baseline.
+    A new pilot starts from a copy of the ship's baseline. Default pilots
+    play no part in training (spec D12).
 
     With ``role`` ``ROLE_EXPLOITER`` it trains an exploiter instead: a pilot
     started from the main pilot's copy and trained only against the other
@@ -889,7 +877,6 @@ class ShipTraining:
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
         status: Callable[[str, int | None, int | None], None] | None = None,
-        from_baseline: bool = False,
         pace: PaceRule = DEFAULT_PACE,
         fight_frames: int = arena.DEFAULT_FRAMES,
     ):
@@ -899,7 +886,6 @@ class ShipTraining:
         self.pace = pace
         # How long its training fights last; its checks keep the deployment cap.
         self.fight_frames = int(fight_frames)
-        self.from_baseline = bool(from_baseline)
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
         )
@@ -998,14 +984,6 @@ class ShipTraining:
     def iteration(self) -> int:
         return int(self.state["iteration"])
 
-    def pilot_name(self, iteration: int) -> str:
-        """How the log names the pilot of ``iteration``."""
-
-        started = self.state.get("default_iteration")
-        if started is not None and int(iteration) == int(started):
-            return "the Default pilot"
-        return pilot_name(iteration)
-
     def _save(self, pilot: PilotWeights, *, note: str) -> None:
         """Write the playable pilot for the game, then the state to continue
         from. ``pilot`` is the newest; the user's pilot file gets the playable pilot
@@ -1051,7 +1029,7 @@ class ShipTraining:
                 "net_difference": champion.get("net_difference") if scored else None,
                 "net_half_width": champion.get("net_half_width") if scored else None,
             }
-            note = f"{note}; flies {self.pilot_name(champion['iteration'])}"
+            note = f"{note}; flies {pilot_name(champion['iteration'])}"
         metadata = metadata_from_state(
             ship=self.ship,
             description=PILOT_DESCRIPTION,
@@ -1124,21 +1102,21 @@ class ShipTraining:
         compared = playable_comparison(champion, result) if champion else None
         if champion and compared is None:
             self.log(
-                f"{self.ship} {self.pilot_name(iteration)} flew other fights than the playable "
-                f"{self.pilot_name(champion['iteration'])}; it plays now"
+                f"{self.ship} {pilot_name(iteration)} flew other fights than the playable "
+                f"{pilot_name(champion['iteration'])}; it plays now"
             )
         elif compared is not None:
             difference, half = compared
             # A tie plays the newer pilot; rounding mustn't make it a loss.
             if difference < -TIE_TOLERANCE:
                 self.log(
-                    f"{self.ship} {self.pilot_name(iteration)} vs the playable "
-                    f"{self.pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it stays out of play"
+                    f"{self.ship} {pilot_name(iteration)} vs the playable "
+                    f"{pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it stays out of play"
                 )
                 return False
             self.log(
-                f"{self.ship} {self.pilot_name(iteration)} vs the playable "
-                f"{self.pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it plays now"
+                f"{self.ship} {pilot_name(iteration)} vs the playable "
+                f"{pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it plays now"
             )
         self.state["champion"] = {
             "iteration": iteration,
@@ -1171,7 +1149,7 @@ class ShipTraining:
             net_half_width=result.get("net_half_width"),
         )
         self.log(
-            f"{self.ship} {self.pilot_name(iteration)}, the playable pilot, checked again under "
+            f"{self.ship} {pilot_name(iteration)}, the playable pilot, checked again under "
             f"the new harm: {result['net_difference']:+.3f} ±{result['net_half_width']:.3f} vs baseline"
         )
 
@@ -1186,49 +1164,6 @@ class ShipTraining:
         self.consider_playable(result, copy)
 
     # ----- stages ---------------------------------------------------------
-
-    def default_start(self) -> tuple[PilotWeights, int] | None:
-        """The Default pilot a new pilot starts from, and its iteration; None
-        to copy the baseline instead (none, one that won't load, an
-        exploiter, or ``from_baseline``)."""
-
-        if self.from_baseline or self.role != ROLE_MAIN:
-            return None
-        stored = self.repository.default_pilot(self.ship)
-        if not has_weights(stored):
-            return None
-        try:
-            pilot = flyable_pilot(stored)
-        except Exception as error:
-            self.log(f"{self.ship}'s Default pilot can't be read ({error}); copying the baseline instead")
-            return None
-        return pilot, stored_iteration(stored)
-
-    def start_from_default(self, pool, pilot: PilotWeights, iteration: int) -> None:
-        """Start from the Default pilot at its ``iteration``: it is the
-        policy, the pilot PPO strays from, and the playable pilot until a
-        checked one does at least as well. The critic is new, so the policy
-        waits ``WARMUP_ITERATIONS`` for it, as after a copy."""
-
-        began = time.time()
-        self.state["copy"] = pilot_arrays(pilot)
-        self.state["stage"] = STAGE_PPO
-        self.state["iteration"] = int(iteration)
-        self.state["default_iteration"] = int(iteration)
-        self.learner = ppo_learner.PPOLearner(pilot, device=self.device)
-        self.log(f"{self.ship} starts from the Default pilot at iteration {iteration}")
-        result = self.evaluate_pilot(pool, self._pilot_file(pilot, "default"))
-        self.state["evaluations"].append(result)
-        self._report(result, "Default pilot")
-        self.consider_playable(result, pilot)
-        self._spent(began)
-        self._save(pilot, note="the Default pilot")
-
-    def warmup_until(self) -> int:
-        """The first iteration the policy learns at: after the critic's
-        warmup, counted from where this pilot's training began."""
-
-        return int(self.state.get("default_iteration") or 0) + ppo_learner.WARMUP_ITERATIONS
 
     def make_copy(self, pool, should_stop: Callable[[], bool] = lambda: False) -> bool:
         """Copy the baseline; return False if stopped before it finished."""
@@ -1348,7 +1283,7 @@ class ShipTraining:
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
         )
-        stats = self.learner.update(fights, iteration, warmup_until=self.warmup_until())
+        stats = self.learner.update(fights, iteration)
         self.state["iteration"] = iteration + 1
         record = {"iteration": iteration + 1, **asdict(stats), "fly_seconds": flown,
                   "learn_seconds": time.time() - began - flown}
@@ -1401,12 +1336,7 @@ class ShipTraining:
         if should_abort is not None:
             self.checks.should_abort = should_abort
         if self.stage == STAGE_COPY:
-            start = self.default_start()
-            if start is not None:
-                self.start_from_default(pool, *start)
-                if should_stop():
-                    return
-            elif not self.make_copy(pool, should_pause or should_stop) or should_stop():
+            if not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
         if self.role == ROLE_EXPLOITER:
             target_iterations = min(int(target_iterations), EXPLOITER_ITERATIONS)

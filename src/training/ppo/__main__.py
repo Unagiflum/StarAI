@@ -1,12 +1,12 @@
 """Train and check PPO pilots from the command line.
 
-    python -m src.training.ppo train Yehat [--iterations 200] [--minutes 30] [--from-baseline]
+    python -m src.training.ppo train Yehat [--iterations 200] [--minutes 30]
     python -m src.training.ppo evaluate Yehat [--default] [--final]
     python -m src.training.ppo install-prototype Yehat policy_0200.npz [--replace]
 
 Training continues from where the user's pilot left off; a ship without one
-starts from its Default pilot, or with --from-baseline from a copy of its
-baseline. Fights run in worker processes below normal priority.
+starts from a copy of its baseline (spec D12: Default pilots play no part in
+training). Fights run in worker processes below normal priority.
 """
 
 from __future__ import annotations
@@ -31,15 +31,12 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(prog="python -m src.training.ppo")
     commands = parser.add_subparsers(dest="command", required=True)
-    train = commands.add_parser("train", help="Start from the Default pilot or the baseline, then improve it.")
+    train = commands.add_parser("train", help="Copy the baseline, then improve the copy.")
     train.add_argument("ship")
     train.add_argument("--iterations", type=int, default=trainer.DEFAULT_TARGET_ITERATIONS)
     train.add_argument("--minutes", type=float, help="Stop after the step running at this time.")
     train.add_argument("--workers", type=int, default=arena.DEFAULT_WORKERS)
     train.add_argument("--replace", action="store_true", help="Move a pilot without training state to models_backup.")
-    train.add_argument(
-        "--from-baseline", action="store_true", help="Start a new pilot from the baseline, not the Default pilot."
-    )
     check = commands.add_parser("evaluate", help="Compare the pilot User-Trained flies with its baseline.")
     check.add_argument("ship")
     check.add_argument("--default", action="store_true", help="Check the Default pilot instead.")
@@ -75,7 +72,6 @@ def main(argv=None) -> int:
         arguments.ship,
         log=_log,
         replace_existing=arguments.replace,
-        from_baseline=arguments.from_baseline,
     )
     try:
         with trainer.open_pool(arguments.workers) as pool:

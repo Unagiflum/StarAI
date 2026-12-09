@@ -149,8 +149,8 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
         return stop is not None and stop.is_set()
 
     def iterations(schedule) -> dict[str, int]:
-        # A ship without a pilot of its own starts from its Default pilot.
-        return {ship: read_progress(ship, user_dir, default_dir).iteration for ship in schedule.ships}
+        # Where each ship stands: nothing done until its copy is made.
+        return {ship: read_progress(ship, user_dir).iteration for ship in schedule.ships}
 
     with trainer.open_pool(workers) as pool:
         while not stopping():

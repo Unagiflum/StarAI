@@ -301,21 +301,6 @@ class LearnerTests(unittest.TestCase):
         self.assertEqual(trained.fights, 3)
         self.assertEqual(trained.lives, 6)
 
-    def test_a_pilot_started_later_waits_for_its_new_critic_too(self):
-        # A pilot started from a Default pilot at iteration 30 (spec D12).
-        from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
-
-        copy = random_pilot(width=512)
-        learner = PPOLearner(copy, device="cpu")
-        fights = self.synthetic_fights()
-        start = 30 + WARMUP_ITERATIONS
-
-        warm = learner.update(fights, 30, warmup_until=start)
-        trained = learner.update(fights, start, warmup_until=start)
-
-        self.assertFalse(warm.policy_updated)
-        self.assertTrue(trained.policy_updated)
-
     def test_the_critic_values_the_observation_after_a_cut_off_fight(self):
         from dataclasses import replace
 

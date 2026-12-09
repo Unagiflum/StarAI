@@ -1,9 +1,6 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    # Package the Default pilots already in pilots\release without
-    # refreshing them from this machine's trained pilots (AI builds only).
-    [switch]$KeepPilots,
     [string]$BuildName = "StarAI",
     [string]$PythonPath
 )
@@ -42,18 +39,14 @@ try {
         }
     }
 
-    # The AI builds fly the Default pilots (spec D12): release this machine's
-    # checked pilots into pilots\release, or with -KeepPilots check the ones
-    # there, before packaging them. The lightweight build has no PyTorch to
-    # fly them.
+    # The AI builds package the Default pilots in pilots\release (spec D12)
+    # as they are: releasing new ones is a step of its own
+    # (python -m src.training.release_pilots). Check them before packaging.
+    # The lightweight build has no PyTorch to fly them.
     if ($BuildName -ne "StarAI") {
-        if ($KeepPilots) {
-            & $Python -m src.training.release_pilots --keep
-        } else {
-            & $Python -m src.training.release_pilots
-        }
+        & $Python -m src.training.release_pilots --keep
         if ($LASTEXITCODE -ne 0) {
-            throw "Releasing the Default pilots failed."
+            throw "Checking the Default pilots failed."
         }
     }
 

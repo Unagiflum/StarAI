@@ -4,9 +4,9 @@ A ship's trained pilot is its files in the user's models (the pilot, its
 metadata, its training state and the previous save the game falls back to)
 and its folder in the opponent pool (its snapshots, its exploiter and the
 exploiters' checks). Deleting them leaves User-Trained flying the ship's
-Default pilot (spec D12), and its next training starts again from that
-pilot, or from a copy of the baseline if it has none. Pilots installed by
-hand, which have no training state, are left alone.
+Default pilot, if it has one (spec D12), and its next training starts again
+from a copy of the baseline. Pilots installed by hand, which have no training
+state, are left alone.
 """
 
 from __future__ import annotations
