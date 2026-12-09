@@ -113,10 +113,23 @@ class HistoryChartTests(unittest.TestCase):
         (_xl, _xh, x_at), (_yl, _yh, y_at) = chart._scales()
         self.assertEqual(self.surface.get_at((round(x_at(20)), round(y_at(0.4))))[:3], (0, 255, 0))
         self.assertEqual(self.surface.get_at((round(x_at(10)), round(y_at(0.1))))[:3], (255, 255, 255))
-        # The bar is see-through: green over the black panel, darker than the dot.
-        below = self.surface.get_at((round(x_at(20)), round(y_at(0.33))))[:3]
-        self.assertEqual(below[0], 0)
-        self.assertTrue(100 < below[1] < 255)
+        # The bar is solid, edged in black, and stops short of its dot.
+        x, dot = round(x_at(20)), y_at(0.4)
+        gap = history_chart.DOT_RADIUS + history_chart.DOT_BORDER + history_chart.BAR_GAP
+        self.assertEqual(self.surface.get_at((x, round(y_at(0.31))))[:3], (0, 255, 0))
+        self.assertEqual(self.surface.get_at((x, round(dot + gap - 1)))[:3], (0, 0, 0))
+        edge = round(x - history_chart.BAR_WIDTH / 2) - history_chart.BAR_BORDER
+        self.assertEqual(self.surface.get_at((edge, round(y_at(0.31))))[:3], (0, 0, 0))
+
+    def test_dots_are_smoothed_round_with_a_black_edge(self):
+        sprite = history_chart.circle_sprite(7, (0, 255, 0), border=history_chart.DOT_BORDER)
+        middle = sprite.get_width() // 2
+        self.assertEqual(sprite.get_at((middle, middle)), (0, 255, 0, 255))
+        # Black edge, then a soft fade to clear, never a dark coloured speck.
+        self.assertEqual(sprite.get_at((middle + 8, middle))[:3], (0, 0, 0))
+        alphas = [sprite.get_at((middle + offset, middle - offset)).a for offset in range(4, 9)]
+        self.assertTrue(any(0 < alpha < 255 for alpha in alphas), alphas)
+        self.assertEqual(sprite.get_at((0, 0)).a, 0)
 
     def test_the_summary_gives_the_latest_result_and_the_pilot_flown(self):
         self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.25)], playable=10)
