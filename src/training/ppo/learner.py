@@ -27,8 +27,8 @@ LAMBDA = 0.97
 POLICY_LEARNING_RATE = 2e-4
 CRITIC_LEARNING_RATE = 3e-4
 MINIBATCH = 8192
-EPOCHS = 4
-CLIP_LOW, CLIP_HIGH = 0.85, 1.15
+EPOCHS = 8
+CLIP_LOW, CLIP_HIGH = 0.8, 1.2
 # An update stops early once the policy has moved this far (approximate KL).
 KL_STOP = 0.02
 ENTROPY_WEIGHT = 1e-3
