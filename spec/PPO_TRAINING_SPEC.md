@@ -88,11 +88,16 @@ Remove the Ship Directions setting. 64 becomes the only value.
   input existed fall back to the slider's value.
 - The input is observation schema 8 (622 inputs). Schema 9 (623 inputs)
   added the quiet clock after it (D11), and schema 10 (627 inputs) the planet
-  inputs (D13). Older models still play, reading only their own schema's
-  first inputs (621 for schemas 5–7, 622 for schema 8, 623 for schema 9).
-  Since schema 10, training state made for fewer inputs is widened when it is
-  read (`trainer.widen_state_inputs`), so training carries on; state for more
-  inputs than the game gives is refused.
+  inputs (D13). Schema 11 (627 inputs, 2026-12-09) put the ships in
+  alphabetical order, Melnorme before Mmrnmrhm, which swapped two of the
+  enemy ship type inputs; no pilot saved before it plays, and training state
+  from before it (state version 1) is refused. A model saved under a schema
+  that lacks only inputs appended since can still play, reading only its own
+  schema's first inputs, and training state made for fewer inputs is widened
+  when it is read (`trainer.widen_state_inputs`), so training carries on;
+  state for more inputs than the game gives is refused. No schema is like
+  that today. A pilot whose metadata records another ship order
+  (`ship_type_catalog_order`) doesn't load.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -747,27 +752,23 @@ Decided 2026-12-06.
   source runs fly them, and the AI builds package them at the same place in
   the bundle (`const.DEFAULT_PILOTS_PATH`). The plain build has no PyTorch to
   fly them and packages none.
-- **Releasing is a developer's step of its own** (decided 2026-12-09).
-  `python -m src.training.release_pilots` copies each ship's selected
-  User-Trained pilot (the one User-Trained flies, which a check has chosen:
-  `training.playable`) into the folder; naming ships (`release_pilots Yehat`)
-  releases just those and keeps every other Default pilot. A pilot qualifies
-  once a check has chosen it and the game still reads its observations and
-  actions. Releasing every ship skips, with a note, a ship whose pilot doesn't
-  qualify, which keeps its earlier Default pilot; a ship named that doesn't
-  qualify stops the release. Every copy is read back, and a pair that changed
-  while it was copied (training may be running) is copied again, up to 3
-  times. Any fault stops the release and leaves the folder as it was.
-  `manifest.json` records each pilot's origin, iteration, check and SHA-256.
-  `--keep` only checks the folder.
-- **A release can be undone.** The Default pilots a release replaces are kept
-  in `pilots/release.previous` (the last release's only); `--undo` swaps them
-  back, and undoing again redoes the release. VS Code tasks (`.vscode/tasks.json`,
-  Terminal > Run Task, "Pilots: …") release one ship picked from a list or
-  every ship, undo, and check.
-- **The AI builds package the Default pilots as they are.** `build.ps1` checks
-  them (`--keep`) before PyInstaller for StarAI_CPUAI and StarAI_Train, and
-  never releases. The packaged smoke test loads every Default pilot.
+- **The AI builds choose the Default pilots** (decided 2026-12-09).
+  Before PyInstaller, `build.ps1` runs `python -m src.training.release_pilots`
+  for StarAI_CPUAI and StarAI_Train, which makes the folder afresh from this
+  machine's User-Trained pilots. A ship's Default pilot is the pilot
+  User-Trained flies (the one a check chose: `training.playable`) if that
+  check clearly beat the baseline: the net harm difference less its
+  half-width is above zero, scored under the current harm, and the game can
+  fly it. Otherwise the ship has no Default pilot, and Default falls back to
+  Coded. Pilots aren't compared with each other or with earlier Default
+  pilots, which may have trained under other conditions; every check is
+  against the baseline under the same fixed settings. Every copy is read
+  back, and the choice is made from it; a pair that changed while it was
+  copied (training may be running) is copied again, up to 3 times, and then
+  stops the build, leaving the folder as it was. `manifest.json` records each
+  Default pilot's iteration, check and SHA-256, and why each other ship flies
+  Coded. The packaged smoke test loads every Default pilot. (From earlier on
+  2026-12-09 until this, releasing was a developer's command of its own.)
 - **Default pilots play no part in training** (decided 2026-12-09). They are
   a finished version's pilots, for play. Every new pilot starts from a copy
   of its baseline, and the copy is the first champion (D6); a ship without a
@@ -836,7 +837,8 @@ retraining it, so settle them first:
 2. The delay range and its observation input (D2)
 3. The repeat-key delay (D3)
 4. The reward (D10) and its quiet cost (D11)
-5. Any other observation or action change (the planet inputs are schema 10)
+5. Any other observation or action change (the planet inputs are schema 10;
+   the alphabetical ship order is schema 11)
 6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships

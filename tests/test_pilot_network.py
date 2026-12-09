@@ -9,8 +9,8 @@ import numpy as np
 from src.training import torch_backend
 from src.training.contracts import (
     ACTION_OUTPUT_SIZE,
-    LEGACY_OBSERVATION_INPUT_SIZE,
     OBSERVATION_INPUT_SIZE,
+    OBSERVATION_SCHEMA_VERSION,
 )
 from src.training.model_loader import load_inference_model
 from src.persistence import atomic_write_json
@@ -27,6 +27,9 @@ from src.training.pilot_network import (
     pilot_architecture_metadata,
 )
 from src.training.checkpoint import save_training_checkpoint
+
+# A pilot saved before the last few inputs were appended.
+FEWER_INPUTS = OBSERVATION_INPUT_SIZE - 6
 
 
 def random_pilot(seed=0, input_size=OBSERVATION_INPUT_SIZE, width=16, count=2):
@@ -75,13 +78,13 @@ class PilotWeightsTests(unittest.TestCase):
         np.testing.assert_array_equal(loaded.logits(observation), pilot.logits(observation))
 
     def test_a_pilot_gains_an_input_without_changing_its_play(self):
-        pilot = random_pilot(input_size=LEGACY_OBSERVATION_INPUT_SIZE)
-        observation = np.random.default_rng(4).normal(0, 1, LEGACY_OBSERVATION_INPUT_SIZE)
+        pilot = random_pilot(input_size=FEWER_INPUTS)
+        observation = np.random.default_rng(4).normal(0, 1, FEWER_INPUTS)
 
         wider = pilot.with_input_size(OBSERVATION_INPUT_SIZE)
 
         self.assertEqual(wider.input_size, OBSERVATION_INPUT_SIZE)
-        added = OBSERVATION_INPUT_SIZE - LEGACY_OBSERVATION_INPUT_SIZE
+        added = OBSERVATION_INPUT_SIZE - FEWER_INPUTS
         for value in (0.0, 0.5, 1.0):
             np.testing.assert_allclose(
                 wider.logits(np.append(observation, [value] * added)),
@@ -91,7 +94,7 @@ class PilotWeightsTests(unittest.TestCase):
                 atol=1e-5,
             )
         with self.assertRaises(ValueError):
-            wider.with_input_size(LEGACY_OBSERVATION_INPUT_SIZE)
+            wider.with_input_size(FEWER_INPUTS)
 
     def test_architecture_metadata_survives_normalization(self):
         pilot = random_pilot(width=16, count=2)
@@ -138,9 +141,12 @@ class PilotNetworkTests(unittest.TestCase):
             logits = loaded.model(torch.tensor(observation[None], dtype=torch.float32))[0].numpy()
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
-    def test_a_pilot_saved_before_the_delay_input_reads_the_first_inputs(self):
+    def test_a_pilot_saved_with_a_legacy_schema_reads_the_first_inputs(self):
+        from unittest import mock
+
         torch = torch_backend.get_torch()
-        pilot = random_pilot(input_size=LEGACY_OBSERVATION_INPUT_SIZE)
+        legacy = OBSERVATION_SCHEMA_VERSION - 1
+        pilot = random_pilot(input_size=FEWER_INPUTS)
         network = pilot.to_network()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -151,18 +157,23 @@ class PilotNetworkTests(unittest.TestCase):
                 architecture=pilot.architecture(),
                 training={},
             )
-            metadata["observation_schema_version"] = 7
-            metadata["observation_input_size"] = LEGACY_OBSERVATION_INPUT_SIZE
+            metadata["observation_schema_version"] = legacy
+            metadata["observation_input_size"] = FEWER_INPUTS
             pth_path, metadata_path = model_paths(repository.default_dir, "Spathi")
             save_training_checkpoint(pth_path, network)
             atomic_write_json(metadata_path, metadata)
-            loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
+            # No schema is legacy today: the next one to append inputs makes one.
+            with (
+                mock.patch("src.training.model_loader.PLAYABLE_OBSERVATION_SCHEMA_VERSIONS", (legacy, OBSERVATION_SCHEMA_VERSION)),
+                mock.patch.dict("src.training.model_loader.OBSERVATION_INPUT_SIZES", {legacy: FEWER_INPUTS}),
+            ):
+                loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
 
         observation = torch.randn(1, OBSERVATION_INPUT_SIZE)
         with torch.no_grad():
             np.testing.assert_allclose(
                 loaded.model(observation).numpy(),
-                network(observation[:, :LEGACY_OBSERVATION_INPUT_SIZE]).numpy(),
+                network(observation[:, :FEWER_INPUTS]).numpy(),
                 rtol=1e-6,
             )
 

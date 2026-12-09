@@ -78,7 +78,9 @@ from src.training.ppo.rollout import (
 
 
 STATE_FORMAT = "starai-ppo"
-STATE_VERSION = 1
+# 2: the ships in alphabetical order (observation schema 11), so no earlier
+# state can go on training.
+STATE_VERSION = 2
 STAGE_COPY = "copy"
 STAGE_PPO = "ppo"
 DEFAULT_TARGET_ITERATIONS = 200

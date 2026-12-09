@@ -17,8 +17,8 @@ datas += [
     (str(project_root / "NOTICE.md"), "."),
     (str(project_root / "LICENSES"), "LICENSES"),
 ]
-# The Default pilots (spec D12) and their manifest, released into
-# pilots/release by src.training.release_pilots; build.ps1 only checks them.
+# The Default pilots (spec D12) and their manifest, which build.ps1 chooses
+# into pilots/release (src.training.release_pilots) before packaging.
 datas += [
     (str(path), "pilots/release")
     for path in sorted((project_root / "pilots" / "release").glob("*"))

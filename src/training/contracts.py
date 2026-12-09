@@ -8,25 +8,21 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 
 
 # Schema 8 appended the viewer's perception delay, schema 9 its quiet clock,
-# schema 10 its planet inputs. A model saved with a legacy schema can still
-# play, reading only its schema's first OBSERVATION_INPUT_SIZES inputs, and
-# its training state gains the newer inputs with zero weights.
-OBSERVATION_SCHEMA_VERSION = 10
+# schema 10 its planet inputs. Schema 11 put the ships in alphabetical order
+# (Melnorme before Mmrnmrhm), which moved two of the enemy ship type inputs,
+# so no pilot saved before it can play. A model saved with a legacy schema
+# (one lacking only inputs appended since) can still play, reading only its
+# schema's first OBSERVATION_INPUT_SIZES inputs, and its training state gains
+# the newer inputs with zero weights.
+OBSERVATION_SCHEMA_VERSION = 11
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (5, 6, 7, 8, 9)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = ()
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
 OBSERVATION_INPUT_SIZE = 627
-# The oldest playable size (schemas 5 to 7).
-LEGACY_OBSERVATION_INPUT_SIZE = 621
 OBSERVATION_INPUT_SIZES = {
-    5: LEGACY_OBSERVATION_INPUT_SIZE,
-    6: LEGACY_OBSERVATION_INPUT_SIZE,
-    7: LEGACY_OBSERVATION_INPUT_SIZE,
-    8: 622,
-    9: 623,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))

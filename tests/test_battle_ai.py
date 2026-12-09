@@ -30,11 +30,9 @@ from src.training.model_loader import (
     validate_schema_metadata,
 )
 from src.training.contracts import (
-    LEGACY_OBSERVATION_INPUT_SIZE,
-    OBSERVATION_INPUT_SIZES,
     OBSERVATION_INPUT_SIZE,
     OBSERVATION_SCHEMA_VERSION,
-    PLAYABLE_OBSERVATION_SCHEMA_VERSIONS,
+    SHIP_TYPE_CATALOG_ORDER,
 )
 from src.training.model_registry import (
     PilotRepository,
@@ -166,38 +164,25 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_inference_loader_accepts_previous_observation_schema(self):
-        validate_schema_metadata(
-            {
-                "observation_schema_version": OBSERVATION_SCHEMA_VERSION - 1,
-                "observation_input_size": OBSERVATION_INPUT_SIZES[OBSERVATION_SCHEMA_VERSION - 1],
-            }
-        )
-        validate_schema_metadata(
-            {"observation_schema_version": 7, "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE}
-        )
-        validate_schema_metadata(
-            {
-                "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
-                "observation_input_size": OBSERVATION_INPUT_SIZE,
-            }
-        )
+    def test_inference_loader_refuses_pilots_from_before_the_alphabetical_ship_order(self):
+        current = {
+            "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
+            "observation_input_size": OBSERVATION_INPUT_SIZE,
+            "ship_type_catalog_order": list(SHIP_TYPE_CATALOG_ORDER),
+        }
+        validate_schema_metadata(current)
 
-        with self.assertRaises(InferenceModelLoadError):
-            validate_schema_metadata(
-                {
-                    "observation_schema_version": (
-                        min(PLAYABLE_OBSERVATION_SCHEMA_VERSIONS) - 1
-                    ),
-                }
-            )
-        with self.assertRaises(InferenceModelLoadError):
-            validate_schema_metadata(
-                {
-                    "observation_schema_version": OBSERVATION_SCHEMA_VERSION,
-                    "observation_input_size": LEGACY_OBSERVATION_INPUT_SIZE,
-                }
-            )
+        # Schema 10 had the inputs schema 11 has, with Mmrnmrhm before Melnorme.
+        old_order = list(SHIP_TYPE_CATALOG_ORDER)
+        melnorme, mmrnmrhm = old_order.index("Melnorme"), old_order.index("Mmrnmrhm")
+        old_order[melnorme], old_order[mmrnmrhm] = "Mmrnmrhm", "Melnorme"
+        for changed in (
+            {"observation_schema_version": 10},
+            {"ship_type_catalog_order": old_order},
+            {"observation_input_size": OBSERVATION_INPUT_SIZE - 1},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(InferenceModelLoadError):
+                validate_schema_metadata({**current, **changed})
 
     def test_model_loading_uses_preferred_device_for_inference(self):
         write_pilot(self.repository.user_dir, "Earthling")

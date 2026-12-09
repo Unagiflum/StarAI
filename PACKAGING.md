@@ -37,29 +37,23 @@ fly the coded AI only. Trained pilots need one of the AI builds:
   only training is slower.
 - `buildgpu.cmd` makes `StarAI_Train` with CUDA PyTorch from `.venv`.
 
-Both package the game's Default pilots in `pilots\release` as they are (spec
-D12): the build checks them and stops if one can't be flown, but never
-changes them. `pilots\release` is git-ignored: the pilots come from this
-machine, not from the commit. The packaged smoke test loads every Default
-pilot.
+Both choose the game's Default pilots before packaging them (spec D12),
+making `pilots\release` afresh from this machine's User-Trained pilots. A
+ship's Default pilot is the one User-Trained flies if its training check
+clearly beat the baseline (the difference less its margin of error is above
+zero); any other ship has no Default pilot and flies the Coded pilot. The
+build prints the choice, and `pilots\release\manifest.json` records it: each
+Default pilot's iteration, check and SHA-256, and why each other ship flies
+Coded. `pilots\release` is git-ignored: the pilots come from this machine,
+not from the commit. Pause training first, or a pilot saved mid-copy is
+copied again. The packaged smoke test loads every Default pilot.
 
-Releasing a pilot as a Default pilot is a step of its own, before the build.
-It copies the ship's selected User-Trained pilot (the one User-Trained flies,
-which a training check chose), keeps the other ships' Default pilots, and
-writes `pilots\release\manifest.json` recording where each came from, how far
-it trained and its SHA-256. Pause training first, or a pilot saved mid-copy is
-copied again.
+The same step runs on its own, without a build (it replaces `pilots\release`
+too):
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.training.release_pilots Yehat   # one ship (or several)
-.\.venv\Scripts\python.exe -m src.training.release_pilots         # every ship that qualifies
-.\.venv\Scripts\python.exe -m src.training.release_pilots --undo  # back to the Defaults it replaced
-.\.venv\Scripts\python.exe -m src.training.release_pilots --keep  # just check them
+.\.venv\Scripts\python.exe -m src.training.release_pilots
 ```
-
-A release keeps the Default pilots it replaced in `pilots\release.previous`
-(the last release's only), which `--undo` swaps back. In VS Code the same
-commands are tasks: Terminal > Run Task > "Pilots: …".
 
 ## Notes
 

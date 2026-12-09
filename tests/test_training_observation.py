@@ -83,6 +83,12 @@ def _obj(name, **overrides):
 
 
 class TrainingObservationTests(unittest.TestCase):
+    def test_the_ships_are_in_alphabetical_order(self):
+        # The enemy ship type inputs follow this order: changing it needs a
+        # new observation schema (contracts.OBSERVATION_SCHEMA_VERSION).
+        self.assertEqual(list(SHIP_TYPE_CATALOG_ORDER), sorted(SHIP_TYPE_CATALOG_ORDER, key=str.lower))
+        self.assertEqual(SHIP_TYPE_CATALOG_ORDER.index("Melnorme") + 1, SHIP_TYPE_CATALOG_ORDER.index("Mmrnmrhm"))
+
     def test_utwig_a2_timer_field_exposes_shield_drain_phase(self):
         utwig = _ship(
             "Utwig",

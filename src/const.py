@@ -216,9 +216,9 @@ MONOSPACE_FONT_PATH = source_path("Fonts/DejaVuSansMono.ttf")
 MONOSPACE_BOLD_FONT_PATH = source_path("Fonts/DejaVuSansMono-Bold.ttf")
 DEFAULT_DISPLAY_JSON_PATH = source_path("Config/display_settings.json")
 DEFAULT_FLEETS_JSON_PATH = source_path("Config/fleets.json")
-# The Default pilots (spec D12): released from the user's pilots into
-# pilots/release beside src (git-ignored), where source runs read them and
-# the AI builds package them.
+# The Default pilots (spec D12): chosen from the user's pilots into
+# pilots/release beside src (git-ignored) by each AI build, which packages
+# them; source runs read them there.
 DEFAULT_PILOTS_PATH = PROJECT_ROOT / "pilots" / "release"
 
 GAME_JSON_PATH = USER_DATA_ROOT / "game_settings.json"

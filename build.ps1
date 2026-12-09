@@ -39,14 +39,14 @@ try {
         }
     }
 
-    # The AI builds package the Default pilots in pilots\release (spec D12)
-    # as they are: releasing new ones is a step of its own
-    # (python -m src.training.release_pilots). Check them before packaging.
-    # The lightweight build has no PyTorch to fly them.
+    # The AI builds package the Default pilots in pilots\release (spec D12),
+    # chosen afresh from this machine's User-Trained pilots: each ship's
+    # pilot that clearly beat the baseline, and the Coded pilot for the
+    # others. The lightweight build has no PyTorch to fly them.
     if ($BuildName -ne "StarAI") {
-        & $Python -m src.training.release_pilots --keep
+        & $Python -m src.training.release_pilots
         if ($LASTEXITCODE -ne 0) {
-            throw "Checking the Default pilots failed."
+            throw "Choosing the Default pilots failed."
         }
     }
 

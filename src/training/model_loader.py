@@ -255,6 +255,10 @@ def validate_schema_metadata(metadata: Mapping[str, Any]) -> None:
         dict(action) for action in ACTION_SCHEMA_METADATA
     ]:
         raise InferenceModelLoadError("incompatible action_ordering")
+    # The enemy ship type inputs follow the ships' order.
+    ships = metadata.get("ship_type_catalog_order")
+    if ships is not None and list(ships) != list(SHIP_TYPE_CATALOG_ORDER):
+        raise InferenceModelLoadError("incompatible ship_type_catalog_order")
 
 
 def completed_batches_from_metadata(metadata: Mapping[str, Any]) -> int | None:
