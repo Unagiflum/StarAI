@@ -26,18 +26,18 @@ PLOT_COLOR = (0, 0, 0)
 PANEL_BORDER_COLOR = (225, 225, 235)
 SHADOW = (0, 0, 0, 120)
 SHADOW_OFFSET = 8
-# Lines near white: the major value lines white, and fainter ones every
-# MINOR_STEP between them; the selected pilot's ring in the screen's
-# heading yellow.
+# Lines near white: the major value lines white, and fainter ones between
+# them (``minor_step``); the selected pilot's ring in the screen's heading
+# yellow.
 MAJOR_COLOR = ui.WHITE
 MINOR_COLOR = (255, 255, 255, round(0.30 * 255))
-MINOR_STEP = 0.10
 # Fainter lines only while they are at least this far apart, in pixels.
 MINOR_SPACING = 6
 AXIS_COLOR = (215, 215, 225)
 GUIDE_COLOR = (170, 170, 180)
-# The line joining the dots.
-TRAIL_COLOR = (255, 255, 255, round(0.65 * 255))
+# The line joining the dots, smoothed, see-through.
+TRAIL_COLOR = (150, 200, 255)
+TRAIL_ALPHA = round(0.65 * 255)
 TRAIL_WIDTH = 4
 PLAYABLE_COLOR = (255, 255, 0)
 DOT_COLOR = ui.WHITE
@@ -56,22 +56,36 @@ NOTE_LINES = 2
 PLAYABLE_LABEL = "Pilot Selected"
 
 
-def nice_ticks(low: float, high: float, count: int = TICKS, *, whole: bool = False) -> list[float]:
-    """About ``count`` evenly spaced round values from ``low`` to ``high``
-    (steps of 1, 2, 2.5 or 5 times a power of ten; whole numbers with
-    ``whole``)."""
+def nice_step(span: float, count: int = TICKS, *, whole: bool = False) -> float:
+    """A round step giving about ``count`` steps across ``span``: 1, 2, 2.5
+    or 5 times a power of ten (a whole number with ``whole``)."""
+
+    if span <= 0 or not math.isfinite(span):
+        return 1.0
+    rough = span / max(1, count)
+    power = 10 ** math.floor(math.log10(rough))
+    step = next((power * factor for factor in (1, 2, 2.5, 5) if power * factor >= rough), power * 10)
+    return max(1, round(step)) if whole else step
+
+
+def minor_step(step: float) -> float:
+    """The fainter lines' step between major lines ``step`` apart: quarters
+    of a step of 2 (times a power of ten), else fifths."""
+
+    leading = step / 10 ** math.floor(math.log10(step) + 1e-9)
+    return step / 4 if abs(leading - 2) < 1e-6 else step / 5
+
+
+def nice_ticks(
+    low: float, high: float, count: int = TICKS, *, whole: bool = False, step: float | None = None
+) -> list[float]:
+    """Evenly spaced round values from ``low`` to ``high``: every ``step``,
+    or about ``count`` of them (``nice_step``)."""
 
     span = high - low
     if span <= 0 or not math.isfinite(span):
         return [low]
-    rough = span / max(1, count)
-    power = 10 ** math.floor(math.log10(rough))
-    step = next(
-        (power * factor for factor in (1, 2, 2.5, 5, 10) if power * factor >= rough),
-        power * 10,
-    )
-    if whole:
-        step = max(1, round(step))
+    step = step or nice_step(span, count, whole=whole)
     index = math.ceil(low / step - 1e-9)
     ticks = []
     while index * step <= high + step * 1e-9:
@@ -80,17 +94,20 @@ def nice_ticks(low: float, high: float, count: int = TICKS, *, whole: bool = Fal
     return ticks
 
 
-def value_range(points: Sequence[tuple]) -> tuple[float, float]:
-    """The value axis for ``points`` ((iteration, value[, margin])): every
-    value and its margin, and zero, with a little room beyond."""
+def value_range(points: Sequence[tuple]) -> tuple[float, float, float]:
+    """The value axis for ``points`` ((iteration, value[, margin])): from a
+    major line to a major line, taking in every value, its margin, and zero;
+    and the major lines' step."""
 
     lows = [0.0] + [point[1] - (point[2] if len(point) > 2 else 0.0) for point in points]
     highs = [0.0] + [point[1] + (point[2] if len(point) > 2 else 0.0) for point in points]
     low, high = min(lows), max(highs)
     if high - low < 1e-6:
         low, high = low - 0.5, high + 0.5
-    room = (high - low) * 0.08
-    return low - room, high + room
+    step = nice_step(high - low)
+    low = round(math.floor(low / step + 1e-9) * step, 10) + 0.0
+    high = round(math.ceil(high / step - 1e-9) * step, 10) + 0.0
+    return low, high, step
 
 
 def iteration_range(points: Sequence[tuple]) -> tuple[float, float]:
@@ -170,7 +187,7 @@ class HistoryChart:
 
     def _scales(self):
         x_low, x_high = iteration_range(self.points)
-        y_low, y_high = value_range(self.points)
+        y_low, y_high, self.value_step = value_range(self.points)
         plot = self.plot
 
         def x_at(iteration):
@@ -226,6 +243,30 @@ class HistoryChart:
         for r in (radius, radius - 1):
             pygame.gfxdraw.aacircle(surface, x, y, r, color)
 
+    @staticmethod
+    def _draw_trail(surface, area, centres):
+        """The line joining the dots, ``TRAIL_WIDTH`` wide and smoothed: each
+        segment a smoothed band, each joint a smoothed disc, drawn solid on a
+        layer over ``area`` that is then made see-through whole, so overlaps
+        don't darken."""
+
+        layer = pygame.Surface(area.size, pygame.SRCALPHA)
+        points = [(x - area.x, y - area.y) for x, y in centres]
+        half = TRAIL_WIDTH / 2
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            length = math.hypot(x2 - x1, y2 - y1)
+            if length < 1e-6:
+                continue
+            nx, ny = -(y2 - y1) / length * half, (x2 - x1) / length * half
+            band = [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)]
+            pygame.gfxdraw.filled_polygon(layer, band, TRAIL_COLOR)
+            pygame.gfxdraw.aapolygon(layer, band, TRAIL_COLOR)
+        for x, y in points:
+            pygame.gfxdraw.filled_circle(layer, round(x), round(y), round(half), TRAIL_COLOR)
+            pygame.gfxdraw.aacircle(layer, round(x), round(y), round(half), TRAIL_COLOR)
+        layer.set_alpha(TRAIL_ALPHA)
+        surface.blit(layer, area.topleft)
+
     def _draw_panel(self, surface):
         surface.blit(self.scrim, (0, 0))
         shadow = pygame.Surface(self.rect.size, pygame.SRCALPHA)
@@ -251,15 +292,16 @@ class HistoryChart:
         (x_low, x_high, x_at), (y_low, y_high, y_at) = self._scales()
         plot = self.plot
         pygame.draw.rect(surface, PLOT_COLOR, plot)
-        # Value lines: fainter ones every MINOR_STEP, the major ones white
+        # Value lines: fainter ones between the major ones, which are white
         # with their values; the iterations ticked on the axis.
-        majors = nice_ticks(y_low, y_high)
-        if y_at(0.0) - y_at(MINOR_STEP) >= MINOR_SPACING:
+        majors = nice_ticks(y_low, y_high, step=self.value_step)
+        minor = minor_step(self.value_step)
+        if y_at(0.0) - y_at(minor) >= MINOR_SPACING:
             minors = pygame.Surface(plot.size, pygame.SRCALPHA)
-            index = math.ceil(y_low / MINOR_STEP - 1e-9)
-            while index * MINOR_STEP <= y_high:
-                value = index * MINOR_STEP
-                if all(abs(value - major) > MINOR_STEP * 1e-6 for major in majors):
+            index = math.ceil(y_low / minor - 1e-9)
+            while index * minor <= y_high + minor * 1e-9:
+                value = index * minor
+                if all(abs(value - major) > minor * 1e-6 for major in majors):
                     y = round(y_at(value)) - plot.y
                     pygame.draw.line(minors, MINOR_COLOR, (0, y), (plot.width, y), 1)
                 index += 1
@@ -268,8 +310,8 @@ class HistoryChart:
             y = round(y_at(value))
             pygame.draw.line(surface, MAJOR_COLOR, (plot.x, y), (plot.right - 1, y), 1)
             self._text(surface, self.small, _format_value(value), ui.LIGHT_GREY, midright=(plot.x - 10, y))
-        pygame.draw.line(surface, AXIS_COLOR, plot.bottomleft, plot.bottomright, 1)
-        pygame.draw.line(surface, AXIS_COLOR, plot.topleft, plot.bottomleft, 1)
+        # The axes, and a border along the top and right.
+        pygame.draw.rect(surface, AXIS_COLOR, plot, 1)
         for iteration in nice_ticks(x_low, x_high, whole=True):
             x = round(x_at(iteration))
             pygame.draw.line(surface, AXIS_COLOR, (x, plot.bottom), (x, plot.bottom + 5), 1)
@@ -287,20 +329,18 @@ class HistoryChart:
         if hovered is not None:
             x = round(x_at(hovered[0]))
             pygame.draw.line(surface, GUIDE_COLOR, (x, plot.y), (x, plot.bottom), 1)
+        area = plot.inflate(4 * PLAYABLE_RADIUS, 4 * PLAYABLE_RADIUS)
         if len(centres) > 1:
-            trail = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-            pygame.draw.lines(trail, TRAIL_COLOR, False, centres, TRAIL_WIDTH)
-            # Round the joints, so the thick line has no notches.
-            for centre in centres[1:-1]:
-                pygame.draw.circle(trail, TRAIL_COLOR, centre, TRAIL_WIDTH / 2)
-            surface.blit(trail, (0, 0))
-        bars = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+            self._draw_trail(surface, area, centres)
+        bars = pygame.Surface(area.size, pygame.SRCALPHA)
         for point, (x, y) in zip(self.points, centres):
             if len(point) > 2 and point[2] > 0:
                 top, bottom = y_at(point[1] + point[2]), y_at(point[1] - point[2])
-                bar = pygame.Rect(round(x - BAR_WIDTH / 2), round(top), BAR_WIDTH, max(1, round(bottom - top)))
+                bar = pygame.Rect(
+                    round(x - BAR_WIDTH / 2) - area.x, round(top) - area.y, BAR_WIDTH, max(1, round(bottom - top))
+                )
                 pygame.draw.rect(bars, (*self.color(point)[:3], BAR_ALPHA), bar)
-        surface.blit(bars, (0, 0))
+        surface.blit(bars, area.topleft)
         for point, centre in zip(self.points, centres):
             radius = HOVER_RADIUS if point is hovered else DOT_RADIUS
             # A ring of the plot's colour keeps overlapping dots apart.

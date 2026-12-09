@@ -24,17 +24,28 @@ class HistoryChartTests(unittest.TestCase):
         self.assertEqual(nice_ticks(-0.3, 0.6, 6), [-0.2, 0.0, 0.2, 0.4, 0.6])
         self.assertTrue(all(float(tick).is_integer() for tick in nice_ticks(-3, 7.5, 6, whole=True)))
 
-    def test_the_value_axis_reaches_zero_and_the_margins(self):
-        low, high = value_range([(10, 0.5, 0.2), (20, 0.8, 0.3)])
-        self.assertLess(low, 0.0)
-        self.assertGreater(high, 1.1)
-        low, high = value_range([(10, -0.4)])
-        self.assertLess(low, -0.4)
-        self.assertGreater(high, 0.0)
+    def test_the_value_axis_runs_between_major_lines_taking_in_zero_and_the_margins(self):
+        self.assertEqual(value_range([(10, 0.5, 0.2), (20, 0.8, 0.3)]), (0.0, 1.2, 0.2))
+        self.assertEqual(value_range([(10, -0.4)]), (-0.4, 0.0, 0.1))
+        # From -0.12 to 1.84 in steps of 0.5.
+        self.assertEqual(value_range([(10, -0.02, 0.1), (20, 1.64, 0.2)]), (-0.5, 2.0, 0.5))
         # One result still has room on both sides.
         low, high = iteration_range([(40, 0.1)])
         self.assertLess(low, 40)
         self.assertGreater(high, 40)
+
+    def test_fainter_lines_divide_the_major_step(self):
+        for step, minor in ((0.5, 0.1), (0.2, 0.05), (0.1, 0.02), (0.25, 0.05), (1.0, 0.2), (2.0, 0.5)):
+            self.assertAlmostEqual(history_chart.minor_step(step), minor)
+
+    def test_the_joining_line_is_drawn_smooth_and_see_through(self):
+        surface = pygame.Surface((60, 60))
+        area = pygame.Rect(0, 0, 60, 60)
+        history_chart.HistoryChart._draw_trail(surface, area, [(5.0, 30.0), (55.0, 30.0)])
+        middle = surface.get_at((30, 30))[:3]
+        expected = tuple(round(channel * history_chart.TRAIL_ALPHA / 255) for channel in history_chart.TRAIL_COLOR)
+        self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(middle, expected)), middle)
+        self.assertEqual(surface.get_at((30, 40))[:3], (0, 0, 0))
 
     def test_checks_at_uneven_spacing_sit_at_their_iterations(self):
         # Every 10 to 300, then every 15.
