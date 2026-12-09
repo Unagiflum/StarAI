@@ -1270,6 +1270,51 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(under_way.with_run_length(10).run_iterations, 15)
         self.assertEqual(under_way.with_run_length(5000).run_iterations, 990)
 
+    def test_an_endless_run_trains_on_with_its_exploiter_phases_and_nothing_to_estimate(self):
+        from src.training.ppo.schedule import ShipProgress, exploiter_estimate
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=30, endless=True)
+        iterations = {"Yehat": 0, "Vux": 0}
+        schedule = schedule.start_run(iterations)
+        # Far past its length: into round 40, with the phases after 30, 180 and 330.
+        schedule = self.walk(schedule, iterations, 40 * 2 - 1 + 3 * 2)
+
+        self.assertEqual((schedule.round, iterations), (40, {"Yehat": 400, "Vux": 390}))
+        self.assertFalse(schedule.finished)
+        self.assertEqual(schedule.phases, 3)
+        self.assertIsNone(schedule.target("Yehat"))
+        self.assertEqual(schedule.turn_end("Yehat"), 400)
+        self.assertIsNone(schedule.exploiter_phases())
+        self.assertIsNone(schedule.exploiter_iterations_left())
+        self.assertIsNone(exploiter_estimate(schedule, {"Yehat": ShipProgress("Yehat", "ppo", 400)}))
+        self.assertEqual(schedule.exploiter_iterations_trained(), 3 * 2 * 30)
+        # The next phase follows round 48, at 480: the Vux has 90 to go, the Yehat 80.
+        self.assertEqual(schedule.iterations_before_exploiters(iterations), 170)
+        # Saved and loaded, it is still endless.
+        self.assertTrue(Schedule.from_json(schedule.to_json()).endless)
+
+    def test_an_endless_run_given_an_end_finishes_no_sooner_than_the_next_round(self):
+        iterations = {"Yehat": 0}
+        schedule = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=200, endless=True)
+        schedule = self.walk(schedule.start_run(iterations), iterations, 6)
+        self.assertEqual((schedule.round, iterations["Yehat"]), (5, 50))
+
+        # Its length, if still ahead; otherwise the round after this one.
+        self.assertEqual(schedule.with_endless(False).run_length, 200)
+        ended = replace(schedule, run_iterations=30).with_endless(False)
+        self.assertEqual((ended.endless, ended.run_length), (False, 60))
+        steps, finished = self.steps_of(ended, iterations)
+        self.assertEqual((steps, iterations["Yehat"]), ([("main", "Yehat", 60)], 60))
+        self.assertTrue(finished.finished)
+
+        # Past the slider's range, the end stays where it was given, saved
+        # and moved.
+        far = replace(schedule, round=120).with_endless(False)
+        self.assertEqual(far.run_length, 1210)
+        self.assertEqual(Schedule.from_json(far.to_json()).run_length, 1210)
+        self.assertEqual(far.with_run_length(1180).run_length, 1210)
+        self.assertEqual(replace(far, run_iterations=1300).with_run_length(1250).run_length, 1250)
+
     def test_the_schedule_is_held_while_it_is_changed(self):
         from src.persistence import file_lock
         from src.training.ppo.schedule import schedule_lock, update_schedule

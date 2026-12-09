@@ -297,10 +297,20 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   stays ahead of it and none has flown what would have been its last turn.
   Targets, Remaining and the exploiter phases follow: phases past a shorter
   run's end fall away, and a longer run gains its phases as it reaches them.
-  The change is made when the slider is let go, and logged. The screen and
+  The change is made when the slider is let go (or, wheeled, once the wheel
+  has been still for half a second), and logged. The screen and
   the training process each hold the schedule (a lock file beside it) while
   they read, change and save it, and a ship's turn decides whether it was
   the ship's last (for its panel) as the run stands when the turn ends.
+- A run can be endless (decided 2026-12-09): the Run Iterations slider's top
+  stop, one turn past 1,000, reads Endless. Its ships take turns until it is
+  paused and cleared, and exploiter phases keep coming every 150 iterations.
+  No turn is a ship's last, so its panels come only every `panel_interval`;
+  the iteration counts show what is done alone (70, not 70/...), and
+  Remaining shows "-". Moving the slider down during the run gives it that
+  end, no sooner than the round after the one under way, as when
+  shortening a run; an end given past 1,000 is kept, and the slider's scale
+  grows to it.
 - When every ship reaches its target the run is finished, the log sums it up
   (each ship's iterations and time, the exploiters', the total), and the
   screen unlocks. Its times stay on screen until the next Start, which starts
@@ -467,7 +477,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   fight controls: Fight Length (50–200 s, D5) and the pacing (D11), Pace
   Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–1.00 harm
   per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
-  iterations in a run); then Clear Schedule, Delete All, Start and Back.
+  iterations in a run, up to 1,000, or Endless at its top); then Clear
+  Schedule, Delete All, Start and Back. Clear Schedule, whose words are
+  long, is wider than the other buttons.
   Like the run's other settings, they are fixed while a run is under way.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens

@@ -21,6 +21,7 @@ class Slider:
         height=None,
         decimal_places=None,
         value_suffix="",
+        max_label=None,
     ):
         self.bg_rect_height = height if height is not None else int(0.07 * Const.SCREEN_HEIGHT)
         self.rect = pygame.Rect(x, y, width, self.bg_rect_height)
@@ -65,6 +66,9 @@ class Slider:
                 abs(len(str(self.step).split(".")[-1])) if "." in str(self.step) and "e" not in str(self.step) else 0
             )
         self.value_suffix = value_suffix
+        # Shown in place of the value at the top of the scale, such as a
+        # setting with no limit.
+        self.max_label = max_label
         # The label's colour in place of white, such as red for a warning;
         # disabled, it is shown halfway to grey.
         self.label_color = None
@@ -78,7 +82,8 @@ class Slider:
         return self.line_rect.x + int(ratio * self.line_rect.width)
 
     def position_to_value(self, pos_x):
-        ratio = (pos_x - self.line_rect.x) / self.line_rect.width
+        # The line's last pixel is its top, which a click can't reach past.
+        ratio = min(1.0, (pos_x - self.line_rect.x) / max(1, self.line_rect.width - 1))
         if self.values is not None:
             index = round(ratio * (len(self.values) - 1))
             index = max(0, min(len(self.values) - 1, index))
@@ -187,6 +192,8 @@ class Slider:
         return tuple((own + grey) // 2 for own, grey in zip(self.label_color, ui.GREY))
 
     def format_value(self):
+        if self.max_label is not None and self.values is None and self.value >= self.max_val:
+            return self.max_label
         if self.is_int:
             return f"{int(self.value)}{self.value_suffix}"
         return f"{self.value:.{self.decimal_places}f}{self.value_suffix}"

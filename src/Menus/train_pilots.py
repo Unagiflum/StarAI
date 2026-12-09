@@ -10,8 +10,9 @@ training session (``session``) holds it, and the other screens show a cue
 while it runs. Quitting the game pauses it.
 While a run is under way (running or paused) its ships and settings are
 fixed: Clear Schedule ends it. Only its length can change, down to the
-round after the one under way (``Schedule.shortest_run``). The Run
-Iterations slider always moves in whole turns. The schedule and every ship's
+round after the one under way (``Schedule.shortest_run``), and the top
+of the Run Iterations slider makes it endless. The slider always moves in
+whole turns. The schedule and every ship's
 progress survive closing the game. The training log is a file
 (``pilot_training.log``); the screen shows its latest line, in a box
 that opens the log when clicked.
@@ -96,7 +97,13 @@ STATUS_BAND_HI = (0, 0, 0, 240)
 DELETE_ALL_COLORS = ((150, 60, 0, 75), (150, 60, 0, 255))
 # The widest time the clock columns make room for, right-aligned.
 WIDEST_TIME = "9999:59:59"
-RUN_ITERATIONS_SHOWN = 500
+# The run slider's longest run, but for a run under way already longer;
+# one turn past it, its top stop is a run without an end.
+RUN_ITERATIONS_MOST = RUN_ITERATIONS_RANGE[1]
+ENDLESS_LABEL = "Endless"
+# Wheeling the run slider during a run changes the run once the wheel has
+# been still this long, not at every notch.
+RUN_WHEEL_SECONDS = 0.5
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
     ("harm", "vs Baseline"), ("panel", "vs Pool"), ("pace", "Pace"),
@@ -289,6 +296,12 @@ def latest_log_line(path) -> str | None:
     return lines[-1] if lines else None
 
 
+def _count_text(done, wanted) -> str:
+    """An iteration count, ``done/wanted``, or ``done`` with no end."""
+
+    return f"{done}" if wanted is None else f"{done}/{wanted}"
+
+
 def _advance(font, text) -> int:
     """How far ``text`` moves the pen: its glyphs' advances, without the
     last glyph's overhang, so right-aligned text never shifts as it changes."""
@@ -360,10 +373,14 @@ class TrainingScreen:
         self.order = chosen + [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in chosen]
         self.included = {ship: ship in chosen for ship in SHIP_TYPE_CATALOG_ORDER}
         self.exploiters = self.schedule.exploiters
+        self.endless = self.schedule.endless
         self.pace_off = not self.schedule.pace.on
         # The run length asked for, shown in whole turns of the length set:
         # kept as asked, so changing the turn length doesn't wear it down.
         self.run_wanted = int(self.schedule.run_iterations)
+        # When the run slider was last wheeled during a run, until the run
+        # takes its new length.
+        self.run_wheeled_at = None
         self.progress = {}
         self.trained = {}
         self.exploiter_check = None
@@ -404,8 +421,8 @@ class TrainingScreen:
         strip_height = int(0.05 * height)
         strip_y = min(max(int(0.905 * height), self.status_rect.bottom + apart), height - strip_height - 4)
         # The strip, left to right: the fight controls, the run's sliders,
-        # then the buttons, each group set apart. Start and Back, whose
-        # words are short, are narrower than the other two buttons.
+        # then the buttons, each group set apart. Clear Schedule, whose
+        # words are long, is wider than the other buttons.
         gap = int(0.0065 * width)
         group_gap = int(0.02 * width)
         button_width = int(0.085 * width)
@@ -419,7 +436,7 @@ class TrainingScreen:
             self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
         )
         self.delete_all_button = ui_button.Button(
-            self.start_button.rect.x - 2 * gap - button_width, strip_y, button_width, strip_height,
+            self.start_button.rect.x - 2 * gap - short_width, strip_y, short_width, strip_height,
             "Delete All", self._ask_delete_all, *DELETE_ALL_COLORS,
         )
         self.clear_button = ui_button.Button(
@@ -440,19 +457,25 @@ class TrainingScreen:
             ("turn_slider", (TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
                              "Iterations per Turn"),
              dict(is_int=True), TURN_ITERATIONS_RANGE[1]),
-            ("run_slider", (RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_SHOWN,
-                            min(RUN_ITERATIONS_SHOWN, self.schedule.run_iterations), "Run Iterations"),
-             dict(is_int=True, step=10), RUN_ITERATIONS_SHOWN),
+            # Its scale is set by _fit_run_slider: here, a stop past the
+            # longest run, for its Endless label's width.
+            ("run_slider", (RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_MOST + 10,
+                            min(RUN_ITERATIONS_MOST, self.schedule.run_iterations), "Run Iterations"),
+             dict(is_int=True, step=10, max_label=ENDLESS_LABEL), (RUN_ITERATIONS_MOST, RUN_ITERATIONS_MOST + 10)),
         )
         # Each gets room for its widest label (the pace limit's beside its
-        # Off box), and an even share of what is left.
+        # Off box), and an even share of what is left. A slider's widest
+        # value may be several, the widest of whose labels counts.
         box = max(10, self.font.get_height() - 6)
         off_width = 6 + box + 5 + self.font.size(PACE_OFF_LABEL)[0]
         needs = []
         for name, settings, options, widest in sliders:
             probe = ui_slider.Slider(0, strip_y, 100, *settings, height=strip_height, **options)
-            probe.value = widest
-            need = self.font.size(f"{probe.label}: {probe.format_value()}")[0] + 2 * probe.padding_x + 4
+            label = 0
+            for value in widest if isinstance(widest, tuple) else (widest,):
+                probe.value = value
+                label = max(label, self.font.size(f"{probe.label}: {probe.format_value()}")[0])
+            need = label + 2 * probe.padding_x + 4
             needs.append(need + (off_width if name == "pace_slider" else 0))
         room = self.clear_button.rect.x - group_gap - self.table_left - 3 * gap - group_gap
         share = max(0, room - sum(needs)) // len(needs)
@@ -631,14 +654,15 @@ class TrainingScreen:
         checks and settings for the next run."""
 
         if self.locked:
-            if self.schedule.in_run and self.run_slider.dragging:
-                # The length being dragged to, until it is let go.
-                return self.schedule.with_run_length(int(self.run_slider.value))
+            if self.schedule.in_run and self._run_held():
+                # The length being moved to, until it is let go.
+                return self._run_moved(self.schedule)
             return self.schedule
         return replace(
             self.schedule.with_ships(self._scheduled_ships()),
             turn_iterations=int(self.turn_slider.value),
             run_iterations=self._run_iterations(),
+            endless=bool(self.endless),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
             fight_seconds=fight_seconds(self.fight_slider.value),
@@ -646,10 +670,26 @@ class TrainingScreen:
 
     def _run_iterations(self) -> int:
         """The run length asked for in whole turns of the turn length set,
-        from one turn to the most that fit in ``RUN_ITERATIONS_SHOWN``."""
+        from one turn to the most that fit in ``RUN_ITERATIONS_MOST``."""
 
         turn = max(1, int(self.turn_slider.value))
-        return max(turn, min(RUN_ITERATIONS_SHOWN // turn * turn, whole_turns(self.run_wanted, turn)))
+        return max(turn, min(RUN_ITERATIONS_MOST // turn * turn, whole_turns(self.run_wanted, turn)))
+
+    def _run_moved(self, schedule):
+        """``schedule``'s run at the run slider's stop: endless at the top."""
+
+        slider = self.run_slider
+        if slider.value >= slider.max_val:
+            return schedule.with_endless(True)
+        return schedule.with_endless(False).with_run_length(int(slider.value))
+
+    def _run_held(self) -> bool:
+        """The run slider is being moved: dragged, or wheeled less than
+        ``RUN_WHEEL_SECONDS`` ago."""
+
+        if self.run_slider.dragging:
+            return True
+        return self.run_wheeled_at is not None and time.monotonic() - self.run_wheeled_at < RUN_WHEEL_SECONDS
 
     def _pace_rule(self) -> PaceRule:
         """The pace rule the pacing controls set."""
@@ -748,6 +788,7 @@ class TrainingScreen:
             self.schedule,
             turn_iterations=int(self.turn_slider.value),
             run_iterations=self._run_iterations(),
+            endless=bool(self.endless),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
             fight_seconds=fight_seconds(self.fight_slider.value),
@@ -813,46 +854,52 @@ class TrainingScreen:
         return seconds < DEFAULT_FIGHT_SECONDS, plan.pace.on and int(plan.pace.limit_seconds) >= seconds
 
     def _fit_run_slider(self):
-        """The run slider moves in whole turns, from one turn up. While a
-        run is under way it moves from the shortest the run can be, and shows
-        the run's length, following the run but for a drag under way;
-        otherwise it shows the length asked for (``_run_iterations``)."""
+        """The run slider moves in whole turns, from one turn up, and one
+        turn past its longest run is endless. While a run is under way it
+        moves from the shortest the run can be, and shows the run's length,
+        following the run but for a move under way; otherwise it shows the
+        length asked for (``_run_iterations``)."""
 
         slider = self.run_slider
         if self.schedule.in_run:
-            turn = max(1, int(self.schedule.turn_iterations))
-            length = self.schedule.run_length
-            slider.max_val = max(RUN_ITERATIONS_SHOWN // turn * turn, length)
-            slider.floor = self.schedule.shortest_run
-            if not slider.dragging:
-                slider.value = length
+            schedule = self.schedule
+            turn = max(1, int(schedule.turn_iterations))
+            longest = max(RUN_ITERATIONS_MOST // turn * turn, schedule.run_length, schedule.shortest_run)
+            slider.max_val = longest + turn
+            slider.floor = schedule.shortest_run
+            if not self._run_held():
+                slider.value = slider.max_val if schedule.endless else schedule.run_length
                 # The next run starts from this one's length.
-                self.run_wanted = length
+                self.run_wanted = schedule.run_length
+                self.endless = schedule.endless
         else:
             turn = max(1, int(self.turn_slider.value))
-            slider.max_val = RUN_ITERATIONS_SHOWN // turn * turn
+            slider.max_val = RUN_ITERATIONS_MOST // turn * turn + turn
             slider.floor = None
-            slider.value = self._run_iterations()
+            slider.value = slider.max_val if self.endless else self._run_iterations()
         slider.min_val = slider.step = turn
         slider.handle_x = slider.value_to_position(slider.value)
 
     def _change_run(self):
-        """Once the run slider is let go at a new length, change the run
-        under way to it, holding the schedule while the training process
-        may be saving it too (``update_schedule``), and log the change."""
+        """Once the run slider is let go at a new length (or the wheel is
+        still), change the run under way to it, holding the schedule while
+        the training process may be saving it too (``update_schedule``), and
+        log the change."""
 
-        slider = self.run_slider
-        if not self.schedule.in_run or slider.dragging or int(slider.value) == self.schedule.run_length:
+        if not self.schedule.in_run or self._run_held():
             return
-        before = self.schedule.run_length
-        wanted = int(slider.value)
-        self.schedule = update_schedule(
-            lambda schedule: schedule.with_run_length(wanted) if schedule.in_run else schedule
-        )
+        self.run_wheeled_at = None
+        before = self.schedule
+        moved = self._run_moved(before)
+        if (moved.endless, moved.run_length) == (before.endless, before.run_length):
+            return
+        self.schedule = update_schedule(lambda schedule: self._run_moved(schedule) if schedule.in_run else schedule)
         self._fit_run_slider()
-        after = self.schedule.run_length
-        if self.schedule.in_run and after != before:
-            text = f"Run changed to {after} iterations a ship (was {before})."
+        after = self.schedule
+        if after.in_run and (after.endless, after.run_length) != (before.endless, before.run_length):
+            now = "endless" if after.endless else f"{after.run_length} iterations a ship"
+            was = "endless" if before.endless else f"{before.run_length}"
+            text = f"Run changed to {now} (was {was})."
             self._log(text)
             training_service.write_log(schedule_path(), text)
 
@@ -875,8 +922,13 @@ class TrainingScreen:
         asked = self.run_slider.value
         for slider in self._sliders():
             slider.handle_event(event, self.sounds)
-        if not self.schedule.in_run and self.run_slider.value != asked:
-            self.run_wanted = int(self.run_slider.value)
+        if self.run_slider.value != asked:
+            if not self.schedule.in_run:
+                self.endless = self.run_slider.value >= self.run_slider.max_val
+                if not self.endless:
+                    self.run_wanted = int(self.run_slider.value)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
+                self.run_wheeled_at = time.monotonic()
         self._change_run()
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.handle_event(event, self.sounds)
@@ -991,10 +1043,14 @@ class TrainingScreen:
         return counted_down(estimate, time.time() - max(self.turn_began, saved_at))
 
     def exploiter_remaining(self, plan) -> float:
+        """The exploiters' time left; none to show in an endless run."""
+
         done = self._exploiter_done()
         if done is not None and plan.in_run:
             plan = plan.exploiter_paused(done)
         estimate = exploiter_estimate(plan, self.progress)
+        if estimate is None:
+            return 0.0
         if self._live(EXPLOITER) is None:
             return estimate.remaining
         return counted_down(estimate, time.time() - (self.exploiter_step_at or self.turn_began))
@@ -1076,7 +1132,8 @@ class TrainingScreen:
             return label + ("..." if self.pausing else ""), ui.WHITE
         if not self._in_plan(ship):
             return "-", INACTIVE_COLOR
-        if self.schedule.in_run and progress.copied and progress.iteration >= self.schedule.target(ship):
+        target = self.schedule.target(ship)
+        if self.schedule.in_run and progress.copied and target is not None and progress.iteration >= target:
             return "Done", ui.WHITE
         if progress.stage in ("waiting", STAGE_DEFAULT) or self.running or not self.schedule.in_run:
             return "Waiting", ui.WHITE
@@ -1085,26 +1142,28 @@ class TrainingScreen:
     def _run_label(self, ship):
         """A ship's iterations this run, of the run's length (as Run
         Iterations sets it), counted from its start brought to a whole turn,
-        where the run's first round takes it; None for a ship not in it."""
+        where the run's first round takes it; None for a ship not in it.
+        An endless run has no length to show."""
 
         plan = self._plan()
         if ship not in plan.ships:
             return None
-        done, length = self._run_count(plan, ship)
-        return f"{done}/{length}"
+        return _count_text(*self._run_count(plan, ship))
 
-    def _run_count(self, plan, ship) -> tuple[int, int]:
+    def _run_count(self, plan, ship) -> tuple[int, int | None]:
         progress = self.progress[ship]
         start = whole_turns(plan.start_of(ship, progress.iteration), plan.turn_iterations)
-        done = progress.iteration if progress.copied else 0
-        return max(0, min(plan.run_length, done - start)), plan.run_length
+        done = max(0, (progress.iteration if progress.copied else 0) - start)
+        if plan.endless:
+            return done, None
+        return min(plan.run_length, done), plan.run_length
 
     def _iterations_label(self, ship):
         progress = self.progress[ship]
         plan = self._plan()
         if ship in plan.ships:
             done = progress.iteration if progress.copied else 0
-            return f"{done}/{plan.target(ship, progress.iteration)}"
+            return _count_text(done, plan.target(ship, progress.iteration))
         if progress.stage == "waiting":
             return None
         return f"{progress.iteration}"
@@ -1138,19 +1197,21 @@ class TrainingScreen:
             else:
                 state = "Waiting" if left is None else f"Waiting ({left})"
         counts = self._exploiter_counts(plan)
-        iterations = None if counts is None else f"{counts[0]}/{counts[1]}"
+        iterations = None if counts is None else _count_text(*counts)
         return ("Exploiter", color), (state, color), iterations
 
-    def _exploiter_counts(self, plan) -> tuple[int, int] | None:
+    def _exploiter_counts(self, plan) -> tuple[int, int | None] | None:
         """The exploiter iterations done and to train in the run (or the
-        next run), or None without exploiters. An exploiter skipped for
-        want of a copy counts as done."""
+        next run; None to train in an endless one), or None without
+        exploiters. An exploiter skipped for want of a copy counts as done."""
 
         if not plan.exploiters or not plan.ships:
             return None
-        total = plan.exploiter_phases() * len(plan.ships) * EXPLOITER_ITERATIONS
         done = self._exploiter_done()
         counting = plan.exploiter_paused(done) if done is not None and plan.in_run else plan
+        if plan.endless:
+            return counting.exploiter_iterations_trained(), None
+        total = plan.exploiter_phases() * len(plan.ships) * EXPLOITER_ITERATIONS
         return max(0, total - counting.exploiter_iterations_left()), total
 
     def _done(self):
@@ -1167,14 +1228,18 @@ class TrainingScreen:
         plan = self._plan()
         ships = list(plan.ships)
         counts = [self._run_count(plan, ship) for ship in ships]
-        run = f"{sum(done for done, _length in counts)}/{sum(length for _done, length in counts)}"
+        endless = plan.endless
+        run = _count_text(
+            sum(done for done, _length in counts), None if endless else sum(length for _done, length in counts)
+        )
         done = sum(self._done()[ship] for ship in ships)
-        wanted = sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
+        wanted = None if endless else sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
         exploiters = self._exploiter_counts(plan)
         if exploiters is not None:
-            done, wanted = done + exploiters[0], wanted + exploiters[1]
+            done += exploiters[0]
+            wanted = None if endless else wanted + exploiters[1]
         found = self._estimates(plan)
-        remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships)
+        remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships if ship in found)
         if plan.exploiters and ships:
             remaining += self.exploiter_remaining(plan)
         times = [self.ship_time(ship) for ship in SHIP_TYPE_CATALOG_ORDER]
@@ -1182,12 +1247,16 @@ class TrainingScreen:
         exploiter = self.exploiter_time()
         return {
             "run": run,
-            "iterations": f"{done}/{wanted}",
+            "iterations": _count_text(done, wanted),
             "time": format_clock(sum(shown) + (exploiter or 0.0)) if self.schedule.starts else "",
-            "remaining": format_clock(remaining) if ships else "-",
+            "remaining": format_clock(remaining) if ships and not endless else "-",
         }
 
     def _estimates(self, plan):
+        """Each ship's time left; none in an endless run."""
+
+        if plan.endless:
+            return {}
         return estimates(
             self.progress, {ship: plan.target(ship, self.progress[ship].iteration) for ship in plan.ships}
         )
@@ -1386,7 +1455,7 @@ class TrainingScreen:
             if spent is not None:
                 self._text(format_clock(spent), "time", row, color)
             if ticked:
-                left = self.ship_remaining(ship, found[ship])
+                left = self.ship_remaining(ship, found[ship]) if ship in found else 0.0
                 self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
             if self._live(MAIN, ship) is not None:
                 self._outline(row)
@@ -1579,6 +1648,8 @@ class TrainingScreen:
             clock.tick()
             for event in pygame.event.get():
                 self.handle_event(event)
+            # A wheeled run length, once the wheel is still.
+            self._change_run()
             self._poll()
             self._refresh_progress()
             self.draw()

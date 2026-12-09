@@ -209,8 +209,10 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
             _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
             if not stopping():
-                # The run's length may have changed during the turn.
-                last = step.end >= load_schedule(schedule_file).target(ship)
+                # The run's length may have changed during the turn; an
+                # endless run has no last turn.
+                target = load_schedule(schedule_file).target(ship)
+                last = target is not None and step.end >= target
                 training.end_turn(pool, last=last, every=panel_interval(schedule.turn_iterations))
                 _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
                 ended = True

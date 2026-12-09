@@ -15,6 +15,11 @@ ship's end stays ahead of it, so no ship has already flown what would have
 been its last turn. Exploiter phases follow: those past a shorter run's end
 fall away, and a longer run gains its phases as it reaches them.
 
+A run can also have no end (``endless``): its ships take turns until it is
+paused and cleared, so no turn is a ship's last and nothing is left to
+estimate. Ending it (``with_endless``) gives it its length again, no
+sooner than ``shortest_run`` allows.
+
 Exploiter phases (spec D8) come after the round in which the run reaches
 ``EXPLOITERS_FIRST_AT`` iterations, then after every ``EXPLOITERS_EVERY``
 more, but never after the last round: every checked ship's exploiter trains
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+import itertools
 import math
 from pathlib import Path
 from typing import Any
@@ -151,6 +157,8 @@ class Schedule:
     ships: tuple[str, ...] = ()
     turn_iterations: int = DEFAULT_TURN_ITERATIONS
     run_iterations: int = DEFAULT_RUN_ITERATIONS
+    # A run without an end: its ships train until it is paused and cleared.
+    endless: bool = False
     exploiters: bool = True
     # The pace rule the run's pilots and exploiters train under.
     pace: PaceRule = DEFAULT_PACE
@@ -190,7 +198,8 @@ class Schedule:
     @property
     def run_length(self) -> int:
         """The iterations each ship gets after the first round: the run's
-        iterations in whole turns."""
+        iterations in whole turns. An endless run keeps it, for when it is
+        given an end."""
 
         return whole_turns(self.run_iterations, self.turn_iterations)
 
@@ -206,23 +215,37 @@ class Schedule:
         is more than the run already has: then it can only grow."""
 
         turn = max(1, int(self.turn_iterations))
+        if self.endless:
+            return (self.round + 1) * turn
         return min(self.run_length, (self.round + 1) * turn)
 
     def with_run_length(self, iterations: int) -> "Schedule":
         """The run under way with ``iterations`` a ship, in whole turns:
-        rounded to the nearest turn, within ``RUN_ITERATIONS_RANGE``, and no
-        fewer than ``shortest_run``. Not in a run, just the setting."""
+        rounded to the nearest turn, within ``RUN_ITERATIONS_RANGE`` (or the
+        run's length, if longer), and no fewer than ``shortest_run``. Not in
+        a run, just the setting."""
 
         low, high = RUN_ITERATIONS_RANGE
         try:
-            wanted = max(low, min(high, int(iterations)))
+            wanted = int(iterations)
         except (TypeError, ValueError):
             return self
         if not self.in_run:
-            return replace(self, run_iterations=wanted)
+            return replace(self, run_iterations=max(low, min(high, wanted)))
         turn = max(1, int(self.turn_iterations))
-        wanted = max(turn, min(high // turn * turn, round(wanted / turn) * turn))
+        # A run given an end past the range (``with_endless``) can keep it.
+        longest = max(high // turn * turn, self.run_length)
+        wanted = max(turn, min(longest, round(wanted / turn) * turn))
         return replace(self, run_iterations=max(self.shortest_run, wanted))
+
+    def with_endless(self, endless: bool) -> "Schedule":
+        """The run with no end, or with its length again: in a run under way
+        no sooner than the round after the one under way (``shortest_run``),
+        which may be past the slider's range."""
+
+        if endless or not self.in_run or not self.endless:
+            return replace(self, endless=bool(endless))
+        return replace(self, endless=False, run_iterations=max(self.shortest_run, self.run_length))
 
     def with_ships(self, ships: Sequence[str]) -> "Schedule":
         ships = tuple(ship for ship in dict.fromkeys(ships) if ship in SHIP_TYPE_CATALOG_ORDER)
@@ -245,6 +268,7 @@ class Schedule:
         return Schedule(
             turn_iterations=self.turn_iterations,
             run_iterations=self.run_iterations,
+            endless=self.endless,
             exploiters=self.exploiters,
             pace=self.pace,
             fight_seconds=self.fight_seconds,
@@ -270,11 +294,13 @@ class Schedule:
             return int(self.starts[ship])
         return max(0, int(iteration))
 
-    def target(self, ship: str, iteration: int = 0) -> int:
+    def target(self, ship: str, iteration: int = 0) -> int | None:
         """The iteration ``ship`` trains to: its start brought to a multiple
-        of the turn, plus the run. ``iteration`` is where it stands, for a
-        run not yet started."""
+        of the turn, plus the run; None in an endless run. ``iteration`` is
+        where it stands, for a run not yet started."""
 
+        if self.endless:
+            return None
         start = whole_turns(self.start_of(ship, iteration), self.turn_iterations)
         return start + self.run_length
 
@@ -282,7 +308,9 @@ class Schedule:
         """The iteration ``ship``'s turn in this round trains to."""
 
         start = whole_turns(self.start_of(ship), self.turn_iterations)
-        return min(self.target(ship), start + self.round * max(1, int(self.turn_iterations)))
+        end = start + self.round * max(1, int(self.turn_iterations))
+        target = self.target(ship)
+        return end if target is None else min(target, end)
 
     # ----- exploiters -----------------------------------------------------
 
@@ -292,30 +320,46 @@ class Schedule:
         reached = round_ * max(1, int(self.turn_iterations))
         return (
             self.exploiters
-            and 0 < round_ < self.last_round
+            and 0 < round_
+            and (self.endless or round_ < self.last_round)
             and reached >= EXPLOITERS_FIRST_AT + EXPLOITERS_EVERY * self.phases
         )
 
-    def exploiter_phases(self) -> int:
-        """How many exploiter phases a whole run has."""
+    def exploiter_phases(self) -> int | None:
+        """How many exploiter phases a whole run has; None in an endless run."""
 
         if not self.exploiters:
             return 0
+        if self.endless:
+            return None
         counting = replace(self, phases=0)
         for round_ in range(1, self.last_round):
             if counting._phase_after(round_):
                 counting = replace(counting, phases=counting.phases + 1)
         return counting.phases
 
-    def exploiter_iterations_left(self) -> int:
+    def exploiter_iterations_left(self) -> int | None:
         """Exploiter iterations still to train in the run under way, or in
-        the next run."""
+        the next run; None in an endless run with exploiters."""
 
+        if self.exploiters and self.endless:
+            return None
         done = self.phases if self.in_run else 0
         left = max(0, self.exploiter_phases() - done) * len(self.ships) * EXPLOITER_ITERATIONS
         if self.in_run and self.phase:
             left -= min(left, self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration)
         return left
+
+    def exploiter_iterations_trained(self) -> int:
+        """Exploiter iterations trained in the run under way: an exploiter
+        skipped for want of a copy counts as trained."""
+
+        if not self.in_run:
+            return 0
+        trained = self.phases * len(self.ships) * EXPLOITER_ITERATIONS
+        if self.phase:
+            trained += self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration
+        return trained
 
     def iterations_before_exploiters(self, iterations: Mapping[str, int]) -> int | None:
         """The ships' training iterations, all told, before the next
@@ -328,7 +372,9 @@ class Schedule:
         counting = self if self.in_run else replace(self, phases=0)
         first = self.round if self.in_run else 0
         turn = max(1, int(self.turn_iterations))
-        for round_ in range(first, self.last_round):
+        # An endless run always has a phase to come.
+        rounds = itertools.count(first) if self.endless else range(first, self.last_round)
+        for round_ in rounds:
             if counting._phase_after(round_):
                 break
         else:
@@ -363,7 +409,7 @@ class Schedule:
             schedule = replace(schedule, starts={**schedule.starts, **missing})
         if not schedule.ships or schedule.finished:
             return None, replace(schedule, finished=bool(schedule.starts))
-        for _ in range((schedule.last_round + 2) * (len(schedule.ships) + 2) * 2):
+        for _ in range((schedule._rounds_to_pass(iterations) + 2) * (len(schedule.ships) + 2) * 2):
             if schedule.phase:
                 ship = schedule.exploiter_ship
                 if ship is not None:
@@ -374,7 +420,7 @@ class Schedule:
                 continue
             if schedule.next_index >= len(schedule.ships):
                 finished_round = schedule.round
-                if finished_round >= schedule.last_round:
+                if not schedule.endless and finished_round >= schedule.last_round:
                     return None, replace(schedule, finished=True, current=None)
                 schedule = replace(schedule, round=finished_round + 1, next_index=0)
                 if schedule._phase_after(finished_round):
@@ -386,6 +432,20 @@ class Schedule:
                 return Step(MAIN, ship, end), replace(schedule, current=ship)
             schedule = replace(schedule, next_index=schedule.next_index + 1)
         return None, replace(schedule, finished=True, current=None)
+
+    def _rounds_to_pass(self, iterations: Mapping[str, int]) -> int:
+        """The most rounds ``next_step`` may pass, skipping ships already at
+        their turn's end: to the last round, or in an endless run to just
+        past the ship furthest ahead."""
+
+        if not self.endless:
+            return self.last_round
+        turn = max(1, int(self.turn_iterations))
+        ahead = (
+            (max(0, int(iterations.get(ship, 0)) - whole_turns(self.start_of(ship), turn)) // turn)
+            for ship in self.ships
+        )
+        return max([self.round, *ahead]) + 1
 
     def turn_done(self) -> "Schedule":
         return replace(self, current=None, next_index=self.next_index + 1)
@@ -458,7 +518,10 @@ class Schedule:
             # Schedules from before turns were iterations hold turn_minutes:
             # they get the default.
             turn_iterations=number("turn_iterations", int, *TURN_ITERATIONS_RANGE),
-            run_iterations=number("run_iterations", int, *RUN_ITERATIONS_RANGE),
+            # Ending an endless run can set a length past the range
+            # (``with_endless``), so only its lowest is kept to.
+            run_iterations=number("run_iterations", int, RUN_ITERATIONS_RANGE[0], math.inf),
+            endless=bool(data.get("endless", defaults.endless)),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
             pace=PaceRule.from_json(data.get("pace")),
             fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
@@ -682,13 +745,15 @@ def estimates(
     return found
 
 
-def exploiter_estimate(schedule: Schedule, progress: Mapping[str, ShipProgress]) -> Estimate:
+def exploiter_estimate(schedule: Schedule, progress: Mapping[str, ShipProgress]) -> Estimate | None:
     """The exploiters' time left: their own time per iteration this run, or
-    the ships' average until they have one."""
+    the ships' average until they have one; None in an endless run."""
 
+    left = schedule.exploiter_iterations_left()
+    if left is None:
+        return None
     if schedule.exploiter_iterations > 0 and schedule.exploiter_seconds > 0:
         rate = schedule.exploiter_seconds / schedule.exploiter_iterations
     else:
         rate = _rates(progress)[0]
-    left = schedule.exploiter_iterations_left()
     return Estimate(left * rate, rate if left else 0.0)

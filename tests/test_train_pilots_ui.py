@@ -392,6 +392,77 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen._run_label("Vux"), "0/80")
         screen.draw()
 
+    def test_the_run_sliders_top_stop_is_a_run_without_an_end(self):
+        save_schedule(Schedule(ships=("Vux",), turn_iterations=10, run_iterations=200))
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.run_slider
+
+        self.drag(screen, slider.get_handle_rect().center, (slider.rect.right, slider.line_rect.centery))
+
+        self.assertEqual((slider.value, slider.max_val, slider.format_value()), (1010, 1010, "Endless"))
+        self.assertTrue(screen._plan().endless)
+        # Its counts have no end, and there is no time left to show.
+        self.assertEqual((screen._run_label("Vux"), screen._iterations_label("Vux")), ("0", "0"))
+        self.assertEqual(screen._totals()["remaining"], "-")
+        screen.draw()
+        # A stop below it is a length again: the one asked for is kept.
+        screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=slider.rect.center, rel=(0, 0), buttons=(0, 0, 0)))
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=5, pos=slider.rect.center))
+        self.assertEqual((screen.endless, slider.value, screen.run_wanted), (False, 1000, 1000))
+        self.drag(screen, slider.get_handle_rect().center, (slider.rect.right, slider.line_rect.centery))
+        screen._back()
+        saved = load_schedule()
+        self.assertEqual((saved.endless, saved.run_iterations), (True, 1000))
+
+    def test_an_endless_run_counts_without_an_end_and_can_be_given_one(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200, endless=True)
+        save_schedule(replace(schedule.start_run({"Yehat": 0, "Vux": 0}), round=7, next_index=1, phases=1))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 70)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 60)
+        screen.draw()
+        slider = screen.run_slider
+        self.assertEqual((slider.value, slider.max_val, slider.floor), (1010, 1010, 80))
+        self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Vux")), ("70", "60"))
+        self.assertEqual(screen._state_label("Yehat")[0], "Paused")
+        self.assertEqual(screen._exploiter_labels()[2], "60")
+        self.assertEqual(screen._totals(), {"run": "130", "iterations": "190", "time": "00:00:00", "remaining": "-"})
+
+        # A stop below the top gives it that end (a stop is a few pixels).
+        self.click(screen, (slider.value_to_position(120), slider.line_rect.centery))
+        saved = load_schedule()
+        length = saved.run_length
+        self.assertFalse(saved.endless)
+        self.assertLess(abs(length - 120), 20)
+        self.assertEqual((slider.value, screen._run_label("Yehat")), (length, f"70/{length}"))
+        self.assertIn(f"Run changed to {length} iterations a ship (was endless).", screen.log_lines)
+        # And the top makes it endless again.
+        self.drag(screen, slider.get_handle_rect().center, (slider.rect.right, slider.line_rect.centery))
+        self.assertTrue(load_schedule().endless)
+        self.assertIn(f"Run changed to endless (was {length}).", screen.log_lines)
+        screen.draw()
+
+    def test_wheeling_a_runs_length_changes_it_once_the_wheel_is_still(self):
+        save_schedule(Schedule(ships=("Vux",), turn_iterations=10, run_iterations=200).start_run({"Vux": 0}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.run_slider
+        screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=slider.rect.center, rel=(0, 0), buttons=(0, 0, 0)))
+        with mock.patch.object(train_pilots.time, "monotonic", return_value=100.0):
+            for _ in range(3):
+                screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=4, pos=slider.rect.center))
+            screen.draw()
+            # It shows the length wheeled to, but the run waits.
+            self.assertEqual((slider.value, screen._plan().target("Vux")), (230, 230))
+            self.assertEqual(load_schedule().run_length, 200)
+        with mock.patch.object(train_pilots.time, "monotonic", return_value=100.0 + train_pilots.RUN_WHEEL_SECONDS):
+            screen._change_run()
+
+        self.assertEqual(load_schedule().run_length, 230)
+        self.assertEqual([line for line in screen.log_lines if line.startswith("Run changed")],
+                         ["Run changed to 230 iterations a ship (was 200)."])
+
     def test_the_fight_controls_lead_the_strip_and_everything_fits_in_one_row(self):
         screen = train_pilots.TrainingScreen(self.surface)
         controls = [
@@ -411,7 +482,8 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(screen.pace_slider.rect.contains(screen.pace_off_rect))
         # Every label fits its box, at the widest values.
         for slider, value in ((screen.fight_slider, 200), (screen.pace_slider, 30), (screen.cost_slider, 1.0),
-                              (screen.turn_slider, 50), (screen.run_slider, 500)):
+                              (screen.turn_slider, 50), (screen.run_slider, 1000),
+                              (screen.run_slider, screen.run_slider.max_val)):
             slider.value = value
             label = screen.font.size(f"{slider.label}: {slider.format_value()}")[0]
             room = (screen.pace_off_box.left if slider is screen.pace_slider else slider.rect.right) - slider.line_rect.x
@@ -975,20 +1047,20 @@ class TrainingScreenTests(unittest.TestCase):
         save_schedule(Schedule(ships=("Vux",), turn_iterations=10, run_iterations=200))
         screen = train_pilots.TrainingScreen(self.surface)
         slider = screen.run_slider
-        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (200, 10, 10, 500))
+        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (200, 10, 10, 1010))
 
         # Another turn length shows the length asked for in its whole turns,
         # and going back finds it unchanged.
         screen.turn_slider.value = 15
         screen.draw()
-        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (210, 15, 15, 495))
+        self.assertEqual((slider.value, slider.step, slider.min_val, slider.max_val), (210, 15, 15, 1005))
         self.assertEqual(screen._plan().run_length, 210)
         screen.turn_slider.value = 10
         screen.draw()
         self.assertEqual(slider.value, 200)
 
         # The far left is a single turn, and a length set is the one asked for.
-        self.click(screen, (slider.line_rect.x + 1, slider.line_rect.centery))
+        self.click(screen, (slider.line_rect.x, slider.line_rect.centery))
         self.assertEqual((slider.value, screen.run_wanted), (10, 10))
         screen.turn_slider.value = 5
         screen.draw()
@@ -1134,6 +1206,14 @@ class ServiceTests(unittest.TestCase):
 
         # Turns of 10: a panel every 30 iterations.
         self.assertEqual(lasts, [(False, 30), (True, 30)])
+
+        # An endless run has no last turn.
+        save_schedule(replace(schedule, endless=True), schedule_file)
+        lasts.clear()
+        with mock.patch.object(trainer, "ShipTraining", Training):
+            service._ship_turn(Step(MAIN, "Yehat", 1000), schedule_file, None, None, None, lambda _: None,
+                               None, lambda: False)
+        self.assertEqual(lasts, [(False, 30)])
 
     def test_a_turn_knows_whether_it_was_the_last_from_the_run_as_it_ends(self):
         from src.training.ppo import trainer
