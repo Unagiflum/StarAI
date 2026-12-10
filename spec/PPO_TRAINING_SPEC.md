@@ -400,10 +400,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
     exploiter (iteration of 30).
-  - **Run Iterations** (added 2026-12-09): the ship's iterations this run, of
-    the run's length, such as 40/120: the number the Run Iterations slider
-    sets, counted from the ship's start brought to a whole turn. Ships not in
-    the run and the exploiters' row leave it empty; the total sums the ships'.
+  - **Run Iterations** (added 2026-12-09): iterations this run, of the run's
+    length. A ship's, such as 40/120, are of the number the Run Iterations
+    slider sets, counted from the ship's start brought to a whole turn; the
+    exploiters' row shows theirs (below). Ships not in the run leave it
+    empty; the total sums the ships' and the exploiters', so it is all the
+    run's training, as the Time total is all the run's time.
   - **Ship Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
     shows its iterations alone. Counts have no thousands commas; the slash
@@ -429,9 +431,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The exploiters have a row of their own, always last and on their own
   band, with their own tick box (which replaced a Train Exploiters
   checkbox), named just "Exploiter"; its text is coloured like a ship's row.
-  Its Ship Iterations count the run's exploiter iterations, every phase's, such
+  Its Run Iterations count the run's exploiter iterations, every phase's, such
   as 34/120 (2 phases of 2 ships' 30); an exploiter skipped for want of a
-  copy counts as done. While one trains, State names its ship and the
+  copy counts as done. Its Ship Iterations stay empty (decided 2026-12-09:
+  they were shown there until then): each exploiter starts afresh from its
+  ship's pilot, so they are the run's alone, with no count since training
+  began to add to. While one trains, State names its ship and the
   iteration under way, such as "Vux 5/30" (or the check under way). Otherwise State reads "Waiting (n)", n the ships' training
   iterations, all told, before the next exploiter phase begins; "Done" once a
   run has none left; "Paused" in a paused phase. In place of the ships' checks, on a
@@ -445,8 +450,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   exploiters' time in the run, and its Remaining the run's exploiter phases
   left, at their own time per iteration (the ships' average until they have
   one).
-- A totals row under them adds up the iterations of the run's ships and
-  exploiters, their times and the exploiters', and the time left.
+- A totals row under them adds up the run's iterations (ships' and
+  exploiters'), the ships' iterations all told, the ships' times and the
+  exploiters', and the time left.
 - Below the table, apart from it and from the buttons, the training log's
   latest line (from the log file when the screen opens) sits in a box like a
   button, in the table's font, cut with "..." to fit. Clicking it opens the

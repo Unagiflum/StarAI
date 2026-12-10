@@ -1273,8 +1273,9 @@ class TrainingScreen:
         """The exploiters' row: its name and colour, state, and iterations.
         Training, the state names the ship whose exploiter it is, with the
         iteration under way; waiting, it counts the ships' iterations
-        before the next phase. Its Ship Iterations count the run's exploiter
-        iterations, every phase's."""
+        before the next phase. Its Run Iterations count the run's exploiter
+        iterations, every phase's; it has no Ship Iterations, as each
+        exploiter starts afresh from its ship's pilot."""
 
         plan = self._plan()
         running = self._live(EXPLOITER) is not None
@@ -1321,24 +1322,22 @@ class TrainingScreen:
         return {ship: progress.iteration if progress.copied else 0 for ship, progress in self.progress.items()}
 
     def _totals(self):
-        """The totals row: the run's iterations done and wanted for its
-        ships; iterations done and wanted for the run's ships and
-        exploiters; the run's time (ships and exploiters) and the time
-        left."""
+        """The totals row: the run's iterations done and wanted, its ships'
+        and exploiters'; its ships' iterations done and wanted, all told;
+        the run's time (ships and exploiters) and the time left."""
 
         plan = self._plan()
         ships = list(plan.ships)
         counts = [self._run_count(plan, ship) for ship in ships]
+        exploiters = self._exploiter_counts(plan)
+        if exploiters is not None:
+            counts.append(exploiters)
         endless = plan.endless
         run = _count_text(
             sum(done for done, _length in counts), None if endless else sum(length for _done, length in counts)
         )
         done = sum(self._done()[ship] for ship in ships)
         wanted = None if endless else sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
-        exploiters = self._exploiter_counts(plan)
-        if exploiters is not None:
-            done += exploiters[0]
-            wanted = None if endless else wanted + exploiters[1]
         found = self._estimates(plan)
         remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships if ship in found)
         if plan.exploiters and ships:
@@ -1621,7 +1620,7 @@ class TrainingScreen:
         self._text(name, "ship", row, color)
         self._text(state, "state", row, color)
         if iterations is not None:
-            self._text(iterations, "iterations", row, color)
+            self._text(iterations, "run", row, color)
         if self.exploiter_check is not None:
             before, result, clear, after = exploiter_found(*self.exploiter_check)
             pieces = ((before, color), (result, self._valence(clear, color, ticked)), (after, color))

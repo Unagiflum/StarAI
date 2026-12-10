@@ -242,8 +242,8 @@ class TrainingScreenTests(unittest.TestCase):
         screen._poll()
         self.assertEqual(screen._state_label("Vux")[0], "Waiting")
         (name, color), (state, _state_color), iterations = screen._exploiter_labels()
-        # State names the ship and the iteration under way; Iterations count
-        # the run's: the Yehat's 30 and the Vux's 4 done, of 120.
+        # State names the ship and the iteration under way; Run Iterations
+        # count the run's: the Yehat's 30 and the Vux's 4 done, of 120.
         self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/30", "34/120"))
         self.assertEqual(color, train_pilots.ui.WHITE)
         screen.draw()
@@ -428,7 +428,8 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Vux")), ("70", "60"))
         self.assertEqual(screen._state_label("Yehat")[0], "Paused")
         self.assertEqual(screen._exploiter_labels()[2], "60")
-        self.assertEqual(screen._totals(), {"run": "130", "iterations": "190", "time": "00:00:00", "remaining": "-"})
+        # The run's count takes in the exploiters'; the ships' own doesn't.
+        self.assertEqual(screen._totals(), {"run": "190", "iterations": "130", "time": "00:00:00", "remaining": "-"})
 
         # A stop below the top gives it that end (a stop is a few pixels).
         self.click(screen, (slider.value_to_position(120), slider.line_rect.centery))
@@ -906,14 +907,19 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual({color for _text, color in exploiters.values()}, {train_pilots.INACTIVE_COLOR})
         self.assertNotIn("iterations", exploiters)
         self.assertNotIn("run", exploiters)
-        self.assertEqual(screen._totals()["iterations"], "0/200")
+        self.assertEqual((screen._totals()["run"], screen._totals()["iterations"]), ("0/200", "0/200"))
 
-    def test_the_exploiters_row_and_the_total_count_the_runs_exploiter_iterations(self):
+    def test_the_exploiters_row_and_the_run_total_count_the_runs_exploiter_iterations(self):
         # Two exploiter phases (after 30 and 180) of 2 ships x 30 iterations.
         save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200))
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertEqual(screen._exploiter_labels()[2], "0/120")
-        self.assertEqual(screen._totals()["iterations"], "0/520")
+        # They are the run's iterations, not a pilot's: under Run Iterations,
+        # and in its total only.
+        exploiters = self.drawn_texts(screen)[screen._exploiter_rect().top]
+        self.assertEqual(exploiters["run"][0], "0/120")
+        self.assertNotIn("iterations", exploiters)
+        self.assertEqual((screen._totals()["run"], screen._totals()["iterations"]), ("0/520", "0/400"))
         # Past the first phase, a paused run counts it done, and the second's
         # first exploiter's iterations.
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
