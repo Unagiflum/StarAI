@@ -17,6 +17,7 @@ from src.Battle.status_bar import (
 )
 from src.Battle.battle_entry import draw_entry_silhouettes
 from src.Battle.captain_window import draw_captain_window, window_height
+from src.resources import STARCON_FONT, TINY_FONT, default_assets
 import src.const as const
 from src.toroidal import view_center_and_size, wrapped_delta, wrapped_midpoint
 from src.Battle.world import World
@@ -42,10 +43,30 @@ VIEWPORT_COLUMN_WIDTH = (
 HUD_FILL = (0, 0, 0)
 # The status row under the viewport: room for a marine on its yellow mark.
 HUD_BOTTOM_PADDING = 24
-# Under the status row, the captain at work, as wide as the viewport.
+# Under the status row, a border across the panel closes the ship's HUD;
+# under it, the captain at work, as wide as the viewport.
+HUD_DIVIDER_GAP = 3
+HUD_DIVIDER_WIDTH = 2
 HUD_CAPTAIN_HEIGHT = window_height(VIEWPORT_SIZE)
+HUD_CAPTAIN_TOP_MARGIN = VIEWPORT_MARGIN
+# Under the captain, the captain's name in UQM's Tiny font.
+HUD_CAPTAIN_NAME_SCALE = 1.5
+HUD_CAPTAIN_NAME_GAP = 4
+HUD_CAPTAIN_NAME_HEIGHT = 28
 HUD_CAPTAIN_BOTTOM_MARGIN = VIEWPORT_MARGIN
-HUD_BELOW_VIEWPORT = HUD_BOTTOM_PADDING + HUD_CAPTAIN_HEIGHT + HUD_CAPTAIN_BOTTOM_MARGIN
+HUD_BELOW_VIEWPORT = (
+    HUD_BOTTOM_PADDING
+    + HUD_DIVIDER_GAP
+    + HUD_DIVIDER_WIDTH
+    + HUD_CAPTAIN_TOP_MARGIN
+    + HUD_CAPTAIN_HEIGHT
+    + HUD_CAPTAIN_NAME_GAP
+    + HUD_CAPTAIN_NAME_HEIGHT
+    + HUD_CAPTAIN_BOTTOM_MARGIN
+)
+# Names in UQM's bitmap fonts are white, edged in black.
+HUD_TEXT_OUTLINE = (0, 0, 0)
+HUD_TEXT_OUTLINE_WIDTH = 1
 # Over the viewport: a heading with the ship's status light on the left, who
 # plays on the right and the ship's name between them. Under it, limpets on
 # the left and boarded marines on the right.
@@ -699,20 +720,27 @@ def _draw_player_hud(
         captain_ship = next(
             (s for s in original_ships if s.player == player_id), None
         )
+    divider_top = local_base_y + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP
+    panel_surface.fill(
+        const.HUD_VIEWPORT_BORDER,
+        pygame.Rect(0, divider_top, panel_w, HUD_DIVIDER_WIDTH),
+    )
+    captain_rect = pygame.Rect(
+        dest_rect.left,
+        divider_top + HUD_DIVIDER_WIDTH + HUD_CAPTAIN_TOP_MARGIN,
+        VIEWPORT_SIZE,
+        HUD_CAPTAIN_HEIGHT,
+    )
     draw_captain_window(
         panel_surface,
-        pygame.Rect(
-            dest_rect.left,
-            local_base_y + HUD_BOTTOM_PADDING,
-            VIEWPORT_SIZE,
-            HUD_CAPTAIN_HEIGHT,
-        ),
+        captain_rect,
         player_id,
         captain_ship,
         live_ship is not None,
         frame_id,
         const.HUD_VIEWPORT_BORDER,
     )
+    _draw_captain_name(panel_surface, captain_ship, captain_rect)
 
     _draw_ship_name(panel_surface, live_ship or ship_to_track, draw_x_offset)
     if live_ship:
@@ -743,7 +771,7 @@ def _draw_player_hud(
     screen.set_clip(previous_clip)
 
 
-_name_fonts = {}
+_name_scales = {}
 
 
 def _heading_name_room():
@@ -763,58 +791,68 @@ def _status_light_sizes():
     ) or (0,)
 
 
-def _name_font(name):
-    """The largest font in which every ship's name fits the heading; for a
-    name not in the catalog, that font or a smaller one it fits."""
+def _name_scale(name):
+    """The largest scale at which every ship's name fits the heading in the
+    StarCon font; for a name not in the catalog, that scale or a smaller one
+    it fits."""
 
-    return _name_font_and_size(name)[0]
-
-
-def _name_font_and_size(name):
     key = None if name in SHIP_DEFINITIONS else name
-    fitted = _name_fonts.get(key)
-    if fitted is None:
+    scale = _name_scales.get(key)
+    if scale is None:
         if key is None:
-            fitted = _fitted_font(tuple(SHIP_DEFINITIONS), HUD_HEADING_HEIGHT * 2)
+            scale = _fitted_scale(tuple(SHIP_DEFINITIONS))
         else:
-            catalog_size = _name_font_and_size(next(iter(SHIP_DEFINITIONS)))[1]
-            fitted = _fitted_font((name,), catalog_size)
-        _name_fonts[key] = fitted
-    return fitted
+            scale = min(_name_scale(next(iter(SHIP_DEFINITIONS))), _fitted_scale((name,)))
+        _name_scales[key] = scale
+    return scale
 
 
-def _fitted_font(texts, largest):
-    """The largest font, and its size, in which ``texts`` all fit."""
+def _fitted_scale(texts):
+    """The largest scale at which texts all fit the heading, edge included."""
 
+    font = default_assets().bitmap_font(STARCON_FONT)
     width, height = _heading_name_room()
-    for size in range(largest, HUD_BADGE_MIN_FONT_SIZE, -1):
-        font = pygame.font.SysFont(None, size)
-        if all(_painted_fits(font, text, width, height) for text in texts):
-            return font, size
-    return pygame.font.SysFont(None, HUD_BADGE_MIN_FONT_SIZE), HUD_BADGE_MIN_FONT_SIZE
-
-
-def _painted_fits(font, text, width, height):
-    bounds = font.render(text, True, ui.WHITE).get_bounding_rect()
-    return bounds.width <= width and bounds.height <= height
+    widest = max(font.width(text) for text in texts)
+    if not widest or not font.height:
+        return 1.0
+    edge = 2 * HUD_TEXT_OUTLINE_WIDTH
+    return min((width - edge) / widest, (height - edge) / font.height)
 
 
 def _draw_ship_name(panel_surface, ship, content_left):
-    """The ship's name in the heading, centred over the viewport."""
+    """The ship's name in the heading in UQM's StarCon font, centred over
+    the viewport."""
 
     name = getattr(ship, "name", None)
     if not isinstance(name, str) or not name:
         return
-    font = _name_font(name)
-    text = font.render(name, True, ui.WHITE)
-    # Centred on its capitals, so names with and without descenders line up.
-    capitals = font.render("H", True, ui.WHITE).get_bounding_rect()
-    centre_x = content_left + _TOTAL_WIDTH // 2
+    font = default_assets().bitmap_font(STARCON_FONT)
+    scale = _name_scale(name)
+    text = font.render(name, ui.WHITE, scale, HUD_TEXT_OUTLINE)
     panel_surface.blit(
         text,
         (
-            centre_x - text.get_bounding_rect().centerx,
-            HUD_HEADING_HEIGHT // 2 - capitals.centery,
+            content_left + _TOTAL_WIDTH // 2 - text.get_bounding_rect().centerx,
+            HUD_HEADING_HEIGHT // 2 - font.capitals(scale, outline=True).centery,
+        ),
+    )
+
+
+def _draw_captain_name(panel_surface, ship, captain_rect):
+    """The captain's name under the captain, in UQM's Tiny font."""
+
+    name = getattr(ship, "captain_name", None)
+    if not isinstance(name, str) or not name:
+        return
+    font = default_assets().bitmap_font(TINY_FONT)
+    text = font.render(name, ui.WHITE, HUD_CAPTAIN_NAME_SCALE, HUD_TEXT_OUTLINE)
+    capitals = font.capitals(HUD_CAPTAIN_NAME_SCALE, outline=True)
+    row_centre = captain_rect.bottom + HUD_CAPTAIN_NAME_GAP + HUD_CAPTAIN_NAME_HEIGHT // 2
+    panel_surface.blit(
+        text,
+        (
+            captain_rect.centerx - text.get_bounding_rect().centerx,
+            row_centre - capitals.centery,
         ),
     )
 

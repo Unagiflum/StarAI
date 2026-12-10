@@ -11,8 +11,14 @@ import pygame
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
+from src.UI.bitmap_font import BitmapFont
 
 _PLACEHOLDER_COLOR = (255, 0, 255, 200)
+# UQM's battle fonts, in src/Fonts: StarCon for ship names, Tiny for
+# captains' names.
+STARCON_FONT = "StarCon"
+TINY_FONT = "Tiny"
+BITMAP_FONT_NAMES = (STARCON_FONT, TINY_FONT)
 
 # Relative costs measured from a representative preload. Each phase divides
 # its budget evenly across its top-level items; these are intentionally stable
@@ -20,6 +26,7 @@ _PLACEHOLDER_COLOR = (255, 0, 255, 200)
 _PRELOAD_PHASE_WEIGHTS = (
     ("ships", 50),
     ("captains", 2),
+    ("fonts", 1),
     ("abilities", 205),
     ("asteroids", 3),
     ("planets", 5),
@@ -196,6 +203,7 @@ class AssetManager:
         self._backgrounds = {}
         self._menu_ship_sprites = {}
         self._captains = {}
+        self._bitmap_fonts = {}
         self._ship_variants = {}
         self._asset_errors = []
 
@@ -271,6 +279,24 @@ class AssetManager:
                 )
                 self._captains[ship_name] = None
         return self._captains[ship_name]
+
+    def bitmap_font(self, font_name):
+        """One of UQM's HD bitmap fonts from src/Fonts/<font_name>; with no
+        glyphs to read it draws nothing."""
+        if font_name not in self._bitmap_fonts:
+            folder = const.source_path("Fonts") / font_name
+            glyphs = {}
+            try:
+                for path in sorted(folder.glob("*.png")):
+                    glyphs[chr(int(path.stem, 16))] = self._image(path)
+                if not glyphs:
+                    raise FileNotFoundError("no glyphs")
+            except (pygame.error, OSError, ValueError) as error:
+                self._asset_errors.append(
+                    AssetError("font", font_name, str(folder), str(error))
+                )
+            self._bitmap_fonts[font_name] = BitmapFont(glyphs)
+        return self._bitmap_fonts[font_name]
 
     def ship_form(self, ship_name, form_name):
         """Return directional assets for one configured runtime ship form."""
@@ -801,6 +827,11 @@ class AssetManager:
             progress.update("captains", loaded_captains, total_ships)
         if total_ships == 0:
             progress.complete("captains")
+
+        # The battle HUD's bitmap fonts.
+        for loaded_fonts, font_name in enumerate(BITMAP_FONT_NAMES, start=1):
+            self.bitmap_font(font_name)
+            progress.update("fonts", loaded_fonts, len(BITMAP_FONT_NAMES))
 
         # Abilities, their sounds, and retraction assets.
         total_abilities = len(ABILITY_DEFINITIONS)

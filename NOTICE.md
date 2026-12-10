@@ -37,6 +37,11 @@ adapted, and those changes are shared under the same licence.
 The DejaVu Sans Mono fonts in `src/Fonts` are under the Bitstream Vera and
 DejaVu terms in [src/Fonts/LICENSE.txt](src/Fonts/LICENSE.txt).
 
+The bitmap fonts in `src/Fonts/StarCon` and `src/Fonts/Tiny` are UQM's
+battle fonts, one `.png` per character, and are game content under
+CC BY-NC-SA 2.5 as above. So are the captains' names in
+`src/Objects/Ships/captain_names.json`, taken from UQM's ship strings.
+
 ## UQM source
 
 `uqm_src` points to a commit of <https://github.com/juj/sc2-uqm>, which is

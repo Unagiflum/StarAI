@@ -13,6 +13,7 @@ from src.collision_capabilities import (
     ImpactCapabilities,
     DurabilityCapabilities,
 )
+from src.Objects.Ships.captain_names import pick_captain_name
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS, SHIPS_DATA
 from src.Objects.Ships.action_transaction import ActionOutput, ActionPlan, ActionResult
 from src.resources import default_assets
@@ -51,6 +52,7 @@ class SpaceShip(PlayerObject):
             sprite_scale=ship_definition.sprite_scale,
         )
         self.resources = resources or default_assets()
+        self.captain_name = pick_captain_name(ship_name)
         self.rng = random
         # A battle composition root may bind this after fleet construction.
         # None preserves legacy constructors and their Ability.sound_enabled fallback.

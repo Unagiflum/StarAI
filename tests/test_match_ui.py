@@ -500,34 +500,38 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertLessEqual(abs((min(xs) + max(xs)) / 2 - viewport_centre), 2)
         self.assertLess(max(xs), badge.left)
 
-    def test_every_ship_name_fits_the_heading_in_one_size(self):
+    def test_every_ship_name_fits_the_heading_at_one_scale(self):
         from src.Battle.battle_draw import (
+            HUD_TEXT_OUTLINE,
             _heading_name_room,
-            _name_font,
-            _name_font_and_size,
+            _name_scale,
         )
         from src.Objects.Ships.catalog import SHIP_DEFINITIONS
+        from src.resources import STARCON_FONT, default_assets
 
+        font = default_assets().bitmap_font(STARCON_FONT)
         width, height = _heading_name_room()
-        sizes = {_name_font_and_size(name)[1] for name in SHIP_DEFINITIONS}
-        self.assertEqual(len(sizes), 1)
-        widest = max(
-            _name_font(name).render(name, True, (255, 255, 255)).get_bounding_rect().width
+        scales = {_name_scale(name) for name in SHIP_DEFINITIONS}
+        self.assertEqual(len(scales), 1)
+        scale = scales.pop()
+        sizes = [
+            font.render(name, (255, 255, 255), scale, HUD_TEXT_OUTLINE).get_size()
             for name in SHIP_DEFINITIONS
-        )
+        ]
+        widest = max(w for w, _ in sizes)
+        tallest = max(h for _, h in sizes)
         self.assertLessEqual(widest, width)
-        bigger = pygame.font.SysFont(None, sizes.pop() + 1)
-        self.assertTrue(
-            any(
-                bigger.render(name, True, (255, 255, 255)).get_bounding_rect().width > width
-                or bigger.render(name, True, (255, 255, 255)).get_bounding_rect().height > height
-                for name in SHIP_DEFINITIONS
-            )
-        )
+        self.assertLessEqual(tallest, height)
+        # As large as fits: the widest name or the letters fill the room.
+        self.assertTrue(widest >= width - 1 or tallest >= height - 1)
         # A name longer than any ship's is set smaller rather than overflow.
         long_name = "A Name Longer Than Any Ship's"
-        bounds = _name_font(long_name).render(long_name, True, (255, 255, 255)).get_bounding_rect()
-        self.assertLessEqual(bounds.width, width)
+        long_scale = _name_scale(long_name)
+        self.assertLess(long_scale, scale)
+        self.assertLessEqual(
+            font.render(long_name, (255, 255, 255), long_scale, HUD_TEXT_OUTLINE).get_width(),
+            width,
+        )
 
     def test_the_status_light_sits_in_the_heading_over_the_crew_bar(self):
         from src.Battle.battle_draw import HUD_HEADING_HEIGHT, _draw_heading_indicator
