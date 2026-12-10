@@ -764,9 +764,24 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(color(full), ui.BRIGHT_GREEN)
         self.assertEqual(color(3 * full, 0.2), ui.BRIGHT_GREEN)
         self.assertEqual(color(-full), ui.RED)
-        # Halfway at a quarter of it (a square-root curve), whatever the margin.
+        # Without a margin (vs Pool), halfway at a quarter of it (a square-root curve).
         self.assertEqual(color(full / 4), (202, 255, 178))
-        self.assertEqual(color(-full / 4, 0.1), (255, 128, 128))
+        self.assertEqual(color(-full / 4), (255, 128, 128))
+        # With one, clearing zero jumps halfway at once and the curve shades
+        # the other half: a quarter of the full size is three quarters of the way.
+        self.assertEqual(color(-full / 4, 0.1), (255, 64, 64))
+        self.assertEqual(color(full / 4, 0.1), (176, 255, 139))
+        just_clear = color(0.0002, 0.0001)
+        self.assertEqual(just_clear[1], 255)
+        self.assertTrue(200 <= just_clear[0] < 203 and 176 <= just_clear[2] < 178, just_clear)
+        # A margin of zero still marks a checked result: it jumps.
+        self.assertEqual(color(full / 4, 0.0), color(full / 4, 0.1))
+        # Clear results with a margin are never fainter than without one.
+        for value in (0.05, 0.25, 0.5, 1.0, 2.0):
+            self.assertLessEqual(color(value, 0.01)[2], color(value)[2], value)
+        greens = [color(value, 0.01) for value in (0.05, 0.25, 0.5, 1.0, 1.5, 2.0)]
+        self.assertEqual(greens, sorted(greens, key=lambda shade: -shade[2]))
+        self.assertEqual(len(set(greens)), len(greens))
         # Bigger results are further from white.
         greens = [color(value) for value in (0.05, 0.25, 0.5, 1.0, 1.5, 2.0)]
         reds = [color(-value) for value in (0.05, 0.25, 0.5, 1.0, 1.5, 2.0)]
@@ -1145,6 +1160,9 @@ class TrainingScreenTests(unittest.TestCase):
         # Each point is coloured as its result would be on the button.
         self.assertEqual(screen.chart.color((30, 0.4, 0.2)), train_pilots.result_color(0.4, 0.2))
         self.assertEqual(screen.chart.color((10, 0.1, 0.2)), train_pilots.ui.WHITE)
+        # vs Pool's points have no margin, so no jump: shaded as its text is.
+        self.assertEqual(train_pilots.chart_color((30, 0.1)), train_pilots.result_color(0.1))
+        self.assertNotEqual(train_pilots.chart_color((30, 0.1)), train_pilots.result_color(0.1, 0.0))
         self.assertIn("2 earlier checks", screen.chart.note)
         # It follows the ship's progress as training saves.
         screen.progress["Yehat"] = replace(

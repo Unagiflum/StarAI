@@ -22,7 +22,8 @@ unchecked rows grey. A ship's vs Baseline and vs Pool results are buttons
 that chart its whole history of them (``HistoryChart``). Results (vs
 Baseline, vs Pool, the exploiters' check)
 shade from white towards green when better and red when worse, the more the
-bigger they are, unless their margin is wider than they are (``result_color``);
+bigger they are, unless their margin is wider than they are; a margin that
+clears zero starts the shade halfway (``result_color``);
 red marks a fleeing pace. Unchecked rows are grey throughout. A fight
 control's label is red when its setting may not train usefully: fights
 shorter than the checks', or a pace limit that never ends before the fight.
@@ -203,6 +204,10 @@ RUN_LENGTH_TOOLTIP = (
 # or red: fully at RESULT_FULL_COLOR, on a square-root curve so small but
 # clear results still show (0.25 a third of the way, 0.5 halfway).
 RESULT_FULL_COLOR = 2.0
+# A result with a margin (vs Baseline, the exploiters' check) jumps this far
+# once its margin clears zero, the step that decides for a pilot, and that
+# curve shades the rest of the way. vs Pool has no margin and no jump.
+RESULT_CLEAR_SHARE = 0.5
 STATUS_TOOLTIP = "Click to open the training log."
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # A ship's results chart their history (``HistoryChart``): the columns, the
@@ -340,17 +345,21 @@ def counted_down(estimate: Estimate, since: float) -> float:
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
 
-def result_color(value, half=0.0) -> tuple | None:
-    """The colour of a result of ``value`` net harm per fight with a margin
-    of ``half``: None (the row's colour) when the margin reaches past zero
-    or the result is zero, else white shaded towards green (better) or red
-    (worse) by the result's size (``RESULT_FULL_COLOR``)."""
+def result_color(value, half=None) -> tuple | None:
+    """The colour of a result of ``value`` net harm per fight: None (the
+    row's colour) when it is zero, else white shaded towards green (better)
+    or red (worse) by its size (``RESULT_FULL_COLOR``). With a margin,
+    ``half``, also None while the margin reaches past zero; once it clears
+    zero the shade starts ``RESULT_CLEAR_SHARE`` of the way and grows by
+    size over the rest."""
 
-    value, half = float(value), abs(float(half))
-    if abs(value) <= half or value == 0:
+    value = float(value)
+    if value == 0 or (half is not None and abs(value) <= abs(float(half))):
         return None
     target = ui.BRIGHT_GREEN if value > 0 else ui.RED
     share = math.sqrt(min(1.0, abs(value) / RESULT_FULL_COLOR))
+    if half is not None:
+        share = RESULT_CLEAR_SHARE + (1.0 - RESULT_CLEAR_SHARE) * share
     return tuple(round(white + (end - white) * share) for white, end in zip(ui.WHITE, target))
 
 
@@ -358,7 +367,7 @@ def chart_color(point) -> tuple:
     """A charted result's colour, (iteration, value[, margin]): as its text
     on its button (``result_color``, else white)."""
 
-    return result_color(point[1], point[2] if len(point) > 2 else 0.0) or ui.WHITE
+    return result_color(point[1], point[2] if len(point) > 2 else None) or ui.WHITE
 
 
 def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
