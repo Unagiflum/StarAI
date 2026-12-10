@@ -18,7 +18,8 @@ them as training adds more.
 Drawn in order, each over the last: the joining line, the error bars, the
 other dots, then the selected pilot's disc and its dot. Crowded dots shrink
 to fit their spacing (``dot_size``), no smaller than ``MIN_DOT_RADIUS``, and
-the line and bars with them; zooming in spreads them out again.
+the bars with them; the line is left out until they are well apart
+(``lined``). Zooming in spreads them out again.
 """
 
 from __future__ import annotations
@@ -52,21 +53,25 @@ ZERO_COLOR = (255, 0, 0)
 ZERO_WIDTH = 3
 BORDER_COLOR = (0, 0, 0)
 # The line joining the dots: straight pieces from centre to centre, this
-# share of a dot's width, edged in black.
+# share of a dot's width, edged in black; left out while the dots are
+# crowded, closer than ``LINE_SPACING`` dot widths apart.
 LINE_COLOR = (150, 200, 255)
 LINE_SHARE = 0.3
 MIN_LINE_WIDTH = 1
 LINE_BORDER = 1
-# Error bars: in their dot's colour, edged in black, half a dot's width.
-MIN_BAR_WIDTH = 2
+LINE_SPACING = 2
+# Error bars: in their dot's colour, edged in black, this share of a dot's
+# radius, an odd number of pixels so they sit square on their dot's middle.
+BAR_SHARE = 0.6
+MIN_BAR_WIDTH = 1
 BAR_BORDER = 1
 DOT_COLOR = ui.WHITE
 # Dots: their radius inside a black edge, which keeps overlapping dots apart.
-DOT_RADIUS = 7
-DOT_BORDER = 2
+DOT_RADIUS = 5
+DOT_BORDER = 1
 # Dots closer than they are wide shrink to fit their spacing, with a thinner
 # black edge, down to this radius; past that they overlap.
-MIN_DOT_RADIUS = 4
+MIN_DOT_RADIUS = 3
 THIN_BORDER = 1
 # The hovered dot grows by this much.
 HOVER_GROWTH = 2
@@ -242,9 +247,18 @@ def line_width(radius: int) -> int:
 
 
 def bar_width(radius: int) -> int:
-    """An error bar's width under a dot of ``radius``: half the dot's width."""
+    """An error bar's width under a dot of ``radius``: ``BAR_SHARE`` of the
+    radius, rounded down to an odd number of pixels."""
 
-    return max(MIN_BAR_WIDTH, radius)
+    width = max(MIN_BAR_WIDTH, round(BAR_SHARE * radius))
+    return width if width % 2 else width - 1
+
+
+def lined(spacing: float, radius: int, border: int) -> bool:
+    """Whether dots ``spacing`` pixels apart, of ``radius`` and ``border``,
+    are far enough apart for the joining line between them."""
+
+    return spacing >= LINE_SPACING * 2 * (radius + border)
 
 
 def selected_size(radius: int, border: int) -> tuple[int, int]:
@@ -630,25 +644,31 @@ class HistoryChart:
         self._dot(surface, centre, disc, SELECTED_COLOR, edge)
         self._dot(surface, centre, radius, color, border)
 
-    def _draw_marks(self, surface, x_at, y_at, radius, border):
-        """The joining line, the error bars and every dot but the selected
-        pilot's, in that order, clipped to the plot: drawn once into a layer
-        kept until they or the view move."""
+    def _draw_marks(self, surface, x_at, y_at, radius, border, line):
+        """The joining line (if ``line``), the error bars and every dot but
+        the selected pilot's, in that order, clipped to the plot: drawn once
+        into a layer kept until they or the view move. Each result sits on a
+        whole pixel, its dot, bar and line ends sharing that pixel's
+        middle."""
 
         plot = self.plot
-        key = (tuple(plot), self.points, self.playable, self.zoom, self.start, self._end(), radius, border)
+        key = (tuple(plot), self.points, self.playable, self.zoom, self.start, self._end(), radius, border, line)
         if self._marks is None or self._marks[0] != key:
             reach = X_PAD + 2
             left, right = -reach, plot.width + reach
-            centres = [(x_at(point[0]) - plot.x, y_at(point[1]) - plot.y) for point in self.points]
+            pixels = [(round(x_at(point[0])) - plot.x, round(y_at(point[1])) - plot.y) for point in self.points]
+            middles = [(x + 0.5, y + 0.5) for x, y in pixels]
             pieces = [
                 piece for piece in (
-                    _clip_piece(a, b, left, right) for a, b in zip(centres, centres[1:])
+                    _clip_piece(a, b, left, right) for a, b in zip(middles, middles[1:])
                 ) if piece is not None
-            ]
-            shown = [(point, centre) for point, centre in zip(self.points, centres) if left <= centre[0] <= right]
+            ] if line else []
+            shown = [(point, pixel) for point, pixel in zip(self.points, pixels) if left <= pixel[0] <= right]
             bars = [
-                (x, y_at(point[1] + _margin(point)) - plot.y, y_at(point[1] - _margin(point)) - plot.y, self.color(point))
+                (
+                    x + 0.5, round(y_at(point[1] + _margin(point))) - plot.y,
+                    round(y_at(point[1] - _margin(point))) - plot.y + 1, self.color(point),
+                )
                 for point, (x, _y) in shown if _margin(point)
             ]
             # Only the band the marks take up is drawn: the smoothing costs
@@ -755,9 +775,10 @@ class HistoryChart:
         if hovered is not None:
             x = round(x_at(hovered[0]))
             pygame.draw.line(surface, GUIDE_COLOR, (x, plot.y), (x, plot.bottom), 1)
-        # Crowded dots shrink to fit, the line and bars with them.
-        radius, border = dot_size(dot_spacing([x_at(point[0]) for point in self.points]))
-        self._draw_marks(surface, x_at, y_at, radius, border)
+        # Crowded dots shrink to fit, the bars with them, and lose the line.
+        spacing = dot_spacing([x_at(point[0]) for point in self.points])
+        radius, border = dot_size(spacing)
+        self._draw_marks(surface, x_at, y_at, radius, border, lined(spacing, radius, border))
         # The hovered dot, grown, over its neighbours; the selected pilot's
         # disc and dot over all.
         clip = surface.get_clip()

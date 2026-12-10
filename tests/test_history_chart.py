@@ -120,17 +120,19 @@ class HistoryChartTests(unittest.TestCase):
         full = history_chart.DOT_RADIUS + history_chart.DOT_BORDER
         self.assertEqual(history_chart.dot_size(math.inf), (history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
         self.assertEqual(history_chart.dot_size(2 * full), (history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
-        # Touching no longer, down to the least: radius 4, black edge 1.
-        self.assertEqual(history_chart.dot_size(12), (5, 1))
-        self.assertEqual(history_chart.dot_size(0.5), (4, 1))
-        # The line scales with the dot, the bars are half its width.
-        self.assertEqual(history_chart.line_width(7), 4)
+        self.assertEqual((history_chart.DOT_RADIUS, history_chart.DOT_BORDER), (5, 1))
+        # Touching no longer, down to the least: radius 3, black edge 1.
+        self.assertEqual(history_chart.dot_size(10), (4, 1))
+        self.assertEqual(history_chart.dot_size(0.5), (3, 1))
+        # The line scales with the dot; the bars are narrower than half its
+        # width, an odd number of pixels, at least one.
+        self.assertEqual(history_chart.line_width(5), 3)
         self.assertEqual(history_chart.line_width(1), 1)
-        self.assertEqual(history_chart.bar_width(7), 7)
-        self.assertEqual(history_chart.bar_width(1), 2)
+        self.assertEqual([history_chart.bar_width(radius) for radius in (3, 4, 5, 7, 10)], [1, 1, 3, 3, 5])
         # The selected pilot's disc: half as wide again, always showing yellow.
         self.assertEqual(history_chart.selected_size(10, 2), (15, 2))
-        self.assertEqual(history_chart.selected_size(4, 1), (7, 1))
+        self.assertEqual(history_chart.selected_size(5, 1), (8, 1))
+        self.assertEqual(history_chart.selected_size(3, 1), (6, 1))
         self.assertEqual(history_chart.dot_spacing([0, 1, 21, 41, 61]), 20)
         self.assertEqual(history_chart.dot_spacing([5]), math.inf)
 
@@ -152,7 +154,7 @@ class HistoryChartTests(unittest.TestCase):
         self.assertTrue(any(0 < sum(pixel) < sum(grey) * 0.9 and pixel != (0, 0, 0) for pixel in column), column)
 
     def test_dots_are_smoothed_round_with_a_black_edge(self):
-        sprite = history_chart.circle_sprite(7, GREEN, border=history_chart.DOT_BORDER)
+        sprite = history_chart.circle_sprite(7, GREEN, border=2)
         middle = sprite.get_width() // 2
         self.assertEqual(sprite.get_at((middle, middle)), (*GREEN, 255))
         # Black edge, then a soft fade to clear, never a dark coloured speck.
@@ -175,14 +177,30 @@ class HistoryChartTests(unittest.TestCase):
         (_xl, _xh, x_at), (_yl, _yh, y_at) = chart._scales()
         self.assertEqual(self.surface.get_at((round(x_at(20)), round(y_at(0.4))))[:3], GREEN)
         self.assertEqual(self.surface.get_at((round(x_at(10)), round(y_at(0.1))))[:3], WHITE)
-        # The bar runs through its dot, edged in black, over the line.
-        x = round(x_at(20))
-        self.assertTrue(near(self.surface.get_at((x, round(y_at(0.48)))), GREEN))
-        edge = math.floor(x_at(20) - history_chart.bar_width(history_chart.DOT_RADIUS) / 2) - 1
-        self.assertTrue(near(self.surface.get_at((edge, round(y_at(0.48)))), (0, 0, 0), 40))
+        # The bar runs square through its dot's middle pixel, edged in black,
+        # over the line.
+        x, y = round(x_at(20)), round(y_at(0.48))
+        half = history_chart.bar_width(history_chart.DOT_RADIUS) // 2
+        for offset in range(-half, half + 1):
+            self.assertTrue(near(self.surface.get_at((x + offset, y)), GREEN), offset)
+        for offset in (-half - 1, half + 1):
+            self.assertTrue(near(self.surface.get_at((x + offset, y)), (0, 0, 0)), offset)
         # The line between the dots, clear of the bars.
         middle = ((x_at(10) + x_at(20)) / 2, (y_at(0.1) + y_at(0.4)) / 2)
         self.assertTrue(near(self.surface.get_at(tuple(map(round, middle))), history_chart.LINE_COLOR, 12))
+
+    def test_crowded_dots_lose_the_line(self):
+        with mock.patch.object(history_chart, "marks_layer", wraps=history_chart.marks_layer) as made:
+            self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.1), (30, 0.1, 0.2)])
+            self.chart.draw(self.surface, mouse=(0, 0))
+            self.assertEqual(len(made.call_args.args[1]), 2)
+            self._crowded(120)
+            self.chart.draw(self.surface, mouse=(0, 0))
+            self.assertEqual(made.call_args.args[1], [])
+        # Apart by two dot widths, the line comes back.
+        width = 2 * (history_chart.DOT_RADIUS + history_chart.DOT_BORDER)
+        self.assertFalse(history_chart.lined(2 * width - 1, history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
+        self.assertTrue(history_chart.lined(2 * width, history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
 
     def test_the_selected_pilots_disc_is_under_its_dot_and_over_crowded_dots(self):
         # Level, so the later dots lie across the disc's right side.
