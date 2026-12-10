@@ -6,6 +6,7 @@ from types import SimpleNamespace
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
+import numpy as np
 import pygame
 
 import src.const as const
@@ -30,7 +31,7 @@ from src.Objects.Ships.captain_names import (
 )
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.resources import BITMAP_FONT_NAMES, TINY_FONT, AssetManager, default_assets
-from src.UI.bitmap_font import BitmapFont
+from src.UI.bitmap_font import LETTER_SPACING, BitmapFont
 
 
 def _glyph(width, height=10):
@@ -44,14 +45,20 @@ class BitmapFontTests(unittest.TestCase):
         self.font = BitmapFont({"H": _glyph(6), "i": _glyph(3), "?": _glyph(5), "%": _glyph(4, 20)})
 
     def test_advances_by_each_glyph_and_stands_in_for_unknown_ones(self):
-        self.assertEqual(self.font.width("Hi"), 9)
-        self.assertEqual(self.font.width("H#"), 11)
+        # UQM's gap between characters, none after the last.
+        self.assertEqual(self.font.width("H"), 6)
+        self.assertEqual(self.font.width("Hi"), 6 + LETTER_SPACING + 3)
+        self.assertEqual(self.font.width("H#"), 6 + LETTER_SPACING + 5)
+        self.assertEqual(BitmapFont(self.font.glyphs, spacing=0).width("Hi"), 9)
 
     def test_paints_the_black_glyphs_in_the_colour_asked(self):
         text = self.font.render("Hi", (255, 255, 255))
-        self.assertEqual(text.get_size(), (9, 10))
+        self.assertEqual(text.get_size(), (6 + LETTER_SPACING + 3, 10))
         self.assertEqual(tuple(text.get_at((1, 1))), (255, 255, 255, 255))
-        self.assertEqual(text.get_at((5, 1)).a, 0)
+        # The gap between the letters stays clear; the i starts after it.
+        for x in range(5, 6 + LETTER_SPACING):
+            self.assertEqual(text.get_at((x, 1)).a, 0)
+        self.assertEqual(text.get_at((6 + LETTER_SPACING, 1)).a, 255)
 
     def test_outline_edges_the_text_one_pixel_all_round(self):
         text = self.font.render("H", (255, 255, 255), outline_colour=(0, 0, 0))
@@ -65,6 +72,44 @@ class BitmapFontTests(unittest.TestCase):
         self.assertEqual(self.font.capitals(), pygame.Rect(0, 0, 5, 8))
         # A taller symbol makes its own text taller, not the font's letters.
         self.assertEqual(self.font.render("H%", (255, 255, 255)).get_height(), 20)
+
+    def test_scaling_keeps_hard_edges_hard(self):
+        # Stretching would blur the 5 by 8 block's edges over two pixels;
+        # redrawn from its outline it is twice as big with hard edges, only
+        # its four corner pixels a little rounded.
+        text = self.font.render("H", (255, 255, 255), 2.0)
+        alpha = pygame.surfarray.array_alpha(text)
+        corners = [(0, 0), (9, 0), (0, 15), (9, 15)]
+        partial = {tuple(int(i) for i in point) for point in np.argwhere((alpha > 0) & (alpha < 255))}
+        self.assertEqual(partial, set(corners))
+        self.assertEqual(int((alpha == 255).sum()), 10 * 16 - len(corners))
+        self.assertEqual(tuple(text.get_at((1, 1))), (255, 255, 255, 255))
+        self.assertEqual(text.get_at((10, 1)).a, 0)
+
+    def test_scaled_uqm_text_keeps_its_weight_and_sharp_edges(self):
+        assets = AssetManager()
+        for font_name in BITMAP_FONT_NAMES:
+            font = assets.bitmap_font(font_name)
+            source = pygame.surfarray.array_alpha(font.render("Fwiffo 2418-B", (255, 255, 255)))
+            for scale in (1.5, 2.4):
+                with self.subTest(font=font_name, scale=scale):
+                    scaled = pygame.surfarray.array_alpha(
+                        font.render("Fwiffo 2418-B", (255, 255, 255), scale)
+                    )
+                    ink = scaled.sum(dtype=np.int64) / (source.sum(dtype=np.int64) * scale**2)
+                    self.assertGreater(ink, 0.95)
+                    self.assertLess(ink, 1.08)
+                    # Only the edge pixels are part covered, far fewer
+                    # than stretching the text smears.
+                    stretched = pygame.surfarray.array_alpha(
+                        pygame.transform.smoothscale(
+                            font.render("Fwiffo 2418-B", (255, 255, 255)),
+                            (scaled.shape[0], scaled.shape[1]),
+                        )
+                    )
+                    partial = int(((scaled > 0) & (scaled < 255)).sum())
+                    smeared = int(((stretched > 0) & (stretched < 255)).sum())
+                    self.assertLess(partial, 0.4 * smeared)
 
 
 class BattleFontAssetTests(unittest.TestCase):
