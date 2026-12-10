@@ -403,7 +403,9 @@ class BattleHudLayoutTests(unittest.TestCase):
         sys_font.assert_called_once_with(None, 30)
         self.assertEqual(rendered_text, ["Press F1 to Pause", "Press Esc to Exit"])
 
-    def test_simple_badge_renders_in_player_hud_top_right(self):
+    def test_controller_badge_renders_in_player_hud_top_right(self):
+        from src.Battle.battle_draw import HUD_CONTROLLER_BADGE_SIZE
+
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(40, 50, 320, 320)
         layout = BattleDrawLayout(
@@ -411,13 +413,8 @@ class BattleHudLayoutTests(unittest.TestCase):
             player1_hud_rect=hud_rect,
             player2_hud_rect=None,
         )
-        rendered = pygame.Surface((5, 5), pygame.SRCALPHA)
-        rendered.fill((255, 255, 255, 255))
 
-        with mock.patch(
-            "src.Battle.battle_draw._render_hud_badge_text",
-            return_value=rendered,
-        ) as render_text:
+        with mock.patch("src.Battle.battle_draw.draw_controller_icon") as draw_icon:
             BattleDrawController().draw(
                 screen,
                 self._empty_snapshot(),
@@ -430,46 +427,49 @@ class BattleHudLayoutTests(unittest.TestCase):
                 ),
             )
 
-        render_text.assert_called_once_with(
-            "C",
-            (255, 255, 255),
-            max_font_size=30,
+        badge = pygame.Rect(
+            hud_rect.right - HUD_BADGE_GAP - HUD_CONTROLLER_BADGE_SIZE,
+            hud_rect.top + HUD_BADGE_GAP,
+            HUD_CONTROLLER_BADGE_SIZE,
+            HUD_CONTROLLER_BADGE_SIZE,
         )
-        radius = HUD_BADGE_SIZE // 2
-        center = (
-            hud_rect.right - HUD_BADGE_GAP - radius,
-            hud_rect.top + HUD_BADGE_GAP + radius,
-        )
-        self.assertEqual(screen.get_at((center[0] + radius - 1, center[1]))[:3], const.P1_COLOR)
+        draw_icon.assert_called_once()
+        _, icon_rect, controller, _ = draw_icon.call_args.args
+        self.assertEqual(controller, "coded")
+        self.assertTrue(badge.contains(icon_rect))
+        self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P1_COLOR)
 
-    def test_controller_badges_show_one_letter(self):
+    def test_every_player_type_gets_its_pictogram(self):
+        from src.Battle.battle_draw import draw_hud_badge
+
+        for kind in ("default", "user", "coded", "human"):
+            with self.subTest(kind=kind):
+                screen = pygame.Surface((100, 100))
+                with mock.patch(
+                    "src.Battle.battle_draw.draw_controller_icon"
+                ) as draw_icon, mock.patch(
+                    "src.Battle.battle_draw._render_hud_badge_text"
+                ) as render_text:
+                    draw_hud_badge(screen, pygame.Rect(0, 0, 100, 100), 2, HudBadge(kind))
+
+                self.assertEqual(draw_icon.call_args.args[2], kind)
+                render_text.assert_not_called()
+                self.assertEqual(screen.get_at((99 - HUD_BADGE_GAP, 20))[:3], const.P2_COLOR)
+
+    def test_the_controller_badge_clears_the_viewport(self):
         from src.Battle.battle_draw import (
-            HUD_BADGE_CONTROLLER_FONT_SIZE,
-            _hud_badge_text,
-            draw_hud_badge,
+            VIEWPORT_COLUMN_WIDTH,
+            BAR_WIDTH,
+            VIEWPORT_MARGIN,
+            VIEWPORT_SIZE,
+            _TOTAL_WIDTH,
+            controller_badge_rect,
         )
 
-        self.assertEqual(_hud_badge_text(HudBadge("default")), "D")
-        self.assertEqual(_hud_badge_text(HudBadge("user")), "U")
-        self.assertEqual(_hud_badge_text(HudBadge("coded")), "C")
-        self.assertIsNone(_hud_badge_text(HudBadge("ai", 1)))
-        screen = pygame.Surface((100, 100))
-        with mock.patch(
-            "src.Battle.battle_draw._render_hud_badge_text",
-            return_value=pygame.Surface((1, 1), pygame.SRCALPHA),
-        ) as render_text:
-            draw_hud_badge(
-                screen,
-                pygame.Rect(0, 0, 100, 100),
-                1,
-                HudBadge("user"),
-            )
-
-        render_text.assert_called_once_with(
-            "U",
-            (255, 255, 255),
-            max_font_size=HUD_BADGE_CONTROLLER_FONT_SIZE,
-        )
+        hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
+        viewport_left = (hud_rect.width - _TOTAL_WIDTH) // 2 + BAR_WIDTH + VIEWPORT_MARGIN
+        self.assertLessEqual(viewport_left + VIEWPORT_SIZE, controller_badge_rect(hud_rect).left)
+        self.assertEqual(VIEWPORT_COLUMN_WIDTH, VIEWPORT_SIZE + 2 * VIEWPORT_MARGIN)
 
     def test_countdown_badge_uses_monospaced_three_digit_fit(self):
         from src.Battle.battle_draw import draw_hud_badge
@@ -561,7 +561,7 @@ class BattleHudLayoutTests(unittest.TestCase):
                 screen,
                 pygame.Rect(0, 0, 100, 100),
                 1,
-                HudBadge("coded"),
+                HudBadge("countdown", 5),
             )
 
         radius = HUD_BADGE_SIZE // 2

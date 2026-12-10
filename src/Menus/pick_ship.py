@@ -3,6 +3,7 @@ import random
 
 from src.UI import ui, ui_button, ui_box
 from src.UI.match_dialog import confirm_end_match
+from src.UI.player_type import PlayerTypeButton
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.UI.ship_sprites import (
     load_menu_ship_sprites,
@@ -331,10 +332,11 @@ def run(
     global X_THICKNESS
     X_THICKNESS = int(0.2 * fleet_size)
 
+    # The fleet screen's layout; imported here, as it imports this module.
+    from src.Menus.pick_fleet import FLEET_TOP, player_control_rects
+
     LEFT_COLUMN_START = int(0.033 * Const.SCREEN_WIDTH)
     RIGHT_COLUMN_START = int(Const.SCREEN_WIDTH // 2 + (0.016 * Const.SCREEN_WIDTH))
-
-    FLEET_TOP = int(0.15 * Const.SCREEN_HEIGHT)
 
     columns = {1: LEFT_COLUMN_START, 2: RIGHT_COLUMN_START}
     panels = ui_box.create_player_fleet_panels(
@@ -417,12 +419,34 @@ def run(
                 player, random.choice(alive_indices)
             )
 
+    # Who plays each fleet, where the fleet screen chose it; it can't be
+    # changed here, so it is greyed out. Pick Random takes the rest of the row.
+    player_controllers = {1: player1_ai, 2: player2_ai}
+    player_rects = {}
+    random_rects = {}
+    for player in (1, 2):
+        selector_rect = player_control_rects(columns[player])["ai"]
+        player_rects[player] = selector_rect
+        left = selector_rect.right + ui.button_spaceH
+        random_rects[player] = pygame.Rect(
+            left,
+            selector_rect.top,
+            columns[player] + ui.SELECTION_WIDTH - left,
+            selector_rect.height,
+        )
+    player_types = {}
+    for player in (1, 2):
+        indicator = PlayerTypeButton(
+            *player_rects[player],
+            initial_state=player_controllers[player],
+            available=(player_controllers[player],),
+        )
+        indicator.enabled = False
+        player_types[player] = indicator
+
     random_buttons = {
         player: ui_button.Button(
-            columns[player],
-            int(0.10 * Const.SCREEN_HEIGHT),
-            ui.SELECTION_WIDTH,
-            int(0.04 * Const.SCREEN_HEIGHT),
+            *random_rects[player],
             "Pick Random",
             lambda player=player: pick_random(player),
             bg_color=(*Const.P1_COLOR, 75) if player == 1 else (*Const.P2_COLOR, 75),
@@ -662,6 +686,8 @@ def run(
 
         for button in random_buttons.values():
             button.draw(screen, font)
+        for indicator in player_types.values():
+            indicator.draw(screen, font)
         confirm_button.draw(screen, font)
         cancel_button.draw(screen, font)
 

@@ -1,6 +1,7 @@
 import pygame
 
 from src.UI import ui, ui_button, ui_box
+from src.UI.player_type import PlayerTypeButton, PlayerTypePicker
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.UI.ship_sprites import (
     fit_ship_sprites,
@@ -11,7 +12,6 @@ from src.UI.ship_sprites import (
 import src.const as const
 from src.frame_timing import PresentationClock
 from src.configuration import (
-    CONTROLLER_CODED,
     CONTROLLER_DEFAULT,
     CONTROLLER_HUMAN,
     CONTROLLER_USER,
@@ -19,7 +19,6 @@ from src.configuration import (
     Fleets,
     FleetsRepository,
     PlayerFleet,
-    controller_chain,
     normalize_controller,
 )
 from src.Menus import pick_ship
@@ -32,9 +31,6 @@ SELECTION_ICON_SIZE = const.SELECTION_ICON_SIZE
 FLEET_ICON_SIZE = const.FLEET_ICON_SIZE
 cost_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.03)
 TITLE_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.08)
-# Space kept each side of the AI selector's label; a label too wide for its
-# button ("User-Trained") is set in a smaller font.
-SELECTOR_LABEL_PADDING = 4
 PICKER_COLS = 5
 PICKER_ROWS = 5
 PICKER_CAPACITY = PICKER_COLS * PICKER_ROWS
@@ -52,231 +48,35 @@ PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
 }
+# The player selector is wide enough for "Player: AI, User-Trained" beside
+# its pictogram; the ship screen puts its own there, at the same width.
 FLEET_CONTROL_WEIGHTS = {
-    "ai": 18,
-    "one_of_each": 25,
-    "2x": 12,
-    "4x": 12,
-    "fill": 15,
-    "clear": 18,
+    "ai": 44,
+    "one_of_each": 16,
+    "2x": 9,
+    "4x": 9,
+    "fill": 9,
+    "clear": 13,
 }
 
 
-# Slider stops from left to right (spec D12). A click on the slider picks the
-# nearest stop; a click elsewhere on the button moves to the next stop right,
-# wrapping. A pilot stop no ship can fly is greyed out and skipped.
-AI_SELECTOR_STOPS = (
-    ("Default", CONTROLLER_DEFAULT),
-    ("User-Trained", CONTROLLER_USER),
-    ("Coded", CONTROLLER_CODED),
-    ("Human", CONTROLLER_HUMAN),
-)
-AI_SELECTOR_CONTROLLERS = tuple(controller for _label, controller in AI_SELECTOR_STOPS)
-HUMAN_STOP = AI_SELECTOR_CONTROLLERS.index(CONTROLLER_HUMAN)
+# The control row fills the space between the title and the fleets, tall
+# enough for the player selector's pictogram; the fleets stay put.
+FLEET_TOP = int(0.15 * const.SCREEN_HEIGHT)
+CONTROL_ROW_TOP = int(0.0875 * const.SCREEN_HEIGHT)
+CONTROL_ROW_HEIGHT = FLEET_TOP - ui.button_spaceV - CONTROL_ROW_TOP
 
 
-_selector_fonts = {}
+def player_control_rects(column_start):
+    """The control row over the fleet whose column starts at ``column_start``."""
 
-
-def _selector_font(size):
-    if size not in _selector_fonts:
-        _selector_fonts[size] = pygame.font.SysFont(None, size)
-    return _selector_fonts[size]
-
-
-class AIModeToggleButton(ui_button.Button):
-    """Four-stop selector for who flies a player's fleet.
-
-    ``value`` is the player's choice, kept even when its stop is greyed out
-    (``available``): the knob then shows the stop the choice falls back to,
-    which is also what flies, and the choice returns once a pilot exists."""
-
-    def __init__(
-        self,
-        x,
-        y,
-        width,
-        height,
-        text=None,
-        callback=None,
-        initial_state=CONTROLLER_HUMAN,
-        bg_color=ui.MENU_BUTTON_COLOR,
-        hover_color=ui.MENU_BUTTON_COLOR_HI,
-        text_color=ui.WHITE,
-        available=PILOT_CONTROLLERS,
-    ):
-        super().__init__(
-            x, y, width, height, "", callback, bg_color, hover_color, text_color
-        )
-        self.choice = CONTROLLER_HUMAN
-        self.available = frozenset()
-        self.set_available(available)
-        self.set_setting(initial_state)
-
-    def set_setting(self, setting) -> None:
-        self.choice = normalize_controller(setting)
-
-    def set_available(self, pilot_controllers) -> None:
-        """The pilot stops some ship can fly; Coded and Human always can."""
-
-        self.available = frozenset(pilot_controllers) | {CONTROLLER_CODED, CONTROLLER_HUMAN}
-
-    def stop_available(self, index: int) -> bool:
-        return AI_SELECTOR_CONTROLLERS[index] in self.available
-
-    @property
-    def stop(self) -> int:
-        """The stop the knob shows: the choice, or what it falls back to."""
-
-        shown = next(
-            (controller for controller in controller_chain(self.choice) if controller in self.available),
-            CONTROLLER_CODED,
-        )
-        return AI_SELECTOR_CONTROLLERS.index(shown)
-
-    def handle_event(self, event, sound_manager=None):
-        if not self.enabled:
-            return
-        if event.type != pygame.MOUSEBUTTONDOWN or not self.rect.collidepoint(
-            event.pos
-        ):
-            return
-        if self._slider_band().collidepoint(event.pos):
-            index = self._nearest_stop(event.pos[0])
-            if not self.stop_available(index):
-                return
-        else:
-            count = len(AI_SELECTOR_STOPS)
-            index = next(
-                candidate % count
-                for candidate in range(self.stop + 1, self.stop + 1 + count)
-                if self.stop_available(candidate % count)
-            )
-        if sound_manager:
-            sound_manager.play_sound("menu")
-        self.choice = AI_SELECTOR_CONTROLLERS[index]
-        if self.callback:
-            self.callback(self.value)
-
-    @property
-    def text(self) -> str:
-        return AI_SELECTOR_STOPS[self.stop][0]
-
-    @text.setter
-    def text(self, _value) -> None:
-        # The label always names the selected stop.
-        pass
-
-    @property
-    def is_on(self) -> bool:
-        return self.stop != HUMAN_STOP
-
-    @property
-    def value(self) -> str:
-        """The player's controller (``configuration.CONTROLLERS``)."""
-
-        return self.choice
-
-    @property
-    def _knob_radius(self) -> int:
-        return max(4, self.rect.height // 8)
-
-    def _stop_positions(self) -> list[int]:
-        padding = max(self._knob_radius * 2, self.rect.width // 8)
-        left = self.rect.left + padding
-        right = self.rect.right - padding
-        last = len(AI_SELECTOR_STOPS) - 1
-        return [round(left + (right - left) * index / last) for index in range(last + 1)]
-
-    def _slider_center_y(self) -> int:
-        return self.rect.bottom - 2 * self._knob_radius
-
-    def _label_center_y(self) -> int:
-        """Centre of the space above the slider's knob."""
-
-        return (self.rect.top + self._slider_center_y() - self._knob_radius) // 2
-
-    def _slider_band(self) -> pygame.Rect:
-        """The lower part of the button, where a click picks a stop."""
-
-        top = self._slider_center_y() - 2 * self._knob_radius
-        return pygame.Rect(
-            self.rect.left, top, self.rect.width, self.rect.bottom - top
-        )
-
-    def _nearest_stop(self, x) -> int:
-        positions = self._stop_positions()
-        return min(range(len(positions)), key=lambda index: abs(positions[index] - x))
-
-    def _label_font(self, font):
-        """``font``, or a smaller one if the label doesn't fit the button."""
-
-        room = self.rect.width - 2 * SELECTOR_LABEL_PADDING
-        width = font.size(self.text)[0]
-        if width <= room:
-            return font
-        size = max(1, int(cost_FONT_SIZE * room / width))
-        while True:
-            smaller = _selector_font(size)
-            if size == 1 or smaller.size(self.text)[0] <= room:
-                return smaller
-            size -= 1
-
-    def draw(self, surface, font, mouse_pos=None):
-        if not self.enabled:
-            color = (*ui.DARK_GREY, 255)
-        else:
-            if mouse_pos is None:
-                mouse_pos = pygame.mouse.get_pos()
-            color = (
-                self.hover_color if self.rect.collidepoint(mouse_pos) else self.bg_color
-            )
-        button_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
-        pygame.draw.rect(
-            button_surface, color, button_surface.get_rect(), border_radius=5
-        )
-        surface.blit(button_surface, self.rect)
-
-        slider_y = self._slider_center_y()
-        text_color = self.text_color if self.enabled else ui.LIGHT_GREY
-        text_surf = self._label_font(font).render(self.text, True, text_color)
-        surface.blit(
-            text_surf,
-            text_surf.get_rect(center=(self.rect.centerx, self._label_center_y())),
-        )
-
-        positions = self._stop_positions()
-        radius = self._knob_radius
-        line_half = max(1, radius // 3)
-        pygame.draw.rect(
-            surface,
-            ui.SLIDER_LINE,
-            pygame.Rect(
-                positions[0],
-                slider_y - line_half,
-                positions[-1] - positions[0],
-                2 * line_half,
-            ),
-        )
-        for index, x in enumerate(positions):
-            if self.stop_available(index):
-                pygame.draw.circle(
-                    surface, ui.SLIDER_LINE, (x, slider_y), line_half + 2
-                )
-            else:
-                # Greyed out: no ship has this pilot.
-                pygame.draw.circle(
-                    surface, ui.DARK_GREY, (x, slider_y), line_half + 2
-                )
-                pygame.draw.circle(
-                    surface, ui.SLIDER_LINE, (x, slider_y), line_half + 2, 1
-                )
-        pygame.draw.circle(
-            surface,
-            ui.HANDLE_COLOR if self.enabled else ui.GREY,
-            (positions[self.stop], slider_y),
-            radius,
-        )
+    return fleet_control_rects(
+        column_start,
+        CONTROL_ROW_TOP,
+        ui.SELECTION_WIDTH,
+        CONTROL_ROW_HEIGHT,
+        ui.button_spaceH,
+    )
 
 
 def fleet_control_rects(column_start, top, width, height, gap):
@@ -622,34 +422,30 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     # Create UI components
 
     left_column_start = int(0.033 * const.SCREEN_WIDTH)
-    # The control row fills the space between the title and the fleets, tall
-    # enough for the AI selector's label and slider; the fleets stay put.
-    fleet_top = int(0.15 * const.SCREEN_HEIGHT)
-    top_button_start = int(0.0875 * const.SCREEN_HEIGHT)
-    top_button_height = fleet_top - ui.button_spaceV - top_button_start
-
     right_column_start = int(const.SCREEN_WIDTH // 2 + (0.016 * const.SCREEN_WIDTH))
     columns = {1: left_column_start, 2: right_column_start}
-    control_rects = {
-        player: fleet_control_rects(
-            columns[player],
-            top_button_start,
-            ui.SELECTION_WIDTH,
-            top_button_height,
-            ui.button_spaceH,
-        )
-        for player in (1, 2)
-    }
+    control_rects = {player: player_control_rects(columns[player]) for player in (1, 2)}
     fleets = ui_box.create_player_fleet_panels(
         columns,
-        fleet_top,
+        FLEET_TOP,
         ui.SELECTION_WIDTH,
         ui.FLEET_HEIGHT,
         FLEET_ICON_SIZE,
     )
+    ship_picker = None
+    player_picker = None
+
+    def open_player_picker(player):
+        nonlocal player_picker
+        selector = ai_toggles[player]
+        player_picker = PlayerTypePicker(
+            player, fleets[player].rect, selector.shown, selector.available
+        )
+
     ai_toggles = {
-        player: AIModeToggleButton(
+        player: PlayerTypeButton(
             *control_rects[player]["ai"],
+            callback=lambda player=player: open_player_picker(player),
             bg_color=(*const.P1_COLOR, 75) if player == 1 else (*const.P2_COLOR, 75),
             hover_color=(
                 (*const.P1_COLOR, 255) if player == 1 else (*const.P2_COLOR, 255)
@@ -675,8 +471,6 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         )
         for player in (1, 2)
     }
-
-    ship_picker = None
 
     def open_bulk_picker(player, quantity):
         nonlocal ship_picker
@@ -745,8 +539,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                     screen=screen,
                     menu_sound_manager=menu_sound_manager,
                     audio_service=audio_service,
-                    player1_ai=ai_toggles[1].value,
-                    player2_ai=ai_toggles[2].value,
+                    # What flies: a saved choice no ship can fly is kept
+                    # in fleets.json, but the ship screen names its fallback.
+                    player1_ai=ai_toggles[1].shown,
+                    player2_ai=ai_toggles[2].shown,
                 )
             finally:
                 clock.reset()
@@ -795,6 +591,20 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 quit_game(screen, menu_sound_manager)
+                continue
+
+            if player_picker is not None:
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    player_picker = None
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    picked = player_picker.controller_at(event.pos)
+                    if picked is not None:
+                        ai_toggles[player_picker.player].set_setting(picked)
+                        if menu_sound_manager:
+                            menu_sound_manager.play_sound("menu")
+                        player_picker = None
+                    elif player_picker.closes_at(event.pos):
+                        player_picker = None
                 continue
 
             if ship_picker is not None:
@@ -873,7 +683,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             confirm_button.bg_color = ui.DISABLED_BUTTON
             confirm_button.hover_color = ui.DISABLED_BUTTON
 
-        controls_enabled = ship_picker is None
+        controls_enabled = ship_picker is None and player_picker is None
         for controls in control_groups:
             for control in controls.values():
                 control.enabled = controls_enabled
@@ -923,7 +733,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 )
                 break
 
-        if ship_picker is not None:
+        if not controls_enabled:
             shade = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
             shade.fill((0, 0, 0, MODAL_SHADE_ALPHA))
             screen.blit(shade, (0, 0))
@@ -931,7 +741,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 color = const.P1_COLOR if player == 1 else const.P2_COLOR
                 dark_border = tuple(int(channel * 0.35) for channel in color)
                 pygame.draw.rect(screen, dark_border, fleet.rect, 3)
-            ship_picker.draw(screen, picker_title_font, picker_tooltip_font)
+            if ship_picker is not None:
+                ship_picker.draw(screen, picker_title_font, picker_tooltip_font)
+            else:
+                player_picker.draw(screen)
 
         draw_training_cue(screen)
         pygame.display.flip()

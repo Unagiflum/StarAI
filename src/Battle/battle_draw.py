@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.UI import ui
+from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
 from src.UI.training_cue import CUE_LINE_GAP, draw_training_cue
 from src.Battle.status_bar import (
     draw_player_status,
@@ -45,7 +46,11 @@ HUD_BADGE_SIZE = 35
 HUD_BADGE_GAP = 3
 HUD_BADGE_BORDER_WIDTH = 2
 HUD_BADGE_FONT_SIZE = 18
-HUD_BADGE_CONTROLLER_FONT_SIZE = 30
+# Who plays: the player-type pictogram on a rounded square, a little larger
+# than the round countdown badge and as large as fits beside the viewport.
+HUD_CONTROLLER_BADGE_SIZE = 40
+HUD_CONTROLLER_BADGE_RADIUS = 7
+HUD_CONTROLLER_ICON_INSET = 4
 HUD_BADGE_MIN_FONT_SIZE = 8
 HUD_BADGE_TEXT_PADDING = 4
 # Names the bundled monospaced font (ui.monospace_font), which measures the
@@ -701,15 +706,13 @@ def _draw_player_hud(
     screen.set_clip(previous_clip)
 
 
-# The letter on an AI player's badge: who flies its ship (spec D12).
-CONTROLLER_BADGE_LETTERS = {"default": "D", "user": "U", "coded": "C"}
+# The badges that show who plays a player's ship (spec D12).
+CONTROLLER_BADGE_KINDS = frozenset({"human", *CONTROLLER_LETTERS})
 
 
 def _hud_badge_text(badge):
     if badge is None:
         return None
-    if badge.kind in CONTROLLER_BADGE_LETTERS:
-        return CONTROLLER_BADGE_LETTERS[badge.kind]
     if badge.kind == "countdown" and badge.value is not None:
         return str(max(0, int(badge.value)))
     return None
@@ -744,32 +747,42 @@ def _hud_font(font_name, size):
     return pygame.font.SysFont(font_name, size)
 
 
-def _draw_human_badge_icon(screen, center):
-    head_radius = 4
-    pygame.gfxdraw.filled_circle(
+def controller_badge_rect(hud_rect):
+    """Where a HUD shows who plays: its top right corner."""
+
+    return pygame.Rect(
+        int(hud_rect.right - HUD_BADGE_GAP - HUD_CONTROLLER_BADGE_SIZE),
+        int(hud_rect.top + HUD_BADGE_GAP),
+        HUD_CONTROLLER_BADGE_SIZE,
+        HUD_CONTROLLER_BADGE_SIZE,
+    )
+
+
+def _draw_controller_badge(screen, hud_rect, player_id, controller):
+    rect = controller_badge_rect(hud_rect)
+    border_color = const.P1_COLOR if int(player_id) == 1 else const.P2_COLOR
+    pygame.draw.rect(screen, border_color, rect, border_radius=HUD_CONTROLLER_BADGE_RADIUS)
+    pygame.draw.rect(
         screen,
-        center[0],
-        center[1] - 5,
-        head_radius,
+        HUD_FILL,
+        rect.inflate(-2 * HUD_BADGE_BORDER_WIDTH, -2 * HUD_BADGE_BORDER_WIDTH),
+        border_radius=max(0, HUD_CONTROLLER_BADGE_RADIUS - HUD_BADGE_BORDER_WIDTH),
+    )
+    draw_controller_icon(
+        screen,
+        rect.inflate(-2 * HUD_CONTROLLER_ICON_INSET, -2 * HUD_CONTROLLER_ICON_INSET),
+        controller,
         ui.WHITE,
     )
-    pygame.gfxdraw.aacircle(
-        screen,
-        center[0],
-        center[1] - 5,
-        head_radius,
-        ui.WHITE,
-    )
-    shoulders = pygame.Rect(center[0] - 9, center[1] + 2, 18, 10)
-    pygame.draw.ellipse(screen, ui.WHITE, shoulders)
 
 
 def draw_hud_badge(screen, hud_rect, player_id, badge):
-    if badge is None or badge.kind not in {
-        "countdown",
-        "human",
-        *CONTROLLER_BADGE_LETTERS,
-    }:
+    if badge is None:
+        return
+    if badge.kind in CONTROLLER_BADGE_KINDS:
+        _draw_controller_badge(screen, hud_rect, player_id, badge.kind)
+        return
+    if badge.kind != "countdown":
         return
 
     radius = HUD_BADGE_SIZE // 2
@@ -808,31 +821,15 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
         HUD_FILL,
     )
 
-    if badge.kind == "human":
-        _draw_human_badge_icon(screen, center)
-        return
-
     text = _hud_badge_text(badge)
     if not text:
         return
-    max_font_size = (
-        HUD_BADGE_CONTROLLER_FONT_SIZE
-        if badge.kind in CONTROLLER_BADGE_LETTERS
-        else HUD_BADGE_FONT_SIZE
-    )
-    countdown_font_options = (
-        {
-            "font_name": HUD_COUNTDOWN_FONT_NAME,
-            "fit_text": HUD_COUNTDOWN_FIT_TEXT,
-        }
-        if badge.kind == "countdown"
-        else {}
-    )
     rendered = _render_hud_badge_text(
         text,
         ui.WHITE,
-        max_font_size=max_font_size,
-        **countdown_font_options,
+        max_font_size=HUD_BADGE_FONT_SIZE,
+        font_name=HUD_COUNTDOWN_FONT_NAME,
+        fit_text=HUD_COUNTDOWN_FIT_TEXT,
     )
     rendered_rect = rendered.get_rect(center=center)
     painted_bounds = rendered.get_bounding_rect()
