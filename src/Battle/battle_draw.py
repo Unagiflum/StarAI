@@ -39,16 +39,23 @@ VIEWPORT_COLUMN_WIDTH = (
 # Shared HUD colour (fill only; HUD_BORDER is imported from status_bar)
 HUD_FILL = (0, 0, 0)
 HUD_BOTTOM_PADDING = 20
-MARINE_REGION_HEIGHT = HUD_BOTTOM_PADDING
+# Over the viewport: a heading with the ship's status light on the left, who
+# plays on the right and boarded marines between them; then the ship's name.
+HUD_HEADING_HEIGHT = 48
+HUD_NAME_HEIGHT = 26
+HUD_NAME_FONT_SIZE = 28
+HUD_TOP_HEIGHT = HUD_HEADING_HEIGHT + HUD_NAME_HEIGHT
+HUD_HEADING_GAP = 6
+MARINE_REGION_HEIGHT = 20
 HUD_INSTRUCTION_FONT_SIZE = 30
 HUD_INSTRUCTION_MARGIN = 20
 HUD_BADGE_SIZE = 35
 HUD_BADGE_GAP = 3
 HUD_BADGE_BORDER_WIDTH = 2
 HUD_BADGE_FONT_SIZE = 18
-# Who plays: the player-type pictogram on a rounded square, a little larger
-# than the round countdown badge and as large as fits beside the viewport.
-HUD_CONTROLLER_BADGE_SIZE = 40
+# Who plays: the player-type pictogram on a rounded square at the heading's
+# right end, in line with the energy bar.
+HUD_CONTROLLER_BADGE_SIZE = 42
 HUD_CONTROLLER_BADGE_RADIUS = 7
 HUD_CONTROLLER_ICON_INSET = 4
 HUD_BADGE_MIN_FONT_SIZE = 8
@@ -592,7 +599,7 @@ def _draw_player_hud(
 
     player_border_color = const.P1_COLOR if player_id == 1 else const.P2_COLOR
 
-    panel_h = MARINE_REGION_HEIGHT + highest_bar + HUD_BOTTOM_PADDING
+    panel_h = HUD_TOP_HEIGHT + highest_bar + HUD_BOTTOM_PADDING
     panel_surface = pygame.Surface((panel_w, panel_h))
     panel_surface.fill((0, 0, 0))
 
@@ -680,13 +687,19 @@ def _draw_player_hud(
             HUD_FILL,
         )
 
+    _draw_ship_name(panel_surface, live_ship or ship_to_track, dest_rect)
     if live_ship:
+        indicator_right = _draw_heading_indicator(panel_surface, live_ship, draw_x_offset)
+        marines_left = indicator_right + HUD_HEADING_GAP
+        marines_right = (
+            draw_x_offset + _TOTAL_WIDTH - HUD_CONTROLLER_BADGE_SIZE - HUD_HEADING_GAP
+        )
         draw_boarded_marine_icons(
             panel_surface,
             live_ship,
-            draw_x_offset,
-            0,
-            _TOTAL_WIDTH,
+            marines_left,
+            (HUD_HEADING_HEIGHT - MARINE_REGION_HEIGHT) // 2,
+            marines_right - marines_left,
             MARINE_REGION_HEIGHT,
         )
         draw_limpet_count(
@@ -697,13 +710,53 @@ def _draw_player_hud(
             _TOTAL_WIDTH,
             HUD_BOTTOM_PADDING,
         )
-        draw_special_indicator(panel_surface, live_ship)
 
     previous_clip = screen.get_clip()
     screen.set_clip(hud_rect)
     screen.blit(panel_surface, hud_rect.topleft)
     draw_hud_badge(screen, hud_rect, player_id, hud_badge)
     screen.set_clip(previous_clip)
+
+
+_name_font = None
+
+
+def _draw_ship_name(panel_surface, ship, viewport_rect):
+    """The ship's name, centred directly over its viewport."""
+
+    name = getattr(ship, "name", None)
+    if not isinstance(name, str) or not name:
+        return
+    global _name_font
+    if _name_font is None:
+        _name_font = pygame.font.SysFont(None, HUD_NAME_FONT_SIZE)
+    text = _name_font.render(name, True, ui.WHITE)
+    row = pygame.Rect(
+        viewport_rect.left,
+        viewport_rect.top - HUD_NAME_HEIGHT,
+        viewport_rect.width,
+        HUD_NAME_HEIGHT,
+    )
+    panel_surface.blit(text, ui.centered_text_rect(text, row))
+
+
+def _draw_heading_indicator(panel_surface, ship, left):
+    """The ship's status light (the Shofixti's arming, the Umgah's battery,
+    the Pkunk's heart) at the heading's left end, in line with the crew
+    bar. Returns its right edge, or ``left`` without one."""
+
+    size = getattr(ship, "hud_indicator_size", None)
+    gap = getattr(ship, "hud_indicator_gap", None)
+    if getattr(ship, "hud_indicator_color", None) is None or size is None or gap is None:
+        return left
+    box = pygame.Rect(
+        left - gap,
+        (HUD_HEADING_HEIGHT - size) // 2 - gap,
+        size + 2 * gap,
+        size + 2 * gap,
+    ).clip(panel_surface.get_rect())
+    draw_special_indicator(panel_surface.subsurface(box), ship)
+    return left + size
 
 
 # The badges that show who plays a player's ship (spec D12).
@@ -748,11 +801,13 @@ def _hud_font(font_name, size):
 
 
 def controller_badge_rect(hud_rect):
-    """Where a HUD shows who plays: its top right corner."""
+    """Where a HUD shows who plays: the heading's right end, in line with
+    the energy bar."""
 
+    right = hud_rect.left + (hud_rect.width - _TOTAL_WIDTH) // 2 + _TOTAL_WIDTH
     return pygame.Rect(
-        int(hud_rect.right - HUD_BADGE_GAP - HUD_CONTROLLER_BADGE_SIZE),
-        int(hud_rect.top + HUD_BADGE_GAP),
+        int(right - HUD_CONTROLLER_BADGE_SIZE),
+        int(hud_rect.top + (HUD_HEADING_HEIGHT - HUD_CONTROLLER_BADGE_SIZE) // 2),
         HUD_CONTROLLER_BADGE_SIZE,
         HUD_CONTROLLER_BADGE_SIZE,
     )

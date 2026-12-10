@@ -24,7 +24,7 @@ from src.Battle.battle_draw import (
     HUD_COUNTDOWN_FIT_TEXT,
     HUD_COUNTDOWN_FONT_NAME,
     HudBadge,
-    MARINE_REGION_HEIGHT,
+    HUD_TOP_HEIGHT,
     RenderSnapshot,
     VIEWPORT_COLUMN_WIDTH,
     VIEWPORT_MARGIN,
@@ -273,7 +273,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         unchanged = (11, 12, 13)
         screen.fill(unchanged)
-        hud_rect = pygame.Rect(410, 300, 320, 240)
+        hud_rect = pygame.Rect(410, 300, 320, 320)
         ship = self._ship(1)
         layout = BattleDrawLayout(
             arena_rect=pygame.Rect(0, 0, 1, 1),
@@ -294,9 +294,9 @@ class BattleHudLayoutTests(unittest.TestCase):
         hud_content_width = BAR_WIDTH * 2 + VIEWPORT_COLUMN_WIDTH
         draw_x_offset = (hud_rect.width - hud_content_width) // 2
         viewport_left = hud_rect.left + draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN
-        viewport_top = hud_rect.top + MARINE_REGION_HEIGHT
+        viewport_top = hud_rect.top + HUD_TOP_HEIGHT
         hp_x = hud_rect.left + draw_x_offset + 2
-        hp_y = hud_rect.top + MARINE_REGION_HEIGHT + VIEWPORT_SIZE - 2
+        hp_y = hud_rect.top + HUD_TOP_HEIGHT + VIEWPORT_SIZE - 2
 
         self.assertEqual(
             screen.get_at((viewport_left, viewport_top))[:3],
@@ -403,8 +403,8 @@ class BattleHudLayoutTests(unittest.TestCase):
         sys_font.assert_called_once_with(None, 30)
         self.assertEqual(rendered_text, ["Press F1 to Pause", "Press Esc to Exit"])
 
-    def test_controller_badge_renders_in_player_hud_top_right(self):
-        from src.Battle.battle_draw import HUD_CONTROLLER_BADGE_SIZE
+    def test_controller_badge_renders_at_the_right_of_the_heading(self):
+        from src.Battle.battle_draw import controller_badge_rect
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(40, 50, 320, 320)
@@ -427,12 +427,9 @@ class BattleHudLayoutTests(unittest.TestCase):
                 ),
             )
 
-        badge = pygame.Rect(
-            hud_rect.right - HUD_BADGE_GAP - HUD_CONTROLLER_BADGE_SIZE,
-            hud_rect.top + HUD_BADGE_GAP,
-            HUD_CONTROLLER_BADGE_SIZE,
-            HUD_CONTROLLER_BADGE_SIZE,
-        )
+        badge = controller_badge_rect(hud_rect)
+        content_right = hud_rect.left + (hud_rect.width + BAR_WIDTH * 2 + VIEWPORT_COLUMN_WIDTH) // 2
+        self.assertEqual(badge.right, content_right)
         draw_icon.assert_called_once()
         _, icon_rect, controller, _ = draw_icon.call_args.args
         self.assertEqual(controller, "coded")
@@ -440,36 +437,90 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P1_COLOR)
 
     def test_every_player_type_gets_its_pictogram(self):
-        from src.Battle.battle_draw import draw_hud_badge
+        from src.Battle.battle_draw import controller_badge_rect, draw_hud_badge
 
         for kind in ("default", "user", "coded", "human"):
             with self.subTest(kind=kind):
-                screen = pygame.Surface((100, 100))
+                screen = pygame.Surface((300, 100))
+                hud_rect = pygame.Rect(0, 0, 300, 100)
                 with mock.patch(
                     "src.Battle.battle_draw.draw_controller_icon"
                 ) as draw_icon, mock.patch(
                     "src.Battle.battle_draw._render_hud_badge_text"
                 ) as render_text:
-                    draw_hud_badge(screen, pygame.Rect(0, 0, 100, 100), 2, HudBadge(kind))
+                    draw_hud_badge(screen, hud_rect, 2, HudBadge(kind))
 
                 self.assertEqual(draw_icon.call_args.args[2], kind)
                 render_text.assert_not_called()
-                self.assertEqual(screen.get_at((99 - HUD_BADGE_GAP, 20))[:3], const.P2_COLOR)
+                badge = controller_badge_rect(hud_rect)
+                self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P2_COLOR)
 
-    def test_the_controller_badge_clears_the_viewport(self):
+    def test_the_heading_and_name_sit_above_the_viewport(self):
         from src.Battle.battle_draw import (
-            VIEWPORT_COLUMN_WIDTH,
-            BAR_WIDTH,
-            VIEWPORT_MARGIN,
-            VIEWPORT_SIZE,
-            _TOTAL_WIDTH,
+            HUD_HEADING_HEIGHT,
+            HUD_NAME_HEIGHT,
             controller_badge_rect,
         )
 
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
-        viewport_left = (hud_rect.width - _TOTAL_WIDTH) // 2 + BAR_WIDTH + VIEWPORT_MARGIN
-        self.assertLessEqual(viewport_left + VIEWPORT_SIZE, controller_badge_rect(hud_rect).left)
-        self.assertEqual(VIEWPORT_COLUMN_WIDTH, VIEWPORT_SIZE + 2 * VIEWPORT_MARGIN)
+        badge = controller_badge_rect(hud_rect)
+        self.assertLessEqual(badge.bottom, HUD_HEADING_HEIGHT)
+        self.assertGreaterEqual(badge.top, 0)
+        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_HEIGHT + HUD_NAME_HEIGHT)
+
+    def test_the_ship_name_is_drawn_directly_over_the_viewport(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
+        ship = self._ship(1)
+        ship.name = "Androsynth"
+        layout = BattleDrawLayout(
+            arena_rect=pygame.Rect(0, 0, 1, 1),
+            player1_hud_rect=hud_rect,
+            player2_hud_rect=None,
+        )
+        with mock.patch("src.Battle.battle_draw._render_world_to_surface"):
+            BattleDrawController().draw(
+                screen,
+                self._empty_snapshot(ships=(ship,), live_ships=(ship,)),
+                layout,
+                (255, 255, 255),
+                mock.Mock(),
+                options=BattleDrawOptions(draw_arena=False),
+            )
+
+        draw_x_offset = (hud_rect.width - BAR_WIDTH * 2 - VIEWPORT_COLUMN_WIDTH) // 2
+        viewport = pygame.Rect(
+            draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN,
+            HUD_TOP_HEIGHT,
+            VIEWPORT_SIZE,
+            VIEWPORT_SIZE,
+        )
+        from src.Battle.battle_draw import HUD_NAME_HEIGHT
+
+        name_row = pygame.Rect(viewport.left, viewport.top - HUD_NAME_HEIGHT, viewport.width, HUD_NAME_HEIGHT)
+        white = [
+            (x, y)
+            for x in range(name_row.left, name_row.right)
+            for y in range(name_row.top, name_row.bottom)
+            if screen.get_at((x, y))[:3] == (255, 255, 255)
+        ]
+        self.assertTrue(white)
+        xs = [x for x, _ in white]
+        self.assertLessEqual(abs((min(xs) + max(xs)) / 2 - viewport.centerx), 2)
+
+    def test_the_status_light_sits_in_the_heading_over_the_crew_bar(self):
+        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, _draw_heading_indicator
+
+        panel = pygame.Surface((288, 300))
+        ship = SimpleNamespace(hud_indicator_color=(0, 255, 0), hud_indicator_size=35, hud_indicator_gap=3)
+
+        right = _draw_heading_indicator(panel, ship, 7)
+
+        self.assertEqual(right, 7 + 35)
+        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_HEIGHT // 2))[:3], (0, 255, 0))
+        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_HEIGHT + 2))[:3], (0, 0, 0))
+        plain = SimpleNamespace()
+        self.assertEqual(_draw_heading_indicator(panel, plain, 7), 7)
 
     def test_countdown_badge_uses_monospaced_three_digit_fit(self):
         from src.Battle.battle_draw import draw_hud_badge

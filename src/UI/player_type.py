@@ -40,7 +40,7 @@ def player_type_label(controller) -> str:
 # Drawn this many times larger, then scaled down, for smooth edges.
 ICON_SUPERSAMPLE = 4
 # The robot's letter, as a share of the icon's height.
-ICON_LETTER_HEIGHT = 0.40
+ICON_LETTER_HEIGHT = 0.36
 _icons = {}
 
 
@@ -82,43 +82,45 @@ def _box(side, left, top, right, bottom) -> pygame.Rect:
 
 
 def _paint_person(surface, color) -> None:
-    # The battle HUD's figure: a head over a shoulders ellipse.
+    # A head resting just above a shoulders ellipse.
     side = surface.get_width()
-    pygame.draw.circle(surface, color, (side / 2, 0.19 * side), 0.19 * side)
-    pygame.draw.ellipse(surface, color, _box(side, 0.07, 0.52, 0.93, 1.0))
+    pygame.draw.circle(surface, color, (side / 2, 0.235 * side), 0.225 * side)
+    pygame.draw.ellipse(surface, color, _box(side, 0.07, 0.50, 0.93, 1.0))
 
 
 def _paint_robot(surface, color, letter) -> None:
     side = surface.get_width()
     clear = (0, 0, 0, 0)
-    # Antenna, head, neck and a body as wide as the person's shoulders.
-    pygame.draw.circle(surface, color, (side / 2, 0.05 * side), 0.05 * side)
-    pygame.draw.rect(surface, color, _box(side, 0.475, 0.06, 0.525, 0.14))
+    # Antenna, a square head with ear bolts, a neck, and a body as wide as
+    # the person's shoulders.
+    pygame.draw.circle(surface, color, (side / 2, 0.04 * side), 0.04 * side)
+    pygame.draw.rect(surface, color, _box(side, 0.475, 0.05, 0.525, 0.10))
     pygame.draw.rect(
         surface,
         color,
-        _box(side, 0.28, 0.13, 0.72, 0.40),
-        border_radius=round(0.07 * side),
+        _box(side, 0.29, 0.09, 0.71, 0.48),
+        border_radius=round(0.035 * side),
     )
-    pygame.draw.rect(surface, color, _box(side, 0.42, 0.38, 0.58, 0.47))
+    for left in (0.23, 0.71):
+        pygame.draw.rect(surface, color, _box(side, left, 0.22, left + 0.06, 0.35))
+    pygame.draw.rect(surface, color, _box(side, 0.43, 0.47, 0.57, 0.52))
     pygame.draw.rect(
         surface,
         color,
-        _box(side, 0.07, 0.45, 0.93, 1.0),
-        border_top_left_radius=round(0.16 * side),
-        border_top_right_radius=round(0.16 * side),
-        border_bottom_left_radius=round(0.05 * side),
-        border_bottom_right_radius=round(0.05 * side),
+        _box(side, 0.07, 0.51, 1 - 0.07, 1.0),
+        border_radius=round(0.06 * side),
     )
-    # Eyes and the letter are cut out, so the background shows through.
-    for x in (0.40, 0.60):
-        pygame.draw.circle(surface, clear, (x * side, 0.265 * side), 0.05 * side)
+    # Eyes, mouth and the letter are cut out, so the background shows
+    # through.
+    for left in (0.36, 0.55):
+        pygame.draw.rect(surface, clear, _box(side, left, 0.19, left + 0.09, 0.29))
+    pygame.draw.rect(surface, clear, _box(side, 0.39, 0.36, 0.61, 0.40))
     glyph = _letter_glyph(letter, ICON_LETTER_HEIGHT * side)
     cut = pygame.mask.from_surface(glyph).to_surface(
         setcolor=(255, 255, 255, 0), unsetcolor=(255, 255, 255, 255)
     )
     bounds = glyph.get_bounding_rect()
-    centre = (side / 2, 0.735 * side)
+    centre = (side / 2, 0.755 * side)
     surface.blit(
         cut,
         (round(centre[0] - bounds.centerx), round(centre[1] - bounds.centery)),
