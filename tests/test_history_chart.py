@@ -1,5 +1,6 @@
 """The popup chart of a pilot's results over its training."""
 
+import math
 import os
 import unittest
 from unittest import mock
@@ -139,6 +140,72 @@ class HistoryChartTests(unittest.TestCase):
         alphas = [sprite.get_at((middle + offset, middle - offset)).a for offset in range(4, 9)]
         self.assertTrue(any(0 < alpha < 255 for alpha in alphas), alphas)
         self.assertEqual(sprite.get_at((0, 0)).a, 0)
+
+    def test_crowded_dots_shrink_to_fit_their_spacing(self):
+        full = history_chart.DOT_RADIUS + history_chart.DOT_BORDER
+        self.assertEqual(history_chart.dot_size(math.inf), (history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
+        self.assertEqual(history_chart.dot_size(2 * full), (history_chart.DOT_RADIUS, history_chart.DOT_BORDER))
+        # Touching no longer: radius and thin edge within half the spacing.
+        for spacing in (17, 12, 8, 6):
+            radius, border = history_chart.dot_size(spacing)
+            self.assertEqual(border, history_chart.THIN_BORDER)
+            self.assertLessEqual(radius + border, spacing / 2)
+        # Never smaller than the least, however crowded.
+        self.assertEqual(history_chart.dot_size(0.5)[0], history_chart.MIN_DOT_RADIUS)
+        # The usual gap, not the odd close pair.
+        self.assertEqual(history_chart.dot_spacing([0, 1, 21, 41, 61]), 20)
+        self.assertEqual(history_chart.dot_spacing([5]), math.inf)
+
+    def test_a_result_without_a_margin_breaks_the_band(self):
+        points = [(10, 0.1, 0.2), (20, 0.2, 0.1), (30, 0.3), (40, 0.4, 0.1), (50, 0.5, 0.0)]
+        self.assertEqual(
+            history_chart.margin_runs(points), [[(10, 0.1, 0.2), (20, 0.2, 0.1)], [(40, 0.4, 0.1)]],
+        )
+
+    def _crowded(self, count=600, *, flat=False):
+        points = [(10 * (i + 1), 0.5 if flat else 0.5 + 0.3 * (i % 7 - 3) / 3, 0.2) for i in range(count)]
+        self.chart.set_data(points, playable=points[count // 2][0])
+        return points
+
+    def test_crowded_margins_are_a_shaded_band_not_bars(self):
+        points = self._crowded()
+        (_xl, _xh, x_at), (_yl, _yh, y_at) = self.chart._scales()
+        with mock.patch.object(self.chart, "_draw_bar") as bar, mock.patch.object(self.chart, "_draw_trail") as trail:
+            self.chart.draw(self.surface, mouse=(0, 0))
+        bar.assert_not_called()
+        # Overlapping even at their least, the dots alone show the trend.
+        trail.assert_not_called()
+        # Over black, between the margins but clear of the dots: the band's
+        # see-through tint of the line's colour.
+        x = round(x_at(points[300][0]))
+        pixel = self.surface.get_at((x, round(y_at(0.92))))[:3]
+        self.assertTrue(0 < pixel[2] < history_chart.TRAIL_COLOR[2] * 0.7, pixel)
+        # Few results keep their bars.
+        self.chart.set_data(points[:10])
+        with mock.patch.object(self.chart, "_draw_bar") as bar:
+            self.chart.draw(self.surface, mouse=(0, 0))
+        self.assertEqual(bar.call_count, 10)
+
+    def test_the_selected_pilots_ring_is_drawn_over_crowded_dots(self):
+        # Level, so the later dots lie across the ring's right side.
+        points = self._crowded(flat=True)
+        (_xl, _xh, x_at), (_yl, _yh, y_at) = self.chart._scales()
+        self.chart.draw(self.surface, mouse=(0, 0))
+        ringed = points[300]
+        centre = (round(x_at(ringed[0])), round(y_at(ringed[1])))
+        ring = [self.surface.get_at((centre[0] + history_chart.PLAYABLE_RADIUS - offset, centre[1]))[:3] for offset in (1, 2)]
+        self.assertTrue(any(r > 200 and g > 200 and b < 80 for r, g, b in ring), ring)
+
+    def test_crowded_dots_are_drawn_once_until_they_move(self):
+        self._crowded()
+        with mock.patch.object(history_chart, "circle_sprite", wraps=history_chart.circle_sprite) as made:
+            self.chart.draw(self.surface, mouse=(0, 0))
+            first = made.call_count
+            self.chart.draw(self.surface, mouse=self.chart.plot.center)
+            self.chart.draw(self.surface, mouse=(0, 0))
+        # Later frames draw only the hovered dot, the ring and its key.
+        self.assertGreater(first, 600)
+        self.assertLessEqual(made.call_count - first, 2 * 3)
 
     def test_the_summary_gives_the_latest_result_and_the_pilot_flown(self):
         self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.25)], playable=10)

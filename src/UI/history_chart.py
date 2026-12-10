@@ -5,8 +5,12 @@ Each result is a dot at its iteration, with its margin as an error bar when
 it has one, each coloured by the screen's rule for its own result (the
 ``color`` given). The axes fit the results, and the value axis always
 reaches zero, the line between doing better and worse. The selected
-(playable) pilot's dot is ringed. Hovering a dot shows its numbers. Escape, Close or a click outside
+(playable) pilot's dot is ringed, over every dot. Hovering a dot shows its numbers. Escape, Close or a click outside
 the chart closes it.
+
+However many results there are, the chart keeps its size: crowded dots
+shrink to fit their spacing (``dot_size``), and crowded margins become one
+shaded band (``band_layer``) instead of bars.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import functools
 import math
+import statistics
 
 import pygame
 
@@ -62,6 +67,19 @@ PLAYABLE_RADIUS = 14
 PLAYABLE_WIDTH = 2
 # Dots and rings are drawn this many times larger, then shrunk smoothly.
 DOT_SUPERSAMPLE = 4
+# Dots closer than they are wide shrink to fit their spacing, with a thinner
+# black edge, down to this radius; past that they overlap.
+MIN_DOT_RADIUS = 2
+THIN_BORDER = 1
+# Dots closer than this, in pixels, have their margins drawn as one shaded
+# band in the line's colour, edged a little brighter, instead of bars.
+BAND_SPACING = 12
+# Dots closer than this overlap even at their least, and the joining line
+# would only scribble between them: it is left out, and the dots alone show
+# the trend.
+TRAIL_SPACING = 2 * (MIN_DOT_RADIUS + THIN_BORDER)
+BAND_ALPHA = round(0.25 * 255)
+BAND_EDGE_ALPHA = round(0.55 * 255)
 # A dot answers the mouse this far away, in pixels.
 HIT_RADIUS = 14
 TICKS = 6
@@ -159,6 +177,65 @@ def circle_sprite(radius: int, color: tuple, *, border: int = 0, width: int = 0)
     return pygame.transform.smoothscale(large, (size, size))
 
 
+def dot_spacing(xs: Sequence[float]) -> float:
+    """The usual distance between neighbouring dots at ``xs``, in pixels:
+    the median gap, so a few close or far pairs don't decide it; infinite
+    for one dot."""
+
+    gaps = [b - a for a, b in zip(xs, xs[1:])]
+    return statistics.median(gaps) if gaps else math.inf
+
+
+def dot_size(spacing: float) -> tuple[int, int]:
+    """The dots' (radius, black edge) for dots ``spacing`` pixels apart:
+    full size while they don't touch, else shrunk to fit with a thinner
+    edge, no smaller than ``MIN_DOT_RADIUS``."""
+
+    full = DOT_RADIUS + DOT_BORDER
+    if spacing >= 2 * full:
+        return DOT_RADIUS, DOT_BORDER
+    return max(MIN_DOT_RADIUS, math.floor(spacing / 2) - THIN_BORDER), THIN_BORDER
+
+
+def margin_runs(points: Sequence[tuple]) -> list[list[tuple]]:
+    """``points`` with margins, in runs of neighbours: a result without one
+    breaks the band."""
+
+    runs, run = [], []
+    for point in points:
+        if len(point) > 2 and point[2] > 0:
+            run.append(point)
+        elif run:
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    return runs
+
+
+def band_layer(area: pygame.Rect, runs) -> pygame.Surface:
+    """The margins as one see-through band over ``area``: ``runs`` are lists
+    of (x, top, bottom) in screen pixels, each a shape from its tops along
+    and its bottoms back, edged a little brighter (a run of one, a bar).
+    Drawn ``TRAIL_SUPERSAMPLE`` times larger, then shrunk smoothly."""
+
+    scale = TRAIL_SUPERSAMPLE
+    large = pygame.Surface((area.width * scale, area.height * scale), pygame.SRCALPHA)
+    large.fill((*TRAIL_COLOR, 0))
+    for run in runs:
+        tops = [((x - area.x) * scale, (top - area.y) * scale) for x, top, _bottom in run]
+        bottoms = [((x - area.x) * scale, (bottom - area.y) * scale) for x, _top, bottom in run]
+        if len(run) == 1:
+            (x, top), (_x, bottom) = tops[0], bottoms[0]
+            half = BAR_WIDTH * scale / 2
+            pygame.draw.rect(large, (*TRAIL_COLOR, BAND_ALPHA), pygame.Rect(x - half, top, 2 * half, bottom - top))
+            continue
+        pygame.draw.polygon(large, (*TRAIL_COLOR, BAND_ALPHA), tops + bottoms[::-1])
+        for edge in (tops, bottoms):
+            pygame.draw.lines(large, (*TRAIL_COLOR, BAND_EDGE_ALPHA), False, edge, scale)
+    return pygame.transform.smoothscale(large, area.size)
+
+
 def dot_clearance(ringed: bool = False) -> float:
     """How far short of a dot's centre the joining line stops: at the
     centre, under the dot, unless the dot is the selected pilot's
@@ -241,8 +318,11 @@ class HistoryChart:
         self.points: tuple = ()
         self.note = ""
         self.playable: int | None = None
-        # The smoothed joining line, kept until the dots move: (key, layer).
+        # The smoothed joining line, the margins' band and the dots, each
+        # kept until the dots move: (key, layer).
         self._trail = None
+        self._band = None
+        self._dots = None
         width = min(int(screen_rect.width * 0.72), 1320)
         height = min(int(screen_rect.height * 0.72), 800)
         self.rect = pygame.Rect(0, 0, width, height)
@@ -336,19 +416,19 @@ class HistoryChart:
         half = sprite.get_width() // 2
         surface.blit(sprite, (round(centre[0]) - half, round(centre[1]) - half))
 
-    def _dot(self, surface, centre, radius, color):
-        self._sprite(surface, centre, circle_sprite(radius, tuple(color[:3]), border=DOT_BORDER))
+    def _dot(self, surface, centre, radius, color, border=DOT_BORDER):
+        self._sprite(surface, centre, circle_sprite(radius, tuple(color[:3]), border=border))
 
     def _ring(self, surface, centre, radius, color):
         self._sprite(surface, centre, circle_sprite(radius, tuple(color[:3]), width=PLAYABLE_WIDTH))
 
-    def _draw_bar(self, surface, point, centre, radius, y_at):
+    def _draw_bar(self, surface, point, centre, radius, y_at, border=DOT_BORDER):
         """``point``'s error bar, in two pieces either side of its dot,
         stopping ``BAR_GAP`` short of the dot's edge, each edged in black."""
 
         x, y = centre
         left = round(x - BAR_WIDTH / 2)
-        clear = radius + DOT_BORDER + BAR_GAP
+        clear = radius + border + BAR_GAP
         color = self.color(point)[:3]
         for start, end in ((y_at(point[1] + point[2]), y - clear), (y + clear, y_at(point[1] - point[2]))):
             top, bottom = round(start), round(end)
@@ -368,6 +448,33 @@ class HistoryChart:
         if self._trail is None or self._trail[0] != key:
             self._trail = key, trail_layer(area, centres, clearances)
         surface.blit(self._trail[1], area.topleft)
+
+    def _draw_band(self, surface, area, x_at, y_at):
+        """The margins as one shaded band (``band_layer``), kept until the
+        dots move."""
+
+        key = (tuple(area), self.points)
+        if self._band is None or self._band[0] != key:
+            runs = [
+                [(x_at(point[0]), y_at(point[1] + point[2]), y_at(point[1] - point[2])) for point in run]
+                for run in margin_runs(self.points)
+            ]
+            self._band = key, band_layer(area, runs)
+        surface.blit(self._band[1], area.topleft)
+
+    def _draw_dots(self, surface, area, centres, radius, border):
+        """Every dot at ``radius`` with a ``border`` black edge, in order,
+        drawn once into a layer kept until the dots move: their colours
+        vary with their results, too many to keep a sprite of each."""
+
+        key = (tuple(area), self.points, radius, border)
+        if self._dots is None or self._dots[0] != key:
+            layer = pygame.Surface(area.size, pygame.SRCALPHA)
+            layer.fill((0, 0, 0, 0))
+            for point, (x, y) in zip(self.points, centres):
+                self._dot(layer, (x - area.x, y - area.y), radius, self.color(point), border)
+            self._dots = key, layer
+        surface.blit(self._dots[1], area.topleft)
 
     def _draw_panel(self, surface):
         surface.blit(self.scrim, (0, 0))
@@ -434,16 +541,30 @@ class HistoryChart:
             x = round(x_at(hovered[0]))
             pygame.draw.line(surface, GUIDE_COLOR, (x, plot.y), (x, plot.bottom), 1)
         area = plot.inflate(4 * PLAYABLE_RADIUS, 4 * PLAYABLE_RADIUS)
-        if len(centres) > 1:
+        # Crowded dots shrink to fit, and their margins become a band.
+        spacing = dot_spacing([x for x, _y in centres])
+        radius, border = dot_size(spacing)
+        grown = HOVER_RADIUS - DOT_RADIUS
+        crowded = spacing < BAND_SPACING
+        if crowded:
+            self._draw_band(surface, area, x_at, y_at)
+        if len(centres) > 1 and spacing >= TRAIL_SPACING:
             self._draw_trail(surface, area, centres)
-        radii = [HOVER_RADIUS if point is hovered else DOT_RADIUS for point in self.points]
-        for point, centre, radius in zip(self.points, centres, radii):
-            if len(point) > 2 and point[2] > 0:
-                self._draw_bar(surface, point, centre, radius, y_at)
-        for point, centre, radius in zip(self.points, centres, radii):
-            self._dot(surface, centre, radius, self.color(point))
+        if not crowded:
+            for point, centre in zip(self.points, centres):
+                if len(point) > 2 and point[2] > 0:
+                    size = radius + grown if point is hovered else radius
+                    self._draw_bar(surface, point, centre, size, y_at, border)
+        self._draw_dots(surface, area, centres, radius, border)
+        # The hovered dot, grown, over its neighbours; the ring over all.
+        ringed = None
+        for point, centre in zip(self.points, centres):
+            if point is hovered:
+                self._dot(surface, centre, radius + grown, self.color(point), border)
             if self.playable is not None and point[0] == self.playable:
-                self._ring(surface, centre, PLAYABLE_RADIUS + (radius - DOT_RADIUS), PLAYABLE_COLOR)
+                ringed = centre, PLAYABLE_RADIUS + (grown if point is hovered else 0)
+        if ringed is not None:
+            self._ring(surface, ringed[0], ringed[1], PLAYABLE_COLOR)
         surface.set_clip(clip)
         self._draw_key(surface)
         if hovered is not None:
