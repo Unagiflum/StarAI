@@ -39,7 +39,8 @@ VIEWPORT_COLUMN_WIDTH = (
 
 # Shared HUD colour (fill only; HUD_BORDER is imported from status_bar)
 HUD_FILL = (0, 0, 0)
-HUD_BOTTOM_PADDING = 20
+# The status row under the viewport: room for a marine on its yellow mark.
+HUD_BOTTOM_PADDING = 24
 # Over the viewport: a heading with the ship's status light on the left, who
 # plays on the right and the ship's name between them. Under it, limpets on
 # the left and boarded marines on the right.
@@ -691,8 +692,8 @@ def _draw_player_hud(
     _draw_ship_name(panel_surface, live_ship or ship_to_track, draw_x_offset)
     if live_ship:
         _draw_heading_indicator(panel_surface, live_ship, draw_x_offset)
-        # Under the viewport: limpets from its left edge, marines from its
-        # right; marines past its middle become one icon and a count.
+        # Under the viewport: limpets against its right edge, marines from
+        # its left as far as its middle, then a count.
         draw_limpet_count(
             panel_surface,
             live_ship,
@@ -700,17 +701,14 @@ def _draw_player_hud(
             local_base_y,
             dest_rect.width,
             HUD_BOTTOM_PADDING,
-            align="left",
         )
         draw_boarded_marine_icons(
             panel_surface,
             live_ship,
             dest_rect.left,
             local_base_y,
-            dest_rect.width,
+            dest_rect.width // 2,
             HUD_BOTTOM_PADDING,
-            align="right",
-            count_over=dest_rect.width // 2,
         )
 
     previous_clip = screen.get_clip()

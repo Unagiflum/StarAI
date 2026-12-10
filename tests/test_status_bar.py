@@ -13,44 +13,52 @@ pygame.init()
 pygame.display.set_mode((1, 1))
 
 from src.Battle.status_bar import (
+    MARINE_OVERFLOW_COLOR,
+    STATUS_ICON_HEIGHT,
     _draw_indicator_fraction,
+    count_text,
     draw_boarded_marine_icons,
     draw_limpet_count,
     draw_special_indicator,
+    limpet_count_width,
+    marine_row,
+    status_icon,
 )
 
 
 class LimpetStatusTests(unittest.TestCase):
     def setUp(self):
         self.icon = pygame.Surface((12, 12), pygame.SRCALPHA)
+        self.icon.fill((0, 200, 0, 255))
         ability_assets = SimpleNamespace(sprites=(self.icon,))
         self.resources = mock.Mock()
         self.resources.ability.return_value = ability_assets
 
-    def test_draws_sprite_and_count_centered_in_bottom_region(self):
+    def _draw(self, count):
         screen = mock.Mock()
-        ship = SimpleNamespace(limpets_attached=13, resources=self.resources)
-        text = pygame.Surface((20, 14), pygame.SRCALPHA)
+        ship = SimpleNamespace(limpets_attached=count, resources=self.resources)
+        draw_limpet_count(screen, ship, 10, 100, 200, 20)
+        return screen.blit.call_args_list
 
-        with mock.patch(
-            "src.Battle.status_bar._get_limpet_counter_font"
-        ) as get_font:
-            get_font.return_value.render.return_value = text
-            draw_limpet_count(screen, ship, 10, 100, 65, 20)
+    def test_limpets_sit_against_the_right_edge_with_room_for_three_digits(self):
+        icon_call, text_call = self._draw(13)
 
-        self.assertEqual(screen.blit.call_count, 2)
-        icon_call, text_call = screen.blit.call_args_list
-        get_font.return_value.render.assert_called_once_with(
-            "x13", True, (255, 255, 255)
-        )
-        self.assertIs(icon_call.args[0], self.icon)
-        self.assertIs(text_call.args[0], text)
-        self.assertEqual(icon_call.args[1][1], 104)
-        self.assertEqual(text_call.args[1][1], 103)
+        self.assertIs(icon_call.args[0], status_icon(self.icon))
+        self.assertIs(text_call.args[0], count_text(13))
+        self.assertEqual(text_call.args[1][0], 10 + 200 - limpet_count_width())
+        self.assertLessEqual(text_call.args[1][0] + count_text(999).get_width(), 210)
+        for call in (icon_call, text_call):
+            self.assertEqual(call.args[1][1], 100 + (20 - call.args[0].get_height()) // 2)
 
-        left = icon_call.args[1][0]
-        right = text_call.args[1][0] + text_call.args[0].get_width()
-        self.assertLessEqual(abs((left + right) - (2 * 10 + 65)), 1)
+    def test_the_icon_stays_put_as_the_count_grows(self):
+        positions = {self._draw(count)[0].args[1] for count in (1, 13, 999)}
+
+        self.assertEqual(len(positions), 1)
+
+    def test_counts_past_three_digits_show_999(self):
+        _, text_call = self._draw(1500)
+
+        self.assertIs(text_call.args[0], count_text(999))
 
     def test_omits_counter_when_active_form_has_no_limpets(self):
         screen = mock.Mock()
@@ -62,7 +70,23 @@ class LimpetStatusTests(unittest.TestCase):
         self.resources.ability.assert_not_called()
 
 
-class AlignedStatusTests(unittest.TestCase):
+class StatusIconTests(unittest.TestCase):
+    def test_icons_are_cropped_scaled_and_edged_in_black(self):
+        icon = pygame.Surface((30, 30), pygame.SRCALPHA)
+        icon.fill((255, 0, 0, 255), pygame.Rect(10, 5, 8, 20))
+
+        edged = status_icon(icon)
+
+        self.assertEqual(edged.get_height(), STATUS_ICON_HEIGHT + 2)
+        self.assertEqual(edged.get_width(), round(8 * STATUS_ICON_HEIGHT / 20) + 2)
+        self.assertEqual(edged.get_at((0, edged.get_height() // 2))[:3], (0, 0, 0))
+        red, green, blue, _ = edged.get_at((edged.get_width() // 2, edged.get_height() // 2))
+        self.assertGreater(red, 240)
+        self.assertEqual((green, blue), (0, 0))
+        self.assertIs(status_icon(icon), edged)
+
+
+class MarineStatusTests(unittest.TestCase):
     def _marines(self, count, icon):
         return SimpleNamespace(
             boarded_marines=tuple(
@@ -71,46 +95,49 @@ class AlignedStatusTests(unittest.TestCase):
             )
         )
 
-    def test_limpets_sit_against_the_left_edge(self):
-        icon = pygame.Surface((12, 12), pygame.SRCALPHA)
-        resources = mock.Mock()
-        resources.ability.return_value = SimpleNamespace(sprites=(icon,))
-        ship = SimpleNamespace(limpets_attached=2, resources=resources)
+    def test_marines_shown_one_by_one_while_they_fit(self):
+        self.assertEqual(marine_row([18] * 5, 100), (5, 0))
+        # Six 14-pixel icons with their gaps take 94 of 100 pixels.
+        self.assertEqual(marine_row([14] * 6, 100), (6, 0))
+        self.assertEqual(marine_row([14] * 7, 100), (6, 2))
+        self.assertEqual(marine_row([14] * 8, 100), (6, 3))
+        self.assertEqual(marine_row([], 100), (0, 0))
+
+    def test_marines_start_at_the_left_edge(self):
+        icon = pygame.Surface((10, 16), pygame.SRCALPHA)
+        icon.fill((255, 0, 0, 255))
         screen = mock.Mock()
 
-        draw_limpet_count(screen, ship, 40, 100, 200, 20, align="left")
-
-        self.assertEqual(screen.blit.call_args_list[0].args[1][0], 40)
-
-    def test_marines_sit_against_the_right_edge(self):
-        icon = pygame.Surface((10, 10), pygame.SRCALPHA)
-        screen = mock.Mock()
-
-        draw_boarded_marine_icons(
-            screen, self._marines(3, icon), 40, 100, 200, 20, align="right", count_over=100
-        )
+        draw_boarded_marine_icons(screen, self._marines(3, icon), 40, 100, 100, 20)
 
         xs = [call.args[1][0] for call in screen.blit.call_args_list]
-        self.assertEqual(len(xs), 3)
-        self.assertEqual(xs[-1] + 10, 240)
+        width = status_icon(icon).get_width()
+        self.assertEqual(xs, [40, 40 + width + 2, 40 + 2 * (width + 2)])
 
-    def test_marines_past_the_middle_become_a_count(self):
-        icon = pygame.Surface((10, 10), pygame.SRCALPHA)
-        screen = mock.Mock()
-        text = pygame.Surface((14, 10), pygame.SRCALPHA)
+    def test_the_last_marine_that_fits_stands_for_the_rest_on_a_yellow_mark(self):
+        icon = pygame.Surface((12, 16), pygame.SRCALPHA)
+        icon.fill((255, 0, 0, 255))
+        width = status_icon(icon).get_width()
+        fitting, _ = marine_row([width] * 20, 100)
+        calls = []
 
-        with mock.patch(
-            "src.Battle.status_bar._get_limpet_counter_font"
-        ) as get_font:
-            get_font.return_value.render.return_value = text
-            draw_boarded_marine_icons(
-                screen, self._marines(9, icon), 40, 100, 200, 20, align="right", count_over=100
-            )
+        class RecordingSurface(pygame.Surface):
+            def blit(self, source, dest, *args, **kwargs):
+                calls.append((source, dest))
+                return super().blit(source, dest, *args, **kwargs)
 
-        get_font.return_value.render.assert_called_once_with("x9", True, (255, 255, 255))
-        icon_call, text_call = screen.blit.call_args_list
-        self.assertIs(icon_call.args[0], icon)
-        self.assertEqual(text_call.args[1][0] + text.get_width(), 240)
+        screen = RecordingSurface((400, 40))
+        draw_boarded_marine_icons(screen, self._marines(fitting + 1, icon), 40, 10, 100, 24)
+
+        icon_xs = [dest[0] for source, dest in calls if source is status_icon(icon)]
+        self.assertEqual(icon_xs, [40 + index * (width + 2) for index in range(fitting)])
+        last_x = icon_xs[-1]
+        # The mark shows around the last icon without moving it.
+        self.assertEqual(screen.get_at((last_x - 1, 22))[:3], MARINE_OVERFLOW_COLOR)
+        self.assertNotEqual(screen.get_at((icon_xs[-2] - 1, 22))[:3], MARINE_OVERFLOW_COLOR)
+        text, text_dest = calls[-1]
+        self.assertIs(text, count_text(2))
+        self.assertGreater(text_dest[0], last_x + width)
 
 
 class SpecialIndicatorTests(unittest.TestCase):

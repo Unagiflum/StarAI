@@ -558,7 +558,7 @@ class OrzAbilityTests(unittest.TestCase):
         ]
         ship.returning_marines = []
 
-        draw_boarded_marine_icons(screen, ship, 10, 100, 65)
+        draw_boarded_marine_icons(screen, ship, 10, 100, 200)
 
         self.assertEqual(screen.blit.call_count, 6)
         self.assertTrue(

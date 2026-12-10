@@ -414,12 +414,26 @@ def draw_player_status(
 
 
 _scaled_icon_cache = {}
+_outlined_icon_cache = {}
+_outlined_text_cache = {}
 _limpet_counter_font = None
 
-MAX_STATUS_ICON_HEIGHT = 18
+# The status row under the viewport: limpets against its right edge, boarded
+# marines from its left. Icons are cropped to what they paint, scaled to
+# STATUS_ICON_HEIGHT and edged in black so they show on either player's tint.
+STATUS_ICON_HEIGHT = 16
+STATUS_OUTLINE_WIDTH = 1
+STATUS_OUTLINE_COLOR = (0, 0, 0)
+STATUS_ICON_GAP = 2
 LIMPET_COUNTER_FONT_SIZE = 18
 LIMPET_COUNTER_GAP = 2
 LIMPET_COUNTER_COLOR = (255, 255, 255)
+# The limpet count keeps room for three digits; more show as 999.
+LIMPET_COUNT_MAX = 999
+# Under the marine that stands for the rest, once they would pass the
+# viewport's middle.
+MARINE_OVERFLOW_COLOR = (255, 210, 0)
+MARINE_OVERFLOW_MARGIN = 2
 
 
 def _get_scaled_icon(icon, new_width, new_height):
@@ -439,52 +453,71 @@ def _get_limpet_counter_font():
     return _limpet_counter_font
 
 
-def _height_capped(icon):
-    """``icon``, scaled down to the status row's height if taller."""
-    if icon.get_height() <= MAX_STATUS_ICON_HEIGHT:
-        return icon
-    scale = MAX_STATUS_ICON_HEIGHT / icon.get_height()
-    return _get_scaled_icon(
-        icon,
-        max(1, int(icon.get_width() * scale)),
-        MAX_STATUS_ICON_HEIGHT,
+def _outlined(surface):
+    """``surface`` over a black copy of its shape stamped one outline width
+    in every direction: STATUS_OUTLINE_WIDTH larger on each side."""
+    width = STATUS_OUTLINE_WIDTH
+    shape = pygame.mask.from_surface(surface).to_surface(
+        setcolor=(*STATUS_OUTLINE_COLOR, 255), unsetcolor=(0, 0, 0, 0)
     )
-
-
-def _aligned_x(base_x, total_width, content_width, align):
-    if align == "left":
-        return base_x
-    if align == "right":
-        return base_x + total_width - content_width
-    return base_x + (total_width - content_width) // 2
-
-
-def _draw_icon_count(screen, icon, count, base_x, top_y, total_width, region_height, align):
-    """``icon`` followed by "x``count``", placed in a HUD region."""
-    count_text = _get_limpet_counter_font().render(
-        f"x{count}", True, LIMPET_COUNTER_COLOR
+    result = pygame.Surface(
+        (surface.get_width() + 2 * width, surface.get_height() + 2 * width),
+        pygame.SRCALPHA,
     )
-    content_width = icon.get_width() + LIMPET_COUNTER_GAP + count_text.get_width()
-    content_x = _aligned_x(base_x, total_width, content_width, align)
-
-    screen.blit(
-        icon,
-        (content_x, top_y + (region_height - icon.get_height()) // 2),
-    )
-    screen.blit(
-        count_text,
-        (
-            content_x + icon.get_width() + LIMPET_COUNTER_GAP,
-            top_y + (region_height - count_text.get_height()) // 2,
-        ),
-    )
+    for dx in range(-width, width + 1):
+        for dy in range(-width, width + 1):
+            if dx or dy:
+                result.blit(shape, (width + dx, width + dy))
+    result.blit(surface, (width, width))
+    return result
 
 
-def draw_limpet_count(
-    screen, ship, base_x, top_y, total_width, region_height=20, *, align="center"
-):
-    """Draw the active ship form's limpet count in a HUD region, centred or
-    against its ``align`` edge."""
+def status_icon(icon):
+    """``icon`` cropped to what it paints, scaled to the row's height and
+    edged in black; cached."""
+    cached = _outlined_icon_cache.get(id(icon))
+    if cached is not None and cached[0] is icon:
+        return cached[1]
+    bounds = icon.get_bounding_rect()
+    cropped = icon.subsurface(bounds) if bounds.width and bounds.height else icon
+    if cropped.get_height() != STATUS_ICON_HEIGHT:
+        cropped = pygame.transform.smoothscale(
+            cropped,
+            (
+                max(1, round(cropped.get_width() * STATUS_ICON_HEIGHT / cropped.get_height())),
+                STATUS_ICON_HEIGHT,
+            ),
+        )
+    result = _outlined(cropped)
+    _outlined_icon_cache[id(icon)] = (icon, result)
+    return result
+
+
+def count_text(count):
+    """"x``count``" in the counter font, edged in black; cached."""
+    text = f"x{count}"
+    cached = _outlined_text_cache.get(text)
+    if cached is None:
+        cached = _outlined(
+            _get_limpet_counter_font().render(text, True, LIMPET_COUNTER_COLOR)
+        )
+        _outlined_text_cache[text] = cached
+    return cached
+
+
+def limpet_count_width():
+    """The room the limpet count keeps: its widest three-digit count."""
+    return max(count_text(LIMPET_COUNT_MAX).get_width(), count_text(888).get_width())
+
+
+def _blit_centred(screen, surface, x, top_y, region_height):
+    screen.blit(surface, (x, top_y + (region_height - surface.get_height()) // 2))
+
+
+def draw_limpet_count(screen, ship, base_x, top_y, total_width, region_height=20):
+    """The active ship form's limpets against the region's right edge: an
+    icon, then its count in room kept for three digits, so the icon stays
+    put as the count grows."""
     count = getattr(ship, "limpets_attached", 0)
     if count <= 0:
         return
@@ -493,32 +526,38 @@ def draw_limpet_count(
     if not limpet_sprites:
         return
 
-    _draw_icon_count(
-        screen,
-        _height_capped(limpet_sprites[0]),
-        count,
-        base_x,
-        top_y,
-        total_width,
-        region_height,
-        align,
-    )
+    icon = status_icon(limpet_sprites[0])
+    text = count_text(min(count, LIMPET_COUNT_MAX))
+    text_x = base_x + total_width - limpet_count_width()
+    icon_x = text_x - LIMPET_COUNTER_GAP - icon.get_width()
+    _blit_centred(screen, icon, icon_x, top_y, region_height)
+    _blit_centred(screen, text, text_x, top_y, region_height)
 
 
-def draw_boarded_marine_icons(
-    screen,
-    ship,
-    base_x,
-    top_y,
-    total_width,
-    region_height=20,
-    *,
-    align="center",
-    count_over=None,
-):
-    """One icon per boarded marine, centred or against the region's
-    ``align`` edge. Past ``count_over`` pixels the row becomes one icon and
-    a count; without it, a row too wide for the region is scaled down."""
+def marine_row(widths, row_width):
+    """How many marines to show one by one when their icons are ``widths``
+    wide: all of them if they fit ``row_width``, otherwise as many as fit,
+    the last standing for itself and the rest. Returns ``(shown,
+    counted)``: the icons drawn, and the count by the last, or 0."""
+    count = len(widths)
+    used = 0
+    fitting = 0
+    for width in widths:
+        needed = width if fitting == 0 else used + STATUS_ICON_GAP + width
+        if fitting and needed > row_width:
+            break
+        used = needed
+        fitting += 1
+    if fitting >= count:
+        return count, 0
+    return fitting, count - fitting + 1
+
+
+def draw_boarded_marine_icons(screen, ship, base_x, top_y, row_width, region_height=20):
+    """One icon per boarded marine, from ``base_x`` rightwards, while they
+    fit ``row_width``. When more board, the last icon that fits stands for
+    the rest: it is set on a yellow mark, with their count beside it, which
+    may run past ``row_width``."""
     status_marines = tuple(getattr(ship, "boarded_marines", ()))
     marines = [
         marine
@@ -528,55 +567,23 @@ def draw_boarded_marine_icons(
     if not marines:
         return
 
-    gap = 2
-    icons = [marine.hud_sprite for marine in marines]
+    icons = [status_icon(marine.hud_sprite) for marine in marines]
+    shown, counted = marine_row([icon.get_width() for icon in icons], row_width)
 
-    if count_over is not None:
-        capped = [_height_capped(icon) for icon in icons]
-        row_width = sum(icon.get_width() for icon in capped) + gap * (len(capped) - 1)
-        if row_width > count_over:
-            _draw_icon_count(
-                screen,
-                capped[0],
-                len(capped),
-                base_x,
-                top_y,
-                total_width,
-                region_height,
-                align,
-            )
-            return
-
-    raw_width = sum(icon.get_width() for icon in icons) + gap * (len(icons) - 1)
-
-    # Scale based on width constraints
-    width_scale = 1.0
-    if raw_width > total_width and total_width > 0:
-        width_scale = total_width / raw_width
-
-    # Scale based on height constraints (matching bottom padding of roughly 20)
-    height_scale = 1.0
-    raw_max_height = max(icon.get_height() for icon in icons)
-    if raw_max_height > MAX_STATUS_ICON_HEIGHT:
-        height_scale = MAX_STATUS_ICON_HEIGHT / raw_max_height
-
-    scale = min(width_scale, height_scale)
-
-    scaled_icons = []
-    for icon in icons:
-        if scale < 1.0:
-            new_width = max(1, int(icon.get_width() * scale))
-            new_height = max(1, int(icon.get_height() * scale))
-            scaled_icons.append(_get_scaled_icon(icon, new_width, new_height))
-        else:
-            scaled_icons.append(icon)
-
-    total_icons_width = sum(icon.get_width() for icon in scaled_icons) + gap * (
-        len(scaled_icons) - 1
-    )
-
-    current_x = _aligned_x(base_x, total_width, total_icons_width, align)
-    for icon in scaled_icons:
-        icon_y = top_y + (region_height - icon.get_height()) // 2
-        screen.blit(icon, (current_x, icon_y))
-        current_x += icon.get_width() + gap
+    x = base_x
+    for index, icon in enumerate(icons[:shown]):
+        if counted and index == shown - 1:
+            mark = pygame.Rect(
+                x, top_y + (region_height - icon.get_height()) // 2, icon.get_width(), icon.get_height()
+            ).inflate(2 * MARINE_OVERFLOW_MARGIN, 2 * MARINE_OVERFLOW_MARGIN)
+            pygame.draw.rect(screen, MARINE_OVERFLOW_COLOR, mark, border_radius=3)
+        _blit_centred(screen, icon, x, top_y, region_height)
+        x += icon.get_width() + STATUS_ICON_GAP
+    if counted:
+        _blit_centred(
+            screen,
+            count_text(counted),
+            x - STATUS_ICON_GAP + MARINE_OVERFLOW_MARGIN + LIMPET_COUNTER_GAP,
+            top_y,
+            region_height,
+        )
