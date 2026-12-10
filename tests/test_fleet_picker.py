@@ -327,39 +327,51 @@ class FleetSlotTests(unittest.TestCase):
             "Shofixti Scout",
         )
 
-    def test_shared_ship_tooltip_style_and_cursor_offset(self):
+    def test_ship_tooltip_is_a_uqm_status_panel_below_the_cursor(self):
         screen = pygame.Surface((400, 300))
         screen_color = (20, 40, 60)
         screen.fill(screen_color)
-        font = pygame.font.SysFont(None, Const.SHIP_TOOLTIP_FONT_SIZE)
         mouse_pos = (200, 100)
         anchor_rect = pygame.Rect(150, 75, 100, 100)
 
         tooltip_rect = ui.draw_ship_tooltip(
-            screen, font, "Shofixti Scout: 5", mouse_pos, anchor_rect
+            screen, "Shofixti Scout: 5", mouse_pos, anchor_rect
         )
 
-        self.assertEqual(tooltip_rect.centerx, mouse_pos[0])
+        self.assertLessEqual(abs(tooltip_rect.centerx - mouse_pos[0]), 1)
         self.assertEqual(
             tooltip_rect.top,
             mouse_pos[1] + Const.SHIP_TOOLTIP_VERTICAL_OFFSET,
         )
         self.assertEqual(
-            screen.get_at(tooltip_rect.topleft)[:3],
-            screen_color,
+            screen.get_at((tooltip_rect.left - 1, tooltip_rect.top))[:3], screen_color
         )
         self.assertEqual(
             screen.get_at((tooltip_rect.centerx, tooltip_rect.top))[:3],
-            Const.SHIP_TOOLTIP_BORDER_COLOR,
+            Const.SHIP_NAME_PANEL_SHADE,
         )
-        background_pixel = screen.get_at(
-            (
-                tooltip_rect.left + Const.SHIP_TOOLTIP_BORDER_RADIUS + 1,
-                tooltip_rect.top + 2,
-            )
-        )[:3]
-        self.assertNotEqual(background_pixel, screen_color)
-        self.assertEqual(background_pixel, Const.SHIP_TOOLTIP_BACKGROUND_COLOR)
+        self.assertEqual(
+            screen.get_at((tooltip_rect.left, tooltip_rect.centery))[:3],
+            Const.SHIP_NAME_PANEL_SHADE,
+        )
+        self.assertEqual(
+            screen.get_at((tooltip_rect.right - 1, tooltip_rect.centery))[:3],
+            Const.SHIP_NAME_PANEL_LIGHT,
+        )
+        self.assertEqual(
+            screen.get_at((tooltip_rect.centerx, tooltip_rect.bottom - 1))[:3],
+            Const.SHIP_NAME_PANEL_LIGHT,
+        )
+        self.assertEqual(
+            screen.get_at((tooltip_rect.left + 4, tooltip_rect.top + 4))[:3],
+            Const.SHIP_NAME_PANEL_FILL,
+        )
+        inside = [
+            screen.get_at((x, y))[:3]
+            for x in range(tooltip_rect.left, tooltip_rect.right)
+            for y in range(tooltip_rect.top, tooltip_rect.bottom)
+        ]
+        self.assertIn(Const.SHIP_NAME_TEXT_COLOR, inside)
 
     def test_visible_text_is_vertically_centered(self):
         font = pygame.font.SysFont(None, 40)
@@ -508,12 +520,11 @@ class ShipPickerModalTests(unittest.TestCase):
         picker = ShipPickerModal(1, 0, catalog, sprites)
         screen = pygame.Surface((1920, 1080))
         title_font = pygame.font.SysFont(None, 40)
-        tooltip_font = pygame.font.SysFont(None, 24)
 
         old_mouse_pos = pygame.mouse.get_pos
         pygame.mouse.get_pos = lambda: (-1, -1)
         try:
-            picker.draw(screen, title_font, tooltip_font)
+            picker.draw(screen, title_font)
         finally:
             pygame.mouse.get_pos = old_mouse_pos
 
@@ -579,7 +590,6 @@ class ShipPickerModalTests(unittest.TestCase):
             picker.draw(
                 screen,
                 pygame.font.SysFont(None, 40),
-                pygame.font.SysFont(None, Const.SHIP_TOOLTIP_FONT_SIZE),
             )
         finally:
             pygame.mouse.get_pos = old_mouse_pos
@@ -609,7 +619,6 @@ class ShipPickerModalTests(unittest.TestCase):
             picker.draw(
                 screen,
                 pygame.font.SysFont(None, 40),
-                pygame.font.SysFont(None, Const.SHIP_TOOLTIP_FONT_SIZE),
             )
         finally:
             pygame.mouse.get_pos = old_mouse_pos

@@ -8,6 +8,8 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
+import src.const as const
+
 pygame.init()
 pygame.display.set_mode((1, 1))
 
@@ -19,7 +21,13 @@ from src.Battle.battle_draw import (
     VIEWPORT_SIZE,
     _draw_captain_name,
 )
-from src.Objects.Ships.captain_names import CAPTAIN_NAMES, pick_captain_name
+from src.Objects.Ships.captain_names import (
+    OUR_CAPTAIN_NAMES,
+    UQM_CAPTAIN_NAMES,
+    assign_captain_names,
+    pick_captain_name,
+    roman_numeral,
+)
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.resources import BITMAP_FONT_NAMES, TINY_FONT, AssetManager, default_assets
 from src.UI.bitmap_font import BitmapFont
@@ -71,27 +79,63 @@ class BattleFontAssetTests(unittest.TestCase):
 
 
 class CaptainNameTests(unittest.TestCase):
-    def test_every_ship_has_uqms_sixteen_captains(self):
-        self.assertEqual(set(CAPTAIN_NAMES), set(SHIP_DEFINITIONS))
-        for ship_name, names in CAPTAIN_NAMES.items():
+    def test_every_ship_has_uqms_captains_and_enough_for_two_full_fleets(self):
+        fleet_size = const.SHIP_COLS * const.SHIP_ROWS
+        self.assertEqual(set(UQM_CAPTAIN_NAMES), set(SHIP_DEFINITIONS))
+        for ship_name in SHIP_DEFINITIONS:
             with self.subTest(ship=ship_name):
-                self.assertEqual(len(names), 16)
-        self.assertIn("Decker", CAPTAIN_NAMES["Earthling"])
-        self.assertEqual(CAPTAIN_NAMES["Earthling"][0], "Decker")
-        self.assertNotIn("Tanaka", CAPTAIN_NAMES["Shofixti"])
+                uqm = UQM_CAPTAIN_NAMES[ship_name]
+                ours = OUR_CAPTAIN_NAMES[ship_name]
+                self.assertGreaterEqual(len(uqm), 16)
+                self.assertEqual(len(set(uqm) & set(ours)), 0)
+                if ship_name != "Slylandro":
+                    self.assertEqual(len(set(uqm + ours)), 2 * fleet_size)
+        self.assertEqual(UQM_CAPTAIN_NAMES["Earthling"][0], "Decker")
+        self.assertIn("Tanaka", UQM_CAPTAIN_NAMES["Shofixti"])
+        self.assertIn("Katana", UQM_CAPTAIN_NAMES["Shofixti"])
+        self.assertIn("Fwiffo", UQM_CAPTAIN_NAMES["Spathi"])
+        self.assertEqual(set(UQM_CAPTAIN_NAMES["Slylandro"]), {"2418-B"})
+
+    def test_druuge_names_always_double_a_vowel(self):
+        for name in UQM_CAPTAIN_NAMES["Druuge"] + OUR_CAPTAIN_NAMES["Druuge"]:
+            self.assertTrue(any(v * 2 in name.lower() for v in "aeiou"), name)
 
     def test_every_name_can_be_written_and_fits_under_the_captain(self):
         font = default_assets().bitmap_font(TINY_FONT)
-        for names in CAPTAIN_NAMES.values():
-            for name in names:
+        for ship_name in SHIP_DEFINITIONS:
+            for name in UQM_CAPTAIN_NAMES[ship_name] + OUR_CAPTAIN_NAMES[ship_name]:
                 self.assertTrue(all(char in font.glyphs for char in name), name)
                 text = font.render(name, (255, 255, 255), HUD_CAPTAIN_NAME_SCALE, HUD_TEXT_OUTLINE)
-                self.assertLessEqual(text.get_width(), VIEWPORT_SIZE)
+                self.assertLessEqual(text.get_width(), const.SCREEN_LEFT, name)
                 self.assertLessEqual(text.get_height(), HUD_CAPTAIN_NAME_HEIGHT)
 
-    def test_picks_one_of_the_ships_names(self):
-        self.assertIn(pick_captain_name("Orz", random.Random(3)), CAPTAIN_NAMES["Orz"])
+    def test_uqms_names_come_first_then_ours(self):
+        rng = random.Random(3)
+        uqm = set(UQM_CAPTAIN_NAMES["Orz"])
+        self.assertIn(pick_captain_name("Orz", rng), uqm)
+        self.assertIn(pick_captain_name("Orz", rng, taken=uqm), OUR_CAPTAIN_NAMES["Orz"])
         self.assertIsNone(pick_captain_name("Nobody"))
+
+    def test_a_match_never_names_two_captains_alike(self):
+        fleet_size = const.SHIP_COLS * const.SHIP_ROWS
+        ships = [SimpleNamespace(name="Earthling") for _ in range(2 * fleet_size + 3)]
+        assign_captain_names(ships, random.Random(5))
+        names = [ship.captain_name for ship in ships]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertTrue(set(UQM_CAPTAIN_NAMES["Earthling"]) <= set(names[:16]))
+        numbered = names[2 * fleet_size:]
+        self.assertTrue(all(name.endswith((" II", " III", " IV")) for name in numbered))
+
+    def test_every_slylandro_probe_is_2418_b(self):
+        ships = [SimpleNamespace(name="Slylandro") for _ in range(5)]
+        assign_captain_names(ships, random.Random(1))
+        self.assertEqual({ship.captain_name for ship in ships}, {"2418-B"})
+
+    def test_roman_numerals(self):
+        self.assertEqual(
+            [roman_numeral(n) for n in (2, 4, 9, 14, 40, 99)],
+            ["II", "IV", "IX", "XIV", "XL", "XCIX"],
+        )
 
     def test_naming_a_captain_leaves_the_shared_random_draws_alone(self):
         random.seed(11)
@@ -99,6 +143,34 @@ class CaptainNameTests(unittest.TestCase):
         random.seed(11)
         pick_captain_name("Orz")
         self.assertEqual(random.random(), expected)
+
+
+class FleetLoadingNamesTests(unittest.TestCase):
+    def test_loading_the_fleets_names_every_captain_once(self):
+        from unittest import mock
+
+        from src.Menus import pick_ship
+
+        fleets = SimpleNamespace(
+            player1=SimpleNamespace(ships=["Orz", "Orz", None, "Spathi"]),
+            player2=SimpleNamespace(ships=["Orz", "Spathi"]),
+            to_json_dict=lambda: {},
+        )
+        with (
+            mock.patch.object(pick_ship, "FleetsRepository") as repository,
+            mock.patch.object(pick_ship, "preload_ship_ability_resources"),
+            mock.patch.object(
+                pick_ship,
+                "create_ship",
+                side_effect=lambda name, player, **_: SimpleNamespace(name=name, player=player),
+            ),
+        ):
+            repository.return_value.load.return_value = fleets
+            _, player1, player2 = pick_ship.load_fleet_data()
+
+        names = [ship.captain_name for ship in player1 + player2]
+        self.assertEqual(len(names), 5)
+        self.assertEqual(len(set(names)), 5)
 
 
 class CaptainNameDrawingTests(unittest.TestCase):

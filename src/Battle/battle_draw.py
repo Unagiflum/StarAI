@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from src.UI import ui
 from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
-from src.UI.training_cue import CUE_LINE_GAP, draw_training_cue
+from src.UI.training_cue import draw_training_cue
 from src.Battle.status_bar import (
     draw_player_status,
     draw_boarded_marine_icons,
@@ -43,27 +43,16 @@ VIEWPORT_COLUMN_WIDTH = (
 HUD_FILL = (0, 0, 0)
 # The status row under the viewport: room for a marine on its yellow mark.
 HUD_BOTTOM_PADDING = 24
-# Under the status row, a border across the panel closes the ship's HUD;
-# under it, the captain at work, as wide as the viewport.
+# Under the status row, a border across the sidebar at the arena's middle
+# closes the ship's HUD; the captain at work hangs from it, as wide as the
+# sidebar.
 HUD_DIVIDER_GAP = 3
 HUD_DIVIDER_WIDTH = 2
-HUD_CAPTAIN_HEIGHT = window_height(VIEWPORT_SIZE)
-HUD_CAPTAIN_TOP_MARGIN = VIEWPORT_MARGIN
 # Under the captain, the captain's name in UQM's Tiny font.
 HUD_CAPTAIN_NAME_SCALE = 1.5
 HUD_CAPTAIN_NAME_GAP = 4
 HUD_CAPTAIN_NAME_HEIGHT = 28
 HUD_CAPTAIN_BOTTOM_MARGIN = VIEWPORT_MARGIN
-HUD_BELOW_VIEWPORT = (
-    HUD_BOTTOM_PADDING
-    + HUD_DIVIDER_GAP
-    + HUD_DIVIDER_WIDTH
-    + HUD_CAPTAIN_TOP_MARGIN
-    + HUD_CAPTAIN_HEIGHT
-    + HUD_CAPTAIN_NAME_GAP
-    + HUD_CAPTAIN_NAME_HEIGHT
-    + HUD_CAPTAIN_BOTTOM_MARGIN
-)
 # Names in UQM's bitmap fonts are white, edged in black.
 HUD_TEXT_OUTLINE = (0, 0, 0)
 HUD_TEXT_OUTLINE_WIDTH = 1
@@ -75,7 +64,7 @@ HUD_TOP_HEIGHT = HUD_HEADING_HEIGHT
 HUD_HEADING_GAP = 10
 # Space kept above and below the name's letters.
 HUD_NAME_MARGIN = 6
-HUD_INSTRUCTION_FONT_SIZE = 30
+HUD_INSTRUCTION_SCALE = 1.25
 HUD_INSTRUCTION_MARGIN = 20
 HUD_BADGE_SIZE = 35
 HUD_BADGE_GAP = 3
@@ -627,7 +616,8 @@ def _draw_player_hud(
 
     player_border_color = const.P1_COLOR if player_id == 1 else const.P2_COLOR
 
-    panel_h = HUD_TOP_HEIGHT + highest_bar + HUD_BELOW_VIEWPORT
+    panel_rect = hud_panel_rect(hud_rect, highest_bar)
+    panel_h = panel_rect.height
     panel_surface = pygame.Surface((panel_w, panel_h))
     panel_surface.fill((0, 0, 0))
 
@@ -636,7 +626,7 @@ def _draw_player_hud(
     color_surface.set_alpha(const.HUD_PANEL_ALPHA)
     panel_surface.blit(color_surface, (0, 0))
 
-    local_base_y = panel_h - HUD_BELOW_VIEWPORT
+    local_base_y = HUD_TOP_HEIGHT + highest_bar
     draw_x_offset = (panel_w - _TOTAL_WIDTH) // 2
 
     if live_ship:
@@ -726,10 +716,7 @@ def _draw_player_hud(
         pygame.Rect(0, divider_top, panel_w, HUD_DIVIDER_WIDTH),
     )
     captain_rect = pygame.Rect(
-        dest_rect.left,
-        divider_top + HUD_DIVIDER_WIDTH + HUD_CAPTAIN_TOP_MARGIN,
-        VIEWPORT_SIZE,
-        HUD_CAPTAIN_HEIGHT,
+        0, divider_top + HUD_DIVIDER_WIDTH, panel_w, window_height(panel_w)
     )
     draw_captain_window(
         panel_surface,
@@ -738,7 +725,6 @@ def _draw_player_hud(
         captain_ship,
         live_ship is not None,
         frame_id,
-        const.HUD_VIEWPORT_BORDER,
     )
     _draw_captain_name(panel_surface, captain_ship, captain_rect)
 
@@ -766,9 +752,29 @@ def _draw_player_hud(
 
     previous_clip = screen.get_clip()
     screen.set_clip(hud_rect)
-    screen.blit(panel_surface, hud_rect.topleft)
-    draw_hud_badge(screen, hud_rect, player_id, hud_badge)
+    screen.blit(panel_surface, panel_rect.topleft)
+    draw_hud_badge(screen, panel_rect, player_id, hud_badge)
     screen.set_clip(previous_clip)
+
+
+def hud_panel_rect(hud_rect, highest_bar=VIEWPORT_SIZE):
+    """Where a player's HUD panel lies in its sidebar: the ship's part over
+    a border across the sidebar's middle, which is the arena's, and the
+    captain and the captain's name under it."""
+
+    hud_rect = pygame.Rect(hud_rect)
+    divider_top = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
+    ship_part = HUD_TOP_HEIGHT + highest_bar + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP
+    below_divider = (
+        HUD_DIVIDER_WIDTH
+        + window_height(hud_rect.width)
+        + HUD_CAPTAIN_NAME_GAP
+        + HUD_CAPTAIN_NAME_HEIGHT
+        + HUD_CAPTAIN_BOTTOM_MARGIN
+    )
+    return pygame.Rect(
+        hud_rect.left, divider_top - ship_part, hud_rect.width, ship_part + below_divider
+    )
 
 
 _name_scales = {}
@@ -1011,28 +1017,26 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
 
 
 def _draw_battle_instructions(screen):
-    """How to pause and exit, in the lower corners; above the exit, the cue
-    while training runs in the background."""
-    instruction_font = pygame.font.SysFont(None, HUD_INSTRUCTION_FONT_SIZE)
-    pause_text = instruction_font.render("Press F1 to Pause", True, ui.WHITE)
-    exit_text = instruction_font.render("Press Esc to Exit", True, ui.WHITE)
+    """How to pause and exit, in UQM's StarCon font in the upper corners;
+    at the lower right, what trains in the background, if anything."""
+    font = default_assets().bitmap_font(STARCON_FONT)
+    pause_text = font.render(
+        "Press F1 to Pause", ui.WHITE, HUD_INSTRUCTION_SCALE, HUD_TEXT_OUTLINE
+    )
+    exit_text = font.render(
+        "Press Esc to Exit", ui.WHITE, HUD_INSTRUCTION_SCALE, HUD_TEXT_OUTLINE
+    )
     screen.blit(
         pause_text,
-        pause_text.get_rect(
-            bottomleft=(
-                HUD_INSTRUCTION_MARGIN,
-                const.SCREEN_HEIGHT - HUD_INSTRUCTION_MARGIN,
-            )
+        pause_text.get_rect(topleft=(HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)),
+    )
+    screen.blit(
+        exit_text,
+        exit_text.get_rect(
+            topright=(const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)
         ),
     )
-    exit_rect = exit_text.get_rect(
-        bottomright=(
-            const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN,
-            const.SCREEN_HEIGHT - HUD_INSTRUCTION_MARGIN,
-        )
-    )
-    screen.blit(exit_text, exit_rect)
-    draw_training_cue(screen, bottom=exit_rect.top - CUE_LINE_GAP)
+    draw_training_cue(screen, with_notice=False)
 
 
 def _draw_pause_overlay(screen):

@@ -1,6 +1,6 @@
 import pygame
 import src.const as Const
-from src.resources import default_assets
+from src.resources import STARCON_FONT, default_assets
 from src.audio import compatibility_audio_service
 
 button_spaceH = int(Const.SCREEN_WIDTH * 0.005)
@@ -125,35 +125,37 @@ def centered_text_rect(text_surface, container_rect):
     )
 
 
-def draw_ship_tooltip(screen, font, label, mouse_pos, anchor_rect):
-    """Draw a consistently styled ship tooltip and return its rectangle."""
-    text_surface = font.render(label, True, Const.SHIP_TOOLTIP_TEXT_COLOR)
-    rect = tooltip_rect(
-        text_surface,
-        mouse_pos,
-        anchor_rect,
-        screen.get_rect(),
+def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
+    """Draw a ship's name in UQM's StarCon font on a panel like UQM's ship
+    status panel, below the cursor, and return its rectangle."""
+    font = default_assets().bitmap_font(STARCON_FONT)
+    scale = Const.SHIP_NAME_TEXT_SCALE
+    text = font.render(label, Const.SHIP_NAME_TEXT_COLOR, scale)
+    highlight = font.render(label, Const.SHIP_NAME_PANEL_LIGHT, scale)
+    offset = Const.SHIP_NAME_HIGHLIGHT_OFFSET
+    ink = text.get_bounding_rect()
+    lettering = pygame.Surface((ink.width, ink.height + offset), pygame.SRCALPHA)
+    lettering.blit(highlight, (-ink.x, offset - ink.y))
+    lettering.blit(text, (-ink.x, -ink.y))
+
+    bevel = Const.SHIP_NAME_PANEL_BEVEL
+    padding = (
+        Const.SHIP_TOOLTIP_PADDING[0] + bevel,
+        Const.SHIP_TOOLTIP_PADDING[1] + bevel,
     )
-    tooltip_surface = pygame.Surface(rect.size, pygame.SRCALPHA)
-    surface_rect = tooltip_surface.get_rect()
-    pygame.draw.rect(
-        tooltip_surface,
-        (*Const.SHIP_TOOLTIP_BACKGROUND_COLOR, Const.SHIP_TOOLTIP_ALPHA),
-        surface_rect,
-        border_radius=Const.SHIP_TOOLTIP_BORDER_RADIUS,
+    rect = tooltip_rect(lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding)
+    screen.fill(Const.SHIP_NAME_PANEL_FILL, rect)
+    screen.fill(Const.SHIP_NAME_PANEL_SHADE, (rect.left, rect.top, rect.width, bevel))
+    screen.fill(Const.SHIP_NAME_PANEL_SHADE, (rect.left, rect.top, bevel, rect.height))
+    screen.fill(
+        Const.SHIP_NAME_PANEL_LIGHT,
+        (rect.right - bevel, rect.top + bevel, bevel, rect.height - bevel),
     )
-    pygame.draw.rect(
-        tooltip_surface,
-        Const.SHIP_TOOLTIP_BORDER_COLOR,
-        surface_rect,
-        Const.SHIP_TOOLTIP_BORDER_WIDTH,
-        border_radius=Const.SHIP_TOOLTIP_BORDER_RADIUS,
+    screen.fill(
+        Const.SHIP_NAME_PANEL_LIGHT,
+        (rect.left + bevel, rect.bottom - bevel, rect.width - bevel, bevel),
     )
-    tooltip_surface.blit(
-        text_surface,
-        centered_text_rect(text_surface, surface_rect),
-    )
-    screen.blit(tooltip_surface, rect)
+    screen.blit(lettering, (rect.left + padding[0], rect.top + padding[1]))
     return rect
 
 

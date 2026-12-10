@@ -237,9 +237,9 @@ def draw_death(surface, rect, step):
         surface.fill(colour, _scaled_rect(rect, source_rect))
 
 
-def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_color):
-    """Draw the player's captain in rect, with a border like the viewport's.
-    With no ship, or no art for it, the window stays dark."""
+def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_color=None):
+    """Draw the player's captain in rect, bordered in border_color if one is
+    given. With no ship, or no art for it, the window stays dark."""
     rect = pygame.Rect(rect)
     assets = None
     if ship is not None:
@@ -258,4 +258,5 @@ def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_
             surface.blit(picture, rect.topleft)
         else:
             draw_death(surface, rect, step)
-    pygame.draw.rect(surface, border_color, rect, 2)
+    if border_color is not None:
+        pygame.draw.rect(surface, border_color, rect, 2)

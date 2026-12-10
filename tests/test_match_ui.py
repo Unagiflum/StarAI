@@ -194,8 +194,10 @@ class BattleHudLayoutTests(unittest.TestCase):
             )
 
         self.assertEqual(screen.get_at(arena_rect.center)[:3], (0, 0, 0))
-        self.assertNotEqual(screen.get_at((285, 100))[:3], (20, 20, 20))
-        self.assertNotEqual(screen.get_at((1250, 100))[:3], (20, 20, 20))
+        self.assertNotEqual(screen.get_at((285, 300))[:3], (20, 20, 20))
+        self.assertNotEqual(screen.get_at((1250, 300))[:3], (20, 20, 20))
+        # Above the panels the sidebars are left as they were.
+        self.assertEqual(screen.get_at((285, 100))[:3], (20, 20, 20))
 
     def test_shared_controller_draws_arena_into_non_play_rect(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
@@ -366,25 +368,23 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(options.interp_t, 0.25)
         flip.assert_not_called()
 
-    def test_panels_are_at_top_and_control_hints_use_30px_font(self):
+    def test_panels_hang_from_the_middle_and_control_hints_sit_in_the_top_corners(self):
+        from src.Battle.battle_draw import HUD_DIVIDER_WIDTH, hud_panel_rect
+
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
-        rendered_text = []
-
-        class RecordingFont:
-            def render(self, text, antialias, color):
-                rendered_text.append(text)
-                return pygame.Surface((180, 24), pygame.SRCALPHA)
-
+        session = mock.Mock()
+        session.cue.return_value = "Currently Training: Orz"
+        session.notice_text.return_value = "A notice battle leaves out"
         with (
-            mock.patch(
-                "src.Battle.battle_draw._render_world_to_surface"
-            ),
-            mock.patch(
-                "src.Battle.battle_draw.pygame.font.SysFont",
-                return_value=RecordingFont(),
-            ) as sys_font,
+            mock.patch("src.Battle.battle_draw._render_world_to_surface"),
             mock.patch("src.Battle.battle_draw.pygame.display.flip"),
+            mock.patch(
+                "src.UI.training_cue.training_session.current", return_value=session
+            ),
+            mock.patch("src.UI.training_cue.cue_font") as cue_font,
         ):
+            render = cue_font.return_value.render
+            render.return_value = pygame.Surface((100, 16))
             draw_battle(
                 screen,
                 [],
@@ -398,16 +398,32 @@ class BattleHudLayoutTests(unittest.TestCase):
                 mock.Mock(),
             )
 
-        self.assertNotEqual(screen.get_at((285, 100))[:3], (0, 0, 0))
-        self.assertEqual(screen.get_at((285, 500))[:3], (0, 0, 0))
-        sys_font.assert_called_once_with(None, 30)
-        self.assertEqual(rendered_text, ["Press F1 to Pause", "Press Esc to Exit"])
+        panel = hud_panel_rect(pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT))
+        divider_y = const.SCREEN_HEIGHT // 2 - HUD_DIVIDER_WIDTH // 2
+        self.assertEqual(screen.get_at((5, divider_y))[:3], const.HUD_VIEWPORT_BORDER)
+        self.assertNotEqual(screen.get_at((285, 300))[:3], (0, 0, 0))
+        self.assertEqual(screen.get_at((285, panel.top - 5))[:3], (0, 0, 0))
+
+        def white_in(rect):
+            return any(
+                screen.get_at((x, y))[:3] == (255, 255, 255)
+                for x in range(rect.left, rect.right)
+                for y in range(rect.top, rect.bottom)
+            )
+
+        self.assertTrue(white_in(pygame.Rect(15, 15, 120, 30)))
+        self.assertTrue(white_in(pygame.Rect(const.SCREEN_WIDTH - 135, 15, 120, 30)))
+        self.assertFalse(white_in(pygame.Rect(15, const.SCREEN_HEIGHT - 45, 200, 30)))
+        rendered = [call.args[0] for call in render.call_args_list]
+        self.assertEqual(rendered, ["Currently Training: Orz"])
 
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect
 
+        from src.Battle.battle_draw import hud_panel_rect
+
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
-        hud_rect = pygame.Rect(40, 50, 320, 320)
+        hud_rect = pygame.Rect(40, 50, 320, 900)
         layout = BattleDrawLayout(
             arena_rect=pygame.Rect(0, 0, 1, 1),
             player1_hud_rect=hud_rect,
@@ -427,7 +443,7 @@ class BattleHudLayoutTests(unittest.TestCase):
                 ),
             )
 
-        badge = controller_badge_rect(hud_rect)
+        badge = controller_badge_rect(hud_panel_rect(hud_rect))
         content_right = hud_rect.left + (hud_rect.width + BAR_WIDTH * 2 + VIEWPORT_COLUMN_WIDTH) // 2
         self.assertEqual(badge.right, content_right)
         draw_icon.assert_called_once()
@@ -465,7 +481,11 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_HEIGHT)
 
     def test_the_ship_name_is_centred_in_the_heading_between_its_badges(self):
-        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, controller_badge_rect
+        from src.Battle.battle_draw import (
+            HUD_HEADING_HEIGHT,
+            controller_badge_rect,
+            hud_panel_rect,
+        )
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
@@ -488,11 +508,12 @@ class BattleHudLayoutTests(unittest.TestCase):
 
         draw_x_offset = (hud_rect.width - BAR_WIDTH * 2 - VIEWPORT_COLUMN_WIDTH) // 2
         viewport_centre = draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN + VIEWPORT_SIZE // 2
-        badge = controller_badge_rect(hud_rect)
+        panel = hud_panel_rect(hud_rect)
+        badge = controller_badge_rect(panel)
         white = [
             (x, y)
             for x in range(draw_x_offset + 35, badge.left)
-            for y in range(HUD_HEADING_HEIGHT)
+            for y in range(panel.top, panel.top + HUD_HEADING_HEIGHT)
             if screen.get_at((x, y))[:3] == (255, 255, 255)
         ]
         self.assertTrue(white)

@@ -21,6 +21,7 @@ from src.menu_state import ShipSelectionState
 
 from src.Battle import battle
 from src.frame_timing import PresentationClock
+from src.Objects.Ships.captain_names import assign_captain_names
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.Objects.Ships.registry import create_ship, preload_ship_ability_resources
 
@@ -109,6 +110,8 @@ def load_fleet_data(audio_service=None):
 
     player1_ships = create_player_ships(1, fleets.player1.ships)
     player2_ships = create_player_ships(2, fleets.player2.ships)
+    # No two captains in the match share a name.
+    assign_captain_names(player1_ships + player2_ships)
     return fleets.to_json_dict(), player1_ships, player2_ships
 
 
@@ -302,7 +305,6 @@ def run(
     clock = PresentationClock(Const.FPS, Const.VIDEO_FPS_MULTIPLIER)
     font = pygame.font.SysFont(None, int(Const.SCREEN_HEIGHT * 0.03))
     state_font = pygame.font.SysFont(None, int(Const.SCREEN_HEIGHT * 0.025))
-    tooltip_font = pygame.font.SysFont(None, Const.SHIP_TOOLTIP_FONT_SIZE)
     background = ui.load_background(
         Const.MENU_BG_PATH, Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT
     )
@@ -706,7 +708,6 @@ def run(
             )
             ui.draw_ship_tooltip(
                 screen,
-                tooltip_font,
                 label,
                 mouse_pos,
                 panel.slot_rect(slot_index),

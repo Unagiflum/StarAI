@@ -178,7 +178,6 @@ SELECTION_ICON_SIZE = (int(SCREEN_HEIGHT * 0.09755), int(SCREEN_HEIGHT * 0.0975)
 
 # Ship-name tooltips shared by fleet selection, the ship catalog, and battle
 # ship selection. The text color is also used for the border.
-SHIP_TOOLTIP_FONT_SIZE = int(SCREEN_HEIGHT * 0.042)
 SHIP_TOOLTIP_TEXT_COLOR = (0, 0, 0)
 SHIP_TOOLTIP_BACKGROUND_COLOR = (255, 255, 200)
 SHIP_TOOLTIP_BORDER_COLOR = (25, 25, 25)
@@ -188,6 +187,17 @@ SHIP_TOOLTIP_BORDER_WIDTH = 1
 SHIP_TOOLTIP_BORDER_RADIUS = 6
 SHIP_TOOLTIP_VERTICAL_OFFSET = SELECTION_ICON_SIZE[1] // 2
 SHIP_TOOLTIP_PADDING = (8, 5)
+# A ship's name in the fleet and ship selectors sits on a panel like UQM's
+# ship status panel: grey, darker along its top and left and lighter along
+# its right and bottom, the name in black StarCon over a lighter copy a
+# little lower (UQM's 5-bit greys 0x0A, 0x08 and 0x10).
+SHIP_NAME_PANEL_FILL = (82, 82, 82)
+SHIP_NAME_PANEL_SHADE = (66, 66, 66)
+SHIP_NAME_PANEL_LIGHT = (132, 132, 132)
+SHIP_NAME_PANEL_BEVEL = 2
+SHIP_NAME_TEXT_COLOR = (0, 0, 0)
+SHIP_NAME_TEXT_SCALE = 1.5
+SHIP_NAME_HIGHLIGHT_OFFSET = 2
 SHIP_CATALOG_COST_FONT_SIZE = 30
 SHIP_CATALOG_COST_COLOR = (255, 255, 255)
 

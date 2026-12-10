@@ -1,9 +1,9 @@
 """Training in the background, as the other screens see it.
 
 While training runs, every screen but the training screen shows a small
-cue in its lower right (above "Press Esc to Exit" in battle): "Currently
-Training: Orz". Leaving the training screen while it runs adds a notice
-above the cue for a few seconds. Drawing the cue also reads the
+cue in its lower right: "Currently Training: Orz". Leaving the training
+screen while it runs adds a notice above the cue for a few seconds, except
+in battle. Drawing the cue also reads the
 training's messages (``TrainingSession.poll``).
 
 Quitting the game goes through ``quit_game``: while training runs it asks
@@ -45,16 +45,20 @@ def cue_font():
     return _font(max(12, int(CUE_FONT_FRACTION * const.SCREEN_HEIGHT)))
 
 
-def draw_training_cue(screen, *, bottom: int | None = None) -> None:
+def draw_training_cue(
+    screen, *, bottom: int | None = None, with_notice: bool = True
+) -> None:
     """Read the training's messages and draw its cue, with any notice
-    above it, right-aligned at the screen's lower right (its bottom at
-    ``bottom`` if given). Nothing shows while no training runs."""
+    above it unless ``with_notice`` is false, right-aligned at the screen's
+    lower right (its bottom at ``bottom`` if given). Nothing shows while no
+    training runs."""
 
     session = training_session.current()
     session.poll()
+    notice = session.notice_text() if with_notice else None
     lines = [
         (text, color)
-        for text, color in ((session.notice_text(), NOTICE_COLOR), (session.cue(), CUE_COLOR))
+        for text, color in ((notice, NOTICE_COLOR), (session.cue(), CUE_COLOR))
         if text
     ]
     if not lines:

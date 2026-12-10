@@ -39,7 +39,6 @@ PICKER_CELL_COLOR = const.SHIP_PANEL_BACKGROUND_COLOR
 PICKER_BOX_COLOR = const.SHIP_BOX_BACKGROUND_COLOR
 PICKER_CELL_GAP = 3
 PICKER_BORDER_WIDTH = 5
-PICKER_TOOLTIP_FONT_SIZE = const.SHIP_TOOLTIP_FONT_SIZE
 PICKER_AI_DOT_DIAMETER = 4
 PICKER_AI_DOT_GAP = 2
 # A ship's pilots, one dot each, in the picker: its Default pilot, then the
@@ -222,7 +221,7 @@ class ShipPickerModal:
             screen_rect,
         )
 
-    def draw(self, screen, title_font, tooltip_font):
+    def draw(self, screen, title_font):
         pygame.draw.rect(screen, self.color, self.rect)
         pygame.draw.rect(screen, PICKER_BOX_COLOR, self.content_rect)
 
@@ -273,7 +272,6 @@ class ShipPickerModal:
             label = ui.format_ship_tooltip(name, ship_type, include_cost=False)
             ui.draw_ship_tooltip(
                 screen,
-                tooltip_font,
                 label,
                 mouse_pos,
                 cell_rect,
@@ -406,7 +404,6 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     font = pygame.font.SysFont(None, cost_FONT_SIZE)
     title_font = pygame.font.SysFont(None, TITLE_FONT_SIZE)
     picker_title_font = pygame.font.SysFont(None, int(const.SCREEN_HEIGHT * 0.042))
-    picker_tooltip_font = pygame.font.SysFont(None, PICKER_TOOLTIP_FONT_SIZE)
     background = ui.load_background(
         const.MENU_BG_PATH, const.SCREEN_WIDTH, const.SCREEN_HEIGHT
     )
@@ -726,7 +723,6 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 )
                 ui.draw_ship_tooltip(
                     screen,
-                    picker_tooltip_font,
                     label,
                     mouse_pos,
                     fleet.slot_rect(slot_index),
@@ -742,7 +738,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 dark_border = tuple(int(channel * 0.35) for channel in color)
                 pygame.draw.rect(screen, dark_border, fleet.rect, 3)
             if ship_picker is not None:
-                ship_picker.draw(screen, picker_title_font, picker_tooltip_font)
+                ship_picker.draw(screen, picker_title_font)
             else:
                 player_picker.draw(screen)
 
