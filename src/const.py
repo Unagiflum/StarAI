@@ -190,14 +190,19 @@ SHIP_TOOLTIP_PADDING = (8, 5)
 # A ship's name in the fleet and ship selectors sits on a panel like UQM's
 # ship status panel: grey, darker along its top and left and lighter along
 # its right and bottom, the name in black StarCon over a lighter copy a
-# little lower (UQM's 5-bit greys 0x0A, 0x08 and 0x10).
-SHIP_NAME_PANEL_FILL = (82, 82, 82)
-SHIP_NAME_PANEL_SHADE = (66, 66, 66)
-SHIP_NAME_PANEL_LIGHT = (132, 132, 132)
+# little lower. UQM's own 5-bit greys (0x0A fill, 0x08 shade, 0x10 light)
+# leave black text at under 3:1 when scaled up off its small status bar,
+# so the panel takes brighter 5-bit steps in the same order (0x13, 0x10,
+# 0x18), about 7.6:1, and a black edge sets it off from what lies behind.
+SHIP_NAME_PANEL_FILL = (156, 156, 156)
+SHIP_NAME_PANEL_SHADE = (132, 132, 132)
+SHIP_NAME_PANEL_LIGHT = (197, 197, 197)
+SHIP_NAME_PANEL_OUTLINE = (0, 0, 0)
+SHIP_NAME_PANEL_OUTLINE_WIDTH = 1
 SHIP_NAME_PANEL_BEVEL = 2
 SHIP_NAME_TEXT_COLOR = (0, 0, 0)
 SHIP_NAME_TEXT_SCALE = 1.5
-SHIP_NAME_HIGHLIGHT_OFFSET = 2
+SHIP_NAME_HIGHLIGHT_OFFSET = 1
 SHIP_CATALOG_COST_FONT_SIZE = 30
 SHIP_CATALOG_COST_COLOR = (255, 255, 255)
 

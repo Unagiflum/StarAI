@@ -127,7 +127,8 @@ def centered_text_rect(text_surface, container_rect):
 
 def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
     """Draw a ship's name in UQM's StarCon font on a panel like UQM's ship
-    status panel, below the cursor, and return its rectangle."""
+    status panel, edged in black, below the cursor, and return its
+    rectangle, edge included."""
     font = default_assets().bitmap_font(STARCON_FONT)
     scale = Const.SHIP_NAME_TEXT_SCALE
     text = font.render(label, Const.SHIP_NAME_TEXT_COLOR, scale)
@@ -139,11 +140,14 @@ def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
     lettering.blit(text, (-ink.x, -ink.y))
 
     bevel = Const.SHIP_NAME_PANEL_BEVEL
+    edge = Const.SHIP_NAME_PANEL_OUTLINE_WIDTH
     padding = (
-        Const.SHIP_TOOLTIP_PADDING[0] + bevel,
-        Const.SHIP_TOOLTIP_PADDING[1] + bevel,
+        Const.SHIP_TOOLTIP_PADDING[0] + bevel + edge,
+        Const.SHIP_TOOLTIP_PADDING[1] + bevel + edge,
     )
-    rect = tooltip_rect(lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding)
+    outer = tooltip_rect(lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding)
+    screen.fill(Const.SHIP_NAME_PANEL_OUTLINE, outer)
+    rect = outer.inflate(-2 * edge, -2 * edge)
     screen.fill(Const.SHIP_NAME_PANEL_FILL, rect)
     screen.fill(Const.SHIP_NAME_PANEL_SHADE, (rect.left, rect.top, rect.width, bevel))
     screen.fill(Const.SHIP_NAME_PANEL_SHADE, (rect.left, rect.top, bevel, rect.height))
@@ -155,8 +159,8 @@ def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
         Const.SHIP_NAME_PANEL_LIGHT,
         (rect.left + bevel, rect.bottom - bevel, rect.width - bevel, bevel),
     )
-    screen.blit(lettering, (rect.left + padding[0], rect.top + padding[1]))
-    return rect
+    screen.blit(lettering, (outer.left + padding[0], outer.top + padding[1]))
+    return outer
 
 
 def _wrapped_tooltip_lines(font, label, max_width):

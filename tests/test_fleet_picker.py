@@ -346,32 +346,65 @@ class FleetSlotTests(unittest.TestCase):
         self.assertEqual(
             screen.get_at((tooltip_rect.left - 1, tooltip_rect.top))[:3], screen_color
         )
+        # A black edge all round, the bevelled panel inside it.
+        for point in (
+            (tooltip_rect.centerx, tooltip_rect.top),
+            (tooltip_rect.left, tooltip_rect.centery),
+            (tooltip_rect.right - 1, tooltip_rect.centery),
+            (tooltip_rect.centerx, tooltip_rect.bottom - 1),
+        ):
+            self.assertEqual(screen.get_at(point)[:3], Const.SHIP_NAME_PANEL_OUTLINE)
+        panel = tooltip_rect.inflate(
+            -2 * Const.SHIP_NAME_PANEL_OUTLINE_WIDTH,
+            -2 * Const.SHIP_NAME_PANEL_OUTLINE_WIDTH,
+        )
         self.assertEqual(
-            screen.get_at((tooltip_rect.centerx, tooltip_rect.top))[:3],
+            screen.get_at((panel.centerx, panel.top))[:3],
             Const.SHIP_NAME_PANEL_SHADE,
         )
         self.assertEqual(
-            screen.get_at((tooltip_rect.left, tooltip_rect.centery))[:3],
+            screen.get_at((panel.left, panel.centery))[:3],
             Const.SHIP_NAME_PANEL_SHADE,
         )
         self.assertEqual(
-            screen.get_at((tooltip_rect.right - 1, tooltip_rect.centery))[:3],
+            screen.get_at((panel.right - 1, panel.centery))[:3],
             Const.SHIP_NAME_PANEL_LIGHT,
         )
         self.assertEqual(
-            screen.get_at((tooltip_rect.centerx, tooltip_rect.bottom - 1))[:3],
+            screen.get_at((panel.centerx, panel.bottom - 1))[:3],
             Const.SHIP_NAME_PANEL_LIGHT,
         )
         self.assertEqual(
-            screen.get_at((tooltip_rect.left + 4, tooltip_rect.top + 4))[:3],
+            screen.get_at((panel.left + 4, panel.top + 4))[:3],
             Const.SHIP_NAME_PANEL_FILL,
         )
+        # The name is drawn inside the panel, not just its black edge.
+        bevel = Const.SHIP_NAME_PANEL_BEVEL
+        lettering = panel.inflate(-2 * bevel, -2 * bevel)
         inside = [
             screen.get_at((x, y))[:3]
-            for x in range(tooltip_rect.left, tooltip_rect.right)
-            for y in range(tooltip_rect.top, tooltip_rect.bottom)
+            for x in range(lettering.left, lettering.right)
+            for y in range(lettering.top, lettering.bottom)
         ]
         self.assertIn(Const.SHIP_NAME_TEXT_COLOR, inside)
+
+    def test_ship_tooltip_text_stands_out_from_its_panel(self):
+        def luminance(colour):
+            def linear(channel):
+                c = channel / 255
+                return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+            r, g, b = (linear(channel) for channel in colour[:3])
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        lighter, darker = sorted(
+            (
+                luminance(Const.SHIP_NAME_PANEL_FILL),
+                luminance(Const.SHIP_NAME_TEXT_COLOR),
+            ),
+            reverse=True,
+        )
+        self.assertGreaterEqual((lighter + 0.05) / (darker + 0.05), 4.5)
 
     def test_visible_text_is_vertically_centered(self):
         font = pygame.font.SysFont(None, 40)
