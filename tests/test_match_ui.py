@@ -455,20 +455,18 @@ class BattleHudLayoutTests(unittest.TestCase):
                 badge = controller_badge_rect(hud_rect)
                 self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P2_COLOR)
 
-    def test_the_heading_and_name_sit_above_the_viewport(self):
-        from src.Battle.battle_draw import (
-            HUD_HEADING_HEIGHT,
-            HUD_NAME_HEIGHT,
-            controller_badge_rect,
-        )
+    def test_the_heading_sits_above_the_viewport(self):
+        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, controller_badge_rect
 
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
         badge = controller_badge_rect(hud_rect)
         self.assertLessEqual(badge.bottom, HUD_HEADING_HEIGHT)
         self.assertGreaterEqual(badge.top, 0)
-        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_HEIGHT + HUD_NAME_HEIGHT)
+        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_HEIGHT)
 
-    def test_the_ship_name_is_drawn_directly_over_the_viewport(self):
+    def test_the_ship_name_is_centred_in_the_heading_between_its_badges(self):
+        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, controller_badge_rect
+
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
         ship = self._ship(1)
@@ -489,24 +487,47 @@ class BattleHudLayoutTests(unittest.TestCase):
             )
 
         draw_x_offset = (hud_rect.width - BAR_WIDTH * 2 - VIEWPORT_COLUMN_WIDTH) // 2
-        viewport = pygame.Rect(
-            draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN,
-            HUD_TOP_HEIGHT,
-            VIEWPORT_SIZE,
-            VIEWPORT_SIZE,
-        )
-        from src.Battle.battle_draw import HUD_NAME_HEIGHT
-
-        name_row = pygame.Rect(viewport.left, viewport.top - HUD_NAME_HEIGHT, viewport.width, HUD_NAME_HEIGHT)
+        viewport_centre = draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN + VIEWPORT_SIZE // 2
+        badge = controller_badge_rect(hud_rect)
         white = [
             (x, y)
-            for x in range(name_row.left, name_row.right)
-            for y in range(name_row.top, name_row.bottom)
+            for x in range(draw_x_offset + 35, badge.left)
+            for y in range(HUD_HEADING_HEIGHT)
             if screen.get_at((x, y))[:3] == (255, 255, 255)
         ]
         self.assertTrue(white)
         xs = [x for x, _ in white]
-        self.assertLessEqual(abs((min(xs) + max(xs)) / 2 - viewport.centerx), 2)
+        self.assertLessEqual(abs((min(xs) + max(xs)) / 2 - viewport_centre), 2)
+        self.assertLess(max(xs), badge.left)
+
+    def test_every_ship_name_fits_the_heading_in_one_size(self):
+        from src.Battle.battle_draw import (
+            _heading_name_room,
+            _name_font,
+            _name_font_and_size,
+        )
+        from src.Objects.Ships.catalog import SHIP_DEFINITIONS
+
+        width, height = _heading_name_room()
+        sizes = {_name_font_and_size(name)[1] for name in SHIP_DEFINITIONS}
+        self.assertEqual(len(sizes), 1)
+        widest = max(
+            _name_font(name).render(name, True, (255, 255, 255)).get_bounding_rect().width
+            for name in SHIP_DEFINITIONS
+        )
+        self.assertLessEqual(widest, width)
+        bigger = pygame.font.SysFont(None, sizes.pop() + 1)
+        self.assertTrue(
+            any(
+                bigger.render(name, True, (255, 255, 255)).get_bounding_rect().width > width
+                or bigger.render(name, True, (255, 255, 255)).get_bounding_rect().height > height
+                for name in SHIP_DEFINITIONS
+            )
+        )
+        # A name longer than any ship's is set smaller rather than overflow.
+        long_name = "A Name Longer Than Any Ship's"
+        bounds = _name_font(long_name).render(long_name, True, (255, 255, 255)).get_bounding_rect()
+        self.assertLessEqual(bounds.width, width)
 
     def test_the_status_light_sits_in_the_heading_over_the_crew_bar(self):
         from src.Battle.battle_draw import HUD_HEADING_HEIGHT, _draw_heading_indicator

@@ -24,6 +24,7 @@ from src.Battle.effects import BattleEffect
 from src.Objects.object import ThrustMarker
 from src.Objects.Space.space_obj import Asteroid, Planet, Star
 from src.Objects.Ships.ability import Ability
+from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.Objects.Ships.space_ship import SpaceShip
 
 DISPLAY_STAR_SEED = 314159
@@ -40,13 +41,13 @@ VIEWPORT_COLUMN_WIDTH = (
 HUD_FILL = (0, 0, 0)
 HUD_BOTTOM_PADDING = 20
 # Over the viewport: a heading with the ship's status light on the left, who
-# plays on the right and boarded marines between them; then the ship's name.
+# plays on the right and the ship's name between them. Under it, limpets on
+# the left and boarded marines on the right.
 HUD_HEADING_HEIGHT = 48
-HUD_NAME_HEIGHT = 26
-HUD_NAME_FONT_SIZE = 28
-HUD_TOP_HEIGHT = HUD_HEADING_HEIGHT + HUD_NAME_HEIGHT
-HUD_HEADING_GAP = 6
-MARINE_REGION_HEIGHT = 20
+HUD_TOP_HEIGHT = HUD_HEADING_HEIGHT
+HUD_HEADING_GAP = 10
+# Space kept above and below the name's letters.
+HUD_NAME_MARGIN = 6
 HUD_INSTRUCTION_FONT_SIZE = 30
 HUD_INSTRUCTION_MARGIN = 20
 HUD_BADGE_SIZE = 35
@@ -687,28 +688,29 @@ def _draw_player_hud(
             HUD_FILL,
         )
 
-    _draw_ship_name(panel_surface, live_ship or ship_to_track, dest_rect)
+    _draw_ship_name(panel_surface, live_ship or ship_to_track, draw_x_offset)
     if live_ship:
-        indicator_right = _draw_heading_indicator(panel_surface, live_ship, draw_x_offset)
-        marines_left = indicator_right + HUD_HEADING_GAP
-        marines_right = (
-            draw_x_offset + _TOTAL_WIDTH - HUD_CONTROLLER_BADGE_SIZE - HUD_HEADING_GAP
+        _draw_heading_indicator(panel_surface, live_ship, draw_x_offset)
+        # Under the viewport: limpets from its left edge, marines from its
+        # right; marines past its middle become one icon and a count.
+        draw_limpet_count(
+            panel_surface,
+            live_ship,
+            dest_rect.left,
+            local_base_y,
+            dest_rect.width,
+            HUD_BOTTOM_PADDING,
+            align="left",
         )
         draw_boarded_marine_icons(
             panel_surface,
             live_ship,
-            marines_left,
-            (HUD_HEADING_HEIGHT - MARINE_REGION_HEIGHT) // 2,
-            marines_right - marines_left,
-            MARINE_REGION_HEIGHT,
-        )
-        draw_limpet_count(
-            panel_surface,
-            live_ship,
-            draw_x_offset,
+            dest_rect.left,
             local_base_y,
-            _TOTAL_WIDTH,
+            dest_rect.width,
             HUD_BOTTOM_PADDING,
+            align="right",
+            count_over=dest_rect.width // 2,
         )
 
     previous_clip = screen.get_clip()
@@ -718,26 +720,80 @@ def _draw_player_hud(
     screen.set_clip(previous_clip)
 
 
-_name_font = None
+_name_fonts = {}
 
 
-def _draw_ship_name(panel_surface, ship, viewport_rect):
-    """The ship's name, centred directly over its viewport."""
+def _heading_name_room():
+    """The heading's room for the name: its width between the status light
+    and who plays, kept the same on both sides so the name centres over
+    the viewport, and the height its letters may take."""
+
+    side = max(HUD_CONTROLLER_BADGE_SIZE, *_status_light_sizes()) + HUD_HEADING_GAP
+    return _TOTAL_WIDTH - 2 * side, HUD_HEADING_HEIGHT - 2 * HUD_NAME_MARGIN
+
+
+def _status_light_sizes():
+    return tuple(
+        definition.circle_size
+        for definition in SHIP_DEFINITIONS.values()
+        if getattr(definition, "circle_size", None)
+    ) or (0,)
+
+
+def _name_font(name):
+    """The largest font in which every ship's name fits the heading; for a
+    name not in the catalog, that font or a smaller one it fits."""
+
+    return _name_font_and_size(name)[0]
+
+
+def _name_font_and_size(name):
+    key = None if name in SHIP_DEFINITIONS else name
+    fitted = _name_fonts.get(key)
+    if fitted is None:
+        if key is None:
+            fitted = _fitted_font(tuple(SHIP_DEFINITIONS), HUD_HEADING_HEIGHT * 2)
+        else:
+            catalog_size = _name_font_and_size(next(iter(SHIP_DEFINITIONS)))[1]
+            fitted = _fitted_font((name,), catalog_size)
+        _name_fonts[key] = fitted
+    return fitted
+
+
+def _fitted_font(texts, largest):
+    """The largest font, and its size, in which ``texts`` all fit."""
+
+    width, height = _heading_name_room()
+    for size in range(largest, HUD_BADGE_MIN_FONT_SIZE, -1):
+        font = pygame.font.SysFont(None, size)
+        if all(_painted_fits(font, text, width, height) for text in texts):
+            return font, size
+    return pygame.font.SysFont(None, HUD_BADGE_MIN_FONT_SIZE), HUD_BADGE_MIN_FONT_SIZE
+
+
+def _painted_fits(font, text, width, height):
+    bounds = font.render(text, True, ui.WHITE).get_bounding_rect()
+    return bounds.width <= width and bounds.height <= height
+
+
+def _draw_ship_name(panel_surface, ship, content_left):
+    """The ship's name in the heading, centred over the viewport."""
 
     name = getattr(ship, "name", None)
     if not isinstance(name, str) or not name:
         return
-    global _name_font
-    if _name_font is None:
-        _name_font = pygame.font.SysFont(None, HUD_NAME_FONT_SIZE)
-    text = _name_font.render(name, True, ui.WHITE)
-    row = pygame.Rect(
-        viewport_rect.left,
-        viewport_rect.top - HUD_NAME_HEIGHT,
-        viewport_rect.width,
-        HUD_NAME_HEIGHT,
+    font = _name_font(name)
+    text = font.render(name, True, ui.WHITE)
+    # Centred on its capitals, so names with and without descenders line up.
+    capitals = font.render("H", True, ui.WHITE).get_bounding_rect()
+    centre_x = content_left + _TOTAL_WIDTH // 2
+    panel_surface.blit(
+        text,
+        (
+            centre_x - text.get_bounding_rect().centerx,
+            HUD_HEADING_HEIGHT // 2 - capitals.centery,
+        ),
     )
-    panel_surface.blit(text, ui.centered_text_rect(text, row))
 
 
 def _draw_heading_indicator(panel_surface, ship, left):

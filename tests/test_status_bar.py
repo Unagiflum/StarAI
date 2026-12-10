@@ -14,6 +14,7 @@ pygame.display.set_mode((1, 1))
 
 from src.Battle.status_bar import (
     _draw_indicator_fraction,
+    draw_boarded_marine_icons,
     draw_limpet_count,
     draw_special_indicator,
 )
@@ -59,6 +60,57 @@ class LimpetStatusTests(unittest.TestCase):
 
         screen.blit.assert_not_called()
         self.resources.ability.assert_not_called()
+
+
+class AlignedStatusTests(unittest.TestCase):
+    def _marines(self, count, icon):
+        return SimpleNamespace(
+            boarded_marines=tuple(
+                SimpleNamespace(currently_alive=True, is_boarded=True, hud_sprite=icon)
+                for _ in range(count)
+            )
+        )
+
+    def test_limpets_sit_against_the_left_edge(self):
+        icon = pygame.Surface((12, 12), pygame.SRCALPHA)
+        resources = mock.Mock()
+        resources.ability.return_value = SimpleNamespace(sprites=(icon,))
+        ship = SimpleNamespace(limpets_attached=2, resources=resources)
+        screen = mock.Mock()
+
+        draw_limpet_count(screen, ship, 40, 100, 200, 20, align="left")
+
+        self.assertEqual(screen.blit.call_args_list[0].args[1][0], 40)
+
+    def test_marines_sit_against_the_right_edge(self):
+        icon = pygame.Surface((10, 10), pygame.SRCALPHA)
+        screen = mock.Mock()
+
+        draw_boarded_marine_icons(
+            screen, self._marines(3, icon), 40, 100, 200, 20, align="right", count_over=100
+        )
+
+        xs = [call.args[1][0] for call in screen.blit.call_args_list]
+        self.assertEqual(len(xs), 3)
+        self.assertEqual(xs[-1] + 10, 240)
+
+    def test_marines_past_the_middle_become_a_count(self):
+        icon = pygame.Surface((10, 10), pygame.SRCALPHA)
+        screen = mock.Mock()
+        text = pygame.Surface((14, 10), pygame.SRCALPHA)
+
+        with mock.patch(
+            "src.Battle.status_bar._get_limpet_counter_font"
+        ) as get_font:
+            get_font.return_value.render.return_value = text
+            draw_boarded_marine_icons(
+                screen, self._marines(9, icon), 40, 100, 200, 20, align="right", count_over=100
+            )
+
+        get_font.return_value.render.assert_called_once_with("x9", True, (255, 255, 255))
+        icon_call, text_call = screen.blit.call_args_list
+        self.assertIs(icon_call.args[0], icon)
+        self.assertEqual(text_call.args[1][0] + text.get_width(), 240)
 
 
 class SpecialIndicatorTests(unittest.TestCase):

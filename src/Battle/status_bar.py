@@ -439,32 +439,33 @@ def _get_limpet_counter_font():
     return _limpet_counter_font
 
 
-def draw_limpet_count(
-    screen, ship, base_x, top_y, total_width, region_height=20
-):
-    """Draw the active ship form's limpet count centered in a HUD region."""
-    count = getattr(ship, "limpets_attached", 0)
-    if count <= 0:
-        return
+def _height_capped(icon):
+    """``icon``, scaled down to the status row's height if taller."""
+    if icon.get_height() <= MAX_STATUS_ICON_HEIGHT:
+        return icon
+    scale = MAX_STATUS_ICON_HEIGHT / icon.get_height()
+    return _get_scaled_icon(
+        icon,
+        max(1, int(icon.get_width() * scale)),
+        MAX_STATUS_ICON_HEIGHT,
+    )
 
-    limpet_sprites = ship.resources.ability("VuxA2").sprites
-    if not limpet_sprites:
-        return
 
-    icon = limpet_sprites[0]
-    if icon.get_height() > MAX_STATUS_ICON_HEIGHT:
-        scale = MAX_STATUS_ICON_HEIGHT / icon.get_height()
-        icon = _get_scaled_icon(
-            icon,
-            max(1, int(icon.get_width() * scale)),
-            MAX_STATUS_ICON_HEIGHT,
-        )
+def _aligned_x(base_x, total_width, content_width, align):
+    if align == "left":
+        return base_x
+    if align == "right":
+        return base_x + total_width - content_width
+    return base_x + (total_width - content_width) // 2
 
+
+def _draw_icon_count(screen, icon, count, base_x, top_y, total_width, region_height, align):
+    """``icon`` followed by "x``count``", placed in a HUD region."""
     count_text = _get_limpet_counter_font().render(
         f"x{count}", True, LIMPET_COUNTER_COLOR
     )
     content_width = icon.get_width() + LIMPET_COUNTER_GAP + count_text.get_width()
-    content_x = base_x + (total_width - content_width) // 2
+    content_x = _aligned_x(base_x, total_width, content_width, align)
 
     screen.blit(
         icon,
@@ -479,9 +480,45 @@ def draw_limpet_count(
     )
 
 
-def draw_boarded_marine_icons(
-    screen, ship, base_x, top_y, total_width, region_height=20
+def draw_limpet_count(
+    screen, ship, base_x, top_y, total_width, region_height=20, *, align="center"
 ):
+    """Draw the active ship form's limpet count in a HUD region, centred or
+    against its ``align`` edge."""
+    count = getattr(ship, "limpets_attached", 0)
+    if count <= 0:
+        return
+
+    limpet_sprites = ship.resources.ability("VuxA2").sprites
+    if not limpet_sprites:
+        return
+
+    _draw_icon_count(
+        screen,
+        _height_capped(limpet_sprites[0]),
+        count,
+        base_x,
+        top_y,
+        total_width,
+        region_height,
+        align,
+    )
+
+
+def draw_boarded_marine_icons(
+    screen,
+    ship,
+    base_x,
+    top_y,
+    total_width,
+    region_height=20,
+    *,
+    align="center",
+    count_over=None,
+):
+    """One icon per boarded marine, centred or against the region's
+    ``align`` edge. Past ``count_over`` pixels the row becomes one icon and
+    a count; without it, a row too wide for the region is scaled down."""
     status_marines = tuple(getattr(ship, "boarded_marines", ()))
     marines = [
         marine
@@ -493,6 +530,22 @@ def draw_boarded_marine_icons(
 
     gap = 2
     icons = [marine.hud_sprite for marine in marines]
+
+    if count_over is not None:
+        capped = [_height_capped(icon) for icon in icons]
+        row_width = sum(icon.get_width() for icon in capped) + gap * (len(capped) - 1)
+        if row_width > count_over:
+            _draw_icon_count(
+                screen,
+                capped[0],
+                len(capped),
+                base_x,
+                top_y,
+                total_width,
+                region_height,
+                align,
+            )
+            return
 
     raw_width = sum(icon.get_width() for icon in icons) + gap * (len(icons) - 1)
 
@@ -522,7 +575,7 @@ def draw_boarded_marine_icons(
         len(scaled_icons) - 1
     )
 
-    current_x = base_x + (total_width - total_icons_width) // 2
+    current_x = _aligned_x(base_x, total_width, total_icons_width, align)
     for icon in scaled_icons:
         icon_y = top_y + (region_height - icon.get_height()) // 2
         screen.blit(icon, (current_x, icon_y))
