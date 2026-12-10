@@ -86,7 +86,7 @@ class PlayerTypeButtonTests(unittest.TestCase):
         self.assertEqual((button.value, button.shown), ("user", "user"))
 
     def test_every_label_fits_beside_its_pictogram_on_the_fleet_screen(self):
-        font = pygame.font.SysFont(None, cost_FONT_SIZE)
+        font = ui.uqm_font(cost_FONT_SIZE)
         rect = player_control_rects(0)["ai"]
         button = PlayerTypeButton(*rect, available={"default", "user"})
         for controller in PLAYER_TYPE_CONTROLLERS:
@@ -96,12 +96,14 @@ class PlayerTypeButtonTests(unittest.TestCase):
                 self.assertLessEqual(button.icon_rect().bottom, rect.bottom)
 
     def test_a_label_too_wide_is_set_smaller(self):
-        font = pygame.font.SysFont(None, cost_FONT_SIZE)
+        font = ui.uqm_font(cost_FONT_SIZE)
         button = PlayerTypeButton(0, 0, 150, 54, initial_state="user", available={"user"})
 
         smaller = button.label_font(font)
 
         self.assertIsNot(smaller, font)
+        self.assertLess(smaller.point_size, font.point_size)
+        self.assertIs(smaller.font, font.font)
         self.assertLessEqual(smaller.size(button.text)[0], button.text_room().width)
 
 

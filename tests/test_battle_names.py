@@ -112,7 +112,42 @@ class BitmapFontTests(unittest.TestCase):
                     self.assertLess(partial, 0.4 * smeared)
 
 
+class SizedFontTests(unittest.TestCase):
+    def test_stands_in_for_pygames_default_font_at_the_same_capital_height(self):
+        from src.UI import ui
+
+        for size in (23, 28, 40, 76):
+            with self.subTest(size=size):
+                uqm = ui.uqm_font(size)
+                default = pygame.font.SysFont(None, size)
+                capital = lambda font: font.render("H", True, (255, 255, 255)).get_bounding_rect().height
+                self.assertLessEqual(abs(capital(uqm) - capital(default)), 1)
+                self.assertIs(ui.uqm_font(size), uqm)
+                self.assertEqual(uqm.point_size, size)
+
+    def test_measures_what_it_renders(self):
+        from src.UI import ui
+
+        font = ui.uqm_font(30)
+        for text in ("Cancel", "Player 1: 21 Ships, Cost: 354", "x"):
+            with self.subTest(text=text):
+                self.assertEqual(font.render(text, True, (255, 255, 255)).get_size(), font.size(text))
+        self.assertEqual(font.get_height(), font.size("H")[1])
+        self.assertGreater(font.get_linesize(), font.get_height())
+        on_grey = font.render("Cancel", True, (255, 255, 255), (60, 60, 60))
+        self.assertEqual(tuple(on_grey.get_at((0, on_grey.get_height() - 1))), (60, 60, 60, 255))
+
+
 class BattleFontAssetTests(unittest.TestCase):
+    def test_starcon_sets_its_full_stop_and_comma_on_the_line(self):
+        # The HD pictures draw them halfway up the letters; UQM's StarCon
+        # sets them on the line the capitals stand on.
+        font = AssetManager().bitmap_font("StarCon")
+        line = font.glyphs["H"].get_bounding_rect().bottom
+        self.assertEqual(font.glyphs["."].get_bounding_rect().bottom, line)
+        self.assertEqual(font.glyphs[","].get_bounding_rect().bottom, line + 1)
+        self.assertGreater(font.glyphs[","].get_bounding_rect().top, font.glyphs["H"].get_bounding_rect().centery)
+
     def test_battle_fonts_have_every_printable_ascii_character(self):
         assets = AssetManager()
         for font_name in BITMAP_FONT_NAMES:

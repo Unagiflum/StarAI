@@ -145,13 +145,11 @@ def _letter_glyph(letter, height) -> pygame.Surface:
 # Inside the selector button: the pictogram's margin, and the gap after it.
 SELECTOR_PADDING = 6
 SELECTOR_TEXT_GAP = 8
-_label_fonts = {}
 
 
 def _label_font(size):
-    if size not in _label_fonts:
-        _label_fonts[size] = pygame.font.SysFont(None, size)
-    return _label_fonts[size]
+    """UQM's StarCon font, standing in for pygame's default at ``size``."""
+    return ui.uqm_font(size)
 
 
 class PlayerTypeButton(ui_button.Button):
@@ -247,14 +245,14 @@ class PlayerTypeButton(ui_button.Button):
         )
 
     def label_font(self, font):
-        """``font``, or a smaller one if the label doesn't fit beside the
-        pictogram."""
+        """``font`` (a ``ui.uqm_font``), or a smaller one if the label
+        doesn't fit beside the pictogram."""
 
         room = self.text_room().width
         width = font.size(self.text)[0]
         if width <= room:
             return font
-        size = max(1, int(font.get_height() * room / width))
+        size = max(1, int(font.point_size * room / width))
         while size > 1 and _label_font(size).size(self.text)[0] > room:
             size -= 1
         return _label_font(size)

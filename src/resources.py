@@ -11,11 +11,11 @@ import pygame
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
-from src.UI.bitmap_font import BitmapFont
+from src.UI.bitmap_font import STARCON_ON_THE_LINE, BitmapFont, seated_on_the_line
 
 _PLACEHOLDER_COLOR = (255, 0, 255, 200)
-# UQM's battle fonts, in src/Fonts: StarCon for ship names, Tiny for
-# captains' names.
+# UQM's fonts, in src/Fonts: StarCon for ship names and the Play Game
+# screens' text, Tiny for captains' names.
 STARCON_FONT = "StarCon"
 TINY_FONT = "Tiny"
 BITMAP_FONT_NAMES = (STARCON_FONT, TINY_FONT)
@@ -291,6 +291,8 @@ class AssetManager:
                     glyphs[chr(int(path.stem, 16))] = self._image(path)
                 if not glyphs:
                     raise FileNotFoundError("no glyphs")
+                if font_name == STARCON_FONT:
+                    glyphs = seated_on_the_line(glyphs, STARCON_ON_THE_LINE)
             except (pygame.error, OSError, ValueError) as error:
                 self._asset_errors.append(
                     AssetError("font", font_name, str(folder), str(error))

@@ -303,8 +303,9 @@ def run(
     player2_ai=None,
 ):
     clock = PresentationClock(Const.FPS, Const.VIDEO_FPS_MULTIPLIER)
-    font = pygame.font.SysFont(None, int(Const.SCREEN_HEIGHT * 0.03))
-    state_font = pygame.font.SysFont(None, int(Const.SCREEN_HEIGHT * 0.025))
+    # All the screen's text is in UQM's StarCon font but the training cue.
+    font = ui.uqm_font(int(Const.SCREEN_HEIGHT * 0.03))
+    state_font = ui.uqm_font(int(Const.SCREEN_HEIGHT * 0.025))
     background = ui.load_background(
         Const.MENU_BG_PATH, Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT
     )
@@ -613,7 +614,13 @@ def run(
             if " - " in title
             else TITLE_FONT_SIZE
         )
-        ui.draw_title(screen, title, title_size, int(0.05 * Const.SCREEN_HEIGHT))
+        ui.draw_title(
+            screen,
+            title,
+            title_size,
+            int(0.05 * Const.SCREEN_HEIGHT),
+            font=ui.uqm_font(title_size),
+        )
 
         mouse_pos = pygame.mouse.get_pos()
         hovered_slots = {}

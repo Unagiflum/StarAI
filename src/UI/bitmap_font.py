@@ -51,6 +51,31 @@ def outline_scaled(surface, size):
     return scaled
 
 
+# The HD StarCon set draws its full stop and comma halfway up the letters,
+# where UQM's own StarCon sets them on the line the capitals stand on, the
+# comma's tail just below: how many pixels below the line each ends.
+STARCON_ON_THE_LINE = {".": 0, ",": 1}
+
+
+def seated_on_the_line(glyphs, below_the_line):
+    """glyphs with each character in below_the_line moved down so its ink
+    ends that many pixels below the line the capital H stands on."""
+    capital = glyphs.get("H")
+    if capital is None:
+        return dict(glyphs)
+    line = capital.get_bounding_rect().bottom
+    seated = dict(glyphs)
+    for char, below in below_the_line.items():
+        glyph = glyphs.get(char)
+        ink = glyph.get_bounding_rect() if glyph is not None else None
+        if not ink:
+            continue
+        moved = pygame.Surface(glyph.get_size(), pygame.SRCALPHA)
+        moved.blit(glyph, (0, line + below - ink.bottom))
+        seated[char] = moved
+    return seated
+
+
 class BitmapFont:
     def __init__(self, glyphs, spacing=LETTER_SPACING):
         self.glyphs = dict(glyphs)
@@ -127,3 +152,35 @@ def _coloured(shape, colour):
     surface = shape.copy()
     surface.fill((*colour[:3], 255), special_flags=pygame.BLEND_RGBA_MULT)
     return surface
+
+
+class SizedFont:
+    """A BitmapFont at one size, standing in for a ``pygame.font.Font``
+    with the calls the menus make: render, size, get_height and
+    get_linesize. Rendered text is the font's own, cached: draw it, don't
+    change it."""
+
+    def __init__(self, font, scale, point_size=None):
+        self.font = font
+        self.scale = scale
+        # The pygame font size this one stands in for, where it has one.
+        self.point_size = point_size
+
+    def render(self, text, antialias=True, color=(255, 255, 255), background=None):
+        surface = self.font.render(text, color, self.scale)
+        if background is None:
+            return surface
+        filled = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        filled.fill(background)
+        filled.blit(surface, (0, 0))
+        return filled
+
+    def size(self, text):
+        return (max(1, round(self.font.width(text) * self.scale)), self.get_height())
+
+    def get_height(self):
+        return max(1, round(self.font.height * self.scale))
+
+    def get_linesize(self):
+        # A quarter of the letters' height between lines.
+        return round(self.get_height() * 1.25)

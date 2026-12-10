@@ -1,6 +1,7 @@
 import pygame
 import src.const as Const
 from src.resources import STARCON_FONT, default_assets
+from src.UI.bitmap_font import SizedFont
 from src.audio import compatibility_audio_service
 
 button_spaceH = int(Const.SCREEN_WIDTH * 0.005)
@@ -81,9 +82,30 @@ def monospace_font(size, bold=False):
     return font
 
 
-def draw_title(screen, text, font_size=40, y_pos=50):
-    """Utility function to draw a centered title with consistent styling"""
-    font = pygame.font.SysFont(None, font_size)
+# pygame's default font's capitals stand half its size tall; UQM's text
+# stands in for it at the same capital height.
+_DEFAULT_FONT_CAPITALS_PER_SIZE = 0.5
+_uqm_fonts = {}
+
+
+def uqm_font(size, face=STARCON_FONT):
+    """UQM's font (StarCon unless ``face`` says otherwise) sized to stand in
+    for ``pygame.font.SysFont(None, size)``: its capitals as tall."""
+    key = (int(size), face)
+    font = _uqm_fonts.get(key)
+    if font is None:
+        bitmap = default_assets().bitmap_font(face)
+        capitals = bitmap.capitals().height or 1
+        scale = key[0] * _DEFAULT_FONT_CAPITALS_PER_SIZE / capitals
+        font = SizedFont(bitmap, scale, point_size=key[0])
+        _uqm_fonts[key] = font
+    return font
+
+
+def draw_title(screen, text, font_size=40, y_pos=50, font=None):
+    """Draw a title centred across the screen at ``y_pos``, in ``font`` or
+    pygame's default font at ``font_size``."""
+    font = font or pygame.font.SysFont(None, font_size)
     title_surf = font.render(text, True, WHITE)
     title_rect = title_surf.get_rect(center=(screen.get_width() // 2, y_pos))
     screen.blit(title_surf, title_rect)

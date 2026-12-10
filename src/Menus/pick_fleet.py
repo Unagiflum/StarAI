@@ -47,15 +47,16 @@ PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
 }
-# The player selector is wide enough for "Player: AI, User-Trained" beside
-# its pictogram; the ship screen puts its own there, at the same width.
+# The player selector is wide enough for "Player: AI, User-Trained" in
+# StarCon beside its pictogram; the ship screen puts its own there, at the
+# same width.
 FLEET_CONTROL_WEIGHTS = {
-    "ai": 44,
+    "ai": 47,
     "one_of_each": 16,
     "2x": 9,
     "4x": 9,
     "fill": 9,
-    "clear": 13,
+    "clear": 10,
 }
 
 
@@ -199,7 +200,7 @@ class ShipPickerModal:
             )
             for name, definition in ships_data.items()
         ]
-        self.cost_font = pygame.font.SysFont(None, const.SHIP_CATALOG_COST_FONT_SIZE)
+        self.cost_font = ui.uqm_font(const.SHIP_CATALOG_COST_FONT_SIZE)
 
     def ship_at_pos(self, pos):
         for index, ship in enumerate(self.ships):
@@ -401,9 +402,10 @@ def load_fleets(left_fleet, right_fleet, fleet_sprites, ships_data):
 def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     """Run the Pick Fleet module."""
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
-    font = pygame.font.SysFont(None, cost_FONT_SIZE)
-    title_font = pygame.font.SysFont(None, TITLE_FONT_SIZE)
-    picker_title_font = pygame.font.SysFont(None, int(const.SCREEN_HEIGHT * 0.042))
+    # All the screen's text is in UQM's StarCon font but the training cue.
+    font = ui.uqm_font(cost_FONT_SIZE)
+    title_font = ui.uqm_font(TITLE_FONT_SIZE)
+    picker_title_font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.042))
     background = ui.load_background(
         const.MENU_BG_PATH, const.SCREEN_WIDTH, const.SCREEN_HEIGHT
     )
@@ -698,6 +700,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             "Players: Pick your Fleets",
             TITLE_FONT_SIZE,
             int(0.05 * const.SCREEN_HEIGHT),
+            font=title_font,
         )
 
         for controls in control_groups:

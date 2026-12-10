@@ -22,7 +22,9 @@ from src.Menus.pick_fleet import (
     PICKER_CELL_GAP,
     PICKER_PILOT_DOT_COLORS,
     ShipPickerModal,
+    cost_FONT_SIZE,
     fleet_control_rects,
+    player_control_rects,
 )
 from src.Menus.pick_ship import (
     ShipSelectionAutomation,
@@ -703,6 +705,19 @@ class FleetControlLayoutTests(unittest.TestCase):
         self.assertEqual(rects["clear"].right, left + width)
         for previous, current in zip(rects.values(), tuple(rects.values())[1:]):
             self.assertEqual(current.left - previous.right, gap)
+
+    def test_each_controls_label_fits_its_button_in_starcon(self):
+        font = ui.uqm_font(cost_FONT_SIZE)
+        rects = player_control_rects(0)
+        for name, label in (
+            ("one_of_each", "1 of Each"),
+            ("2x", "2x"),
+            ("4x", "4x"),
+            ("fill", "Fill"),
+            ("clear", "Clear"),
+        ):
+            with self.subTest(control=name):
+                self.assertLessEqual(font.size(label)[0] + 8, rects[name].width)
 
 
 class UniformScalingTests(unittest.TestCase):
