@@ -35,9 +35,9 @@ MINOR_COLOR = (255, 255, 255, round(0.20 * 255))
 MINOR_SPACING = 6
 AXIS_COLOR = (215, 215, 225)
 GUIDE_COLOR = (170, 170, 180)
-# The line joining the dots, smoothed, see-through.
+# The line joining the dots, smoothed and opaque, over the value lines and
+# the zero line.
 TRAIL_COLOR = (150, 200, 255)
-TRAIL_ALPHA = round(0.65 * 255)
 TRAIL_WIDTH = 4
 # The line is drawn this many times larger, then shrunk smoothly.
 TRAIL_SUPERSAMPLE = 3
@@ -159,9 +159,8 @@ def circle_sprite(radius: int, color: tuple, *, border: int = 0, width: int = 0)
 def trail_layer(area: pygame.Rect, centres) -> pygame.Surface:
     """The line joining ``centres`` over ``area``: drawn solid
     ``TRAIL_SUPERSAMPLE`` times larger, with round joints, then shrunk
-    smoothly, which smooths its edges, and made see-through as a whole, so
-    overlaps don't darken. Its clear pixels carry the line's colour, so the
-    edges don't darken as they fade."""
+    smoothly, which smooths its edges; opaque inside. Its clear pixels carry
+    the line's colour, so the edges don't darken as they fade."""
 
     scale = TRAIL_SUPERSAMPLE
     large = pygame.Surface((area.width * scale, area.height * scale), pygame.SRCALPHA)
@@ -172,9 +171,7 @@ def trail_layer(area: pygame.Rect, centres) -> pygame.Surface:
         pygame.draw.lines(large, (*TRAIL_COLOR, 255), False, points, width)
     for point in points:
         pygame.draw.circle(large, (*TRAIL_COLOR, 255), point, width / 2)
-    layer = pygame.transform.smoothscale(large, area.size)
-    layer.set_alpha(TRAIL_ALPHA)
-    return layer
+    return pygame.transform.smoothscale(large, area.size)
 
 
 class HistoryChart:
@@ -315,7 +312,8 @@ class HistoryChart:
 
     def _draw_trail(self, surface, area, centres):
         """The line joining the dots, ``TRAIL_WIDTH`` wide, smoothed and
-        see-through (``trail_layer``), kept until the dots move."""
+        opaque (``trail_layer``), kept until the dots move. Drawn after the
+        value lines and the zero line, so it covers them."""
 
         key = (tuple(area), tuple((round(x, 1), round(y, 1)) for x, y in centres))
         if self._trail is None or self._trail[0] != key:

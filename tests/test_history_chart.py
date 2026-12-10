@@ -39,12 +39,12 @@ class HistoryChartTests(unittest.TestCase):
         for step, minor in ((0.5, 0.1), (0.2, 0.05), (0.1, 0.02), (0.25, 0.05), (1.0, 0.2), (2.0, 0.5)):
             self.assertAlmostEqual(history_chart.minor_step(step), minor)
 
-    def test_the_joining_line_is_drawn_smooth_and_see_through(self):
+    def test_the_joining_line_is_drawn_smooth_and_opaque(self):
         surface = pygame.Surface((60, 60))
         area = pygame.Rect(0, 0, 60, 60)
         surface.blit(history_chart.trail_layer(area, [(5.0, 30.0), (55.0, 30.0)]), (0, 0))
         middle = surface.get_at((30, 30))[:3]
-        expected = tuple(round(channel * history_chart.TRAIL_ALPHA / 255) for channel in history_chart.TRAIL_COLOR)
+        expected = history_chart.TRAIL_COLOR
         self.assertTrue(all(abs(a - b) <= 5 for a, b in zip(middle, expected)), middle)
         self.assertEqual(surface.get_at((30, 40))[:3], (0, 0, 0))
         # Its edge fades towards black in its own hue, without dark specks

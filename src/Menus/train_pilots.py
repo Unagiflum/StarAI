@@ -221,10 +221,10 @@ CHART_OLDER = {
     "harm": "{count} earlier check{s} scored under an older harm not shown.",
     "panel": "{count} earlier panel{s} scored under an older harm not shown.",
 }
-# A result with a history is a button in the buttons' colour, faint enough
-# to read the result through, and lit under the mouse.
-CHART_CELL_COLORS = ((0, 175, 175, 45), ui.MENU_BUTTON_COLOR)
-CHART_CELL_BORDERS = ((0, 175, 175, 90), ui.MENU_BUTTON_COLOR_HI)
+# A result with a history is a dark grey button, so its coloured result
+# reads clearly, with a black border that turns near white under the mouse.
+CHART_CELL_COLORS = ((48, 48, 48), (48, 48, 48))
+CHART_CELL_BORDERS = ((0, 0, 0), (235, 235, 235))
 # Read from the end of the log for its latest line.
 LOG_TAIL_BYTES = 4096
 
