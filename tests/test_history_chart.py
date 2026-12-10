@@ -39,23 +39,32 @@ class HistoryChartTests(unittest.TestCase):
         for step, minor in ((0.5, 0.1), (0.2, 0.05), (0.1, 0.02), (0.25, 0.05), (1.0, 0.2), (2.0, 0.5)):
             self.assertAlmostEqual(history_chart.minor_step(step), minor)
 
-    def test_the_joining_line_is_drawn_smooth_and_opaque(self):
-        surface = pygame.Surface((60, 60))
-        area = pygame.Rect(0, 0, 60, 60)
-        surface.blit(history_chart.trail_layer(area, [(5.0, 30.0), (55.0, 30.0)]), (0, 0))
-        middle = surface.get_at((30, 30))[:3]
-        expected = history_chart.TRAIL_COLOR
-        self.assertTrue(all(abs(a - b) <= 5 for a, b in zip(middle, expected)), middle)
-        self.assertEqual(surface.get_at((30, 40))[:3], (0, 0, 0))
-        # Its edge fades towards black in its own hue, without dark specks
-        # inside the line.
-        for y in (32, 33):
-            edge = surface.get_at((30, y))[:3]
-            self.assertTrue(all(channel <= limit + 2 for channel, limit in zip(edge, middle)), edge)
-            # Its hue holds: blue the most, red the least.
-            self.assertTrue(edge[2] >= edge[1] >= edge[0], edge)
-        row = [surface.get_at((x, 30))[:3] for x in range(10, 50)]
+    def test_the_joining_line_is_drawn_smooth_opaque_and_edged_in_black(self):
+        grey = (128, 128, 128)
+        surface = pygame.Surface((100, 60))
+        surface.fill(grey)
+        area = pygame.Rect(0, 0, 100, 60)
+        surface.blit(history_chart.trail_layer(area, [(5.0, 30.0), (95.0, 30.0)]), (0, 0))
+        middle = surface.get_at((50, 30))[:3]
+        self.assertTrue(all(abs(a - b) <= 5 for a, b in zip(middle, history_chart.TRAIL_COLOR)), middle)
+        self.assertEqual(surface.get_at((50, 40))[:3], grey)
+        # A thin black edge either side.
+        for y in (27, 32):
+            self.assertLess(sum(surface.get_at((50, y))[:3]), sum(grey), y)
+        # Even along its length, between its ends.
+        row = [surface.get_at((x, 30))[:3] for x in range(10, 90)]
         self.assertTrue(all(abs(sum(pixel) - sum(middle)) <= 6 for pixel in row), row)
+
+    def test_the_joining_line_stops_short_of_the_ring(self):
+        plain, ringed = history_chart.dot_clearance(), history_chart.dot_clearance(True)
+        # Under the other dots; clear of the ring at its hovered size.
+        grown = history_chart.HOVER_RADIUS - history_chart.DOT_RADIUS
+        self.assertEqual(plain, 0.0)
+        self.assertGreater(ringed, history_chart.PLAYABLE_RADIUS + grown)
+        pieces = history_chart.trail_pieces([(0.0, 0.0), (100.0, 0.0), (200.0, 0.0)], [plain, ringed, plain])
+        self.assertEqual(pieces, [((plain, 0.0), (100.0 - ringed, 0.0)), ((100.0 + ringed, 0.0), (200.0 - plain, 0.0))])
+        # No piece between dots too close for one.
+        self.assertEqual(history_chart.trail_pieces([(0.0, 0.0), (ringed, 0.0)], [plain, ringed]), [])
 
     def test_the_smoothed_line_is_kept_until_the_dots_move(self):
         self.chart.set_data([(10, 0.1, 0.2), (20, 0.4, 0.2)])

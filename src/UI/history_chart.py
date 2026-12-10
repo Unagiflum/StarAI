@@ -36,9 +36,12 @@ MINOR_SPACING = 6
 AXIS_COLOR = (215, 215, 225)
 GUIDE_COLOR = (170, 170, 180)
 # The line joining the dots, smoothed and opaque, over the value lines and
-# the zero line.
+# the zero line, edged in black, running under the dots but stopping
+# ``TRAIL_GAP`` short of the selected pilot's ring.
 TRAIL_COLOR = (150, 200, 255)
 TRAIL_WIDTH = 4
+TRAIL_BORDER = 1
+TRAIL_GAP = 3
 # The line is drawn this many times larger, then shrunk smoothly.
 TRAIL_SUPERSAMPLE = 3
 # The zero line, between doing better and worse.
@@ -156,21 +159,66 @@ def circle_sprite(radius: int, color: tuple, *, border: int = 0, width: int = 0)
     return pygame.transform.smoothscale(large, (size, size))
 
 
-def trail_layer(area: pygame.Rect, centres) -> pygame.Surface:
-    """The line joining ``centres`` over ``area``: drawn solid
-    ``TRAIL_SUPERSAMPLE`` times larger, with round joints, then shrunk
-    smoothly, which smooths its edges; opaque inside. Its clear pixels carry
-    the line's colour, so the edges don't darken as they fade."""
+def dot_clearance(ringed: bool = False) -> float:
+    """How far short of a dot's centre the joining line stops: at the
+    centre, under the dot, unless the dot is the selected pilot's
+    (``ringed``), then ``TRAIL_GAP`` past its ring at its hovered size."""
 
+    if not ringed:
+        return 0.0
+    return PLAYABLE_RADIUS + (HOVER_RADIUS - DOT_RADIUS) + TRAIL_GAP
+
+
+def _capsule(surface, color, start, end, width):
+    """A straight piece ``width`` wide from ``start`` to ``end``, with round ends."""
+
+    (x1, y1), (x2, y2) = start, end
+    length = math.hypot(x2 - x1, y2 - y1)
+    half = width / 2
+    if length > 0:
+        nx, ny = -(y2 - y1) / length * half, (x2 - x1) / length * half
+        pygame.draw.polygon(surface, color, [(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)])
+    pygame.draw.circle(surface, color, start, half)
+    pygame.draw.circle(surface, color, end, half)
+
+
+def trail_pieces(centres, clearances) -> list[tuple]:
+    """The joining line's pieces, (start, end): one between each pair of
+    neighbouring dots, stopping each dot's clearance short of it; none
+    where the dots are too close for a piece between them."""
+
+    pieces = []
+    for (a, gap_a), (b, gap_b) in zip(zip(centres, clearances), zip(centres[1:], clearances[1:])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length <= gap_a + gap_b:
+            continue
+        ux, uy = dx / length, dy / length
+        pieces.append(((a[0] + ux * gap_a, a[1] + uy * gap_a), (b[0] - ux * gap_b, b[1] - uy * gap_b)))
+    return pieces
+
+
+def trail_layer(area: pygame.Rect, centres, clearances=None) -> pygame.Surface:
+    """The line joining ``centres`` over ``area``, in pieces between the
+    dots, stopping short of the ringed one (``trail_pieces``; ``clearances``
+    default to an unringed dot's), edged in ``TRAIL_BORDER`` pixels of black: drawn solid
+    ``TRAIL_SUPERSAMPLE`` times larger with round ends, then shrunk
+    smoothly, which smooths its edges; opaque inside."""
+
+    if clearances is None:
+        clearances = [dot_clearance()] * len(centres)
     scale = TRAIL_SUPERSAMPLE
     large = pygame.Surface((area.width * scale, area.height * scale), pygame.SRCALPHA)
-    large.fill((*TRAIL_COLOR, 0))
-    points = [((x - area.x) * scale, (y - area.y) * scale) for x, y in centres]
+    large.fill((0, 0, 0, 0))
+    pieces = [
+        tuple(((x - area.x) * scale, (y - area.y) * scale) for x, y in piece)
+        for piece in trail_pieces(list(centres), list(clearances))
+    ]
     width = TRAIL_WIDTH * scale
-    if len(points) > 1:
-        pygame.draw.lines(large, (*TRAIL_COLOR, 255), False, points, width)
-    for point in points:
-        pygame.draw.circle(large, (*TRAIL_COLOR, 255), point, width / 2)
+    for start, end in pieces:
+        _capsule(large, (0, 0, 0, 255), start, end, width + 2 * TRAIL_BORDER * scale)
+    for start, end in pieces:
+        _capsule(large, (*TRAIL_COLOR, 255), start, end, width)
     return pygame.transform.smoothscale(large, area.size)
 
 
@@ -311,13 +359,14 @@ class HistoryChart:
             pygame.draw.rect(surface, color, bar)
 
     def _draw_trail(self, surface, area, centres):
-        """The line joining the dots, ``TRAIL_WIDTH`` wide, smoothed and
-        opaque (``trail_layer``), kept until the dots move. Drawn after the
-        value lines and the zero line, so it covers them."""
+        """The line joining the dots, ``TRAIL_WIDTH`` wide, smoothed,
+        opaque and edged in black, clear of the selected pilot's ring (``trail_layer``), kept until the dots or the ring move.
+        Drawn after the value lines and the zero line, so it covers them."""
 
-        key = (tuple(area), tuple((round(x, 1), round(y, 1)) for x, y in centres))
+        clearances = tuple(dot_clearance(point[0] == self.playable) for point in self.points)
+        key = (tuple(area), tuple((round(x, 1), round(y, 1)) for x, y in centres), clearances)
         if self._trail is None or self._trail[0] != key:
-            self._trail = key, trail_layer(area, centres)
+            self._trail = key, trail_layer(area, centres, clearances)
         surface.blit(self._trail[1], area.topleft)
 
     def _draw_panel(self, surface):
