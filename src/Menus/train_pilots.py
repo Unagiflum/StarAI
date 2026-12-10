@@ -211,7 +211,7 @@ CHARTED = ("harm", "panel")
 CHART_TITLES = {"harm": "{ship} vs Baseline", "panel": "{ship} vs Pool"}
 CHART_VALUE_LABEL = "Net harm per fight"
 CHART_NOTES = {
-    "harm": "Net harm per fight minus the baseline script's in the same fights; bars (a shaded band when crowded) are 95% margins.",
+    "harm": "Net harm per fight minus the baseline script's in the same fights; bars are 95% margins.",
     "panel": (
         "Net harm per fight against the newer half of the opponent pool, which grows stronger as "
         "training goes on: a level line can still be progress."
@@ -1063,7 +1063,9 @@ class TrainingScreen:
         if older:
             note += "\n" + CHART_OLDER[column].format(count=older, s="" if older == 1 else "s")
         playable = progress.playable_iteration if column == "harm" else None
-        self.chart.set_data(self._history(ship, column), note=note, playable=playable)
+        self.chart.set_data(
+            self._history(ship, column), note=note, playable=playable, iteration=progress.iteration,
+        )
 
     def _draw_result_button(self, index, ship, column, mouse):
         """A result with a history is a button, whether training runs or

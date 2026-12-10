@@ -1140,6 +1140,8 @@ class TrainingScreenTests(unittest.TestCase):
         screen.draw()
         self.assertEqual(screen.chart.points, ((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2)))
         self.assertEqual(screen.chart.playable, 20)
+        # Its iterations run to the ship's current one.
+        self.assertEqual(screen.chart.iteration, 30)
         # Each point is coloured as its result would be on the button.
         self.assertEqual(screen.chart.color((30, 0.4, 0.2)), train_pilots.result_color(0.4, 0.2))
         self.assertEqual(screen.chart.color((10, 0.1, 0.2)), train_pilots.ui.WHITE)
