@@ -43,6 +43,14 @@ class Shofixti(SpaceShip):
     def hud_indicator_gap(self):
         return SHIP_DEFINITIONS[self.name].circle_gap
 
+    def captain_special_frames(self):
+        """The captain's Glory Device panel steps through frames 12 to 19 as
+        UQM's does: at rest 12, 14 and 16 for each arming stage; held, the
+        frame past the stage the press reached, and 19 once it goes off."""
+        stage = self.shofixti_arming_stage
+        held = 19 if self.shofixti_self_destruct else 13 + 2 * stage
+        return 12 + 2 * stage, held
+
     def control_ready(self, control_name, frame_id):
         if control_name == "action2":
             return control_name in self.newly_pressed_controls

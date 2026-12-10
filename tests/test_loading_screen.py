@@ -136,6 +136,7 @@ class LoadingScreenTests(unittest.TestCase):
             mock.patch.object(resources_module, "ABILITY_DEFINITIONS", {}),
             mock.patch.object(manager, "ship", return_value=loaded_asset),
             mock.patch.object(manager, "menu_ship_sprite"),
+            mock.patch.object(manager, "captain"),
             mock.patch.object(manager, "asteroid"),
             mock.patch.object(manager, "image"),
             mock.patch.object(manager, "animation"),

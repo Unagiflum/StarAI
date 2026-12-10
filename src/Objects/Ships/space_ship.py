@@ -272,6 +272,10 @@ class SpaceShip(PlayerObject):
         self.newly_pressed_controls.clear()
         self.released_controls.clear()
 
+    def captain_special_frames(self):
+        """The captain art's special overlay at rest and held down."""
+        return 12, 14
+
     def rebirth_entry_trail_style(self):
         return STANDARD_ENTRY_TRAIL
 

@@ -19,6 +19,7 @@ _PLACEHOLDER_COLOR = (255, 0, 255, 200)
 # estimates rather than timings collected during every startup.
 _PRELOAD_PHASE_WEIGHTS = (
     ("ships", 50),
+    ("captains", 2),
     ("abilities", 205),
     ("asteroids", 3),
     ("planets", 5),
@@ -105,6 +106,15 @@ class AsteroidAssets:
 
 
 @dataclass(frozen=True)
+class CaptainAssets:
+    """A ship's captain art: the background picture (frame 0) and the
+    overlays for its controls, each placed at its offset in that picture."""
+
+    frames: tuple
+    offsets: tuple
+
+
+@dataclass(frozen=True)
 class ImageAssets:
     image: pygame.Surface
     mask: pygame.mask.Mask | None = None
@@ -185,6 +195,7 @@ class AssetManager:
         self._animations = {}
         self._backgrounds = {}
         self._menu_ship_sprites = {}
+        self._captains = {}
         self._ship_variants = {}
         self._asset_errors = []
 
@@ -235,6 +246,31 @@ class AssetManager:
                     ditty_path=resource_dir / f"{ship_name}-ditty.mp3",
                 )
         return self._ships[ship_name]
+
+    def captain(self, ship_name):
+        """The ship's captain art from its Captain folder, or None when it
+        cannot be read (the battle HUD then leaves the window dark)."""
+        if ship_name not in self._captains:
+            folder = (
+                const.source_path(SHIP_DEFINITIONS[ship_name].sprite_path) / "Captain"
+            )
+            offsets_path = folder / f"{ship_name}Captain.json"
+            try:
+                with open(offsets_path, "r") as fh:
+                    offsets = tuple(
+                        (int(x), int(y)) for x, y in json.load(fh)["offsets"]
+                    )
+                frames = tuple(
+                    self._image(folder / f"{ship_name}Captain{index:02d}.png")
+                    for index in range(len(offsets))
+                )
+                self._captains[ship_name] = CaptainAssets(frames, offsets)
+            except (pygame.error, OSError, ValueError, KeyError, TypeError) as error:
+                self._asset_errors.append(
+                    AssetError("captain", ship_name, str(offsets_path), str(error))
+                )
+                self._captains[ship_name] = None
+        return self._captains[ship_name]
 
     def ship_form(self, ship_name, form_name):
         """Return directional assets for one configured runtime ship form."""
@@ -758,6 +794,13 @@ class AssetManager:
             progress.update("ships", loaded_ships, total_ships)
         if total_ships == 0:
             progress.complete("ships")
+
+        # Captains for the battle HUD.
+        for loaded_captains, ship_name in enumerate(SHIP_DEFINITIONS, start=1):
+            self.captain(ship_name)
+            progress.update("captains", loaded_captains, total_ships)
+        if total_ships == 0:
+            progress.complete("captains")
 
         # Abilities, their sounds, and retraction assets.
         total_abilities = len(ABILITY_DEFINITIONS)

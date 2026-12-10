@@ -22,3 +22,7 @@ dist/
 /work/measurements/phase6/
 /work/measurements/ppo/
 /work/measurements/frame_speed/
+
+# Source art (e.g. UQM HD content) kept on this machine; what the game uses is
+# copied into src/.
+/work/hd_assets/

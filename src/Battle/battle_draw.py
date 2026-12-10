@@ -16,6 +16,7 @@ from src.Battle.status_bar import (
     StatusBar,
 )
 from src.Battle.battle_entry import draw_entry_silhouettes
+from src.Battle.captain_window import draw_captain_window, window_height
 import src.const as const
 from src.toroidal import view_center_and_size, wrapped_delta, wrapped_midpoint
 from src.Battle.world import World
@@ -41,6 +42,10 @@ VIEWPORT_COLUMN_WIDTH = (
 HUD_FILL = (0, 0, 0)
 # The status row under the viewport: room for a marine on its yellow mark.
 HUD_BOTTOM_PADDING = 24
+# Under the status row, the captain at work, as wide as the viewport.
+HUD_CAPTAIN_HEIGHT = window_height(VIEWPORT_SIZE)
+HUD_CAPTAIN_BOTTOM_MARGIN = VIEWPORT_MARGIN
+HUD_BELOW_VIEWPORT = HUD_BOTTOM_PADDING + HUD_CAPTAIN_HEIGHT + HUD_CAPTAIN_BOTTOM_MARGIN
 # Over the viewport: a heading with the ship's status light on the left, who
 # plays on the right and the ship's name between them. Under it, limpets on
 # the left and boarded marines on the right.
@@ -601,7 +606,7 @@ def _draw_player_hud(
 
     player_border_color = const.P1_COLOR if player_id == 1 else const.P2_COLOR
 
-    panel_h = HUD_TOP_HEIGHT + highest_bar + HUD_BOTTOM_PADDING
+    panel_h = HUD_TOP_HEIGHT + highest_bar + HUD_BELOW_VIEWPORT
     panel_surface = pygame.Surface((panel_w, panel_h))
     panel_surface.fill((0, 0, 0))
 
@@ -610,7 +615,7 @@ def _draw_player_hud(
     color_surface.set_alpha(const.HUD_PANEL_ALPHA)
     panel_surface.blit(color_surface, (0, 0))
 
-    local_base_y = panel_h - HUD_BOTTOM_PADDING
+    local_base_y = panel_h - HUD_BELOW_VIEWPORT
     draw_x_offset = (panel_w - _TOTAL_WIDTH) // 2
 
     if live_ship:
@@ -688,6 +693,26 @@ def _draw_player_hud(
             const.HUD_VIEWPORT_BORDER,
             HUD_FILL,
         )
+
+    captain_ship = live_ship or ship_to_track
+    if captain_ship is None and original_ships:
+        captain_ship = next(
+            (s for s in original_ships if s.player == player_id), None
+        )
+    draw_captain_window(
+        panel_surface,
+        pygame.Rect(
+            dest_rect.left,
+            local_base_y + HUD_BOTTOM_PADDING,
+            VIEWPORT_SIZE,
+            HUD_CAPTAIN_HEIGHT,
+        ),
+        player_id,
+        captain_ship,
+        live_ship is not None,
+        frame_id,
+        const.HUD_VIEWPORT_BORDER,
+    )
 
     _draw_ship_name(panel_surface, live_ship or ship_to_track, draw_x_offset)
     if live_ship:
