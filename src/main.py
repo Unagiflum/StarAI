@@ -9,7 +9,11 @@ if str(PROJECT_ROOT) not in sys.path:
 import pygame
 from src.Menus import display_settings, game_settings, pick_fleet
 from src.UI import ui, ui_button
-from src.UI.loading_screen import preload_assets
+from src.UI.loading_screen import (
+    preload_assets,
+    show_loading_progress,
+    wait_with_progress,
+)
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.audio import initialize_pygame_audio
 from src.configuration import DisplaySettingsRepository, GameSettingsRepository
@@ -21,6 +25,13 @@ import src.const as const
 _WARNING_VISIBLE_SECONDS = 5.0
 _WARNING_FADE_SECONDS = 2.0
 _WARNING_TOTAL_SECONDS = _WARNING_VISIBLE_SECONDS + _WARNING_FADE_SECONDS
+# The startup loading bar's shares, roughly as the time each takes: the
+# assets up to the first mark, importing PyTorch up to the second, then
+# the pilots. Importing PyTorch takes a few seconds, far longer the first
+# time after a restart.
+_ASSETS_UNTIL = 0.65
+_TORCH_UNTIL = 0.95
+_TORCH_EXPECTED_SECONDS = 4.0
 
 
 def apply_saved_display_settings():
@@ -57,6 +68,39 @@ def check_default_pilots():
             load_inference_model(pilot, device_choice="cpu")
         except Exception as exc:
             raise RuntimeError(f"{ship}'s Default pilot failed to load: {exc}") from exc
+
+
+def preload_pilots(screen):
+    """Import PyTorch and load every stored pilot behind the loading bar, so
+    no battle pauses for them; battles reload only what training saves
+    later. A failure here leaves the battles to try, and fly the coded AI
+    for pilots that won't load."""
+    if not TORCH_AVAILABLE:
+        return
+    try:
+        from src.training import torch_backend
+
+        torch = wait_with_progress(
+            screen,
+            torch_backend.get_torch,
+            _ASSETS_UNTIL,
+            _TORCH_UNTIL,
+            _TORCH_EXPECTED_SECONDS,
+        )
+        if torch is None:
+            return
+        from src.training.model_loader import game_pilot_cache
+        from src.training.model_registry import PilotRepository
+
+        game_pilot_cache().refresh(
+            PilotRepository(const.DEFAULT_PILOTS_PATH, const.MODELS_PATH),
+            progress_callback=lambda loaded, total: show_loading_progress(
+                screen,
+                _TORCH_UNTIL + (1.0 - _TORCH_UNTIL) * loaded / total,
+            ),
+        )
+    except Exception:
+        traceback.print_exc()
 
 
 def package_smoke_test():
@@ -195,8 +239,9 @@ def main():
     pygame.display.set_caption("StarAI")
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
 
-    # Preload all assets before anything else renders.
-    asset_errors = preload_assets(screen, default_assets())
+    # Preload all assets, then the pilots, before anything else renders.
+    asset_errors = preload_assets(screen, default_assets(), until=_ASSETS_UNTIL)
+    preload_pilots(screen)
     if asset_errors:
         for error in asset_errors:
             print(

@@ -685,7 +685,7 @@ class BattleResumeFlowTests(unittest.TestCase):
                 "src.Battle.battle.PilotRepository",
                 return_value=repository,
             ),
-            mock.patch("src.Battle.battle.InferenceModelCache", return_value=model_cache),
+            mock.patch("src.Battle.battle.game_pilot_cache", return_value=model_cache),
             mock.patch(
                 "src.Battle.battle.BattleAIManager",
                 return_value=manager,
@@ -706,7 +706,7 @@ class BattleResumeFlowTests(unittest.TestCase):
             1: HudBadge("user"),
             2: HudBadge("coded"),
         })
-        model_cache.load_initial.assert_called_once_with(
+        model_cache.refresh.assert_called_once_with(
             repository,
             sources=manager.pilot_sources.return_value,
         )

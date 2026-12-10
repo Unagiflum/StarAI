@@ -1,5 +1,9 @@
 """Full-screen asset loading progress UI."""
 
+import math
+import threading
+import time
+
 import pygame
 
 from src.resources import default_assets
@@ -43,13 +47,48 @@ def draw_loading_screen(screen, completed_work, total_work):
     return outer, inner
 
 
-def preload_assets(screen, resources=None):
-    """Preload all assets while presenting weighted loading progress."""
+def show_loading_progress(screen, fraction):
+    """Draw the loading screen at ``fraction`` (0 to 1) of the way and show it."""
+    pygame.event.pump()
+    draw_loading_screen(screen, fraction, 1.0)
+    pygame.display.flip()
+
+
+def preload_assets(screen, resources=None, *, until=1.0):
+    """Preload all assets while presenting weighted loading progress, over
+    the bar's first ``until`` (the rest left for later loading)."""
     resources = resources or default_assets()
 
     def update(completed_work, total_work):
-        pygame.event.pump()
-        draw_loading_screen(screen, completed_work, total_work)
-        pygame.display.flip()
+        progress = 1.0 if total_work == 0 else completed_work / total_work
+        show_loading_progress(screen, until * progress)
 
     return resources.preload_all(progress_callback=update)
+
+
+def wait_with_progress(screen, work, start, end, expected_seconds):
+    """Run ``work`` on a thread and return what it returns (or raise what it
+    raises), while the bar creeps from ``start`` towards ``end``: about
+    two thirds of the way by ``expected_seconds``, never quite reaching
+    ``end`` until ``work`` is done. For one long call that can't report its
+    own progress, such as an import; the window keeps answering meanwhile."""
+    outcome = {}
+
+    def run():
+        try:
+            outcome["value"] = work()
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, name="loading", daemon=True)
+    began = time.perf_counter()
+    thread.start()
+    while thread.is_alive():
+        elapsed = time.perf_counter() - began
+        share = 1.0 - math.exp(-elapsed / max(expected_seconds, 1e-6))
+        show_loading_progress(screen, start + (end - start) * share)
+        thread.join(1 / 30)
+    show_loading_progress(screen, end)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")

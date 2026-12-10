@@ -217,9 +217,9 @@ class BattleAIManager:
                     const.MODELS_PATH,
                 )
             if model_cache is None:
-                from src.training.model_loader import InferenceModelCache
+                from src.training.model_loader import game_pilot_cache
 
-                model_cache = InferenceModelCache()
+                model_cache = game_pilot_cache()
         self.repository = repository
         self.model_cache = model_cache
         self._controllers: dict[int, Any] = {}
@@ -297,19 +297,18 @@ class BattleAIManager:
         return self._statuses.get(player, BattleControllerStatus(CONTROLLER_CODED))
 
     def _resolve_pilot(self, ship_name: str, controller: str) -> tuple[BattleAIModel | None, list[str]]:
-        """The first pilot along ``controller``'s fallback chain that loads,
-        and the pilots on the way that exist but failed to load."""
+        """The first pilot along ``controller``'s fallback chain that loaded,
+        and the pilots on the way that exist but failed to load. Reads only
+        the cache, refreshed as the battle began: rounds never wait on
+        loading, and pilots training saves mid-battle wait for the next."""
 
-        from src.training.model_registry import has_weights, model_basename
+        from src.training.model_registry import model_basename
 
         failures = []
         for source in controller_chain(controller):
             if source not in PILOT_CONTROLLERS:
                 break
-            pilot = self.repository.pilot(ship_name, source)
-            if not has_weights(pilot):
-                continue
-            loaded = self.model_cache.load_pilot(pilot)
+            loaded = self.model_cache.entry_for(ship_name, source)
             if loaded is None:
                 error = self.model_cache.error_for(ship_name, source)
                 if error:

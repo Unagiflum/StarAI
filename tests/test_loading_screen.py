@@ -1,4 +1,5 @@
 import os
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from src.UI.loading_screen import (
     WHITE,
     draw_loading_screen,
     preload_assets,
+    wait_with_progress,
 )
 from src.resources import AssetManager
 
@@ -63,6 +65,62 @@ class LoadingScreenTests(unittest.TestCase):
         self.assertEqual(errors, ["error"])
         self.assertEqual(pump.call_count, 3)
         self.assertEqual(flip.call_count, 3)
+
+    def test_preload_can_fill_only_the_first_part_of_the_bar(self):
+        class FakeResources:
+            def preload_all(self, progress_callback):
+                progress_callback(1, 2)
+                progress_callback(2, 2)
+                return []
+
+        screen = pygame.display.get_surface()
+        with (
+            mock.patch("src.UI.loading_screen.draw_loading_screen") as draw,
+            mock.patch("pygame.display.flip"),
+        ):
+            preload_assets(screen, FakeResources(), until=0.6)
+
+        self.assertEqual(
+            [call.args[1:] for call in draw.call_args_list],
+            [(0.3, 1.0), (0.6, 1.0)],
+        )
+
+    def test_waiting_creeps_the_bar_and_returns_what_the_work_returns(self):
+        screen = pygame.display.get_surface()
+        released = threading.Event()
+
+        def work():
+            released.wait(5)
+            return "torch"
+
+        draw_calls = []
+
+        def draw(_screen, fraction, _total):
+            draw_calls.append(fraction)
+            if len(draw_calls) >= 3:
+                released.set()
+
+        with (
+            mock.patch("src.UI.loading_screen.draw_loading_screen", side_effect=draw),
+            mock.patch("pygame.display.flip"),
+        ):
+            result = wait_with_progress(screen, work, 0.5, 0.9, 0.01)
+
+        self.assertEqual(result, "torch")
+        self.assertEqual(draw_calls[-1], 0.9)
+        self.assertTrue(all(0.5 <= fraction < 0.9 for fraction in draw_calls[:-1]))
+        self.assertEqual(draw_calls, sorted(draw_calls))
+
+    def test_waiting_raises_what_the_work_raises(self):
+        def work():
+            raise ValueError("no torch")
+
+        with (
+            mock.patch("src.UI.loading_screen.draw_loading_screen"),
+            mock.patch("pygame.display.flip"),
+        ):
+            with self.assertRaisesRegex(ValueError, "no torch"):
+                wait_with_progress(pygame.display.get_surface(), work, 0.5, 0.9, 1.0)
 
     def test_asset_manager_reports_weighted_progress_through_all_phases(self):
         manager = AssetManager()

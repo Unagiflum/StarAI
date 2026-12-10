@@ -25,6 +25,7 @@ from src.training.model_loader import (
     InferenceModelLoadError,
     LoadedInferenceModel,
     InferenceModelKey,
+    game_pilot_cache,
     is_playable,
     load_inference_model,
     validate_schema_metadata,
@@ -49,8 +50,8 @@ class StaticInferenceModelCache:
         self.entries = {(entry.key.ship, entry.key.source): entry for entry in entries}
         self.errors = dict(errors or {})
 
-    def load_pilot(self, pilot):
-        return self.entries.get((pilot.ship, pilot.source))
+    def entry_for(self, ship, source):
+        return self.entries.get((str(ship), source))
 
     def error_for(self, ship, source):
         return self.errors.get((str(ship), source))
@@ -98,6 +99,128 @@ def earthling_battle():
         player1=make_ship("Earthling", 1),
         player2=make_ship("Chenjesu", 2),
     )
+
+
+class GamePilotCacheTests(unittest.TestCase):
+    """The game loads its pilots once and then only those whose files change."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.repository = PilotRepository(root / "release", root / "user")
+        self.loads = []
+        self.on_load = None
+        patcher = mock.patch(
+            "src.training.model_loader.load_inference_model",
+            side_effect=self.load,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def load(self, pilot):
+        self.loads.append((pilot.ship, pilot.source))
+        if self.on_load is not None:
+            self.on_load(pilot)
+        return loaded_entry(pilot, object())
+
+    def refresh(self, cache, **kwargs):
+        self.loads.clear()
+        cache.refresh(self.repository, ships=("Earthling", "Chenjesu"), **kwargs)
+        return list(self.loads)
+
+    def test_the_game_keeps_one_cache_for_every_battle(self):
+        self.assertIs(game_pilot_cache(), game_pilot_cache())
+        self.assertIs(BattleAIManager({1: "user"}).model_cache, game_pilot_cache())
+
+    def test_a_refresh_loads_each_stored_pilot_once(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+        progress = []
+
+        first = self.refresh(cache, progress_callback=lambda *step: progress.append(step))
+        second = self.refresh(cache)
+
+        self.assertEqual(sorted(first), [("Earthling", "default"), ("Earthling", "user")])
+        self.assertEqual(progress, [(1, 2), (2, 2)])
+        self.assertEqual(second, [])
+        self.assertIsNotNone(cache.entry_for("Earthling", "user"))
+
+    def test_a_refresh_reloads_only_the_pilots_whose_files_changed(self):
+        write_pilot(self.repository.default_dir, "Earthling")
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+        self.refresh(cache)
+        before = cache.entry_for("Earthling", "user")
+
+        model_paths(self.repository.user_dir, "Earthling")[0].write_bytes(b"checkpoint, saved again")
+
+        self.assertEqual(self.refresh(cache), [("Earthling", "user")])
+        self.assertIsNot(cache.entry_for("Earthling", "user"), before)
+
+    def test_a_save_landing_while_a_pilot_loads_is_loaded_at_the_next_refresh(self):
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+
+        def save_again(pilot):
+            self.on_load = None
+            write_pilot(self.repository.user_dir, "Earthling", description="Saved meanwhile")
+
+        self.on_load = save_again
+        self.refresh(cache)
+
+        self.assertEqual(self.refresh(cache), [("Earthling", "user")])
+
+    def test_a_pilot_that_fails_is_tried_again_only_once_its_files_change(self):
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+
+        def fail(pilot):
+            raise InferenceModelLoadError("bad checkpoint")
+
+        self.on_load = fail
+        self.refresh(cache)
+        self.assertEqual(cache.error_for("Earthling", "user"), "bad checkpoint")
+        self.assertEqual(self.refresh(cache), [])
+
+        self.on_load = None
+        model_paths(self.repository.user_dir, "Earthling")[0].write_bytes(b"checkpoint, fixed")
+
+        self.assertEqual(self.refresh(cache), [("Earthling", "user")])
+        self.assertIsNone(cache.error_for("Earthling", "user"))
+
+    def test_a_deleted_pilot_is_forgotten(self):
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+        self.refresh(cache)
+
+        for path in model_paths(self.repository.user_dir, "Earthling"):
+            path.unlink()
+        self.refresh(cache)
+
+        self.assertIsNone(cache.entry_for("Earthling", "user"))
+
+    def test_a_battle_flies_the_pilots_its_start_found_however_training_saves(self):
+        write_pilot(self.repository.user_dir, "Earthling")
+        cache = InferenceModelCache()
+        self.refresh(cache)
+        manager = BattleAIManager({1: "user"}, repository=self.repository, model_cache=cache)
+        manager.bind_round(earthling_battle())
+        model = manager._controllers[1].model
+        self.loads.clear()
+
+        # Training saves the pilot again, and a new one for the next ship.
+        model_paths(self.repository.user_dir, "Earthling")[0].write_bytes(b"checkpoint, saved again")
+        write_pilot(self.repository.user_dir, "Chenjesu")
+        manager.bind_round(earthling_battle())
+        chenjesu = SimpleNamespace(player1=make_ship("Chenjesu", 1), player2=make_ship("Earthling", 2))
+        manager.bind_round(chenjesu)
+
+        self.assertEqual(self.loads, [])
+        self.assertEqual(manager.status_for_player(1), BattleControllerStatus("coded"))
+        manager.bind_round(earthling_battle())
+        self.assertIs(manager._controllers[1].model, model)
 
 
 class BattleAIModelResolutionTests(unittest.TestCase):
@@ -308,7 +431,7 @@ assert set(actions) == {"forward", "left", "right", "action1", "action2"}
         model_cache = InferenceModelCache()
 
         with mock.patch("src.training.torch_backend._torch", None):
-            model_cache.load_initial(self.repository)
+            model_cache.refresh(self.repository)
             manager = BattleAIManager({1: "user"}, repository=self.repository, model_cache=model_cache)
             manager.bind_round(earthling_battle())
 

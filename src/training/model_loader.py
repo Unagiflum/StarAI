@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
@@ -59,59 +59,100 @@ class InferenceModelCacheDiagnostics:
     entries: Mapping[InferenceModelKey, LoadedInferenceModel] = field(default_factory=dict)
 
 
+# Each of a pilot's two files (weights, metadata) as path, size and
+# modification time; None for what is missing.
+PilotFilesStamp = tuple[tuple[str | None, int | None, int | None], ...]
+
+
+def pilot_files_stamp(pilot: StoredPilot) -> PilotFilesStamp:
+    """What tells whether a pilot's files changed since it was read."""
+
+    return tuple(
+        (
+            None if path is None else str(path),
+            checkpoint_size(path),
+            checkpoint_mtime_ns(path),
+        )
+        for path in (pilot.pth_path, pilot.metadata_path)
+    )
+
+
 class InferenceModelLoadError(RuntimeError):
     """Raised when a pilot cannot be loaded for read-only inference."""
 
 
 class InferenceModelCache:
-    """Process-local cache of loaded read-only pilots, by ship and source."""
+    """Process-local cache of loaded read-only pilots, by ship and source.
+
+    ``refresh`` loads the pilots whose files changed since it last read
+    them; nothing else loads, so a battle flies the pilots its start found
+    however often training saves meanwhile."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._entries: dict[InferenceModelKey, LoadedInferenceModel] = {}
         self._last_errors: dict[InferenceModelKey, str] = {}
+        # Each pilot's files as they were just before it was last read.
+        self._stamps: dict[InferenceModelKey, PilotFilesStamp] = {}
 
-    def load_initial(
+    def refresh(
         self,
         repository: PilotRepository,
         *,
         sources: Iterable[str] = PILOT_SOURCES,
         ships: Iterable[str] = SHIP_TYPE_CATALOG_ORDER,
-    ) -> None:
-        """Load every stored pilot of ``sources`` not already cached."""
+        progress_callback: Callable[[int, int], None] | None = None,
+    ) -> int:
+        """Load each stored pilot of ``ships`` and ``sources`` that is new
+        or whose files changed, and forget those now gone; return how many
+        it loaded. ``progress_callback`` gets ``(loaded, to_load)``."""
 
-        sources = tuple(sources)
+        changed: list[tuple[InferenceModelKey, PilotFilesStamp]] = []
         for ship_name in ships:
-            for source in sources:
+            for source in tuple(sources):
                 key = InferenceModelKey(str(ship_name), source)
-                with self._lock:
-                    if key in self._entries:
-                        continue
                 pilot = repository.pilot(key.ship, source)
-                if has_weights(pilot):
-                    self.load_pilot(pilot)
+                if not has_weights(pilot):
+                    self._forget(key)
+                    continue
+                stamp = pilot_files_stamp(pilot)
+                with self._lock:
+                    if self._stamps.get(key) == stamp:
+                        continue
+                changed.append((key, stamp))
 
-    def load_pilot(self, pilot: StoredPilot) -> LoadedInferenceModel | None:
-        key = InferenceModelKey(str(pilot.ship), pilot.source)
-        with self._lock:
-            cached = self._entries.get(key)
-            if cached is not None:
-                return cached
-        return self.replace_pilot(pilot)
+        for loaded, (key, stamp) in enumerate(changed, start=1):
+            # Read the pilot again after stamping its files: training saves
+            # the weights, then the metadata, so a save landing from here
+            # on changes the stamp and the next refresh loads it again.
+            self._load(repository.pilot(key.ship, key.source), stamp)
+            if progress_callback is not None:
+                progress_callback(loaded, len(changed))
+        return len(changed)
 
-    def replace_pilot(self, pilot: StoredPilot) -> LoadedInferenceModel | None:
+    def _load(self, pilot: StoredPilot, stamp: PilotFilesStamp) -> None:
+        """Load ``pilot``. A pilot that fails keeps the copy loaded before,
+        if any, and isn't tried again until its files change."""
+
         key = InferenceModelKey(str(pilot.ship), pilot.source)
         try:
             loaded = load_inference_model(pilot)
         except Exception as exc:
             with self._lock:
                 self._last_errors[key] = str(exc)
-            return None
+                self._stamps[key] = stamp
+            return
 
         with self._lock:
             self._entries[key] = loaded
             self._last_errors.pop(key, None)
-        return loaded
+            self._stamps[key] = stamp
+
+    def _forget(self, key: InferenceModelKey) -> None:
+        with self._lock:
+            self._entries.pop(key, None)
+            self._last_errors.pop(key, None)
+            self._stamps.pop(key, None)
 
     def entry_for(self, ship: str, source: str) -> LoadedInferenceModel | None:
         key = InferenceModelKey(str(ship), source)
@@ -132,6 +173,20 @@ class InferenceModelCache:
                 last_errors=dict(self._last_errors),
                 entries=dict(self._entries),
             )
+
+
+_game_cache: InferenceModelCache | None = None
+
+
+def game_pilot_cache() -> InferenceModelCache:
+    """The pilots the game's battles fly: loaded behind the startup loading
+    screen and refreshed as each battle begins, so loading never pauses a
+    battle and later battles reload only what training saved since."""
+
+    global _game_cache
+    if _game_cache is None:
+        _game_cache = InferenceModelCache()
+    return _game_cache
 
 
 def load_inference_model(

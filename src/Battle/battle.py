@@ -42,7 +42,7 @@ import src.const as const
 # preserves existing patch/injection boundaries without importing model code in
 # headless simulation workers.
 BattleAIManager = None
-InferenceModelCache = None
+game_pilot_cache = None
 PilotRepository = None
 
 CONTROL_NAMES = ("Forward", "Left", "Right", "Action 1", "Action 2")
@@ -71,7 +71,7 @@ def _controller_hud_badges(ai_manager):
 
 def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
     """Create interactive AI without importing the optional model stack eagerly."""
-    global BattleAIManager, InferenceModelCache, PilotRepository
+    global BattleAIManager, game_pilot_cache, PilotRepository
     if BattleAIManager is None:
         from src.Battle.battle_ai import BattleAIManager as battle_ai_manager
 
@@ -85,10 +85,10 @@ def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
     repository = None
     model_cache = None
     if model_inference_available:
-        if InferenceModelCache is None:
-            from src.training.model_loader import InferenceModelCache as model_cache_class
+        if game_pilot_cache is None:
+            from src.training.model_loader import game_pilot_cache as pilot_cache
 
-            InferenceModelCache = model_cache_class
+            game_pilot_cache = pilot_cache
         if PilotRepository is None:
             from src.training.model_registry import (
                 PilotRepository as pilot_repository_class,
@@ -99,7 +99,7 @@ def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
             const.DEFAULT_PILOTS_PATH,
             const.MODELS_PATH,
         )
-        model_cache = InferenceModelCache()
+        model_cache = game_pilot_cache()
 
     manager = BattleAIManager(
         ai_enabled,
@@ -113,7 +113,9 @@ def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
         from src.training.torch_backend import share_cpu_with_training
 
         share_cpu_with_training(training_session.current().running)
-        model_cache.load_initial(repository, sources=sources)
+        # The startup loading screen loaded every pilot; this reloads only
+        # those training saved since, a moment each.
+        model_cache.refresh(repository, sources=sources)
     return manager
 
 
