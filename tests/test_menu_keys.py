@@ -458,8 +458,12 @@ class FleetScreenHalvesTests(unittest.TestCase):
         )
         catalog = dict(SHIP_DEFINITIONS)
         sprites = {name: pygame.Surface((10, 10)) for name in catalog}
+        # As the screen has them: every ship with its Coded pilot.
+        sources = pick_fleet.with_coded_pilots({name: frozenset() for name in catalog})
         pickers = {
-            player: pick_fleet.ShipPickerModal(player, 0, catalog, sprites)
+            player: pick_fleet.ShipPickerModal(
+                player, 0, catalog, sprites, pilot_sources=sources
+            )
             for player in (1, 2)
         }
 
@@ -511,6 +515,65 @@ class FleetScreenHalvesTests(unittest.TestCase):
         names = list(catalog)
         self.assertEqual([ship[1] for ship in left.ships if ship], [names[0]])
         self.assertEqual([ship[1] for ship in right.ships if ship], [names[1]])
+
+    def test_nothing_past_a_picker_is_darkened(self):
+        panels = ui_box.create_player_fleet_panels(
+            pick_fleet.FLEET_COLUMNS,
+            pick_fleet.FLEET_TOP,
+            ui.SELECTION_WIDTH,
+            ui.FLEET_HEIGHT,
+            pick_fleet.FLEET_ICON_SIZE,
+        )
+        events = [
+            pygame.event.Event(pygame.USEREVENT),
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN, button=1, pos=panels[1].slot_rect(0).center
+            ),
+            pygame.event.Event(pygame.USEREVENT),
+        ]
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        frames = []
+        get = _scripted_events(self, events, stop=True)
+
+        def get_and_keep(*args, **kwargs):
+            frames.append(screen.copy())
+            return get(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+            const, "FLEETS_JSON_PATH", Path(directory) / "fleets.json"
+        ), mock.patch.object(
+            pick_fleet,
+            "load_ship_pilot_sources",
+            lambda ships: {name: frozenset() for name in ships},
+        ), mock.patch.object(
+            menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
+        ), mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)), mock.patch(
+            "pygame.event.get", get_and_keep
+        ):
+            try:
+                pick_fleet.run(screen)
+            except _ScreenLeft:
+                pass
+        before, after = frames[1], frames[3]
+        picker = pick_fleet.ShipPickerModal(
+            1,
+            0,
+            dict(SHIP_DEFINITIONS),
+            {name: pygame.Surface((1, 1)) for name in SHIP_DEFINITIONS},
+            pilot_sources=pick_fleet.with_coded_pilots(
+                {name: frozenset() for name in SHIP_DEFINITIONS}
+            ),
+        ).rect
+        # The picker was drawn...
+        self.assertNotEqual(before.get_at(picker.center), after.get_at(picker.center))
+        # ...and beside it and below it the screen is as it was.
+        for point in (
+            (picker.left - 3, picker.centery),
+            (picker.right + 1, picker.centery),
+            (picker.centerx, picker.bottom + 2),
+            (picker.left - 3, picker.bottom + 2),
+        ):
+            self.assertEqual(before.get_at(point), after.get_at(point), point)
 
 
 class ShipScreenKeyboardTests(unittest.TestCase):

@@ -12,6 +12,7 @@ from src.UI.ship_sprites import (
 import src.const as const
 from src.frame_timing import PresentationClock
 from src.configuration import (
+    CONTROLLER_CODED,
     CONTROLLER_DEFAULT,
     CONTROLLER_HUMAN,
     CONTROLLER_USER,
@@ -41,20 +42,30 @@ PICKER_CELL_GAP = 3
 PICKER_BORDER_WIDTH = 5
 PICKER_AI_DOT_DIAMETER = 4
 PICKER_AI_DOT_GAP = 2
-# A ship's pilots, one dot each, in the picker: its Default pilot, then the
-# player's own.
+# A ship's AI pilots, a dot each, in the picker: its Default pilot, the
+# player's own, then its hand-written Coded one. Each has its own place in
+# the row, kept when a ship lacks one before it.
 PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
+    CONTROLLER_CODED: (60, 150, 255),
 }
 # A row under the catalog says what the dots mean, for the pilots any ship
-# has: the player types' names for them, "AI, Default" and "AI, User".
+# has: "Has AI Pilot:", then each dot and its player type's name for it, as
+# in "AI, Default", "AI, User" and "AI, Coded".
+PICKER_LEGEND_LABEL = "Has AI Pilot:"
 PICKER_PILOT_NAMES = {
-    CONTROLLER_DEFAULT: "Default pilot",
-    CONTROLLER_USER: "User pilot",
+    CONTROLLER_DEFAULT: "Default",
+    CONTROLLER_USER: "User",
+    CONTROLLER_CODED: "Coded",
 }
-PICKER_LEGEND_HEIGHT = int(const.SCREEN_HEIGHT * 0.03)
+PICKER_LEGEND_HEIGHT = int(const.SCREEN_HEIGHT * 0.021)
+PICKER_LEGEND_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.027)
 PICKER_LEGEND_DOT_DIAMETER = 10
+# The catalog's cells, 142 pixels, the size they were when one picker sat in
+# the middle of the screen; its title row, with Cancel, above them.
+PICKER_CELL_SIZE = int(const.SCREEN_HEIGHT * 0.148)
+PICKER_TITLE_HEIGHT = int(const.SCREEN_HEIGHT * 0.048)
 # The player selector is wide enough for its widest label, "Player: AI,
 # Default", in StarCon beside its pictogram; the ship screen puts its own
 # there, at the same width.
@@ -77,8 +88,8 @@ CONTROL_ROW_HEIGHT = FLEET_TOP - ui.button_spaceV - CONTROL_ROW_TOP
 
 # Each player's fleet column, and their half of the screen: their keys and
 # clicks there are theirs, and an overlay of theirs (a ship picker or the
-# player types) stays on it, from the control row down to just above
-# Confirm and Cancel, so both players can pick at once.
+# player types) sits over their controls and fleet, so both players can
+# pick at once.
 FLEET_COLUMNS = {
     1: int(0.033 * const.SCREEN_WIDTH),
     2: int(const.SCREEN_WIDTH // 2 + (0.016 * const.SCREEN_WIDTH)),
@@ -100,16 +111,31 @@ def player_at(pos):
     return 1 if pos[0] < const.SCREEN_WIDTH // 2 else 2
 
 
-def overlay_area(player):
-    """Where the player's overlays go: their half, from the control row
-    to just above Confirm and Cancel."""
+# A ship picker's top, just under the screen's title.
+PICKER_TOP = int(const.SCREEN_HEIGHT * 0.075)
 
-    half = player_half(player)
+
+def fleet_view(player):
+    """The player's controls and fleet, from the control row's top to the
+    fleet's bottom: what their overlays go over."""
+
     return pygame.Rect(
-        half.left,
+        FLEET_COLUMNS[player],
         CONTROL_ROW_TOP,
-        half.width,
-        ui.ok_button_top - ui.button_spaceV - CONTROL_ROW_TOP,
+        ui.SELECTION_WIDTH,
+        FLEET_TOP + ui.FLEET_HEIGHT - CONTROL_ROW_TOP,
+    )
+
+
+def picker_band():
+    """Where a ship picker may reach: from under the screen's title to
+    just above Confirm and Cancel."""
+
+    return pygame.Rect(
+        0,
+        PICKER_TOP,
+        const.SCREEN_WIDTH,
+        ui.ok_button_top - ui.button_spaceV - PICKER_TOP,
     )
 
 
@@ -144,8 +170,8 @@ def fleet_control_rects(column_start, top, width, height, gap):
 
 
 class ShipPickerModal:
-    """A player's fixed 5x5 catalog, over their fleet on their half of the
-    screen, as large as fits there."""
+    """A player's fixed 5x5 catalog, centred over their controls and fleet
+    and reaching a little past them on every side."""
 
     def __init__(
         self,
@@ -172,27 +198,16 @@ class ShipPickerModal:
                 f"the catalog contains {len(ships_data)}"
             )
 
-        area = overlay_area(player)
         # The ship names it shows stay on its player's half.
         self.bounds = player_half(player)
-        title_height = int(const.SCREEN_HEIGHT * 0.055)
+        title_height = PICKER_TITLE_HEIGHT
         self.legend = tuple(
             source
             for source in PICKER_PILOT_DOT_COLORS
             if any(source in sources for sources in self.pilot_sources.values())
         )
         legend_height = PICKER_LEGEND_HEIGHT + PICKER_CELL_GAP if self.legend else 0
-        max_grid_side = min(
-            area.width - 2 * PICKER_BORDER_WIDTH - 2 * PICKER_CELL_GAP,
-            area.height
-            - 2 * PICKER_BORDER_WIDTH
-            - title_height
-            - 3 * PICKER_CELL_GAP
-            - legend_height,
-        )
-        cell_size = (
-            max_grid_side - PICKER_CELL_GAP * (PICKER_COLS - 1)
-        ) // PICKER_COLS
+        cell_size = PICKER_CELL_SIZE
         grid_side = (
             cell_size * PICKER_COLS
             + PICKER_CELL_GAP * (PICKER_COLS - 1)
@@ -205,11 +220,8 @@ class ShipPickerModal:
             modal_width + 2 * PICKER_BORDER_WIDTH,
             modal_height + 2 * PICKER_BORDER_WIDTH,
         )
-        self.rect.center = (
-            FLEET_COLUMNS[player] + ui.SELECTION_WIDTH // 2,
-            area.centery,
-        )
-        self.rect.clamp_ip(area)
+        self.rect.center = fleet_view(player).center
+        self.rect.clamp_ip(picker_band())
         self.content_rect = self.rect.inflate(
             -2 * PICKER_BORDER_WIDTH, -2 * PICKER_BORDER_WIDTH
         )
@@ -268,7 +280,7 @@ class ShipPickerModal:
             for name, definition in ships_data.items()
         ]
         self.cost_font = ui.uqm_font(const.SHIP_CATALOG_COST_FONT_SIZE)
-        self.legend_font = ui.uqm_font(int(PICKER_LEGEND_HEIGHT * 0.9))
+        self.legend_font = ui.uqm_font(PICKER_LEGEND_FONT_SIZE)
         # The keyboard focus: a ship's index, or "cancel". It starts on the
         # first ship, or on the one a slot has, set by the screen.
         self.focus = 0 if self.ships else "cancel"
@@ -392,11 +404,13 @@ class ShipPickerModal:
             )
 
     def _draw_legend(self, screen):
-        """What each colour of dot means, centred under the catalog."""
+        """What each colour of dot means, centred under the catalog: "Has
+        AI Pilot:", then each dot and its pilot's name."""
 
         if not self.legend:
             return
         gap = PICKER_LEGEND_DOT_DIAMETER
+        label = self.legend_font.render(PICKER_LEGEND_LABEL, True, ui.WHITE)
         items = [
             (PICKER_PILOT_DOT_COLORS[source], self.legend_font.render(
                 PICKER_PILOT_NAMES[source], True, ui.WHITE
@@ -404,7 +418,10 @@ class ShipPickerModal:
             for source in self.legend
         ]
         widths = [PICKER_LEGEND_DOT_DIAMETER + gap // 2 + text.get_width() for _, text in items]
-        x = self.legend_rect.centerx - (sum(widths) + 2 * gap * (len(items) - 1)) // 2
+        total = label.get_width() + sum(gap + width for width in widths)
+        x = self.legend_rect.centerx - total // 2
+        screen.blit(label, label.get_rect(midleft=(x, self.legend_rect.centery)))
+        x += label.get_width() + gap
         for (color, text), width in zip(items, widths):
             dot = pygame.Rect(0, 0, PICKER_LEGEND_DOT_DIAMETER, PICKER_LEGEND_DOT_DIAMETER)
             dot.midleft = (x, self.legend_rect.centery)
@@ -413,20 +430,19 @@ class ShipPickerModal:
                 text,
                 text.get_rect(midleft=(dot.right + gap // 2, self.legend_rect.centery)),
             )
-            x += width + 2 * gap
+            x += width + gap
 
     def _draw_pilot_dots(self, screen, cell_rect, cost_rect, sources):
-        """A dot per pilot the ship has, in its source's colour."""
+        """A dot per pilot the ship has, in its source's colour and place."""
 
         y = cost_rect.bottom + 2
-        colors = [
-            color for source, color in PICKER_PILOT_DOT_COLORS.items() if source in sources
-        ]
-        if not colors or y + PICKER_AI_DOT_DIAMETER > cell_rect.bottom:
+        if y + PICKER_AI_DOT_DIAMETER > cell_rect.bottom:
             return
         left = cell_rect.left + 2
         step = PICKER_AI_DOT_DIAMETER + PICKER_AI_DOT_GAP
-        for index, color in enumerate(colors):
+        for index, (source, color) in enumerate(PICKER_PILOT_DOT_COLORS.items()):
+            if source not in sources:
+                continue
             dot_rect = pygame.Rect(
                 left + index * step,
                 y,
@@ -475,6 +491,18 @@ def load_ship_pilot_sources(ships_data, repository=None, *, inference_available=
             if is_playable(repository.pilot(str(ship), source))
         )
         for ship in ships_data
+    }
+
+
+def with_coded_pilots(pilot_sources):
+    """``pilot_sources`` with Coded added for each ship that has hand-written
+    rules to fly it, which need no PyTorch: every ship, as it is."""
+
+    from src.training.baseline.strategies import STRATEGIES
+
+    return {
+        ship: frozenset(sources) | ({CONTROLLER_CODED} if ship in STRATEGIES else frozenset())
+        for ship, sources in pilot_sources.items()
     }
 
 
@@ -551,6 +579,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     ships_data = load_ships()
     ship_pilot_sources = load_ship_pilot_sources(ships_data)
     pilot_controllers = available_pilot_controllers(ship_pilot_sources)
+    # The pickers' dots show the Coded pilots too.
+    picker_pilot_sources = with_coded_pilots(ship_pilot_sources)
 
     # Scale sprites for selection and fleet views, maintaining proportions
     selection_sprites, fleet_sprites = create_sprite_sets(ships_data)
@@ -618,7 +648,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             ships_data,
             selection_sprites,
             quantity=quantity,
-            pilot_sources=ship_pilot_sources,
+            pilot_sources=picker_pilot_sources,
         )
 
     bulk_buttons = {
@@ -742,7 +772,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             slot_index,
             ships_data,
             selection_sprites,
-            pilot_sources=ship_pilot_sources,
+            pilot_sources=picker_pilot_sources,
         )
         occupant = fleets[player].ships[slot_index]
         if occupant is not None:
@@ -955,7 +985,16 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 continue
             if cancel_button.rect.collidepoint(event.pos):
                 continue
-            player = player_at(event.pos)
+            # A picker reaches a pixel or two past the middle: a click on an
+            # open overlay is its player's, wherever it is.
+            player = next(
+                (
+                    owner
+                    for owner, overlay in overlays.items()
+                    if overlay is not None and overlay.rect.collidepoint(event.pos)
+                ),
+                player_at(event.pos),
+            )
             if overlays[player] is not None:
                 click_overlay(player, event.pos)
                 continue
@@ -1060,14 +1099,15 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                     bounds=player_half(player),
                 )
 
-        # Each overlay over its player's side, shaded behind it; the other
-        # side stays as it is, for its player to go on with.
+        # Each overlay over its player's controls and fleet, shaded behind
+        # it, which a ship picker covers; the other side stays as it is, for
+        # its player to go on with.
         keyboard = input_mode == menu_keys.KEYBOARD
         for player in open_players:
-            area = overlay_area(player)
-            shade = pygame.Surface(area.size, pygame.SRCALPHA)
+            view = fleet_view(player)
+            shade = pygame.Surface(view.size, pygame.SRCALPHA)
             shade.fill((0, 0, 0, MODAL_SHADE_ALPHA))
-            screen.blit(shade, area)
+            screen.blit(shade, view)
             color = const.P1_COLOR if player == 1 else const.P2_COLOR
             dark_border = tuple(int(channel * 0.35) for channel in color)
             pygame.draw.rect(screen, dark_border, fleets[player].rect, 3)

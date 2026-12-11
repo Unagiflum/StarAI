@@ -25,12 +25,14 @@ from src.Menus.pick_fleet import (
     ShipPickerModal,
     cost_FONT_SIZE,
     fleet_control_rects,
-    overlay_area,
+    fleet_view,
+    picker_band,
     player_at,
     player_control_rects,
     player_half,
 )
 from src.Menus import pick_fleet
+from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.Menus.pick_ship import (
     ShipSelectionAutomation,
     fleet_slot_indices_for_ships,
@@ -645,8 +647,8 @@ class ShipPickerModalTests(unittest.TestCase):
         )
 
     def _dot_colors(self, sources):
-        """The colours of the two dots below Earthling's cost, for a ship
-        with pilots of ``sources``."""
+        """The colours of the three dots' places below Earthling's cost,
+        for a ship with pilots of ``sources``."""
 
         catalog = {"Earthling": SimpleNamespace(cost=11, ship_type="Cruiser")}
         sprites = {"Earthling": pygame.Surface((20, 10), pygame.SRCALPHA)}
@@ -667,7 +669,7 @@ class ShipPickerModalTests(unittest.TestCase):
         cost_surface = picker.cost_font.render("11", True, Const.SHIP_CATALOG_COST_COLOR)
         dot_top = cell_rect.top + 2 + cost_surface.get_height() + 2
         colors = []
-        for left in (cell_rect.left + 2, cell_rect.left + 8):
+        for left in (cell_rect.left + 2, cell_rect.left + 8, cell_rect.left + 14):
             dot = pygame.Rect(left, dot_top, 4, 4)
             found = {
                 screen.get_at((x, y))[:3]
@@ -677,13 +679,29 @@ class ShipPickerModalTests(unittest.TestCase):
             colors.append(next((color for color in PICKER_PILOT_DOT_COLORS.values() if color in found), None))
         return colors
 
-    def test_catalog_draws_a_dot_per_pilot_below_the_cost(self):
-        default, user = PICKER_PILOT_DOT_COLORS["default"], PICKER_PILOT_DOT_COLORS["user"]
+    def test_catalog_draws_a_dot_per_pilot_below_the_cost_each_in_its_place(self):
+        default, user, coded = (
+            PICKER_PILOT_DOT_COLORS[source] for source in ("default", "user", "coded")
+        )
 
-        self.assertEqual(self._dot_colors({"default", "user"}), [default, user])
-        self.assertEqual(self._dot_colors({"user"}), [user, None])
-        self.assertEqual(self._dot_colors({"default"}), [default, None])
-        self.assertEqual(self._dot_colors(set()), [None, None])
+        self.assertEqual(
+            self._dot_colors({"default", "user", "coded"}), [default, user, coded]
+        )
+        self.assertEqual(self._dot_colors({"default", "user"}), [default, user, None])
+        # A pilot missing leaves its place empty: the others stay put.
+        self.assertEqual(self._dot_colors({"user", "coded"}), [None, user, coded])
+        self.assertEqual(self._dot_colors({"default", "coded"}), [default, None, coded])
+        self.assertEqual(self._dot_colors({"coded"}), [None, None, coded])
+        self.assertEqual(self._dot_colors(set()), [None, None, None])
+
+    def test_every_ship_has_a_coded_pilot_in_the_picker(self):
+        sources = pick_fleet.with_coded_pilots(
+            {name: frozenset() for name in SHIP_DEFINITIONS}
+        )
+        self.assertEqual(set(sources), set(SHIP_DEFINITIONS))
+        self.assertTrue(all(found == {"coded"} for found in sources.values()))
+        kept = pick_fleet.with_coded_pilots({"Earthling": frozenset({"default"})})
+        self.assertEqual(kept, {"Earthling": {"default", "coded"}})
 
     def test_a_legend_under_the_catalog_names_the_pilots_its_dots_show(self):
         catalog = {
@@ -705,9 +723,9 @@ class ShipPickerModalTests(unittest.TestCase):
             return picker, rendered, screen
 
         picker, rendered, screen = legend(
-            {"Earthling": {"default"}, "Shofixti": {"default", "user"}}
+            {"Earthling": {"default", "coded"}, "Shofixti": {"default", "user", "coded"}}
         )
-        self.assertEqual(rendered, ["Default pilot", "User pilot"])
+        self.assertEqual(rendered, ["Has AI Pilot:", "Default", "User", "Coded"])
         self.assertLess(picker.cell_rects[-1].bottom, picker.legend_rect.top)
         self.assertLessEqual(picker.legend_rect.bottom, picker.content_rect.bottom)
         row = {
@@ -718,36 +736,46 @@ class ShipPickerModalTests(unittest.TestCase):
 
         # Only the pilots some ship has; none, and no row.
         _, rendered, _ = legend({"Earthling": {"default"}})
-        self.assertEqual(rendered, ["Default pilot"])
+        self.assertEqual(rendered, ["Has AI Pilot:", "Default"])
         picker, rendered, _ = legend({})
         self.assertEqual(rendered, [])
         self.assertEqual(
             picker.content_rect.bottom - picker.cell_rects[-1].bottom, PICKER_CELL_GAP
         )
 
-    def test_each_players_picker_is_on_their_half_over_their_fleet(self):
+    def test_each_players_picker_covers_their_controls_and_fleet(self):
         catalog = {
             name: SimpleNamespace(cost=5, ship_type="Scout")
             for name in ("Earthling", "Shofixti")
         }
         sprites = {name: pygame.Surface((20, 10), pygame.SRCALPHA) for name in catalog}
+        title_font = ui.uqm_font(pick_fleet.TITLE_FONT_SIZE)
+        title = title_font.render("Players: Pick your Fleets", True, ui.WHITE)
+        title_ink = title.get_bounding_rect().move(
+            title.get_rect(center=(Const.SCREEN_WIDTH // 2, int(0.05 * Const.SCREEN_HEIGHT))).topleft
+        )
         for sources in ({}, {"Earthling": {"default", "user"}}):
-            for player in (1, 2):
-                picker = ShipPickerModal(player, None, catalog, sprites, pilot_sources=sources)
-                area = overlay_area(player)
-                self.assertTrue(area.contains(picker.rect), (player, sources))
-                self.assertTrue(player_half(player).contains(picker.rect))
-                # Clear of Confirm and Cancel, which stay usable.
+            pickers = {
+                player: ShipPickerModal(player, None, catalog, sprites, pilot_sources=sources)
+                for player in (1, 2)
+            }
+            for player, picker in pickers.items():
+                view = fleet_view(player)
+                # The cells keep the size they had when one picker sat in
+                # the middle of the screen.
+                self.assertEqual(picker.cell_rects[0].size, (142, 142))
+                # Over the whole of the player's controls and fleet, a
+                # little past them, as far each way sideways.
+                self.assertTrue(picker.rect.contains(view), (player, sources))
+                self.assertEqual(view.left - picker.rect.left, picker.rect.right - view.right)
+                self.assertLessEqual(view.left - picker.rect.left, 30)
+                self.assertLessEqual(view.top - picker.rect.top, 30)
+                self.assertLessEqual(picker.rect.bottom - view.bottom, 30)
+                # Clear of the screen's title, and of Confirm and Cancel.
+                self.assertTrue(picker_band().contains(picker.rect))
+                self.assertGreater(picker.rect.top, title_ink.bottom)
                 self.assertLess(picker.rect.bottom, ui.ok_button_top)
-                # Centred over the fleet, or as near as the half allows.
-                fleet_centre = FLEET_COLUMNS[player] + ui.SELECTION_WIDTH // 2
-                if area.left < picker.rect.left and picker.rect.right < area.right:
-                    self.assertEqual(picker.rect.centerx, fleet_centre)
-                else:
-                    self.assertLessEqual(abs(picker.rect.centerx - fleet_centre), 5)
-                # As large as fits: the area's height, but for the pixels
-                # left over from sharing it among a column's cells.
-                self.assertLess(area.height - picker.rect.height, pick_fleet.PICKER_ROWS)
+            self.assertFalse(pickers[1].rect.colliderect(pickers[2].rect))
 
     def test_the_halves_split_the_screen_between_the_players(self):
         middle = Const.SCREEN_WIDTH // 2
