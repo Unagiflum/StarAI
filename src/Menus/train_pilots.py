@@ -97,7 +97,7 @@ EXPLOITER_STATS_BAND = (30, 12, 40, 215)
 STEP_BAR_BORDER = loading_screen.WHITE
 STEP_BAR_BACK = loading_screen.BLACK
 STEP_BAR_FILL = loading_screen.GREEN
-STEP_BAR_INSET = 2
+STEP_BAR_INSET = 1
 STEP_BAR_DIGITS = 10
 # The row training now is outlined in the headings' yellow; unchecked rows are grey.
 ACTIVE_BORDER = HEADING_COLOR
