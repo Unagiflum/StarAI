@@ -931,6 +931,49 @@ class BattleResumeFlowTests(unittest.TestCase):
             model_cache,
         )
 
+    def test_pausing_and_resuming_sound_after_the_battle_falls_silent(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        simulation = mock.Mock()
+        simulation.world = []
+        simulation.key_states = {}
+        simulation.running = True
+        simulation.state.return_value = {}
+        fake_clock = SimpleNamespace(
+            tick=mock.Mock(return_value=1 / const.FPS),
+            reset=mock.Mock(),
+        )
+        f1 = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F1)
+        escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        order = mock.Mock()
+        simulation.audio = order.audio
+        sounds = order.sounds
+
+        with (
+            mock.patch("src.Battle.battle.BattleSimulation", return_value=simulation),
+            mock.patch("src.Battle.battle.PresentationClock", return_value=fake_clock),
+            # The prompt Escape opens sounds for itself.
+            mock.patch("src.Battle.battle.confirm_end_match", return_value=True),
+            mock.patch(
+                "src.Battle.battle.pygame.event.get",
+                side_effect=([f1], [f1], [escape]),
+            ),
+            mock.patch("src.Battle.battle.pygame.event.clear"),
+            mock.patch("src.Battle.battle.draw_battle"),
+            mock.patch("src.Menus.pick_ship.show_battle_countdown"),
+        ):
+            battle.run(screen, mock.Mock(), mock.Mock(), menu_sound_manager=sounds)
+
+        calls = [call for call in order.mock_calls if call[0] in ("audio.pause", "sounds.play_sound")]
+        self.assertEqual(
+            calls,
+            [
+                mock.call.audio.pause(),
+                mock.call.sounds.play_sound("menu"),
+                mock.call.sounds.play_sound("menu"),
+                mock.call.audio.pause(),
+            ],
+        )
+
     def test_canceling_escape_does_not_step_or_redraw_before_countdown(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         simulation = mock.Mock()

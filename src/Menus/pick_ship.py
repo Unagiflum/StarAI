@@ -454,13 +454,13 @@ def run(
         draw_panel_badge(panel, "RANDOM SELECTED", color)
 
     def pick_random(player):
+        """Pick one of the player's live ships at random: True if it did."""
         if not selection_allowed(player):
-            return
+            return False
         alive_indices = selection_state.alive_indices(player)
-        if alive_indices:
-            selection_state.select_random_index(
-                player, random.choice(alive_indices)
-            )
+        return bool(alive_indices) and selection_state.select_random_index(
+            player, random.choice(alive_indices)
+        )
 
     # Who plays each fleet, where the fleet screen chose it; it can't be
     # changed here, so it is greyed out. Pick Random takes the rest of the row.
@@ -589,6 +589,7 @@ def run(
         return confirm_callback()
 
     def request_end_match():
+        """Ask whether to end the match; the prompt sounds as it opens."""
         nonlocal running
         if confirm_end_match(screen, menu_sound_manager):
             running = False
@@ -597,7 +598,7 @@ def run(
         if menu_sound_manager:
             menu_sound_manager.play_sound("menu")
 
-    def choose_slot(player, slot_index, sound=True):
+    def choose_slot(player, slot_index):
         """Select the ship in the slot, or deselect it if it is selected
         or the slot holds no ship of this round's fleet."""
         selectable_index = next(
@@ -614,7 +615,7 @@ def run(
             changed = selection_state.deselect(player)
         else:
             changed = selection_state.toggle_index(player, selectable_index)
-        if changed and sound:
+        if changed:
             play_menu_sound()
 
     # Keyboard control: each human player's focus, on Pick Random to start
@@ -643,28 +644,31 @@ def run(
 
     def keyboard_command(player, command):
         """Move or use the player's focus. Action 2 takes back the
-        player's selection. True when Continue was used. Every press the
-        screen takes sounds, whether or not it changes anything."""
+        player's selection. True when Continue was used. A press sounds
+        only when it does something: not for a move against the edge or a
+        dead ship chosen."""
         if player not in focus:
             return False
-        play_menu_sound()
         if command in menu_keys.DIRECTIONS:
-            focus[player] = menu_keys.next_focus(
-                focus_rects(player), focus[player], command
-            )
+            was = focus[player]
+            focus[player] = menu_keys.next_focus(focus_rects(player), was, command)
+            if focus[player] != was:
+                play_menu_sound()
             return False
         if command == menu_keys.BACK:
-            selection_state.deselect(player)
+            if selection_state.deselect(player):
+                play_menu_sound()
             return False
         target = focus[player]
         if isinstance(target, int):
             if selection_allowed(player):
-                choose_slot(player, target, sound=False)
+                choose_slot(player, target)
         elif target == "random":
-            if random_buttons[player].enabled:
-                pick_random(player)
+            if random_buttons[player].enabled and pick_random(player):
+                play_menu_sound()
         elif target == "continue":
             if selection_state.confirmation_ready:
+                play_menu_sound()
                 return True
         elif target == "cancel":
             request_end_match()
@@ -721,8 +725,6 @@ def run(
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if cancel_button.rect.collidepoint(event.pos):
-                    if menu_sound_manager:
-                        menu_sound_manager.play_sound("menu")
                     request_end_match()
                 elif (
                     confirm_button.rect.collidepoint(event.pos)

@@ -41,8 +41,9 @@ The bitmap fonts in `src/Fonts/StarCon` and `src/Fonts/Tiny` are UQM's
 battle fonts, one `.png` per character, and are game content under
 CC BY-NC-SA 2.5 as above. So are the captains' names listed under "uqm"
 in `src/Objects/Ships/captain_names.json`, taken from UQM's ship strings;
-the names under "ours" were written for StarAI in their style and are
-shared under the same licence.
+the names under "StarAI" were written for StarAI in their style and are
+shared under the same licence. Any names under "user" are the user's own
+additions.
 
 ## UQM source
 

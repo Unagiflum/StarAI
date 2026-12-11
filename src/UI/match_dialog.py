@@ -76,16 +76,19 @@ class EndMatchDialog:
 
     def handle_event(self, event, sound_manager=None):
         """True to end the match, False to go on with it, None while
-        undecided. Every key press it takes sounds, a focus move as much
-        as a choice, and so does a click on either button."""
+        undecided. A choice sounds, by key or a click on either button, and
+        so does a key's focus move, unless the edge keeps the focus."""
         command = menu_keys.menu_command(event, self.key_map)
         if command is not None:
             _player, command = command
+            if command in menu_keys.DIRECTIONS:
+                was = self.focus
+                self.focus = menu_keys.next_focus(self.focus_rects(), was, command)
+                if self.focus != was and sound_manager:
+                    sound_manager.play_sound("menu")
+                return None
             if sound_manager:
                 sound_manager.play_sound("menu")
-            if command in menu_keys.DIRECTIONS:
-                self.focus = menu_keys.next_focus(self.focus_rects(), self.focus, command)
-                return None
             if command == menu_keys.BACK:
                 return False
             return self.focus == "confirm"
@@ -116,9 +119,12 @@ class EndMatchDialog:
 
 
 def confirm_end_match(screen, menu_sound_manager=None):
-    """Block on an end-match prompt and return True only when confirmed."""
+    """Block on an end-match prompt and return True only when confirmed.
+    It sounds as it opens."""
     background = screen.copy()
     dialog = EndMatchDialog(screen, menu_keys.menu_key_map())
+    if menu_sound_manager:
+        menu_sound_manager.play_sound("menu")
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
 
     while True:

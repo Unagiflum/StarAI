@@ -1,5 +1,7 @@
 """Write src/Objects/Ships/captain_names.json: UQM's captains' names for each
-race, then names of ours in the race's style, 98 in all (two full fleets).
+race ("uqm"), then names of ours in the race's style ("StarAI"), 98 in all
+(two full fleets). The user's names ("user") are kept from the file it
+replaces.
 
 Usage: python generate_captain_names.py [uqm base ships dir] [output json]
 
@@ -333,23 +335,31 @@ def zoq(r):
     return f"{a}{v1}{e}{b}{v2}{r.choice(end) if r.random() < 0.3 else e}"
 extra["ZoqFotPik"] = take("ZoqFotPik", generated(rng, zoq))
 
+# The user's own names are kept as they are in the file being replaced.
+user = {}
+if os.path.exists(out_path):
+    with open(out_path, encoding="utf-8") as fh:
+        user = {ship: lists.get("user", []) for ship, lists in json.load(fh).items()}
+
 # Slylandro: every probe is 2418-B.
 data = {}
 for ship in SOURCES:
-    if ship == "Slylandro":
-        data[ship] = {"uqm": uqm[ship], "ours": []}
-    else:
-        data[ship] = {"uqm": uqm[ship], "ours": extra[ship][len(uqm[ship]):]}
+    starai = [] if ship == "Slylandro" else extra[ship][len(uqm[ship]):]
+    data[ship] = {"uqm": uqm[ship], "user": user.get(ship, []), "StarAI": starai}
 
 with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
     fh.write("{\n")
     rows = []
     for ship, lists in data.items():
         rows.append(
-            f'  {json.dumps(ship)}: {{\n    "uqm": {json.dumps(lists["uqm"], ensure_ascii=False)},\n'
-            f'    "ours": {json.dumps(lists["ours"], ensure_ascii=False)}\n  }}'
+            f'  {json.dumps(ship)}: {{\n'
+            + ",\n".join(
+                f'    "{key}": {json.dumps(lists[key], ensure_ascii=False)}'
+                for key in ("uqm", "user", "StarAI")
+            )
+            + "\n  }"
         )
     fh.write(",\n".join(rows))
     fh.write("\n}\n")
 for ship, lists in data.items():
-    print(f"{ship} ({len(lists['uqm'])}+{len(lists['ours'])}): {' '.join(lists['ours'])}")
+    print(f"{ship} ({len(lists['uqm'])}+{len(lists['StarAI'])}): {' '.join(lists['StarAI'])}")

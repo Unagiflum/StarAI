@@ -1141,6 +1141,9 @@ def run(
                         simulation.audio.pause()
                     else:
                         resume_countdown_pending = True
+                    # After the pause, which would hold it too.
+                    if menu_sound_manager:
+                        menu_sound_manager.play_sound("menu")
                 elif event.key == pygame.K_ESCAPE:
                     was_paused = is_paused
                     frozen_battle_frame = screen.copy()

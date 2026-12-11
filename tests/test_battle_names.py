@@ -24,10 +24,13 @@ from src.Battle.battle_draw import (
     _draw_captain_name,
 )
 from src.Objects.Ships.captain_names import (
-    OUR_CAPTAIN_NAMES,
+    MAX_USER_NAMES,
+    STARAI_CAPTAIN_NAMES,
     UQM_CAPTAIN_NAMES,
+    USER_CAPTAIN_NAMES,
     assign_captain_names,
     pick_captain_name,
+    tidy_name_lists,
     roman_numeral,
 )
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
@@ -200,11 +203,12 @@ class CaptainNameTests(unittest.TestCase):
         for ship_name in SHIP_DEFINITIONS:
             with self.subTest(ship=ship_name):
                 uqm = UQM_CAPTAIN_NAMES[ship_name]
-                ours = OUR_CAPTAIN_NAMES[ship_name]
+                user = USER_CAPTAIN_NAMES[ship_name]
+                starai = STARAI_CAPTAIN_NAMES[ship_name]
                 self.assertGreaterEqual(len(uqm), 16)
-                self.assertEqual(len(set(uqm) & set(ours)), 0)
+                self.assertEqual(len(set(uqm + user) & set(starai)), 0)
                 if ship_name != "Slylandro":
-                    self.assertEqual(len(set(uqm + ours)), 2 * fleet_size)
+                    self.assertGreaterEqual(len(set(uqm + user + starai)), 2 * fleet_size)
         self.assertEqual(UQM_CAPTAIN_NAMES["Earthling"][0], "Decker")
         self.assertIn("Tanaka", UQM_CAPTAIN_NAMES["Shofixti"])
         self.assertIn("Katana", UQM_CAPTAIN_NAMES["Shofixti"])
@@ -212,24 +216,71 @@ class CaptainNameTests(unittest.TestCase):
         self.assertEqual(set(UQM_CAPTAIN_NAMES["Slylandro"]), {"2418-B"})
 
     def test_druuge_names_always_double_a_vowel(self):
-        for name in UQM_CAPTAIN_NAMES["Druuge"] + OUR_CAPTAIN_NAMES["Druuge"]:
+        for name in UQM_CAPTAIN_NAMES["Druuge"] + STARAI_CAPTAIN_NAMES["Druuge"]:
             self.assertTrue(any(v * 2 in name.lower() for v in "aeiou"), name)
 
     def test_every_name_can_be_written_and_fits_under_the_captain(self):
         font = default_assets().bitmap_font(TINY_FONT)
         for ship_name in SHIP_DEFINITIONS:
-            for name in UQM_CAPTAIN_NAMES[ship_name] + OUR_CAPTAIN_NAMES[ship_name]:
+            # The user's too, so a name added that can't be drawn or is too
+            # wide shows up here.
+            names = (
+                UQM_CAPTAIN_NAMES[ship_name]
+                + USER_CAPTAIN_NAMES[ship_name]
+                + STARAI_CAPTAIN_NAMES[ship_name]
+            )
+            for name in names:
                 self.assertTrue(all(char in font.glyphs for char in name), name)
                 text = font.render(name, (255, 255, 255), HUD_CAPTAIN_NAME_SCALE, HUD_TEXT_OUTLINE)
                 self.assertLessEqual(text.get_width(), const.SCREEN_LEFT, name)
                 self.assertLessEqual(text.get_height(), HUD_CAPTAIN_NAME_HEIGHT)
 
-    def test_uqms_names_come_first_then_ours(self):
+    def test_uqms_names_come_first_then_starais(self):
         rng = random.Random(3)
         uqm = set(UQM_CAPTAIN_NAMES["Orz"])
-        self.assertIn(pick_captain_name("Orz", rng), uqm)
-        self.assertIn(pick_captain_name("Orz", rng, taken=uqm), OUR_CAPTAIN_NAMES["Orz"])
+        with mock.patch.dict(USER_CAPTAIN_NAMES, {"Orz": ()}):
+            self.assertIn(pick_captain_name("Orz", rng), uqm)
+            self.assertIn(pick_captain_name("Orz", rng, taken=uqm), STARAI_CAPTAIN_NAMES["Orz"])
         self.assertIsNone(pick_captain_name("Nobody"))
+
+    def test_the_users_names_are_drawn_with_uqms_in_any_match(self):
+        uqm = set(UQM_CAPTAIN_NAMES["Orz"])
+        with mock.patch.dict(USER_CAPTAIN_NAMES, {"Orz": ("Mine",)}):
+            # Before StarAI's, even once all UQM's are taken...
+            self.assertEqual(pick_captain_name("Orz", random.Random(1), taken=uqm), "Mine")
+            # ...and as likely as any of UQM's for a match's first ship.
+            picks = {pick_captain_name("Orz", random.Random(seed)) for seed in range(200)}
+        self.assertIn("Mine", picks)
+        self.assertTrue(picks <= uqm | {"Mine"})
+
+    def test_a_slylandro_probe_can_carry_a_users_name(self):
+        with mock.patch.dict(USER_CAPTAIN_NAMES, {"Slylandro": ("2418-C",)}):
+            ships = [SimpleNamespace(name="Slylandro") for _ in range(3)]
+            assign_captain_names(ships, random.Random(1))
+        names = [ship.captain_name for ship in ships]
+        self.assertEqual(set(names[:2]), {"2418-B", "2418-C"})
+        self.assertIn(names[2], ("2418-B II", "2418-C II"))
+
+    def test_name_lists_are_tidied_as_they_load(self):
+        uqm, user, starai = tidy_name_lists(
+            {
+                "uqm": ["Decker", "Trent"],
+                "user": [" Ada ", "", "  ", "decker", "Ada", "ADA", "Kim", "Lee"],
+                "StarAI": ["kim", "Moss", " Lee"],
+            }
+        )
+        self.assertEqual(uqm, ("Decker", "Trent"))
+        # Ends stripped, empties dropped, a repeat of itself or of UQM's dropped.
+        self.assertEqual(user, ("Ada", "Kim", "Lee"))
+        # A StarAI name the user listed is drawn with the user's instead.
+        self.assertEqual(starai, ("Moss",))
+        # No user list at all is none.
+        self.assertEqual(tidy_name_lists({"uqm": ["A"], "StarAI": ["B"]}), (("A",), (), ("B",)))
+
+    def test_the_users_names_are_capped(self):
+        names = [f"N{index}" for index in range(MAX_USER_NAMES + 5)]
+        _uqm, user, _starai = tidy_name_lists({"uqm": [], "user": names})
+        self.assertEqual(user, tuple(names[:MAX_USER_NAMES]))
 
     def test_a_match_never_names_two_captains_alike(self):
         fleet_size = const.SHIP_COLS * const.SHIP_ROWS
