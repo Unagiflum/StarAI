@@ -91,13 +91,14 @@ Remove the Ship Directions setting. 64 becomes the only value.
   inputs (D13). Schema 11 (627 inputs, 2026-12-09) put the ships in
   alphabetical order, Melnorme before Mmrnmrhm, which swapped two of the
   enemy ship type inputs; no pilot saved before it plays, and training state
-  from before it (state version 1) is refused. A model saved under a schema
-  that lacks only inputs appended since can still play, reading only its own
-  schema's first inputs, and training state made for fewer inputs is widened
-  when it is read (`trainer.widen_state_inputs`), so training carries on;
-  state for more inputs than the game gives is refused. No schema is like
-  that today. A pilot whose metadata records another ship order
-  (`ship_type_catalog_order`) doesn't load.
+  from before it (state version 1) is refused. Schema 12 (633 inputs,
+  2026-12-11) appended each ship's confusion and rebirth chance (D14). A model
+  saved under a schema that lacks only inputs appended since can still play,
+  reading only its own schema's first inputs (627 for schema 11), and
+  training state made for fewer inputs is widened when it is read
+  (`trainer.widen_state_inputs`), so training carries on; state for more
+  inputs than the game gives is refused. A pilot whose metadata records
+  another ship order (`ship_type_catalog_order`) doesn't load.
 
 With the delay changed for **both** ships, the Yehat pilot trained only at 5
 frames still beat the baseline at every delay tested:
@@ -811,6 +812,48 @@ gravity and the hull's size, from situations that come up rarely.
 - The baselines don't read the inputs: seeded arena fights are identical
   with and without them, and about 2.5% slower (measured on a busy machine).
 
+### D14. Pilots see confusion and the Pkunk's heart
+
+Decided 2026-12-11.
+
+A pilot sees one frame and remembers none, so it couldn't tell Melnorme
+confusion from its own turning. A confused pilot didn't know that its turn
+and Action 2 presses did nothing for up to 400 frames, and its critic
+couldn't tell that being confused is a bad position. The coded Pkunk, which
+works confusion out from its recent headings, deals more harm against the
+Melnorme for it (2.61 a fight to 2.32). A player sees confusion over the
+ship, and the Pkunk's chance of rebirth as the heart on its status panel;
+the pilots saw neither.
+
+- **Six inputs close the observation** (schema 12, 633 inputs;
+  `observation.status_inputs`), three for the viewer's ship, then three for
+  the enemy's, all 0 for an enemy that isn't alive:
+  - *confusion time left*: the share of a Melnorme's full confusion still to
+    run, 1 when a pulse lands and 0 when the ship isn't confused;
+  - *confusion turn*: the way it forces the ship to turn, -1 left and 1
+    right, 0 when the ship isn't confused;
+  - *rebirth chance*: a Pkunk's chance of rebirth if it dies now, 0 for
+    every other ship.
+- They belong in the ship blocks, but inputs added anywhere but the end
+  would shift every later input and unsettle every pilot.
+- Like the rest of a ship's state they are seen at once, with no
+  perception delay.
+- **Training carries on.** Pilots and training state of schema 11 gain the
+  inputs with zero weights (D2), so every pilot plays as before until it
+  learns to use them, from fights against a Melnorme or a Pkunk.
+- The baselines don't read the inputs: seeded arena fights are identical
+  with and without them.
+- Considered and left out:
+  - the Shofixti's arming: computer-controlled Shofixti are always armed,
+    so the input would never change in training, and a human's unarmed
+    Shofixti would show pilots a value they had never seen;
+  - the time left in a fight: a fight cut off at its length bootstraps from
+    the critic (D5), so how long is left doesn't change what a state is
+    worth;
+  - what an object does on contact beyond crew and battery (confusion,
+    limpets, boarding): each ship launches at most one such kind, so the
+    enemy's ship type and the object's slot group already say which it is.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -844,7 +887,8 @@ retraining it, so settle them first:
 3. The repeat-key delay (D3)
 4. The reward (D10) and its quiet cost (D11)
 5. Any other observation or action change (the planet inputs are schema 10;
-   the alphabetical ship order is schema 11)
+   the alphabetical ship order is schema 11; confusion and the Pkunk's heart
+   are schema 12)
 6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships

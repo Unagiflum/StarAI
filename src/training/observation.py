@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import src.const as const
+from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.toroidal import wrapped_delta
 from src.training.contracts import (
     CONTEXT_OFFSET,
@@ -20,6 +21,8 @@ from src.training.contracts import (
     QUIET_CLOCK_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
+    STATUS_INPUTS_INDEX,
+    STATUS_INPUTS_PER_SHIP,
 )
 
 
@@ -52,6 +55,8 @@ QUIET_CLOCK_CAP = 2.0
 # The planet inputs (schema 10): pass closeness falls from 1, with the hull
 # on the surface, to 0 with this much space between them.
 PLANET_PASS_SCALE = 300.0
+# A confusion's time left is a share of a Melnorme's full confusion.
+CONFUSION_FRAMES = ABILITY_DEFINITIONS["MelnormeA2"].effect_duration
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +308,7 @@ def encode_observation(
             None,
         ),
     )
+    values[STATUS_INPUTS_INDEX:] = status_inputs(self_ship) + status_inputs(observed_enemy)
 
     if validate:
         _validate_observation(values)
@@ -326,6 +332,29 @@ def quiet_clock_input(frames) -> float:
     if not math.isfinite(frames) or frames <= 0.0:
         return 0.0
     return min(frames / QUIET_CLOCK_UNIT_FRAMES, QUIET_CLOCK_CAP)
+
+
+def status_inputs(ship) -> list[float]:
+    """What the battle shows of ``ship`` that its ship block lacks (spec
+    D14), all 0 for no ship:
+
+    - confusion time left: the share of a Melnorme's full confusion still to
+      run, 0 when it isn't confused;
+    - confusion turn: the way confusion turns it, -1 left and 1 right;
+    - rebirth chance: the Pkunk's chance of rebirth if it dies now, the
+      heart on its status panel, 0 for every other ship.
+    """
+
+    if ship is None:
+        return [0.0] * STATUS_INPUTS_PER_SHIP
+    timer = max(0.0, _number(ship, "confused_timer"))
+    direction = _number(ship, "confused_turn_direction")
+    turn = math.copysign(1.0, direction) if timer > 0.0 and direction else 0.0
+    return [
+        min(1.0, timer / CONFUSION_FRAMES),
+        turn,
+        min(1.0, max(0.0, _number(ship, "current_rebirth_chance"))),
+    ]
 
 
 def planet_inputs(ship, planet) -> list[float]:

@@ -142,10 +142,11 @@ class PilotNetworkTests(unittest.TestCase):
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
     def test_a_pilot_saved_with_a_legacy_schema_reads_the_first_inputs(self):
-        from unittest import mock
-
         torch = torch_backend.get_torch()
-        legacy = OBSERVATION_SCHEMA_VERSION - 1
+        # Schema 11 lacks only the status inputs schema 12 appended.
+        legacy = 11
+        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 12)
+        self.assertEqual(FEWER_INPUTS, 627)
         pilot = random_pilot(input_size=FEWER_INPUTS)
         network = pilot.to_network()
         with tempfile.TemporaryDirectory() as directory:
@@ -162,12 +163,7 @@ class PilotNetworkTests(unittest.TestCase):
             pth_path, metadata_path = model_paths(repository.default_dir, "Spathi")
             save_training_checkpoint(pth_path, network)
             atomic_write_json(metadata_path, metadata)
-            # No schema is legacy today: the next one to append inputs makes one.
-            with (
-                mock.patch("src.training.model_loader.PLAYABLE_OBSERVATION_SCHEMA_VERSIONS", (legacy, OBSERVATION_SCHEMA_VERSION)),
-                mock.patch.dict("src.training.model_loader.OBSERVATION_INPUT_SIZES", {legacy: FEWER_INPUTS}),
-            ):
-                loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
+            loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
 
         observation = torch.randn(1, OBSERVATION_INPUT_SIZE)
         with torch.no_grad():

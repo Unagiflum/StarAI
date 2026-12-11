@@ -10,19 +10,21 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 # Schema 8 appended the viewer's perception delay, schema 9 its quiet clock,
 # schema 10 its planet inputs. Schema 11 put the ships in alphabetical order
 # (Melnorme before Mmrnmrhm), which moved two of the enemy ship type inputs,
-# so no pilot saved before it can play. A model saved with a legacy schema
-# (one lacking only inputs appended since) can still play, reading only its
+# so no pilot saved before it can play. Schema 12 appended each ship's
+# confusion and rebirth chance. A model saved with a legacy schema (one
+# lacking only inputs appended since) can still play, reading only its
 # schema's first OBSERVATION_INPUT_SIZES inputs, and its training state gains
 # the newer inputs with zero weights.
-OBSERVATION_SCHEMA_VERSION = 11
+OBSERVATION_SCHEMA_VERSION = 12
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = ()
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11,)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 627
+OBSERVATION_INPUT_SIZE = 633
 OBSERVATION_INPUT_SIZES = {
+    11: 627,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
@@ -119,7 +121,12 @@ OBJECT_SLOT_FIELDS = (
 # QUIET_CLOCK_UNIT_FRAMES up to QUIET_CLOCK_CAP. Then the planet as the
 # viewer stands to it (``observation.planet_inputs``): how soon its coasting
 # path hits the planet, how close that path passes, how deep in the gravity
-# well it is, and the crew a hit would cost it now.
+# well it is, and the crew a hit would cost it now. Then what the battle
+# shows of each ship, the viewer's and the enemy's, that its ship block lacks
+# (``observation.status_inputs``; spec D14). They belong in the ship blocks,
+# but inputs can only be added at the end without unsettling every pilot:
+# Melnorme confusion's share of its time left and the way it turns the ship,
+# and the Pkunk's chance of rebirth.
 CONTEXT_FIELDS = (
     "perception_delay",
     "quiet_clock",
@@ -127,11 +134,19 @@ CONTEXT_FIELDS = (
     "planet_pass_closeness",
     "planet_well_depth",
     "planet_hit_crew_effect",
+    "self_confusion_time_left",
+    "self_confusion_turn",
+    "self_rebirth_chance",
+    "enemy_confusion_time_left",
+    "enemy_confusion_turn",
+    "enemy_rebirth_chance",
 )
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
 QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
 PLANET_INPUTS_INDEX = CONTEXT_OFFSET + 2
 PLANET_INPUT_COUNT = 4
+STATUS_INPUTS_INDEX = PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT
+STATUS_INPUTS_PER_SHIP = 3
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),

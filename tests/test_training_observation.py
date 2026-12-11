@@ -191,11 +191,11 @@ class TrainingObservationTests(unittest.TestCase):
             setattr(trainee, QUIET_CLOCK_ATTRIBUTE, frames)
             self.assertEqual(encode_observation(trainee, enemy, frame_id=100)[QUIET_CLOCK_INDEX], expected)
 
-    def test_the_planet_inputs_close_the_observation(self):
+    def test_the_planet_inputs_follow_the_quiet_clock(self):
         from src.training.contracts import PLANET_INPUT_COUNT, PLANET_INPUTS_INDEX
 
         self.assertEqual(PLANET_INPUTS_INDEX, CONTEXT_OFFSET + 2)
-        self.assertEqual(PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT, OBSERVATION_INPUT_SIZE)
+        planet_end = PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT
         centre = list(const.PLANET_POSITION)
         trainee = _ship(
             "Earthling",
@@ -212,10 +212,55 @@ class TrainingObservationTests(unittest.TestCase):
         from src.training.observation import planet_inputs
 
         self.assertEqual(
-            observation[PLANET_INPUTS_INDEX:],
+            observation[PLANET_INPUTS_INDEX:planet_end],
             planet_inputs(trainee, planet),
         )
-        self.assertEqual(without[PLANET_INPUTS_INDEX:], [0.0] * PLANET_INPUT_COUNT)
+        self.assertEqual(without[PLANET_INPUTS_INDEX:planet_end], [0.0] * PLANET_INPUT_COUNT)
+
+    def test_each_ships_status_inputs_close_the_observation(self):
+        from src.training.contracts import (
+            PLANET_INPUT_COUNT,
+            PLANET_INPUTS_INDEX,
+            STATUS_INPUTS_INDEX,
+            STATUS_INPUTS_PER_SHIP,
+        )
+
+        self.assertEqual(STATUS_INPUTS_INDEX, PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT)
+        self.assertEqual(STATUS_INPUTS_INDEX + 2 * STATUS_INPUTS_PER_SHIP, OBSERVATION_INPUT_SIZE)
+        self.assertEqual(
+            OBSERVATION_FIELD_NAMES[STATUS_INPUTS_INDEX:],
+            tuple(
+                f"context.{side}_{name}"
+                for side in ("self", "enemy")
+                for name in ("confusion_time_left", "confusion_turn", "rebirth_chance")
+            ),
+        )
+        # Confused for half a Melnorme's confusion, turning left.
+        trainee = _ship("Earthling", confused_timer=200, confused_turn_direction=-1)
+        enemy = _ship("Pkunk", current_rebirth_chance=0.21)
+
+        mine = encode_observation(trainee, enemy, frame_id=100)
+        theirs = encode_observation(enemy, trainee, frame_id=100)
+
+        self.assertEqual(mine[STATUS_INPUTS_INDEX:], [0.5, -1.0, 0.0, 0.0, 0.0, 0.21])
+        self.assertEqual(theirs[STATUS_INPUTS_INDEX:], [0.0, 0.0, 0.21, 0.5, -1.0, 0.0])
+        # A turn direction left over without confusion means nothing.
+        trainee.confused_timer = 0
+        self.assertEqual(
+            encode_observation(trainee, enemy, frame_id=100)[STATUS_INPUTS_INDEX],
+            0.0,
+        )
+        self.assertEqual(
+            encode_observation(trainee, enemy, frame_id=100)[STATUS_INPUTS_INDEX + 1],
+            0.0,
+        )
+        # A dead enemy shows nothing.
+        enemy.currently_alive = False
+        enemy.current_hp = 0
+        self.assertEqual(
+            encode_observation(trainee, enemy, frame_id=100)[STATUS_INPUTS_INDEX + STATUS_INPUTS_PER_SHIP:],
+            [0.0] * STATUS_INPUTS_PER_SHIP,
+        )
 
     def test_planet_inputs_read_the_coasting_path_the_well_and_a_hits_cost(self):
         from src.training.observation import planet_inputs

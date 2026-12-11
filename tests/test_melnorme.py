@@ -21,7 +21,9 @@ from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships.registry import create_ability, create_ship
 from src.resources import AssetManager
+from src.training.contracts import OBSERVATION_FIELD_NAMES
 from src.training.event_ledger import BattleEventLedger
+from src.training.observation import encode_observation
 
 
 class MelnormeTests(unittest.TestCase):
@@ -316,6 +318,33 @@ class MelnormeTests(unittest.TestCase):
                 pkunk.attempt_rebirth.assert_called_once_with()
                 self.assertFalse(pkunk.currently_alive)
                 self.assertFalse(pkunk.is_confused)
+
+    def test_both_pilots_see_the_confusion_and_its_turn(self):
+        melnorme = self.make_ship()
+        target = create_ship("Earthling", 2, resources=self.resources)
+        target.initialize_in_battle([800, 800], 0)
+        melnorme.opponent, target.opponent = target, melnorme
+        pulse = melnorme.perform_action2()
+        pulse.rng = SimpleNamespace(choice=lambda directions: 1)
+        time_left = OBSERVATION_FIELD_NAMES.index("context.self_confusion_time_left")
+        enemy_time_left = OBSERVATION_FIELD_NAMES.index("context.enemy_confusion_time_left")
+
+        def seen():
+            mine = encode_observation(target, melnorme, frame_id=1)
+            theirs = encode_observation(melnorme, target, frame_id=1)
+            self.assertEqual(theirs[enemy_time_left:enemy_time_left + 2], mine[time_left:time_left + 2])
+            self.assertEqual(theirs[time_left:time_left + 2], [0.0, 0.0])
+            return mine[time_left:time_left + 2]
+
+        self.assertEqual(seen(), [0.0, 0.0])
+        pulse.handle_ship_contact(target)
+        self.assertEqual(seen(), [1.0, 1.0])
+        for _ in range(100):
+            target.update()
+        self.assertEqual(seen(), [0.75, 1.0])
+        for _ in range(300):
+            target.update()
+        self.assertEqual(seen(), [0.0, 0.0])
 
     def test_a2_is_unaffected_by_lasers(self):
         pulse = self.make_ship().perform_action2()

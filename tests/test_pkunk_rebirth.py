@@ -52,6 +52,23 @@ class PkunkRebirthTests(unittest.TestCase):
         ship.rebirth_count = 2
         self.assertAlmostEqual(ship.hud_indicator_fraction, 0.063)
 
+    def test_both_pilots_see_the_rebirth_chance(self):
+        from src.training.contracts import OBSERVATION_FIELD_NAMES
+        from src.training.observation import encode_observation
+
+        pkunk = create_ship("Pkunk", 1)
+        pkunk.initialize_in_battle([500, 500], 0)
+        enemy = create_ship("Earthling", 2)
+        enemy.initialize_in_battle([800, 800], 0)
+        own = OBSERVATION_FIELD_NAMES.index("context.self_rebirth_chance")
+        theirs = OBSERVATION_FIELD_NAMES.index("context.enemy_rebirth_chance")
+
+        for rebirths, chance in ((0, 0.7), (1, 0.21)):
+            pkunk.rebirth_count = rebirths
+            self.assertAlmostEqual(encode_observation(pkunk, enemy, frame_id=1)[own], chance)
+            self.assertAlmostEqual(encode_observation(enemy, pkunk, frame_id=1)[theirs], chance)
+            self.assertEqual(encode_observation(enemy, pkunk, frame_id=1)[own], 0.0)
+
     def test_rebirth_restores_opponent_for_all_tracking_ability_types(self):
         pkunk = create_ship("Pkunk", 1)
         chenjesu = create_ship("Chenjesu", 2)
