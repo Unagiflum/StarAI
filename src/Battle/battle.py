@@ -707,6 +707,7 @@ class BattleSimulation:
             ship.current_hp = 0
             ship.currently_alive = False
             ship.reset_controls()
+            battle_aftermath.end_own_confusion(ship)
             if hasattr(ship, "position") and hasattr(ship, "previous_position"):
                 ship.previous_position = ship.position.copy()
             with use_audio_service(self.audio):

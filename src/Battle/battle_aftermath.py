@@ -111,6 +111,7 @@ def start_or_update_aftermath(
         ship.current_hp = 0
         ship.currently_alive = False
         ship.reset_controls()
+        end_own_confusion(ship)
         if hasattr(ship, "position") and hasattr(ship, "previous_position"):
             ship.previous_position = ship.position.copy()
         state.dead_players.add(ship.player)
@@ -346,6 +347,14 @@ def update_aftermath(
     aftermath.conclusion_started_frame = frame_id
 
 
+def end_own_confusion(ship):
+    """A ship's confusion ends as it dies: UQM's confusion loses its target
+    then, so a reborn Pkunk comes back clear of it."""
+    clear_confused = getattr(ship, "clear_confused", None)
+    if clear_confused is not None:
+        clear_confused()
+
+
 def hide_dead_ship(ship, game_objects):
     world = World.coerce(game_objects)
     removed_owners = [ship]
@@ -370,6 +379,9 @@ def hide_dead_ship(ship, game_objects):
             removed_any = True
         if not removed_any:
             break
+    for other in world.ships:
+        if other is not ship:
+            other.end_effects_from(ship)
     world.remove_dead_collision_objects()
     world.remove_where(lambda obj: obj is ship)
     if hasattr(ship, "position") and hasattr(ship, "previous_position"):

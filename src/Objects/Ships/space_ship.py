@@ -134,6 +134,7 @@ class SpaceShip(PlayerObject):
         self.confused_frames = ()
         self.confused_frame = 0
         self.confused_turn_direction = 0
+        self.confused_by = None
         self._laser_color_cycles = {}
 
     def initialize_in_battle(self, position, heading):
@@ -598,10 +599,11 @@ class SpaceShip(PlayerObject):
         self.confused_timer = max(0, int(duration))
         self.confused_frame = 0
         self.confused_turn_direction = -1 if turn_direction < 0 else 1
+        self.confused_by = event_ledger.damage_source_owner(source)
         event_ledger.record_debuff_applied(
             self,
             event_ledger.DEBUFF_CONFUSION,
-            actor=event_ledger.damage_source_owner(source),
+            actor=self.confused_by,
             source=source,
         )
 
@@ -610,6 +612,14 @@ class SpaceShip(PlayerObject):
         self.confused_frames = ()
         self.confused_frame = 0
         self.confused_turn_direction = 0
+        self.confused_by = None
+
+    def end_effects_from(self, owner):
+        """End the effects ``owner`` put on this ship, as ``owner``'s wreck
+        is removed with everything it owns (UQM's ``cleanup_dead_ship``).
+        Only Vux limpets outlast the ship that attached them."""
+        if getattr(self, "confused_by", None) is owner:
+            self.clear_confused()
 
     def _update_confused(self):
         if not self.is_confused:

@@ -1,6 +1,8 @@
 import os
+import random
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -11,11 +13,15 @@ pygame.init()
 pygame.display.set_mode((1, 1))
 
 import src.const as const
+from src.audio import RecordingAudioService
 from src.Battle import collision_responses, collisions
+from src.Battle.battle import BattleSimulation
+from src.Battle.battle_aftermath import hide_dead_ship
 from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships.registry import create_ability, create_ship
 from src.resources import AssetManager
+from src.training.event_ledger import BattleEventLedger
 
 
 class MelnormeTests(unittest.TestCase):
@@ -220,6 +226,96 @@ class MelnormeTests(unittest.TestCase):
         self.assertTrue(target.is_confused)
         target.update()
         self.assertFalse(target.is_confused)
+
+    def test_confusion_ends_when_its_melnormes_wreck_is_removed(self):
+        melnorme = self.make_ship()
+        target = create_ship("Earthling", 2, resources=self.resources)
+        target.initialize_in_battle([800, 800], 0)
+        melnorme.perform_action2().handle_ship_contact(target)
+        melnorme.action2_timer = 0
+        melnorme.current_energy = melnorme.max_energy
+        in_flight = melnorme.perform_action2()
+        game_objects = [melnorme, target, in_flight]
+
+        melnorme.current_hp = 0
+        melnorme.currently_alive = False
+        # As in UQM, it lasts while the wreck explodes.
+        target.update()
+        self.assertTrue(target.is_confused)
+
+        hide_dead_ship(melnorme, game_objects)
+
+        self.assertFalse(target.is_confused)
+        self.assertIsNone(target.confused_by)
+        # A pulse still in flight goes with it and cannot confuse again.
+        self.assertFalse(in_flight.currently_alive)
+
+    def test_another_ships_wreck_leaves_confusion_alone(self):
+        melnorme = self.make_ship()
+        other = self.make_ship()
+        target = create_ship("Earthling", 2, resources=self.resources)
+        target.initialize_in_battle([800, 800], 0)
+        melnorme.perform_action2().handle_ship_contact(target)
+
+        other.current_hp = 0
+        other.currently_alive = False
+        hide_dead_ship(other, [melnorme, other, target])
+
+        self.assertTrue(target.is_confused)
+        self.assertIs(target.confused_by, melnorme)
+
+    def simulation(self, player1, player2, *, training):
+        audio = RecordingAudioService()
+        return BattleSimulation(
+            None,
+            create_ship(player1, 1, audio_service=audio),
+            create_ship(player2, 2, audio_service=audio),
+            audio_service=audio,
+            rng=random.Random(7),
+            include_stars=False,
+            training_event_ledger=BattleEventLedger() if training else None,
+        )
+
+    def test_a_survivor_is_freed_once_the_melnorme_is_gone(self):
+        for training in (False, True):
+            with self.subTest(training=training):
+                simulation = self.simulation(
+                    "Earthling", "Melnorme", training=training
+                )
+                survivor = simulation.player1
+                melnorme = simulation.player2
+                melnorme.perform_action2().handle_ship_contact(survivor)
+                melnorme.current_hp = 0
+
+                for _ in range(100):
+                    simulation.step(actions={1: {}, 2: {}})
+                    if melnorme not in simulation.world.objects:
+                        break
+                else:
+                    self.fail("the Melnorme's wreck was not removed")
+
+                self.assertFalse(survivor.is_confused)
+                if training:
+                    # Its replacement does not inherit the confusion.
+                    self.assertIsNot(simulation.player2, melnorme)
+                    self.assertIs(simulation.player1, survivor)
+
+    def test_a_reborn_pkunk_is_not_confused(self):
+        for training in (False, True):
+            with self.subTest(training=training):
+                simulation = self.simulation("Pkunk", "Melnorme", training=training)
+                if training:
+                    simulation.enable_training_rebirth()
+                pkunk = simulation.player1
+                pkunk.attempt_rebirth = mock.Mock(return_value=True)
+                simulation.player2.perform_action2().handle_ship_contact(pkunk)
+                pkunk.current_hp = 0
+
+                simulation.step(actions={1: {}, 2: {}})
+
+                pkunk.attempt_rebirth.assert_called_once_with()
+                self.assertFalse(pkunk.currently_alive)
+                self.assertFalse(pkunk.is_confused)
 
     def test_a2_is_unaffected_by_lasers(self):
         pulse = self.make_ship().perform_action2()
