@@ -74,12 +74,15 @@ class EndMatchDialog:
     def focus_rects(self):
         return {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect}
 
-    def handle_event(self, event):
+    def handle_event(self, event, sound_manager=None):
         """True to end the match, False to go on with it, None while
-        undecided."""
+        undecided. Every key press it takes sounds, a focus move as much
+        as a choice, and so does a click on either button."""
         command = menu_keys.menu_command(event, self.key_map)
         if command is not None:
             _player, command = command
+            if sound_manager:
+                sound_manager.play_sound("menu")
             if command in menu_keys.DIRECTIONS:
                 self.focus = menu_keys.next_focus(self.focus_rects(), self.focus, command)
                 return None
@@ -88,10 +91,11 @@ class EndMatchDialog:
             return self.focus == "confirm"
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
             return None
-        if self.confirm_button.rect.collidepoint(event.pos):
-            return True
-        if self.cancel_button.rect.collidepoint(event.pos):
-            return False
+        for button, decision in ((self.confirm_button, True), (self.cancel_button, False)):
+            if button.rect.collidepoint(event.pos):
+                if sound_manager:
+                    sound_manager.play_sound("menu")
+                return decision
         return None
 
     def draw(self, screen, background):
@@ -122,10 +126,8 @@ def confirm_end_match(screen, menu_sound_manager=None):
             if event.type == pygame.QUIT:
                 quit_game(screen, menu_sound_manager)
                 continue
-            decision = dialog.handle_event(event)
+            decision = dialog.handle_event(event, menu_sound_manager)
             if decision is not None:
-                if menu_sound_manager:
-                    menu_sound_manager.play_sound("menu")
                 return decision
 
         dialog.draw(screen, background)

@@ -645,7 +645,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             if index is not None:
                 ship_picker.focus = index
 
-    def place_ship(selected):
+    def place_ship(selected, sound=True):
         """Put the ship picked in the picker's slot, or after the fleet's
         last ship as often as it asks, and close the picker."""
         nonlocal ship_picker
@@ -669,19 +669,22 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             )
         if added_count:
             print(f"Added {added_count} {name} ship(s) in {fleet.title}")
-            play_menu_sound()
+            if sound:
+                play_menu_sound()
         ship_picker = None
 
-    def remove_ship(player, slot_index):
+    def remove_ship(player, slot_index, sound=True):
         fleet = fleets[player]
         if fleet.remove_ship_at_index(slot_index):
             print(f"Removed a ship from {fleet.title}")
-            play_menu_sound()
+            if sound:
+                play_menu_sound()
 
-    def pick_player_type(controller):
+    def pick_player_type(controller, sound=True):
         nonlocal player_picker
         ai_toggles[player_picker.player].set_setting(controller)
-        play_menu_sound()
+        if sound:
+            play_menu_sound()
         player_picker = None
 
     # Keyboard control: each player's focus, on their player selector to
@@ -718,12 +721,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         target = focus[player]
         if isinstance(target, int):
             if command == menu_keys.BACK:
-                remove_ship(player, target)
+                remove_ship(player, target, sound=False)
             else:
-                play_menu_sound()
                 open_slot_picker(player, target)
         elif command == menu_keys.SELECT:
-            play_menu_sound()
             if target == "confirm":
                 confirm_callback()
             elif target == "cancel":
@@ -732,11 +733,15 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 row_controls[player][target].callback()
 
     def keyboard_command(player, command):
+        """Move or use the player's focus. Every press the screen takes
+        sounds, whether or not it changes anything."""
         nonlocal ship_picker, player_picker
+        overlay = player_picker if player_picker is not None else ship_picker
+        # Only the player whose overlay it is uses it.
+        if overlay is not None and player != overlay.player:
+            return
+        play_menu_sound()
         if player_picker is not None:
-            # Only the player whose overlay it is uses it.
-            if player != player_picker.player:
-                return
             if command in menu_keys.DIRECTIONS:
                 player_picker.focus = menu_keys.next_focus(
                     player_picker.focus_rects(), player_picker.focus, command
@@ -744,10 +749,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             elif command == menu_keys.BACK or player_picker.focus == "cancel":
                 player_picker = None
             else:
-                pick_player_type(player_picker.focus)
+                pick_player_type(player_picker.focus, sound=False)
         elif ship_picker is not None:
-            if player != ship_picker.player:
-                return
             if command in menu_keys.DIRECTIONS:
                 ship_picker.focus = menu_keys.next_focus(
                     ship_picker.focus_rects(), ship_picker.focus, command
@@ -755,7 +758,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             elif command == menu_keys.BACK or ship_picker.focused_ship() is None:
                 ship_picker = None
             else:
-                place_ship(ship_picker.focused_ship())
+                place_ship(ship_picker.focused_ship(), sound=False)
         elif command in menu_keys.DIRECTIONS:
             focus[player] = menu_keys.next_focus(
                 focus_rects(player), focus[player], command

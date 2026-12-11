@@ -597,7 +597,7 @@ def run(
         if menu_sound_manager:
             menu_sound_manager.play_sound("menu")
 
-    def choose_slot(player, slot_index):
+    def choose_slot(player, slot_index, sound=True):
         """Select the ship in the slot, or deselect it if it is selected
         or the slot holds no ship of this round's fleet."""
         selectable_index = next(
@@ -614,7 +614,7 @@ def run(
             changed = selection_state.deselect(player)
         else:
             changed = selection_state.toggle_index(player, selectable_index)
-        if changed:
+        if changed and sound:
             play_menu_sound()
 
     # Keyboard control: each human player's focus, on Pick Random to start
@@ -643,32 +643,30 @@ def run(
 
     def keyboard_command(player, command):
         """Move or use the player's focus. Action 2 takes back the
-        player's selection. True when Continue was used."""
+        player's selection. True when Continue was used. Every press the
+        screen takes sounds, whether or not it changes anything."""
         if player not in focus:
             return False
+        play_menu_sound()
         if command in menu_keys.DIRECTIONS:
             focus[player] = menu_keys.next_focus(
                 focus_rects(player), focus[player], command
             )
             return False
         if command == menu_keys.BACK:
-            if selection_state.deselect(player):
-                play_menu_sound()
+            selection_state.deselect(player)
             return False
         target = focus[player]
         if isinstance(target, int):
             if selection_allowed(player):
-                choose_slot(player, target)
+                choose_slot(player, target, sound=False)
         elif target == "random":
             if random_buttons[player].enabled:
-                play_menu_sound()
                 pick_random(player)
         elif target == "continue":
             if selection_state.confirmation_ready:
-                play_menu_sound()
                 return True
         elif target == "cancel":
-            play_menu_sound()
             request_end_match()
         return False
 
