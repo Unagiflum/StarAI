@@ -30,6 +30,16 @@ LOG_LINES_KEPT = 200
 JOIN_SECONDS = 0.1
 
 
+def _step(counts) -> tuple[int, int] | None:
+    """A step's ``(done, total)``, or None without a total to count to."""
+
+    try:
+        done, total = (int(count or 0) for count in counts)
+    except (TypeError, ValueError):
+        return None
+    return (max(0, min(done, total)), total) if total > 0 else None
+
+
 class TrainingSession:
     def __init__(self):
         self.process = None
@@ -46,11 +56,14 @@ class TrainingSession:
     def _clear_turn(self) -> None:
         # The turn under way: its row (ship and role), that row's run time
         # before it, and when it began; the training's latest status (ship,
-        # text, done, total), and when the exploiter's iteration last moved on.
+        # text, done, total), and when the exploiter's iteration last moved on;
+        # the step under way's progress, (done, total): the status's own
+        # count, or an exploiter iteration's fights.
         self.current: tuple[str, str] | None = None
         self.turn_seconds = 0.0
         self.turn_began: float | None = None
         self.status: tuple | None = None
+        self.step: tuple[int, int] | None = None
         self.exploiter_step_at: float | None = None
 
     @property
@@ -138,6 +151,7 @@ class TrainingSession:
             self.turn_seconds = float(message.get("seconds") or 0.0)
             self.turn_began = time.time()
             self.status = None
+            self.step = None
             self.exploiter_step_at = self.turn_began
         elif kind == "status":
             status = (message.get("ship"), message.get("text"), message.get("done"), message.get("total"))
@@ -145,6 +159,7 @@ class TrainingSession:
                 if status[1] == "Exploiter":
                     self.exploiter_step_at = time.time()
             self.status = status
+            self.step = _step(message.get("fights") or status[2:4])
         elif kind == "finished":
             self.run_finished = True
         elif kind == "stopped":

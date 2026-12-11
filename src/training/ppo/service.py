@@ -92,10 +92,11 @@ def _append_log(path: Path, lines) -> None:
 
 
 def _status(messages, ship):
-    """A trainer's ``status`` callback: it posts ``status`` messages."""
+    """A trainer's ``status`` callback: it posts ``status`` messages. An
+    exploiter's iteration gives its ``fights`` too, ``(flown, all)``."""
 
-    def status(text, done=None, total=None):
-        _post(messages, kind="status", ship=ship, text=text, done=done, total=total)
+    def status(text, done=None, total=None, fights=None):
+        _post(messages, kind="status", ship=ship, text=text, done=done, total=total, fights=fights)
 
     return status
 

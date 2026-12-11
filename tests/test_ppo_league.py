@@ -608,6 +608,22 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertEqual(exploiter.saved_at, saved_at)
         self.assertEqual(self.training(role=trainer.ROLE_EXPLOITER).iteration, 1)
 
+    def test_an_exploiters_iteration_reports_its_fights_for_the_screens_bar(self):
+        from src.training.ppo import trainer
+
+        self.trained(iteration=40)
+        statuses = []
+        exploiter = self.training(
+            role=trainer.ROLE_EXPLOITER,
+            status=lambda text, done=None, total=None, **extra: statuses.append((text, done, total, extra)),
+        )
+        exploiter.iterate(FakeWorkers())
+
+        # The text and counts stay the iteration's; the fights go beside them.
+        fights = trainer.FIGHTS_PER_ITERATION
+        self.assertEqual(statuses[0], ("Exploiter", 1, trainer.EXPLOITER_ITERATIONS, {"fights": (0, fights)}))
+        self.assertEqual(statuses[-1], ("Exploiter", 1, trainer.EXPLOITER_ITERATIONS, {"fights": (fights, fights)}))
+
     def test_an_exploiter_flies_fights_its_main_pilot_never_flew(self):
         from src.training.ppo import trainer
 

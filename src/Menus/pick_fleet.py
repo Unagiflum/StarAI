@@ -298,22 +298,24 @@ class ShipPickerModal:
 
         if keyboard:
             focused = self.focused_ship()
-            hovered = (
-                None if focused is None else (focused, self.cell_rects[self.focus])
-            )
-            anchor = None if hovered is None else menu_keys.tooltip_anchor(hovered[1])
-        else:
-            hovered = self._hovered_ship(mouse_pos)
-            anchor = mouse_pos
+            if focused is not None:
+                # Hung clear of the focused ship and its ring.
+                name, ship_type, _, _ = focused
+                menu_keys.draw_focused_ship_tooltip(
+                    screen,
+                    ui.format_ship_tooltip(name, ship_type, include_cost=False),
+                    self.cell_rects[self.focus],
+                )
+            return
+        hovered = self._hovered_ship(mouse_pos)
         if hovered is not None:
             (name, ship_type, _, _), cell_rect = hovered
-            if not keyboard:
-                pygame.draw.rect(screen, ui.WHITE, cell_rect, 1)
+            pygame.draw.rect(screen, ui.WHITE, cell_rect, 1)
             label = ui.format_ship_tooltip(name, ship_type, include_cost=False)
             ui.draw_ship_tooltip(
                 screen,
                 label,
-                anchor,
+                mouse_pos,
                 cell_rect,
             )
 
@@ -863,25 +865,27 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 0 if isinstance(focus[player], int) else 5,
             )
 
-        def draw_slot_tooltip(fleet, slot_index, anchor):
+        def slot_tooltip_label(fleet, slot_index):
             _, name, cost, _ = fleet.ships[slot_index]
             definition = ships_data[name]
-            label = ui.format_ship_tooltip(
+            return ui.format_ship_tooltip(
                 name,
                 getattr(definition, "ship_type", ""),
                 cost,
             )
-            ui.draw_ship_tooltip(screen, label, anchor, fleet.slot_rect(slot_index))
 
         if controls_enabled and input_mode == menu_keys.KEYBOARD:
-            # The name of each focused ship, as the pointer shows one.
+            # The name of each focused ship, as the pointer shows one, but
+            # hung clear of both players' focus.
+            focused_rects = [focus_rects(player)[focus[player]] for player in (1, 2)]
             for player, fleet in fleets.items():
                 slot_index = focus[player]
                 if isinstance(slot_index, int) and fleet.ships[slot_index] is not None:
-                    draw_slot_tooltip(
-                        fleet,
-                        slot_index,
-                        menu_keys.tooltip_anchor(fleet.slot_rect(slot_index)),
+                    menu_keys.draw_focused_ship_tooltip(
+                        screen,
+                        slot_tooltip_label(fleet, slot_index),
+                        fleet.slot_rect(slot_index),
+                        focused_rects,
                     )
         elif controls_enabled:
             mouse_pos = pygame.mouse.get_pos()
@@ -889,7 +893,12 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 hovered = fleet.occupied_slot_at_pos(mouse_pos)
                 if hovered is None:
                     continue
-                draw_slot_tooltip(fleet, hovered[0], mouse_pos)
+                ui.draw_ship_tooltip(
+                    screen,
+                    slot_tooltip_label(fleet, hovered[0]),
+                    mouse_pos,
+                    fleet.slot_rect(hovered[0]),
+                )
                 break
 
         if not controls_enabled:

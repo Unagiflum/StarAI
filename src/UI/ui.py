@@ -138,6 +138,10 @@ def draw_title(screen, text, font_size=40, y_pos=50, font=None):
     screen.blit(title_surf, title_rect)
 
 
+# The room between a focused control's ring and the name hung beside it.
+TOOLTIP_CLEARANCE = 2
+
+
 def format_ship_tooltip(name, ship_type, cost=None, *, include_cost=True):
     """Return the shared ship tooltip label."""
     label = f"{name} {ship_type}" if ship_type else name
@@ -151,8 +155,15 @@ def tooltip_rect(
     screen_rect,
     padding=Const.SHIP_TOOLTIP_PADDING,
     offset=Const.SHIP_TOOLTIP_VERTICAL_OFFSET,
+    clear_of=None,
+    avoid=(),
 ):
-    """Position a tooltip at a fixed distance below the cursor."""
+    """Position a tooltip at a fixed distance below the cursor.
+
+    With ``clear_of``, a rectangle (a focused control's ring), the tooltip
+    hangs just below it instead, or just above it when it would leave the
+    screen below or cover one of the ``avoid`` rectangles there (another
+    player's focus), so it never hides the control it names."""
     _ = anchor_rect  # Retained for compatibility with existing callers.
     rect = pygame.Rect(
         0,
@@ -160,9 +171,36 @@ def tooltip_rect(
         text_surface.get_width() + 2 * padding[0],
         text_surface.get_height() + 2 * padding[1],
     )
-    rect.midtop = (mouse_pos[0], mouse_pos[1] + offset)
-    rect.clamp_ip(screen_rect)
-    return rect
+    if clear_of is None:
+        rect.midtop = (mouse_pos[0], mouse_pos[1] + offset)
+        rect.clamp_ip(screen_rect)
+        return rect
+
+    clear_of = pygame.Rect(clear_of)
+    gap = TOOLTIP_CLEARANCE
+    below = rect.copy()
+    below.midtop = (clear_of.centerx, clear_of.bottom + gap)
+    above = rect.copy()
+    above.midbottom = (clear_of.centerx, clear_of.top - gap)
+    for candidate in (below, above):
+        # Sideways only: a candidate moved up or down onto the control
+        # wouldn't do.
+        candidate.clamp_ip(
+            pygame.Rect(screen_rect.left, candidate.top, screen_rect.width, candidate.height)
+        )
+    fits = [
+        candidate
+        for candidate in (below, above)
+        if screen_rect.top <= candidate.top and candidate.bottom <= screen_rect.bottom
+    ]
+    clear = [
+        candidate
+        for candidate in fits
+        if not any(candidate.colliderect(pygame.Rect(other)) for other in avoid)
+    ]
+    chosen = (clear or fits or [below])[0]
+    chosen.clamp_ip(screen_rect)
+    return chosen
 
 
 def centered_text_rect(text_surface, container_rect):
@@ -174,9 +212,10 @@ def centered_text_rect(text_surface, container_rect):
     )
 
 
-def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
+def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect, *, clear_of=None, avoid=()):
     """Draw a ship's name in UQM's StarCon font on a panel like UQM's ship
-    status panel, edged in black, below the cursor, and return its
+    status panel, edged in black, below the cursor, or clear of
+    ``clear_of`` and ``avoid`` (``tooltip_rect``), and return its
     rectangle, edge included."""
     font = default_assets().bitmap_font(STARCON_FONT)
     scale = Const.SHIP_NAME_TEXT_SCALE
@@ -194,7 +233,10 @@ def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect):
         Const.SHIP_TOOLTIP_PADDING[0] + bevel + edge,
         Const.SHIP_TOOLTIP_PADDING[1] + bevel + edge,
     )
-    outer = tooltip_rect(lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding)
+    outer = tooltip_rect(
+        lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding,
+        clear_of=clear_of, avoid=avoid,
+    )
     screen.fill(Const.SHIP_NAME_PANEL_OUTLINE, outer)
     rect = outer.inflate(-2 * edge, -2 * edge)
     screen.fill(Const.SHIP_NAME_PANEL_FILL, rect)

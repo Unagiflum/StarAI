@@ -16,6 +16,7 @@ import pygame
 
 import src.const as const
 from src.configuration import GameSettingsRepository
+from src.UI import ui
 
 UP = "up"
 DOWN = "down"
@@ -116,11 +117,17 @@ def next_focus(rects: Mapping, current, direction):
     return current if best is None else best
 
 
+def focus_ring(rect) -> pygame.Rect:
+    """The outside of the yellow border round a focused control."""
+
+    return pygame.Rect(rect).inflate(2 * FOCUS_WIDTH, 2 * FOCUS_WIDTH)
+
+
 def draw_focus(surface, rect, border_radius=0) -> None:
     """The yellow border of a control with a player's focus, just outside
     the control."""
 
-    ring = pygame.Rect(rect).inflate(2 * FOCUS_WIDTH, 2 * FOCUS_WIDTH)
+    ring = focus_ring(rect)
     radius = border_radius + FOCUS_WIDTH if border_radius else 0
     pygame.draw.rect(surface, FOCUS_COLOR, ring, FOCUS_WIDTH, border_radius=radius)
 
@@ -137,8 +144,13 @@ def last_input(event, previous):
     return previous
 
 
-def tooltip_anchor(rect):
-    """Where a focused ship's name hangs: from the middle of its square,
-    as it does from the pointer."""
+def draw_focused_ship_tooltip(surface, label, rect, focused_rects=()):
+    """A focused ship's name, hung just below its ring, or above it, so
+    it hides neither the ship nor its ring, nor another of the
+    ``focused_rects`` (the other player's focus) where it can help it."""
 
-    return pygame.Rect(rect).center
+    ring = focus_ring(rect)
+    others = [focus_ring(other) for other in focused_rects if pygame.Rect(other) != pygame.Rect(rect)]
+    return ui.draw_ship_tooltip(
+        surface, label, ring.center, rect, clear_of=ring, avoid=others
+    )

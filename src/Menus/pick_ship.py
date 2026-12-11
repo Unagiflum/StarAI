@@ -29,8 +29,16 @@ TITLE_FONT_SIZE = int(Const.SCREEN_HEIGHT * 0.08)
 LOCKED_COLOR = (120, 120, 120)
 BANNER_ALPHA = 175
 FLEET_ICON_SIZE = Const.FLEET_ICON_SIZE
-X_COLOR = (255, 100, 100, 100)
+# A defeated ship is greyed out under a red X; the X's alpha is halfway
+# from the 100 it once had to opaque.
+X_COLOR = (255, 100, 100, 178)
 X_THICKNESS = int(0.2 * FLEET_ICON_SIZE[0])
+DEFEATED_SHADE = (150, 150, 150)
+# The match's outcome takes the place of Continue and Cancel once a fleet
+# has no ship left. Keys answer it only after this long, so a fire key still
+# held or hammered from the battle doesn't dismiss it unread.
+OUTCOME_KEY_DELAY_SECONDS = 1.0
+TIE_COLOR = (110, 110, 110)
 
 
 def show_battle_countdown(
@@ -86,6 +94,32 @@ def draw_x(surface, rect):
     pygame.draw.line(x_surface, X_COLOR, (0, size), (size, 0), X_THICKNESS)
 
     surface.blit(x_surface, x_rect)
+
+
+def greyed_out(sprite):
+    """A defeated ship's sprite: grey, and darker than the living ships."""
+    grey = pygame.transform.grayscale(sprite)
+    grey.fill(DEFEATED_SHADE, special_flags=pygame.BLEND_RGB_MULT)
+    return grey
+
+
+def match_outcome(selection_state, player_ships):
+    """``(winner, text)`` once a fleet has no ship left, the winner None in
+    a tie; None while both fleets have ships. The winner's points are the
+    cost of its ships still alive."""
+    remaining = {
+        player: [player_ships[player][index] for index in selection_state.alive_indices(player)]
+        for player in (1, 2)
+    }
+    if all(remaining.values()):
+        return None
+    winners = [player for player in (1, 2) if remaining[player]]
+    if not winners:
+        return None, "The match ends in a tie!"
+    winner = winners[0]
+    points = sum(int(ship.cost) for ship in remaining[winner])
+    unit = "Point" if points == 1 else "Points"
+    return winner, f"Player {winner} Wins with {points} {unit} remaining!"
 
 
 def load_fleet_data(audio_service=None):
@@ -382,6 +416,12 @@ def run(
         {1: player1_ai, 2: player2_ai},
         rng=random,
     )
+    # Once a fleet has no ship left the match is over: its outcome takes
+    # Continue's and Cancel's place, and nothing else answers.
+    outcome = match_outcome(selection_state, player_ships)
+
+    def selection_allowed(player):
+        return outcome is None and selection_state.selection_allowed(player)
 
     def draw_panel_badge(panel, text, color):
         text_surface = state_font.render(text, True, ui.WHITE)
@@ -414,7 +454,7 @@ def run(
         draw_panel_badge(panel, "RANDOM SELECTED", color)
 
     def pick_random(player):
-        if not selection_state.selection_allowed(player):
+        if not selection_allowed(player):
             return
         alive_indices = selection_state.alive_indices(player)
         if alive_indices:
@@ -507,6 +547,40 @@ def run(
         hover_color=ui.CAN_RED_HI,
     )
 
+    outcome_button = None
+    if outcome is not None:
+        winner, outcome_text = outcome
+        outcome_color = (
+            TIE_COLOR
+            if winner is None
+            else (Const.P1_COLOR if winner == 1 else Const.P2_COLOR)
+        )
+        outcome_button = ui_button.Button(
+            ui.ok_button_left,
+            ui.ok_button_top,
+            ui.can_button_left + ui.ok_button_width - ui.ok_button_left,
+            ui.ok_button_height,
+            outcome_text,
+            None,
+            bg_color=(*outcome_color, 190),
+            hover_color=(*outcome_color, 255),
+        )
+    outcome_seconds = 0.0
+
+    def outcome_dismissed(event):
+        """Whether ``event`` answers the outcome: a click on it, Escape, or
+        either player's Action 1 or Action 2 once it has been up a moment."""
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            return outcome_button.rect.collidepoint(event.pos)
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return True
+        command = menu_keys.menu_command(event, key_map)
+        return (
+            command is not None
+            and command[1] in (menu_keys.SELECT, menu_keys.BACK)
+            and outcome_seconds >= OUTCOME_KEY_DELAY_SECONDS
+        )
+
     running = True
 
     def activate_continue():
@@ -549,11 +623,12 @@ def run(
     # before the screen opened are let go.
     pygame.event.clear(pygame.KEYDOWN)
     key_map = menu_keys.menu_key_map()
+    defeated_sprites = {}
     input_mode = menu_keys.MOUSE
     focus = {
         player: "random"
         for player in (1, 2)
-        if not is_ai_controller(player_controllers[player])
+        if outcome is None and not is_ai_controller(player_controllers[player])
     }
 
     def focus_rects(player):
@@ -582,7 +657,7 @@ def run(
             return False
         target = focus[player]
         if isinstance(target, int):
-            if selection_state.selection_allowed(player):
+            if selection_allowed(player):
                 choose_slot(player, target)
         elif target == "random":
             if random_buttons[player].enabled:
@@ -599,9 +674,10 @@ def run(
 
     while running:
         elapsed_seconds = clock.tick()
+        outcome_seconds += elapsed_seconds
 
         for player, button in random_buttons.items():
-            button.enabled = selection_state.selection_allowed(player)
+            button.enabled = selection_allowed(player)
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -609,6 +685,12 @@ def run(
                 continue
 
             input_mode = menu_keys.last_input(event, input_mode)
+            if outcome_button is not None:
+                # The match is over: back to the fleets.
+                if outcome_dismissed(event):
+                    play_menu_sound()
+                    return None, None
+                continue
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 request_end_match()
                 continue
@@ -620,7 +702,7 @@ def run(
                 if not running:
                     break
                 for player, button in random_buttons.items():
-                    button.enabled = selection_state.selection_allowed(player)
+                    button.enabled = selection_allowed(player)
                 continue
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -630,7 +712,7 @@ def run(
                     panel = panels[player]
                     if panel.rect.collidepoint(
                         mouse_pos
-                    ) and selection_state.selection_allowed(player):
+                    ) and selection_allowed(player):
                         slot_index = panel.slot_index_at_pos(mouse_pos)
                         if slot_index is not None:
                             choose_slot(player, slot_index)
@@ -655,7 +737,7 @@ def run(
         if not running:
             break
 
-        if automation.update(selection_state, elapsed_seconds):
+        if outcome is None and automation.update(selection_state, elapsed_seconds):
             return activate_continue()
 
         if selection_state.confirmation_ready:
@@ -667,7 +749,7 @@ def run(
 
         # A first-player click can lock that side during this event loop.
         for player, button in random_buttons.items():
-            button.enabled = selection_state.selection_allowed(player)
+            button.enabled = selection_allowed(player)
 
         # Draw everything
         if background:
@@ -680,6 +762,8 @@ def run(
         survivor_locked_players = selection_state.survivor_locked_players
         random_locked_players = selection_state.random_locked_players
         title, active_badge = selection_prompt(selection_state)
+        if outcome is not None:
+            title, active_badge = "Match Over", None
         title_size = (
             int(Const.SCREEN_HEIGHT * 0.055)
             if " - " in title
@@ -696,7 +780,7 @@ def run(
         mouse_pos = pygame.mouse.get_pos()
         hovered_slots = {}
         for player, panel in panels.items():
-            if not selection_state.selection_allowed(player):
+            if not selection_allowed(player):
                 continue
             hovered = panel.occupied_slot_at_pos(mouse_pos)
             if hovered is not None:
@@ -713,21 +797,30 @@ def run(
         for panel in panels.values():
             panel.draw(screen, font)
 
-        # Redraw ships so dead-ship overlays stay above the fleet grid.
+        # Redraw ships so dead-ship overlays stay above the fleet grid: a
+        # defeated ship greyed out under a red X.
         for player, panel in panels.items():
-            for index, (_, (sprite, _, _, rect)) in enumerate(
+            for index, (_, (sprite, name, _, rect)) in enumerate(
                 selectable_panel_slots[player]
             ):
-                screen.blit(sprite, rect)
-                if not player_ships[player][index].currently_alive:
-                    draw_x(screen, rect)
+                if player_ships[player][index].currently_alive:
+                    screen.blit(sprite, rect)
+                    continue
+                if name not in defeated_sprites:
+                    defeated_sprites[name] = greyed_out(sprite)
+                screen.fill(ui.BLACK, rect)
+                screen.blit(defeated_sprites[name], rect)
+                draw_x(screen, rect)
 
+        if outcome is not None:
+            # No badges or locks: nothing more is chosen.
+            survivor_locked_players = random_locked_players = frozenset()
         for player in survivor_locked_players:
             draw_locked_panel(panels[player])
         for player in random_locked_players:
             player_color = Const.P1_COLOR if player == 1 else Const.P2_COLOR
             draw_random_locked_panel(panels[player], player_color)
-        if choose_second_player in (1, 2):
+        if choose_second_player in (1, 2) and outcome is None:
             if (
                 selection_state.first_locked
                 and selection_state.first_player not in random_locked_players
@@ -770,8 +863,13 @@ def run(
             button.draw(screen, font)
         for indicator in player_types.values():
             indicator.draw(screen, font)
-        confirm_button.draw(screen, font)
-        cancel_button.draw(screen, font)
+        if outcome_button is None:
+            confirm_button.draw(screen, font)
+            cancel_button.draw(screen, font)
+        else:
+            # Both players' focus is on it from the start.
+            outcome_button.draw(screen, font)
+            menu_keys.draw_focus(screen, outcome_button.rect, 5)
         for player, target in focus.items():
             menu_keys.draw_focus(
                 screen,
@@ -779,37 +877,46 @@ def run(
                 0 if isinstance(target, int) else 5,
             )
 
-        def draw_slot_tooltip(panel, slot_index, anchor):
+        def slot_tooltip_label(panel, slot_index):
             _, name, cost, _ = panel.ships[slot_index]
             definition = ships_data[name]
-            label = ui.format_ship_tooltip(
+            return ui.format_ship_tooltip(
                 name,
                 getattr(definition, "ship_type", ""),
                 cost,
             )
-            ui.draw_ship_tooltip(screen, label, anchor, panel.slot_rect(slot_index))
 
         if input_mode == menu_keys.KEYBOARD:
-            # The name of each focused ship, as the pointer shows one.
+            # The name of each focused ship, as the pointer shows one, but
+            # hung clear of both players' focus.
+            focused_rects = [
+                focus_rects(player)[target] for player, target in focus.items()
+            ]
             for player, target in focus.items():
                 if (
                     isinstance(target, int)
-                    and selection_state.selection_allowed(player)
+                    and selection_allowed(player)
                     and panels[player].ships[target] is not None
                 ):
-                    draw_slot_tooltip(
-                        panels[player],
-                        target,
-                        menu_keys.tooltip_anchor(panels[player].slot_rect(target)),
+                    menu_keys.draw_focused_ship_tooltip(
+                        screen,
+                        slot_tooltip_label(panels[player], target),
+                        panels[player].slot_rect(target),
+                        focused_rects,
                     )
         else:
             for player, panel in panels.items():
-                if not selection_state.selection_allowed(player):
+                if not selection_allowed(player):
                     continue
                 hovered = panel.occupied_slot_at_pos(mouse_pos)
                 if hovered is None:
                     continue
-                draw_slot_tooltip(panel, hovered[0], mouse_pos)
+                ui.draw_ship_tooltip(
+                    screen,
+                    slot_tooltip_label(panel, hovered[0]),
+                    mouse_pos,
+                    panel.slot_rect(hovered[0]),
+                )
                 break
 
         draw_training_cue(screen)

@@ -71,7 +71,7 @@ from src.training.ppo.schedule import (
     update_schedule,
     whole_turns,
 )
-from src.UI import ui, ui_button, ui_slider
+from src.UI import loading_screen, ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
 from src.UI.history_chart import HistoryChart
 from src.UI.training_cue import LEFT_IN_BACKGROUND, quit_game
@@ -90,6 +90,15 @@ DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
 # The exploiters' row's check, under headings it doesn't share.
 EXPLOITER_STATS_BAND = (30, 12, 40, 215)
+# Beside the State heading, while training runs, a bar of the step under
+# way, like the loading bar the game starts with: rounded, edged in white,
+# black inside and filled in its green. It is this many digits wide, so it
+# reads as the heading's, not the column's.
+STEP_BAR_BORDER = loading_screen.WHITE
+STEP_BAR_BACK = loading_screen.BLACK
+STEP_BAR_FILL = loading_screen.GREEN
+STEP_BAR_INSET = 2
+STEP_BAR_DIGITS = 10
 # The row training now is outlined in the headings' yellow; unchecked rows are grey.
 ACTIVE_BORDER = HEADING_COLOR
 ACTIVE_BORDER_WIDTH = 2
@@ -1515,6 +1524,7 @@ class TrainingScreen:
         self._draw_sort_button(mouse, editable)
         for column, text in HEADERS:
             self._blit(self.table_font, text, self._header_rect(column).x, self._row_rect(-1), HEADING_COLOR)
+        self._draw_step_bar()
         ticked = sum(self.included.values())
         self._draw_box(
             self._check_all_rect(), True if ticked == len(self.included) else (False if not ticked else None), editable
@@ -1708,6 +1718,46 @@ class TrainingScreen:
             )
             return text, self.cost_slider.rect, 360
         return None
+
+    def step_fraction(self) -> float | None:
+        """How far the step under way is, 0 to 1: an iteration's or a
+        check's fights, an exploiter iteration's included, or a copy's
+        rounds; None when nothing is training or it hasn't said."""
+
+        step = self.session.step if self.running else None
+        if step is None:
+            return None
+        done, total = step
+        return done / total
+
+    def _step_bar_rect(self):
+        """The step's bar: a digit's width after the State heading,
+        ``STEP_BAR_DIGITS`` wide but no further than the column's end, and
+        as tall as the heading's capitals."""
+
+        heading = self._header_rect("state")
+        digit = _advance(self.table_font, "0")
+        left = heading.right + digit
+        width = max(0, min(STEP_BAR_DIGITS * digit, self.right_edges["state"] - left))
+        height = max(2 * STEP_BAR_INSET + 2, self.table_font.metrics("H")[0][3])
+        centre = self._row_rect(-1).centery
+        return pygame.Rect(left, centre - height // 2, width, height)
+
+    def _draw_step_bar(self):
+        fraction = self.step_fraction()
+        rect = self._step_bar_rect()
+        if fraction is None or rect.width <= 2 * STEP_BAR_INSET:
+            return
+        # Rounded as the loading bar is: a quarter of its height.
+        radius = max(1, rect.height // 4)
+        inner_radius = max(1, radius - STEP_BAR_INSET)
+        pygame.draw.rect(self.screen, STEP_BAR_BORDER, rect, border_radius=radius)
+        inner = rect.inflate(-2 * STEP_BAR_INSET, -2 * STEP_BAR_INSET)
+        pygame.draw.rect(self.screen, STEP_BAR_BACK, inner, border_radius=inner_radius)
+        filled = inner.copy()
+        filled.width = round(inner.width * fraction)
+        if filled.width:
+            pygame.draw.rect(self.screen, STEP_BAR_FILL, filled, border_radius=inner_radius)
 
     def _outline(self, row):
         """The border of the row training now, inside it, so the rows above

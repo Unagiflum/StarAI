@@ -18,7 +18,7 @@ import src.const as const
 from src.configuration import GameSettingsRepository
 from src.Menus import pick_fleet, pick_ship
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-from src.UI import menu_keys
+from src.UI import menu_keys, ui
 from src.UI.match_dialog import EndMatchDialog
 from src.UI.menu_keys import (
     BACK,
@@ -218,12 +218,42 @@ class OverlayFocusTests(unittest.TestCase):
             picker.draw(screen, font, keyboard=True)
             tooltip.assert_called_once()
             self.assertIn(names[2], tooltip.call_args.args[1])
-            self.assertEqual(tooltip.call_args.args[2], picker.cell_rects[2].center)
+            # It hangs clear of the focused ship's ring, not from its middle.
+            self.assertEqual(
+                tooltip.call_args.kwargs["clear_of"],
+                menu_keys.focus_ring(picker.cell_rects[2]),
+            )
             tooltip.reset_mock()
             picker.draw(screen, font)
             tooltip.assert_not_called()
         rect = picker.cell_rects[2]
         self.assertEqual(screen.get_at((rect.centerx, rect.top - 2))[:3], FOCUS_COLOR)
+
+    def test_a_focused_ships_name_hides_neither_the_ship_nor_its_ring(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        label = "Androsynth Guardian: 15"
+        ring = menu_keys.focus_ring
+
+        # Below the ring, with nothing in the way.
+        ship = pygame.Rect(200, 200, 150, 150)
+        drawn = menu_keys.draw_focused_ship_tooltip(screen, label, ship)
+        self.assertFalse(drawn.colliderect(ring(ship)))
+        self.assertGreater(drawn.top, ring(ship).bottom)
+        # Above it, at the bottom of the screen.
+        low = pygame.Rect(200, const.SCREEN_HEIGHT - 160, 150, 150)
+        drawn = menu_keys.draw_focused_ship_tooltip(screen, label, low)
+        self.assertFalse(drawn.colliderect(ring(low)))
+        self.assertLess(drawn.bottom, ring(low).top)
+        # Above it, where below would cover the other player's focus.
+        other = pygame.Rect(240, 360, 80, 80)
+        drawn = menu_keys.draw_focused_ship_tooltip(screen, label, ship, [ship, other])
+        self.assertFalse(drawn.colliderect(ring(ship)))
+        self.assertFalse(drawn.colliderect(ring(other)))
+        # At the screen's side it moves sideways only.
+        edge = pygame.Rect(0, 200, 40, 40)
+        drawn = menu_keys.draw_focused_ship_tooltip(screen, label, edge)
+        self.assertEqual(drawn.left, 0)
+        self.assertGreater(drawn.top, ring(edge).bottom)
 
 
 def _scripted_events(test, events):
@@ -347,6 +377,100 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         result, _ships, end_match = self._run(events)
         end_match.assert_called_once()
         self.assertEqual(result, (None, None))
+
+    def _run_finished_match(self, events, delay=0.0):
+        """The ship screen once player 2's fleet is gone, player 1's
+        Earthling and Spathi left: its result, the buttons' texts, the
+        end-match prompt's mock and the screen."""
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        earthling, spathi = self._ship("Earthling", 0), self._ship("Spathi", 1)
+        orz = self._ship("Orz", 0)
+        orz.currently_alive = False
+        with mock.patch.object(
+            menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
+        ), mock.patch("pygame.event.get", _scripted_events(self, events)), mock.patch.object(
+            pick_ship, "OUTCOME_KEY_DELAY_SECONDS", delay
+        ), mock.patch.object(
+            pick_ship, "confirm_end_match", return_value=True
+        ) as end_match, mock.patch.object(
+            pick_ship.ui_button, "Button", wraps=pick_ship.ui_button.Button
+        ) as buttons:
+            result = pick_ship.run(
+                screen,
+                [earthling, spathi],
+                [orz],
+                start_battle=False,
+                player1_ai="human",
+                player2_ai="human",
+            )
+        texts = [call.args[4] for call in buttons.call_args_list]
+        return result, texts, end_match, screen
+
+    def test_a_match_won_ends_on_its_outcome_and_either_player_dismisses_it(self):
+        points = SHIP_DEFINITIONS["Earthling"].cost + SHIP_DEFINITIONS["Spathi"].cost
+        for key in (P1[SELECT], P1[BACK], P2[SELECT], P2[BACK]):
+            # Moving does nothing: the outcome is all there is.
+            events = _presses(P1[DOWN], P2[LEFT], P1[UP], key)
+            result, texts, end_match, _screen = self._run_finished_match(events)
+            self.assertEqual(result, (None, None))
+            end_match.assert_not_called()
+            self.assertIn(f"Player 1 Wins with {points} Points remaining!", texts)
+
+    def test_the_outcome_waits_a_moment_for_keys_but_not_for_a_click(self):
+        # A fire key hammered as the battle ended doesn't dismiss it.
+        click = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN,
+            button=1,
+            pos=(const.SCREEN_WIDTH // 2, ui.ok_button_top + ui.ok_button_height // 2),
+        )
+        result, _texts, _end, screen = self._run_finished_match(
+            [*_presses(P1[SELECT], P2[SELECT], P2[BACK]), click], delay=60
+        )
+        self.assertEqual(result, (None, None))
+        # Its focus is drawn round it.
+        outcome = pygame.Rect(
+            ui.ok_button_left,
+            ui.ok_button_top,
+            ui.can_button_left + ui.ok_button_width - ui.ok_button_left,
+            ui.ok_button_height,
+        )
+        self.assertEqual(screen.get_at((outcome.centerx, outcome.top - 2))[:3], FOCUS_COLOR)
+
+    def test_the_outcome_names_the_winner_and_its_points_or_a_tie(self):
+        def ship(cost, alive=True):
+            return SimpleNamespace(cost=cost, currently_alive=alive, current_hp=1)
+
+        def outcome(fleet1, fleet2):
+            fleets = {1: fleet1, 2: fleet2}
+            state = pick_ship.ShipSelectionState(
+                fleets, {player: ["x"] * len(ships) for player, ships in fleets.items()}
+            )
+            return pick_ship.match_outcome(state, fleets)
+
+        self.assertIsNone(outcome([ship(5)], [ship(7)]))
+        self.assertEqual(
+            outcome([ship(5, False), ship(3, False)], [ship(7), ship(5), ship(9, False)]),
+            (2, "Player 2 Wins with 12 Points remaining!"),
+        )
+        self.assertEqual(
+            outcome([ship(1)], [ship(7, False)]), (1, "Player 1 Wins with 1 Point remaining!")
+        )
+        self.assertEqual(
+            outcome([ship(5, False)], [ship(7, False)]), (None, "The match ends in a tie!")
+        )
+
+    def test_a_defeated_ship_is_greyed_out_under_a_stronger_red_x(self):
+        self.assertEqual(pick_ship.X_COLOR[3], 178)
+        sprite = pygame.Surface((4, 4), pygame.SRCALPHA)
+        sprite.fill((0, 200, 255, 255))
+        sprite.set_at((0, 0), (0, 0, 0, 0))
+        grey = pick_ship.greyed_out(sprite)
+        red, green, blue, alpha = grey.get_at((1, 1))
+        self.assertEqual(red, green)
+        self.assertEqual(green, blue)
+        self.assertLess(red, 200)
+        self.assertEqual(alpha, 255)
+        self.assertEqual(grey.get_at((0, 0))[3], 0)
 
     def test_an_ai_players_keys_do_nothing(self):
         # Player 1's Pick Random would choose, were player 1 not an AI; the

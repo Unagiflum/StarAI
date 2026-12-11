@@ -255,6 +255,63 @@ class TrainingScreenTests(unittest.TestCase):
         screen.session.process = None
         self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
 
+    def test_a_bar_beside_the_state_heading_shows_the_step_under_way(self):
+        save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200).start_run(
+            {"Yehat": 0, "Vux": 0}
+        ))
+        screen = train_pilots.TrainingScreen(self.surface)
+        bar = screen._step_bar_rect()
+        # It sits just past the heading, short of the column's end, inside
+        # the heading row.
+        self.assertGreater(bar.left, screen._header_rect("state").right)
+        self.assertLess(bar.right, screen.right_edges["state"])
+        self.assertTrue(screen._row_rect(-1).contains(bar))
+        self.assertGreater(bar.width, 4 * bar.height)
+
+        def filled(at):
+            x = bar.left + train_pilots.STEP_BAR_INSET + round(at * (bar.width - 2 * train_pilots.STEP_BAR_INSET))
+            return self.surface.get_at((x, bar.centery))[:3] == train_pilots.STEP_BAR_FILL
+
+        # Not training: no bar.
+        screen.draw()
+        self.assertIsNone(screen.step_fraction())
+        self.assertNotEqual(self.surface.get_at(bar.midtop)[:3], train_pilots.STEP_BAR_BORDER)
+
+        process = screen.session.process = FakeProcess()
+        process.messages = [
+            {"kind": "turn", "ship": "Yehat", "role": "main"},
+            {"kind": "status", "ship": "Yehat", "text": "Training", "done": 75, "total": 300},
+        ]
+        screen._poll()
+        self.assertEqual(screen.step_fraction(), 0.25)
+        screen.draw()
+        # Edged in white like the loading bar, its corners rounded.
+        self.assertEqual(self.surface.get_at(bar.midtop)[:3], train_pilots.STEP_BAR_BORDER)
+        self.assertNotEqual(self.surface.get_at(bar.topleft)[:3], train_pilots.STEP_BAR_BORDER)
+        self.assertTrue(filled(0.2))
+        self.assertFalse(filled(0.3))
+
+        # An exploiter's state counts its iterations; its bar, the fights of
+        # the one under way. A new turn starts the bar afresh.
+        process.messages = [{"kind": "turn", "ship": "Vux", "role": "exploiter", "seconds": 0.0}]
+        screen._poll()
+        self.assertIsNone(screen.step_fraction())
+        process.messages = [
+            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 30, "fights": (240, 320)},
+        ]
+        screen._poll()
+        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/30")
+        self.assertEqual(screen.step_fraction(), 0.75)
+        screen.draw()
+        self.assertTrue(filled(0.7))
+        self.assertFalse(filled(0.8))
+
+        # Training stopped, the bar goes.
+        process.alive = False
+        process.messages = [{"kind": "stopped", "error": None}]
+        screen._poll()
+        self.assertIsNone(screen.step_fraction())
+
     def test_the_totals_add_the_run_ships_and_exploiters_times_and_time_left(self):
         from src.training.ppo.schedule import ShipProgress
 

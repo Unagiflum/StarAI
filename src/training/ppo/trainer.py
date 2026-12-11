@@ -894,7 +894,7 @@ class ShipTraining:
         torch = torch_backend.require_torch()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.log = log
-        self.status = status or (lambda text, done=None, total=None: None)
+        self.status = status or (lambda text, done=None, total=None, **_: None)
         self.pool = pool
         self.role = role
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
@@ -1257,6 +1257,28 @@ class ShipTraining:
             matches, self.pool, self.state["opponent_scores"], rng, only=only
         )
 
+    def _fly_exploiter_iteration(self, pool, jobs, iteration: int) -> list:
+        """An exploiter iteration's fights, its status giving the iteration
+        of the exploiter's 30 and, as ``fights``, how many are flown."""
+
+        total = len(jobs)
+        reported = 0.0
+
+        def report(done):
+            self.status("Exploiter", iteration + 1, EXPLOITER_ITERATIONS, fights=(done, total))
+
+        def each(count):
+            nonlocal reported
+            now = time.time()
+            if now - reported >= STATUS_EVERY_SECONDS:
+                reported = now
+                report(count)
+
+        report(0)
+        fights = collect(pool, rollout, jobs, self.checks.should_abort, each)
+        report(len(fights))
+        return fights
+
     def iterate(self, pool, *, check: bool = False) -> ppo_learner.UpdateStats:
         """Fly one iteration's fights and update the pilot on them; with
         ``check`` (a main pilot's turn ends here), check it against the
@@ -1275,10 +1297,10 @@ class ShipTraining:
             for match, (opponent, _name) in zip(matches, opponents)
         ]
         if self.role == ROLE_EXPLOITER:
-            # An exploiter's turn reports its iterations, not its fights. A
-            # pause still cuts the fights short, as a main pilot's.
-            self.status("Exploiter", iteration + 1, EXPLOITER_ITERATIONS)
-            fights = collect(pool, rollout, jobs, self.checks.should_abort)
+            # An exploiter's turn reports its iterations, not its fights,
+            # but for the training screen's bar the step's fights besides.
+            # A pause still cuts the fights short, as a main pilot's.
+            fights = self._fly_exploiter_iteration(pool, jobs, iteration)
         else:
             fights = self._fly(pool, rollout, jobs, "Training")
         flown = time.time() - began
