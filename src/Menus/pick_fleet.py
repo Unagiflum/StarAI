@@ -47,6 +47,14 @@ PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
 }
+# A row under the catalog says what the dots mean, for the pilots any ship
+# has: the player types' names for them, "AI, Default" and "AI, User".
+PICKER_PILOT_NAMES = {
+    CONTROLLER_DEFAULT: "Default pilot",
+    CONTROLLER_USER: "User pilot",
+}
+PICKER_LEGEND_HEIGHT = int(const.SCREEN_HEIGHT * 0.03)
+PICKER_LEGEND_DOT_DIAMETER = 10
 # The player selector is wide enough for its widest label, "Player: AI,
 # Default", in StarCon beside its pictogram; the ship screen puts its own
 # there, at the same width.
@@ -65,6 +73,44 @@ FLEET_CONTROL_WEIGHTS = {
 FLEET_TOP = int(0.15 * const.SCREEN_HEIGHT)
 CONTROL_ROW_TOP = int(0.0875 * const.SCREEN_HEIGHT)
 CONTROL_ROW_HEIGHT = FLEET_TOP - ui.button_spaceV - CONTROL_ROW_TOP
+
+
+# Each player's fleet column, and their half of the screen: their keys and
+# clicks there are theirs, and an overlay of theirs (a ship picker or the
+# player types) stays on it, from the control row down to just above
+# Confirm and Cancel, so both players can pick at once.
+FLEET_COLUMNS = {
+    1: int(0.033 * const.SCREEN_WIDTH),
+    2: int(const.SCREEN_WIDTH // 2 + (0.016 * const.SCREEN_WIDTH)),
+}
+
+
+def player_half(player):
+    """Player 1's left half of the screen, or player 2's right."""
+
+    middle = const.SCREEN_WIDTH // 2
+    if player == 1:
+        return pygame.Rect(0, 0, middle, const.SCREEN_HEIGHT)
+    return pygame.Rect(middle, 0, const.SCREEN_WIDTH - middle, const.SCREEN_HEIGHT)
+
+
+def player_at(pos):
+    """The player whose half ``pos`` is on."""
+
+    return 1 if pos[0] < const.SCREEN_WIDTH // 2 else 2
+
+
+def overlay_area(player):
+    """Where the player's overlays go: their half, from the control row
+    to just above Confirm and Cancel."""
+
+    half = player_half(player)
+    return pygame.Rect(
+        half.left,
+        CONTROL_ROW_TOP,
+        half.width,
+        ui.ok_button_top - ui.button_spaceV - CONTROL_ROW_TOP,
+    )
 
 
 def player_control_rects(column_start):
@@ -98,7 +144,8 @@ def fleet_control_rects(column_start, top, width, height, gap):
 
 
 class ShipPickerModal:
-    """Centered, fixed 5x5 catalog used by ship-selection screens."""
+    """A player's fixed 5x5 catalog, over their fleet on their half of the
+    screen, as large as fits there."""
 
     def __init__(
         self,
@@ -125,13 +172,23 @@ class ShipPickerModal:
                 f"the catalog contains {len(ships_data)}"
             )
 
-        max_modal_height = min(
-            int(const.SCREEN_WIDTH * 0.70), int(const.SCREEN_HEIGHT * 0.82)
-        )
+        area = overlay_area(player)
+        # The ship names it shows stay on its player's half.
+        self.bounds = player_half(player)
         title_height = int(const.SCREEN_HEIGHT * 0.055)
+        self.legend = tuple(
+            source
+            for source in PICKER_PILOT_DOT_COLORS
+            if any(source in sources for sources in self.pilot_sources.values())
+        )
+        legend_height = PICKER_LEGEND_HEIGHT + PICKER_CELL_GAP if self.legend else 0
         max_grid_side = min(
-            int(const.SCREEN_WIDTH * 0.70) - 2 * PICKER_CELL_GAP,
-            max_modal_height - title_height - 3 * PICKER_CELL_GAP,
+            area.width - 2 * PICKER_BORDER_WIDTH - 2 * PICKER_CELL_GAP,
+            area.height
+            - 2 * PICKER_BORDER_WIDTH
+            - title_height
+            - 3 * PICKER_CELL_GAP
+            - legend_height,
         )
         cell_size = (
             max_grid_side - PICKER_CELL_GAP * (PICKER_COLS - 1)
@@ -141,14 +198,18 @@ class ShipPickerModal:
             + PICKER_CELL_GAP * (PICKER_COLS - 1)
         )
         modal_width = grid_side + 2 * PICKER_CELL_GAP
-        modal_height = grid_side + title_height + 3 * PICKER_CELL_GAP
+        modal_height = grid_side + title_height + 3 * PICKER_CELL_GAP + legend_height
         self.rect = pygame.Rect(
             0,
             0,
             modal_width + 2 * PICKER_BORDER_WIDTH,
             modal_height + 2 * PICKER_BORDER_WIDTH,
         )
-        self.rect.center = (const.SCREEN_WIDTH // 2, const.SCREEN_HEIGHT // 2)
+        self.rect.center = (
+            FLEET_COLUMNS[player] + ui.SELECTION_WIDTH // 2,
+            area.centery,
+        )
+        self.rect.clamp_ip(area)
         self.content_rect = self.rect.inflate(
             -2 * PICKER_BORDER_WIDTH, -2 * PICKER_BORDER_WIDTH
         )
@@ -178,6 +239,12 @@ class ShipPickerModal:
             grid_side,
             grid_side,
         )
+        self.legend_rect = pygame.Rect(
+            grid_rect.left,
+            grid_rect.bottom + PICKER_CELL_GAP,
+            grid_side,
+            PICKER_LEGEND_HEIGHT if self.legend else 0,
+        )
         self.cell_rects = []
         for index in range(PICKER_CAPACITY):
             row, col = divmod(index, PICKER_COLS)
@@ -201,6 +268,7 @@ class ShipPickerModal:
             for name, definition in ships_data.items()
         ]
         self.cost_font = ui.uqm_font(const.SHIP_CATALOG_COST_FONT_SIZE)
+        self.legend_font = ui.uqm_font(int(PICKER_LEGEND_HEIGHT * 0.9))
         # The keyboard focus: a ship's index, or "cancel". It starts on the
         # first ship, or on the one a slot has, set by the screen.
         self.focus = 0 if self.ships else "cancel"
@@ -290,6 +358,8 @@ class ShipPickerModal:
                 self.pilot_sources.get(name, frozenset()),
             )
 
+        self._draw_legend(screen)
+
         focus_rect = self.focus_rects().get(self.focus)
         if focus_rect is not None:
             menu_keys.draw_focus(
@@ -305,6 +375,7 @@ class ShipPickerModal:
                     screen,
                     ui.format_ship_tooltip(name, ship_type, include_cost=False),
                     self.cell_rects[self.focus],
+                    bounds=self.bounds,
                 )
             return
         hovered = self._hovered_ship(mouse_pos)
@@ -317,7 +388,32 @@ class ShipPickerModal:
                 label,
                 mouse_pos,
                 cell_rect,
+                bounds=self.bounds,
             )
+
+    def _draw_legend(self, screen):
+        """What each colour of dot means, centred under the catalog."""
+
+        if not self.legend:
+            return
+        gap = PICKER_LEGEND_DOT_DIAMETER
+        items = [
+            (PICKER_PILOT_DOT_COLORS[source], self.legend_font.render(
+                PICKER_PILOT_NAMES[source], True, ui.WHITE
+            ))
+            for source in self.legend
+        ]
+        widths = [PICKER_LEGEND_DOT_DIAMETER + gap // 2 + text.get_width() for _, text in items]
+        x = self.legend_rect.centerx - (sum(widths) + 2 * gap * (len(items) - 1)) // 2
+        for (color, text), width in zip(items, widths):
+            dot = pygame.Rect(0, 0, PICKER_LEGEND_DOT_DIAMETER, PICKER_LEGEND_DOT_DIAMETER)
+            dot.midleft = (x, self.legend_rect.centery)
+            pygame.draw.ellipse(screen, color, dot)
+            screen.blit(
+                text,
+                text.get_rect(midleft=(dot.right + gap // 2, self.legend_rect.centery)),
+            )
+            x += width + 2 * gap
 
     def _draw_pilot_dots(self, screen, cell_rect, cost_rect, sources):
         """A dot per pilot the ship has, in its source's colour."""
@@ -461,9 +557,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
 
     # Create UI components
 
-    left_column_start = int(0.033 * const.SCREEN_WIDTH)
-    right_column_start = int(const.SCREEN_WIDTH // 2 + (0.016 * const.SCREEN_WIDTH))
-    columns = {1: left_column_start, 2: right_column_start}
+    columns = FLEET_COLUMNS
     control_rects = {player: player_control_rects(columns[player]) for player in (1, 2)}
     fleets = ui_box.create_player_fleet_panels(
         columns,
@@ -472,13 +566,13 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         ui.FLEET_HEIGHT,
         FLEET_ICON_SIZE,
     )
-    ship_picker = None
-    player_picker = None
+    # Each player's open overlay, on their half: a ship picker or the player
+    # types; or None. Both can be open at once.
+    overlays = {1: None, 2: None}
 
     def open_player_picker(player):
-        nonlocal player_picker
         selector = ai_toggles[player]
-        player_picker = PlayerTypePicker(
+        overlays[player] = PlayerTypePicker(
             player, fleets[player].rect, selector.shown, selector.available
         )
 
@@ -515,11 +609,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     def open_bulk_picker(player, quantity):
         """The picker for adding ships after the fleet's last; none for a
         full fleet, which has no room for them."""
-        nonlocal ship_picker
         model = fleets[player].model
         if len(model) >= model.capacity:
             return
-        ship_picker = ShipPickerModal(
+        overlays[player] = ShipPickerModal(
             player,
             None,
             ships_data,
@@ -633,14 +726,18 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         text_color=ui.WHITE,
     )
 
-    def play_menu_sound():
+    def play_sound(name):
         if menu_sound_manager:
-            menu_sound_manager.play_sound("menu")
+            menu_sound_manager.play_sound(name)
+
+    def play_outcome(done):
+        """A press that did something sounds a success, one refused a
+        failure."""
+        play_sound(ui.SUCCESS_SOUND if done else ui.FAILURE_SOUND)
 
     def open_slot_picker(player, slot_index):
         """The ship picker for one slot, its focus on the slot's ship."""
-        nonlocal ship_picker
-        ship_picker = ShipPickerModal(
+        ship_picker = overlays[player] = ShipPickerModal(
             player,
             slot_index,
             ships_data,
@@ -653,12 +750,12 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             if index is not None:
                 ship_picker.focus = index
 
-    def place_ship(selected):
-        """Put the ship picked in the picker's slot, or after the fleet's
-        last ship as often as it asks, and close the picker."""
-        nonlocal ship_picker
+    def place_ship(player, selected):
+        """Put the ship picked in the player's picker's slot, or after the
+        fleet's last ship as often as it asks, and close the picker."""
+        ship_picker = overlays[player]
         name, _, cost, _ = selected
-        fleet = fleets[ship_picker.player]
+        fleet = fleets[player]
         if ship_picker.slot_index is not None:
             added_count = int(
                 fleet.set_ship_at_slot(
@@ -677,20 +774,27 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             )
         if added_count:
             print(f"Added {added_count} {name} ship(s) in {fleet.title}")
-            play_menu_sound()
-        ship_picker = None
+            play_sound(ui.SUCCESS_SOUND)
+        else:
+            # Closed unchanged.
+            play_sound(ui.MOVE_SOUND)
+        overlays[player] = None
 
     def remove_ship(player, slot_index):
         fleet = fleets[player]
         if fleet.remove_ship_at_index(slot_index):
             print(f"Removed a ship from {fleet.title}")
-            play_menu_sound()
+            play_sound(ui.SUCCESS_SOUND)
 
-    def pick_player_type(controller):
-        nonlocal player_picker
-        ai_toggles[player_picker.player].set_setting(controller)
-        play_menu_sound()
-        player_picker = None
+    def pick_player_type(player, controller):
+        ai_toggles[player].set_setting(controller)
+        play_sound(ui.SUCCESS_SOUND)
+        overlays[player] = None
+
+    def close_overlay(player):
+        """Close the player's overlay unchanged, which sounds a move."""
+        play_sound(ui.MOVE_SOUND)
+        overlays[player] = None
 
     # Keyboard control: each player's focus, on their player selector to
     # start with, moves over their control row, their fleet's slots and
@@ -726,46 +830,58 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         return (
             tuple(fleets[player].model.ship_slots for player in (1, 2)),
             tuple(ai_toggles[player].value for player in (1, 2)),
-            ship_picker is not None,
-            player_picker is not None,
+            tuple(overlays[player] for player in (1, 2)),
         )
+
+    def use_control(player, name):
+        """Use a control of the player's row: a success when it changes
+        the fleets, the player types or the overlays, a failure when it
+        can't, as Clear on an empty fleet or 4x on a full one."""
+        before = screen_state()
+        row_controls[player][name].callback()
+        play_outcome(screen_state() != before)
+
+    def confirm_allowed():
+        """Confirm waits for both fleets, and for both players to close
+        their overlays: a pick under way isn't cut short."""
+        return fleets_ready() and not any(overlays.values())
+
+    def use_confirm():
+        """Confirm, sounded before the ship screen it opens: a failure
+        while a fleet is empty or an overlay open."""
+        allowed = confirm_allowed()
+        play_outcome(allowed)
+        if allowed:
+            confirm_callback()
 
     def use_focus(player, command):
         """Action 1 uses the focused control, opening a slot's picker;
-        Action 2 takes the focused slot's ship out. Either sounds only
-        when it does something."""
+        Action 2 takes the focused slot's ship out, sounding only when
+        there is one."""
         target = focus[player]
         if isinstance(target, int):
             if command == menu_keys.BACK:
                 remove_ship(player, target)
             else:
-                play_menu_sound()
+                play_sound(ui.SUCCESS_SOUND)
                 open_slot_picker(player, target)
         elif command != menu_keys.SELECT:
             return
         elif target == "confirm":
-            # Sounded before the ship screen Confirm opens.
-            if fleets_ready():
-                play_menu_sound()
-            confirm_callback()
+            use_confirm()
         elif target == "cancel":
-            play_menu_sound()
+            play_sound(ui.SUCCESS_SOUND)
             cancel_callback()
         else:
-            before = screen_state()
-            row_controls[player][target].callback()
-            if screen_state() != before:
-                play_menu_sound()
+            use_control(player, target)
 
     def keyboard_command(player, command):
-        """Move or use the player's focus, sounding when that does
-        something: not for a move against the edge, Clear on an empty
-        fleet or 4x on a full one."""
-        nonlocal ship_picker, player_picker
-        overlay = player_picker if player_picker is not None else ship_picker
-        # Only the player whose overlay it is uses it.
-        if overlay is not None and player != overlay.player:
-            return
+        """Move or use the player's focus, or their overlay's when one is
+        open: a move sounds unless the edge keeps the focus, closing an
+        overlay unchanged sounds a move, and using a control a success
+        or, when it is refused, a failure. Each player's keys work their
+        own side whatever the other's is doing."""
+        overlay = overlays[player]
         if command in menu_keys.DIRECTIONS:
             if overlay is not None:
                 was = overlay.focus
@@ -776,21 +892,37 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 focus[player] = menu_keys.next_focus(focus_rects(player), was, command)
                 moved = focus[player] != was
             if moved:
-                play_menu_sound()
-        elif player_picker is not None:
-            if command == menu_keys.BACK or player_picker.focus == "cancel":
-                play_menu_sound()
-                player_picker = None
+                play_sound(ui.MOVE_SOUND)
+        elif isinstance(overlay, PlayerTypePicker):
+            if command == menu_keys.BACK or overlay.focus == "cancel":
+                close_overlay(player)
             else:
-                pick_player_type(player_picker.focus)
-        elif ship_picker is not None:
-            if command == menu_keys.BACK or ship_picker.focused_ship() is None:
-                play_menu_sound()
-                ship_picker = None
+                pick_player_type(player, overlay.focus)
+        elif overlay is not None:
+            if command == menu_keys.BACK or overlay.focused_ship() is None:
+                close_overlay(player)
             else:
-                place_ship(ship_picker.focused_ship())
+                place_ship(player, overlay.focused_ship())
         else:
             use_focus(player, command)
+
+    def click_overlay(player, pos):
+        """A click on the player's half while their overlay is open: it
+        picks what it is on, or closes the overlay when off it or on its
+        Cancel."""
+        overlay = overlays[player]
+        if isinstance(overlay, PlayerTypePicker):
+            picked = overlay.controller_at(pos)
+            if picked is not None:
+                pick_player_type(player, picked)
+            elif overlay.closes_at(pos):
+                close_overlay(player)
+        elif not overlay.rect.collidepoint(pos) or overlay.cancel_rect.collidepoint(pos):
+            close_overlay(player)
+        else:
+            selected = overlay.ship_at_pos(pos)
+            if selected is not None:
+                place_ship(player, selected)
 
     while running:
         clock.tick()
@@ -802,70 +934,65 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
 
             input_mode = menu_keys.last_input(event, input_mode)
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                if player_picker is not None or ship_picker is not None:
-                    play_menu_sound()
-                    player_picker = None
-                    ship_picker = None
+                # Escape closes every overlay open.
+                if any(overlays.values()):
+                    play_sound(ui.MOVE_SOUND)
+                    overlays.update({1: None, 2: None})
                 continue
             command = menu_keys.menu_command(event, key_map)
             if command is not None:
                 keyboard_command(*command)
                 continue
 
-            if player_picker is not None:
-                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    picked = player_picker.controller_at(event.pos)
-                    if picked is not None:
-                        pick_player_type(picked)
-                    elif player_picker.closes_at(event.pos):
-                        player_picker = None
-                continue
-
-            if ship_picker is not None:
-                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    if (
-                        not ship_picker.rect.collidepoint(event.pos)
-                        or ship_picker.cancel_rect.collidepoint(event.pos)
-                    ):
-                        ship_picker = None
-                    else:
-                        selected = ship_picker.ship_at_pos(event.pos)
-                        if selected is not None:
-                            place_ship(selected)
-                continue
-
-            for controls in control_groups:
-                for control in controls.values():
-                    control.handle_event(event, menu_sound_manager)
-
-            confirm_button.handle_event(event, menu_sound_manager)
-            cancel_button.handle_event(event, menu_sound_manager)
-
+            # Confirm and Cancel are both players'; anything else a click
+            # is on is the player's whose half it is on.
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                for player, fleet in fleets.items():
-                    slot_index = fleet.slot_index_at_pos(event.pos)
-                    if slot_index is not None:
-                        if fleet.ships[slot_index] is not None:
-                            remove_ship(player, slot_index)
-                        else:
-                            open_slot_picker(player, slot_index)
-                            play_menu_sound()
-                        break
+                if confirm_button.rect.collidepoint(event.pos):
+                    use_confirm()
+                    continue
+            cancel_button.handle_event(event, menu_sound_manager)
+            if not (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1):
+                continue
+            if cancel_button.rect.collidepoint(event.pos):
+                continue
+            player = player_at(event.pos)
+            if overlays[player] is not None:
+                click_overlay(player, event.pos)
+                continue
+            clicked = next(
+                (
+                    name
+                    for name, control in row_controls[player].items()
+                    if control.rect.collidepoint(event.pos)
+                ),
+                None,
+            )
+            if clicked is not None:
+                use_control(player, clicked)
+                continue
+            fleet = fleets[player]
+            slot_index = fleet.slot_index_at_pos(event.pos)
+            if slot_index is not None:
+                if fleet.ships[slot_index] is not None:
+                    remove_ship(player, slot_index)
+                else:
+                    open_slot_picker(player, slot_index)
+                    play_sound(ui.SUCCESS_SOUND)
 
         # Update confirm button state
-        if all(not fleet.model.is_empty for fleet in fleets.values()):
+        if confirm_allowed():
             confirm_button.bg_color = ui.OK_GREEN
             confirm_button.hover_color = ui.OK_GREEN_HI
         else:
             confirm_button.bg_color = ui.DISABLED_BUTTON
             confirm_button.hover_color = ui.DISABLED_BUTTON
 
-        controls_enabled = ship_picker is None and player_picker is None
-        for controls in control_groups:
-            for control in controls.values():
-                control.enabled = controls_enabled
-        confirm_button.enabled = controls_enabled
-        cancel_button.enabled = controls_enabled
+        # A player's controls wait while their own overlay is open.
+        open_players = [player for player in (1, 2) if overlays[player] is not None]
+        for player in (1, 2):
+            for control in row_controls[player].values():
+                control.enabled = overlays[player] is None
+        confirm_button.enabled = not open_players
 
         # Draw everything
         if background:
@@ -888,7 +1015,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             fleet.draw(screen, font)
         confirm_button.draw(screen, font)
         cancel_button.draw(screen, font)
-        for player in (1, 2):
+        free_players = [player for player in (1, 2) if overlays[player] is None]
+        for player in free_players:
             menu_keys.draw_focus(
                 screen,
                 focus_rects(player)[focus[player]],
@@ -904,11 +1032,12 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 cost,
             )
 
-        if controls_enabled and input_mode == menu_keys.KEYBOARD:
+        if input_mode == menu_keys.KEYBOARD:
             # The name of each focused ship, as the pointer shows one, but
-            # hung clear of both players' focus.
-            focused_rects = [focus_rects(player)[focus[player]] for player in (1, 2)]
-            for player, fleet in fleets.items():
+            # hung clear of both players' focus, on its player's half.
+            focused_rects = [focus_rects(player)[focus[player]] for player in free_players]
+            for player in free_players:
+                fleet = fleets[player]
                 slot_index = focus[player]
                 if isinstance(slot_index, int) and fleet.ships[slot_index] is not None:
                     menu_keys.draw_focused_ship_tooltip(
@@ -916,37 +1045,37 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                         slot_tooltip_label(fleet, slot_index),
                         fleet.slot_rect(slot_index),
                         focused_rects,
+                        bounds=player_half(player),
                     )
-        elif controls_enabled:
+        else:
             mouse_pos = pygame.mouse.get_pos()
-            for fleet in fleets.values():
-                hovered = fleet.occupied_slot_at_pos(mouse_pos)
-                if hovered is None:
-                    continue
+            player = player_at(mouse_pos)
+            hovered = fleets[player].occupied_slot_at_pos(mouse_pos)
+            if overlays[player] is None and hovered is not None:
                 ui.draw_ship_tooltip(
                     screen,
-                    slot_tooltip_label(fleet, hovered[0]),
+                    slot_tooltip_label(fleets[player], hovered[0]),
                     mouse_pos,
-                    fleet.slot_rect(hovered[0]),
+                    fleets[player].slot_rect(hovered[0]),
+                    bounds=player_half(player),
                 )
-                break
 
-        if not controls_enabled:
-            shade = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        # Each overlay over its player's side, shaded behind it; the other
+        # side stays as it is, for its player to go on with.
+        keyboard = input_mode == menu_keys.KEYBOARD
+        for player in open_players:
+            area = overlay_area(player)
+            shade = pygame.Surface(area.size, pygame.SRCALPHA)
             shade.fill((0, 0, 0, MODAL_SHADE_ALPHA))
-            screen.blit(shade, (0, 0))
-            for player, fleet in fleets.items():
-                color = const.P1_COLOR if player == 1 else const.P2_COLOR
-                dark_border = tuple(int(channel * 0.35) for channel in color)
-                pygame.draw.rect(screen, dark_border, fleet.rect, 3)
-            if ship_picker is not None:
-                ship_picker.draw(
-                    screen,
-                    picker_title_font,
-                    keyboard=input_mode == menu_keys.KEYBOARD,
-                )
+            screen.blit(shade, area)
+            color = const.P1_COLOR if player == 1 else const.P2_COLOR
+            dark_border = tuple(int(channel * 0.35) for channel in color)
+            pygame.draw.rect(screen, dark_border, fleets[player].rect, 3)
+            overlay = overlays[player]
+            if isinstance(overlay, PlayerTypePicker):
+                overlay.draw(screen)
             else:
-                player_picker.draw(screen)
+                overlay.draw(screen, picker_title_font, keyboard=keyboard)
 
         draw_training_cue(screen)
         pygame.display.flip()

@@ -424,7 +424,7 @@ class ResourceCharacterizationTests(unittest.TestCase):
         ):
             manager = SoundManager(enabled=False, resources=resources)
             manager.load_sounds()
-            manager.play_sound("menu")
+            manager.play_sound("move")
 
         mixer_init.assert_not_called()
         sound.assert_not_called()

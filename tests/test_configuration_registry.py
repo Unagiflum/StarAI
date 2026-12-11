@@ -48,7 +48,7 @@ class ConfigurationPathTests(unittest.TestCase):
             const.BATTLE_MUSIC_PATH,
             const.MAIN_BG_PATH,
             const.MENU_BG_PATH,
-            const.MENU_WAV_PATH,
+            *const.MENU_SOUND_PATHS,
         )
 
         user_paths = (

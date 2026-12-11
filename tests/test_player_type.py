@@ -47,7 +47,7 @@ class PlayerTypeButtonTests(unittest.TestCase):
         button.handle_event(_click((400, 10)), sounds)
 
         opened.assert_called_once_with()
-        sounds.play_sound.assert_called_once_with("menu")
+        sounds.play_sound.assert_called_once_with("success")
         self.assertEqual(button.value, "coded")
 
     def test_a_disabled_button_does_not_open(self):

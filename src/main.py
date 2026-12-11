@@ -8,7 +8,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import pygame
 from src.Menus import display_settings, game_settings, pick_fleet
-from src.UI import ui, ui_button
+from src.UI import menu_keys, ui, ui_button
 from src.UI.loading_screen import (
     preload_assets,
     show_loading_progress,
@@ -150,8 +150,8 @@ def package_smoke_test():
 
 def _build_warning_surface(asset_errors):
     """Build a transparent surface summarising preload failures."""
-    font = pygame.font.SysFont(None, int(const.SCREEN_HEIGHT * 0.03))
-    title_font = pygame.font.SysFont(None, int(const.SCREEN_HEIGHT * 0.04))
+    font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.03))
+    title_font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.04))
 
     count = len(asset_errors)
     categories = sorted({error.category for error in asset_errors})
@@ -280,6 +280,9 @@ def main():
     y_spacing = int(0.075 * const.SCREEN_HEIGHT)
 
     menu_items = main_menu_items()
+    # The menu's text is in UQM's StarCon font, but the training cue's.
+    title_font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.15))
+    button_font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.05))
 
     buttons = []
     for i, (text, menu_callable) in enumerate(menu_items):
@@ -300,6 +303,12 @@ def main():
             hover_color=ui.MAIN_BUTTON_COLOR_HI,
         )
         buttons.append(button)
+    # Either player's keys move one focus up and down the buttons; Action 1
+    # uses the one it is on.
+    focus = menu_keys.MenuFocus(
+        {button.text: button.rect for button in buttons}, buttons[0].text
+    )
+    buttons_by_text = {button.text: button for button in buttons}
 
     while True:
         elapsed_seconds = clock.tick()
@@ -308,9 +317,19 @@ def main():
             if event.type == pygame.QUIT:
                 quit_game(screen, menu_sound_manager)
                 continue
+            command = focus.handle(event, menu_sound_manager)
+            if command is not None:
+                if command[0] == menu_keys.SELECT:
+                    menu_sound_manager.play_sound(ui.SUCCESS_SOUND)
+                    buttons_by_text[command[1]].callback()
+                    # Input Keys may have changed them.
+                    focus.reload_keys()
+                continue
             # Handle button events
             for button in buttons:
                 button.handle_event(event, menu_sound_manager)
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                focus.reload_keys()
 
         # Draw everything
         if background:
@@ -320,13 +339,16 @@ def main():
 
         # Draw title
         ui.draw_title(
-            screen, "StarAI", int(const.SCREEN_HEIGHT * 0.15), const.SCREEN_HEIGHT // 6
+            screen,
+            "StarAI",
+            y_pos=const.SCREEN_HEIGHT // 6,
+            font=title_font,
         )
 
         # Draw buttons
-        button_font = pygame.font.SysFont(None, int(const.SCREEN_HEIGHT * 0.05))
         for button in buttons:
             button.draw(screen, button_font)
+        focus.draw(screen)
 
         # Draw fading warning overlay if assets failed to load.
         if (

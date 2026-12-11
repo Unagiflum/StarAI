@@ -18,7 +18,7 @@ import src.const as const
 from src.configuration import GameSettingsRepository
 from src.Menus import pick_fleet, pick_ship
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-from src.UI import menu_keys, ui
+from src.UI import menu_keys, ui, ui_box
 from src.UI.match_dialog import EndMatchDialog, confirm_end_match
 from src.UI.menu_keys import (
     BACK,
@@ -175,9 +175,11 @@ class EndMatchKeyboardTests(unittest.TestCase):
         sounds.play_sound.assert_not_called()
         self.dialog.handle_event(_key(P2[LEFT]), sounds)
         self.dialog.handle_event(_key(P1[LEFT]), sounds)
-        self.assertEqual(sounds.play_sound.call_args_list, [mock.call("menu")])
+        self.assertEqual(sounds.play_sound.call_args_list, [mock.call("move")])
         self.assertIs(self.dialog.handle_event(_key(P2[SELECT]), sounds), True)
-        self.assertEqual(sounds.play_sound.call_args_list, [mock.call("menu")] * 2)
+        self.assertEqual(
+            sounds.play_sound.call_args_list, [mock.call("move"), mock.call("success")]
+        )
 
     def test_the_prompt_sounds_as_it_opens_and_as_it_is_answered(self):
         sounds = mock.Mock()
@@ -186,7 +188,10 @@ class EndMatchKeyboardTests(unittest.TestCase):
             menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
         ), mock.patch("pygame.event.get", get):
             self.assertIs(confirm_end_match(pygame.Surface((800, 600)), sounds), False)
-        self.assertEqual(sounds.play_sound.call_args_list, [mock.call("menu")] * 2)
+        # Opened, then closed with the match going on.
+        self.assertEqual(
+            sounds.play_sound.call_args_list, [mock.call("success"), mock.call("move")]
+        )
 
     def test_the_focused_button_is_ringed(self):
         screen = pygame.Surface((800, 600))
@@ -300,11 +305,20 @@ def _scripted_events(test, events, stop=False):
 
 def _sound_recorder(get, heard):
     """A sound manager adding to ``heard``, for each sound, the index of
-    the event among ``get``'s it came from."""
+    the event among ``get``'s it came from and the sound's name."""
 
     sounds = mock.Mock()
-    sounds.play_sound.side_effect = lambda _name: heard.append(get.delivered - 1)
+    sounds.play_sound.side_effect = lambda name: heard.append((get.delivered - 1, name))
     return sounds
+
+
+def _expected_sounds(presses):
+    """The ``heard`` that ``presses``, ``(key, sound or None)``, make."""
+
+    return [(index, sound) for index, (_, sound) in enumerate(presses) if sound]
+
+
+MOVE, SUCCESS, FAILURE = "move", "success", "failure"
 
 
 ESCAPE = pygame.K_ESCAPE
@@ -315,23 +329,24 @@ def _presses(*codes):
 
 
 class FleetScreenKeyboardTests(unittest.TestCase):
-    # Player 1 chooses Coded from the player type overlay, which player 2's
-    # keys can't touch while it is open; and so on.
+    # Both players build their fleets at once, each with their own
+    # overlays on their own half; and so on.
     def _events(self):
         return _presses(
-            # Player 1 chooses Coded from the player type overlay, which
-            # player 2's keys can't touch while it is open.
-            P1[SELECT], P2[DOWN], P2[SELECT], P1[UP], P1[SELECT],
+            # Player 1 opens the player types and, while they are open,
+            # player 2 a ship picker for their first slot.
+            P1[SELECT], P2[DOWN], P2[SELECT],
+            # Player 1 chooses Coded, and player 2 the catalog's first ship.
+            P1[UP], P1[SELECT], P2[SELECT],
             # Player 1 puts the catalog's second ship in a slot.
             P1[DOWN], P1[SELECT], P1[RIGHT], P1[SELECT],
-            # Player 2 puts the first ship in a slot, another in the next
-            # slot, and takes that one out again.
-            P2[DOWN], P2[SELECT], P2[SELECT],
+            # Player 2 puts another in the next slot, and takes it out.
             P2[RIGHT], P2[SELECT], P2[SELECT], P2[BACK],
-            # Action 2 closes a picker unchanged.
-            P2[SELECT], P2[BACK],
-            # Player 1 goes down to Confirm, then right to Cancel.
-            *([P1[DOWN]] * 9), P1[SELECT], P1[RIGHT], P1[SELECT],
+            # Player 2 opens a picker: player 1's Confirm waits until
+            # Action 2 closes it unchanged.
+            P2[SELECT], *([P1[DOWN]] * 9), P1[SELECT], P2[BACK], P1[SELECT],
+            # Then right to Cancel.
+            P1[RIGHT], P1[SELECT],
         )
 
     def _run(self, events, heard=None):
@@ -377,28 +392,125 @@ class FleetScreenKeyboardTests(unittest.TestCase):
         self.assertLess(left_ships[0][0], const.SHIP_COLS)
         self.assertLess(right_ships[0][0], const.SHIP_COLS)
 
-    def test_only_a_press_that_does_something_sounds(self):
+    def test_each_press_makes_uqms_sound_for_what_it_does(self):
         presses = [
             # Player 1's focus starts on their player selector, at the
             # control row's left end: left, up and Action 2 do nothing.
-            (P1[LEFT], False), (P1[UP], False), (P1[BACK], False),
-            # Along the row to Clear, which an empty fleet ignores.
-            *[(P1[RIGHT], True)] * 5, (P1[SELECT], False),
+            (P1[LEFT], None), (P1[UP], None), (P1[BACK], None),
+            # Along the row to Clear, which an empty fleet refuses.
+            *[(P1[RIGHT], MOVE)] * 5, (P1[SELECT], FAILURE),
             # Fill the fleet with the picker's first ship...
-            (P1[LEFT], True), (P1[SELECT], True), (P1[SELECT], True),
-            # ...which leaves 4x no room: it opens no picker.
-            (P1[LEFT], True), (P1[SELECT], False),
+            (P1[LEFT], MOVE), (P1[SELECT], SUCCESS), (P1[SELECT], SUCCESS),
+            # ...which leaves 4x no room: it refuses to open a picker.
+            (P1[LEFT], MOVE), (P1[SELECT], FAILURE),
             # Clear empties it.
-            (P1[RIGHT], True), (P1[RIGHT], True), (P1[SELECT], True),
-            # Player 2's overlay, which player 1's keys can't use, closed
-            # with Action 2, then with Escape; Escape with none open.
-            (P2[SELECT], True), (P1[SELECT], False), (P2[BACK], True),
-            (P2[SELECT], True), (ESCAPE, True), (ESCAPE, False),
+            (P1[RIGHT], MOVE), (P1[RIGHT], MOVE), (P1[SELECT], SUCCESS),
+            # Player 2's overlay leaves player 1's keys working their own
+            # side: player 1 opens a picker beside it. Action 2 closes
+            # player 2's...
+            (P2[SELECT], SUCCESS), (P1[LEFT], MOVE), (P1[SELECT], SUCCESS),
+            (P2[BACK], MOVE),
+            # ...and Escape both at once, so Action 2 on Fill does nothing;
+            # nor does Escape with none open.
+            (P2[SELECT], SUCCESS), (ESCAPE, MOVE), (P1[BACK], None), (ESCAPE, None),
         ]
         heard = []
         save, _ = self._run(_presses(*(code for code, _ in presses)), heard)
         save.assert_not_called()
-        self.assertEqual(heard, [index for index, (_, sounds) in enumerate(presses) if sounds])
+        self.assertEqual(heard, _expected_sounds(presses))
+
+    def test_a_click_the_screen_refuses_sounds_a_failure_as_a_key_does(self):
+        def click(rect):
+            return pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN, button=1, pos=pygame.Rect(rect).center
+            )
+
+        controls = pick_fleet.player_control_rects(int(0.033 * const.SCREEN_WIDTH))
+        confirm = pygame.Rect(
+            ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height
+        )
+        clicks = [
+            # Clear and Confirm with the fleets empty; then 1 of Each.
+            (click(controls["clear"]), FAILURE),
+            (click(confirm), FAILURE),
+            (click(controls["one_of_each"]), SUCCESS),
+        ]
+        heard = []
+        save, _ = self._run([event for event, _ in clicks], heard)
+        save.assert_not_called()
+        self.assertEqual(heard, _expected_sounds(clicks))
+
+
+class FleetScreenHalvesTests(unittest.TestCase):
+    """Each player's clicks are on their own half: a picker each, both
+    open at once, while Confirm, the players' both, waits for both."""
+
+    def test_both_players_pick_at_once_by_mouse(self):
+        def click(pos):
+            return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=tuple(pos))
+
+        panels = ui_box.create_player_fleet_panels(
+            pick_fleet.FLEET_COLUMNS,
+            pick_fleet.FLEET_TOP,
+            ui.SELECTION_WIDTH,
+            ui.FLEET_HEIGHT,
+            pick_fleet.FLEET_ICON_SIZE,
+        )
+        catalog = dict(SHIP_DEFINITIONS)
+        sprites = {name: pygame.Surface((10, 10)) for name in catalog}
+        pickers = {
+            player: pick_fleet.ShipPickerModal(player, 0, catalog, sprites)
+            for player in (1, 2)
+        }
+
+        def slot(player, index):
+            return panels[player].slot_rect(index).center
+
+        def cell(player, index):
+            return pickers[player].cell_rects[index].center
+
+        confirm = pygame.Rect(
+            ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height
+        ).center
+        clicks = [
+            # Player 2 opens a picker; player 1 too, beside it, and picks.
+            (click(slot(2, 0)), SUCCESS),
+            (click(slot(1, 0)), SUCCESS),
+            (click(cell(1, 0)), SUCCESS),
+            # Player 2 picks from theirs, which stayed open, then opens
+            # another.
+            (click(cell(2, 1)), SUCCESS),
+            (click(slot(2, 1)), SUCCESS),
+            # Both fleets have a ship, but Confirm waits for the picker.
+            (click(confirm), FAILURE),
+            # A click on player 2's half off their picker closes it.
+            (click((const.SCREEN_WIDTH - 5, const.SCREEN_HEIGHT // 2)), MOVE),
+            (click(confirm), SUCCESS),
+        ]
+        heard = []
+        get = _scripted_events(self, [event for event, _ in clicks], stop=True)
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+            const, "FLEETS_JSON_PATH", Path(directory) / "fleets.json"
+        ), mock.patch.object(
+            pick_fleet,
+            "load_ship_pilot_sources",
+            lambda ships: {name: frozenset() for name in ships},
+        ), mock.patch.object(
+            menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
+        ), mock.patch.object(pick_fleet, "save_fleets") as save, mock.patch.object(
+            pick_fleet.pick_ship, "run"
+        ) as ship_screen, mock.patch("pygame.event.get", get):
+            try:
+                pick_fleet.run(screen, _sound_recorder(get, heard))
+            except _ScreenLeft:
+                pass
+        self.assertEqual(heard, _expected_sounds(clicks))
+        ship_screen.assert_called_once()
+        left, right = save.call_args.args[:2]
+        names = list(catalog)
+        self.assertEqual([ship[1] for ship in left.ships if ship], [names[0]])
+        self.assertEqual([ship[1] for ship in right.ships if ship], [names[1]])
 
 
 class ShipScreenKeyboardTests(unittest.TestCase):
@@ -451,20 +563,22 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         result, (_earthling, spathi, orz), _ = self._run(events)
         self.assertEqual(result, (spathi, orz))
 
-    def test_only_a_press_that_does_something_sounds(self):
+    def test_each_press_makes_uqms_sound_for_what_it_does(self):
         presses = [
             # Pick Random is at the top; nothing is picked to take back.
-            (P1[UP], False), (P1[BACK], False),
+            (P1[UP], None), (P1[BACK], None),
             # Down to the dead Spathi, which can't be chosen.
-            (P1[DOWN], True), (P1[SELECT], False),
+            (P1[DOWN], MOVE), (P1[SELECT], FAILURE),
             # Left to the Earthling, chosen and taken back.
-            (P1[LEFT], True), (P1[SELECT], True), (P1[BACK], True),
+            (P1[LEFT], MOVE), (P1[SELECT], SUCCESS), (P1[BACK], SUCCESS),
             # Pick Random picks.
-            (P1[UP], True), (P1[SELECT], True),
+            (P1[UP], MOVE), (P1[SELECT], SUCCESS),
+            # Continue before player 2 has chosen is refused.
+            *[(P1[DOWN], MOVE)] * 2, (P1[SELECT], FAILURE),
         ]
         heard = []
         self._run(_presses(*(code for code, _ in presses)), heard=heard, spathi_alive=False)
-        self.assertEqual(heard, [index for index, (_, sounds) in enumerate(presses) if sounds])
+        self.assertEqual(heard, _expected_sounds(presses))
 
     def test_an_ai_players_keys_make_no_sound(self):
         heard = []
@@ -481,6 +595,45 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         end_match.assert_not_called()
         self.assertIn(result[0], (earthling, spathi))
         self.assertIs(result[1], orz)
+
+    def test_a_survivors_player_starts_on_continue_and_has_no_pick_random(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        earthling, spathi = self._ship("Earthling", 0), self._ship("Spathi", 1)
+        earthling.max_hp, earthling.current_energy, earthling.max_energy = 18, 6, 18
+        earthling.captain_name = "Decker"
+        orz = self._ship("Orz", 0)
+        presses = [
+            # Up from Continue as far as it goes: one move to the
+            # survivor's ships, not on to Pick Random, whose place its
+            # panel takes; then back down to Continue.
+            (P1[UP], MOVE), *[(P1[UP], None)] * 9,
+            (P1[DOWN], MOVE), *[(P1[DOWN], None)] * 9,
+            # Continue is refused until player 2 has chosen.
+            (P1[SELECT], FAILURE),
+            (P2[DOWN], MOVE), (P2[SELECT], SUCCESS), (P1[SELECT], SUCCESS),
+        ]
+        events = _presses(*(code for code, _ in presses))
+        heard = []
+        get = _scripted_events(self, events)
+        panel = pick_ship.survivor_panel.draw_survivor_panel
+        with mock.patch.object(
+            menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
+        ), mock.patch("pygame.event.get", get), mock.patch.object(
+            pick_ship.survivor_panel, "draw_survivor_panel", wraps=panel
+        ) as drawn:
+            result = pick_ship.run(
+                screen,
+                [earthling, spathi],
+                [orz],
+                start_battle=False,
+                preselect_player1=earthling,
+                player1_ai="human",
+                player2_ai="human",
+                menu_sound_manager=_sound_recorder(get, heard),
+            )
+        self.assertEqual(result, (earthling, orz))
+        self.assertIs(drawn.call_args.args[2], earthling)
+        self.assertEqual(heard, _expected_sounds(presses))
 
     def test_cancel_asks_to_end_the_match(self):
         events = _presses(*([P2[DOWN]] * 9), P2[SELECT])

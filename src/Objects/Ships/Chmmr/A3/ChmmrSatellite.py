@@ -262,6 +262,12 @@ class ChmmrSatellite(Ability):
                     screen.blit(scaled, (left, top))
                     self._draw_hp_bar(screen, left, top, rect.width, scale_factor)
 
+    @property
+    def still_frame(self):
+        """The satellite's first animation frame, as a status display
+        shows it."""
+        return self._satellite_frames[0]
+
     def _draw_hp_bar(self, screen, left, sprite_top, width, scale_factor):
         """Draw the HP bar centred above the satellite sprite."""
 

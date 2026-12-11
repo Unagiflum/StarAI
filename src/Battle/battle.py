@@ -35,6 +35,7 @@ from src.frame_timing import PresentationClock
 from src.training.event_ledger import damage_source_owner
 from src.UI.match_dialog import confirm_end_match
 from src.UI.training_cue import quit_game
+from src.UI.ui import MOVE_SOUND
 import src.const as const
 
 
@@ -1143,7 +1144,7 @@ def run(
                         resume_countdown_pending = True
                     # After the pause, which would hold it too.
                     if menu_sound_manager:
-                        menu_sound_manager.play_sound("menu")
+                        menu_sound_manager.play_sound(MOVE_SOUND)
                 elif event.key == pygame.K_ESCAPE:
                     was_paused = is_paused
                     frozen_battle_frame = screen.copy()

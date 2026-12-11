@@ -235,7 +235,7 @@ class PlayerTypeButton(ui_button.Button):
         if not self.rect.collidepoint(event.pos):
             return
         if sound_manager:
-            sound_manager.play_sound("menu")
+            sound_manager.play_sound(ui.SUCCESS_SOUND)
         if self.callback:
             self.callback()
 

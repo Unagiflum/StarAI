@@ -251,7 +251,12 @@ BATTLE_MUSIC_VOLUME = 0.2
 
 MAIN_BG_PATH = source_path("UI/Resources/Main.png")
 MENU_BG_PATH = source_path("UI/Resources/Menu.png")
-MENU_WAV_PATH = source_path("UI/Resources/Menu.wav")
+# UQM's menu sounds (sounds.h): a focus moved or a step taken, something
+# chosen or done, and a press refused.
+MENU_MOVE_WAV_PATH = source_path("UI/Resources/MenuMove.wav")
+MENU_SUCCESS_WAV_PATH = source_path("UI/Resources/MenuSuccess.wav")
+MENU_FAILURE_WAV_PATH = source_path("UI/Resources/MenuFailure.wav")
+MENU_SOUND_PATHS = (MENU_MOVE_WAV_PATH, MENU_SUCCESS_WAV_PATH, MENU_FAILURE_WAV_PATH)
 # The window's icon: the picture in StarAI.ico, which the executables carry.
 WINDOW_ICON_PATH = source_path("UI/Resources/Icon.png")
 

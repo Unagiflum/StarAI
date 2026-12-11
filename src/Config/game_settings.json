@@ -2,15 +2,16 @@
     "Player 1: Left": 97,
     "Player 1: Right": 100,
     "Player 1: Forward": 119,
+    "Player 1: Down": 115,
     "Player 1: Action 1": 9,
     "Player 1: Action 2": 96,
     "Player 2: Left": 1073741904,
     "Player 2: Right": 1073741903,
     "Player 2: Forward": 1073741906,
+    "Player 2: Down": 1073741905,
     "Player 2: Action 1": 1073742052,
     "Player 2: Action 2": 1073742053,
     "asteroid_count": 5,
-    "ship_directions": 16,
     "repeat_key_delay": 3,
     "perception_delay_frames": 5
 }

@@ -93,8 +93,16 @@ def _confirm_quit(screen, menu_sound_manager) -> bool:
 
     background = screen.copy()
     confirmed = []
-    font = _font(int(0.024 * const.SCREEN_HEIGHT))
-    dialog = ConfirmDialog(screen.get_rect(), QUIT_MESSAGE, "Quit", lambda: confirmed.append(True), font)
+    # In UQM's StarCon font, as the menus are; either player's keys work it.
+    font = ui.uqm_font(int(0.028 * const.SCREEN_HEIGHT))
+    dialog = ConfirmDialog(
+        screen.get_rect(),
+        QUIT_MESSAGE,
+        "Quit",
+        lambda: confirmed.append(True),
+        font,
+        player_keys=True,
+    )
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     while not dialog.closed:
         for event in pygame.event.get():
@@ -118,7 +126,7 @@ def _pause_training(screen, session) -> None:
     background = screen.copy()
     scrim = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
     scrim.fill((0, 0, 0, SCRIM_ALPHA))
-    title_font = _font(int(0.05 * const.SCREEN_HEIGHT))
+    title_font = ui.uqm_font(int(0.05 * const.SCREEN_HEIGHT))
     center = screen.get_rect().center
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     session.pause()

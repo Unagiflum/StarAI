@@ -1,7 +1,7 @@
 import pygame
 import random
 
-from src.UI import menu_keys, ui, ui_button, ui_box
+from src.UI import menu_keys, survivor_panel, ui, ui_button, ui_box
 from src.UI.match_dialog import confirm_end_match
 from src.UI.player_type import PlayerTypeButton
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -487,6 +487,24 @@ def run(
         indicator.enabled = False
         player_types[player] = indicator
 
+    # A survivor's state takes the place of its player's Pick Random, down
+    # to the fleet's first row: the player choosing sees what they face.
+    preselected = {1: preselect_player1, 2: preselect_player2}
+    survivors = {
+        player: preselected[player]
+        for player in selection_state.survivor_locked_players
+        if outcome is None
+    }
+    survivor_rects = {
+        player: survivor_panel.panel_rect(
+            random_rects[player], panels[player].slot_rect(0).top
+        )
+        for player in survivors
+    }
+    for player in survivors:
+        # The panel covers the end of the fleet's header.
+        panels[player].show_player_name = False
+
     random_buttons = {
         player: ui_button.Button(
             *random_rects[player],
@@ -594,9 +612,14 @@ def run(
         if confirm_end_match(screen, menu_sound_manager):
             running = False
 
-    def play_menu_sound():
+    def play_sound(name):
         if menu_sound_manager:
-            menu_sound_manager.play_sound("menu")
+            menu_sound_manager.play_sound(name)
+
+    def play_outcome(done):
+        """A press that did something sounds a success, one refused a
+        failure."""
+        play_sound(ui.SUCCESS_SOUND if done else ui.FAILURE_SOUND)
 
     def choose_slot(player, slot_index):
         """Select the ship in the slot, or deselect it if it is selected
@@ -615,19 +638,19 @@ def run(
             changed = selection_state.deselect(player)
         else:
             changed = selection_state.toggle_index(player, selectable_index)
-        if changed:
-            play_menu_sound()
+        play_outcome(changed)
 
     # Keyboard control: each human player's focus, on Pick Random to start
     # with, moves over Pick Random, their fleet's ships, and Continue and
-    # Cancel. An AI player picks for itself and has none. Presses made
+    # Cancel; a survivor's player has no Pick Random and starts on
+    # Continue. An AI player picks for itself and has none. Presses made
     # before the screen opened are let go.
     pygame.event.clear(pygame.KEYDOWN)
     key_map = menu_keys.menu_key_map()
     defeated_sprites = {}
     input_mode = menu_keys.MOUSE
     focus = {
-        player: "random"
+        player: "continue" if player in survivors else "random"
         for player in (1, 2)
         if outcome is None and not is_ai_controller(player_controllers[player])
     }
@@ -635,7 +658,9 @@ def run(
     def focus_rects(player):
         """What the player's focus can be on, and where: a ship by its
         slot's index, a button by its name."""
-        rects = {"random": random_buttons[player].rect}
+        rects = {}
+        if player not in survivors:
+            rects["random"] = random_buttons[player].rect
         for slot_index, _ in selectable_panel_slots[player]:
             rects[slot_index] = panels[player].slot_rect(slot_index)
         rects["continue"] = confirm_button.rect
@@ -644,32 +669,34 @@ def run(
 
     def keyboard_command(player, command):
         """Move or use the player's focus. Action 2 takes back the
-        player's selection. True when Continue was used. A press sounds
-        only when it does something: not for a move against the edge or a
-        dead ship chosen."""
+        player's selection. True when Continue was used. A move sounds
+        unless the edge keeps the focus, and Action 2 when it takes a
+        selection back; Action 1 sounds a success, or a failure when it is
+        refused, as for a dead ship or Continue before both have chosen."""
         if player not in focus:
             return False
         if command in menu_keys.DIRECTIONS:
             was = focus[player]
             focus[player] = menu_keys.next_focus(focus_rects(player), was, command)
             if focus[player] != was:
-                play_menu_sound()
+                play_sound(ui.MOVE_SOUND)
             return False
         if command == menu_keys.BACK:
             if selection_state.deselect(player):
-                play_menu_sound()
+                play_sound(ui.SUCCESS_SOUND)
             return False
         target = focus[player]
         if isinstance(target, int):
             if selection_allowed(player):
                 choose_slot(player, target)
+            else:
+                play_sound(ui.FAILURE_SOUND)
         elif target == "random":
-            if random_buttons[player].enabled and pick_random(player):
-                play_menu_sound()
+            play_outcome(random_buttons[player].enabled and pick_random(player))
         elif target == "continue":
-            if selection_state.confirmation_ready:
-                play_menu_sound()
-                return True
+            ready = selection_state.confirmation_ready
+            play_outcome(ready)
+            return ready
         elif target == "cancel":
             request_end_match()
         return False
@@ -690,7 +717,7 @@ def run(
             if outcome_button is not None:
                 # The match is over: back to the fleets.
                 if outcome_dismissed(event):
-                    play_menu_sound()
+                    play_sound(ui.SUCCESS_SOUND)
                     return None, None
                 continue
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -720,19 +747,18 @@ def run(
                             choose_slot(player, slot_index)
                         break
 
-            for button in random_buttons.values():
-                button.handle_event(event, menu_sound_manager)
+            for player, button in random_buttons.items():
+                if player not in survivors:
+                    button.handle_event(event, menu_sound_manager)
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if cancel_button.rect.collidepoint(event.pos):
                     request_end_match()
-                elif (
-                    confirm_button.rect.collidepoint(event.pos)
-                    and selection_state.confirmation_ready
-                ):
-                    if menu_sound_manager:
-                        menu_sound_manager.play_sound("menu")
-                    return activate_continue()
+                elif confirm_button.rect.collidepoint(event.pos):
+                    ready = selection_state.confirmation_ready
+                    play_outcome(ready)
+                    if ready:
+                        return activate_continue()
 
         if not running:
             break
@@ -859,8 +885,18 @@ def run(
                 3,
             )
 
-        for button in random_buttons.values():
-            button.draw(screen, font)
+        for player, button in random_buttons.items():
+            if player in survivors:
+                survivor_panel.draw_survivor_panel(
+                    screen,
+                    survivor_rects[player],
+                    survivors[player],
+                    original_sprites[survivors[player].name],
+                    state_font,
+                    LOCKED_COLOR,
+                )
+            else:
+                button.draw(screen, font)
         for indicator in player_types.values():
             indicator.draw(screen, font)
         if outcome_button is None:

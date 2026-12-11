@@ -144,13 +144,129 @@ def last_input(event, previous):
     return previous
 
 
-def draw_focused_ship_tooltip(surface, label, rect, focused_rects=()):
+def draw_focused_ship_tooltip(surface, label, rect, focused_rects=(), bounds=None):
     """A focused ship's name, hung just below its ring, or above it, so
     it hides neither the ship nor its ring, nor another of the
-    ``focused_rects`` (the other player's focus) where it can help it."""
+    ``focused_rects`` (the other player's focus) where it can help it;
+    inside ``bounds``, the screen by default."""
 
     ring = focus_ring(rect)
     others = [focus_ring(other) for other in focused_rects if pygame.Rect(other) != pygame.Rect(rect)]
     return ui.draw_ship_tooltip(
-        surface, label, ring.center, rect, clear_of=ring, avoid=others
+        surface, label, ring.center, rect, clear_of=ring, avoid=others, bounds=bounds
     )
+
+
+# Left or Right held on a slider steps it again after this long, then this
+# often, until let go.
+STEP = "step"
+STEP_REPEAT_DELAY_SECONDS = 0.4
+STEP_REPEAT_INTERVAL_SECONDS = 0.08
+
+
+class MenuFocus:
+    """One focus that either player's keys move over a menu's controls,
+    for the menus outside Play Game, which have no sides: Forward, Down,
+    Left and Right move it, Action 1 uses what it is on and Action 2 goes
+    back, as Escape does. On a slider (one of ``steppers``) Left and Right
+    step its value instead, again and again while held. It is drawn while
+    the keys are in use.
+
+    ``rects`` maps each control's name to its rect; ``first`` is where the
+    focus starts."""
+
+    def __init__(self, rects, first, *, steppers=(), key_map=None):
+        self.rects = dict(rects)
+        self.focus = first
+        self.steppers = frozenset(steppers)
+        self.key_map = menu_key_map() if key_map is None else key_map
+        self.input_mode = MOUSE
+        # The held key stepping a slider: (key, name, delta, seconds left
+        # until its next step).
+        self._held = None
+
+    def handle(self, event, sounds=None):
+        """Move the focus for a direction, sounding a move unless the edge
+        keeps it, and return what else ``event`` asks of the menu:
+        ``(SELECT, name)``, ``(BACK, name)``, ``(STEP, name, delta)`` with
+        delta 1 or -1, or None."""
+
+        self.input_mode = last_input(event, self.input_mode)
+        if event.type == pygame.KEYUP:
+            if self._held is not None and self._held[0] == event.key:
+                self._held = None
+            return None
+        if event.type != pygame.KEYDOWN:
+            return None
+        if event.key == pygame.K_ESCAPE:
+            return (BACK, self.focus)
+        command = menu_command(event, self.key_map)
+        if command is None:
+            return None
+        command = command[1]
+        if command in (LEFT, RIGHT) and self.focus in self.steppers:
+            delta = 1 if command == RIGHT else -1
+            self._held = (event.key, self.focus, delta, STEP_REPEAT_DELAY_SECONDS)
+            return (STEP, self.focus, delta)
+        if command in DIRECTIONS:
+            self._held = None
+            was = self.focus
+            self.focus = next_focus(self.rects, was, command)
+            if self.focus != was and sounds:
+                sounds.play_sound(ui.MOVE_SOUND)
+            return None
+        return (command, self.focus)
+
+    def update(self, elapsed_seconds):
+        """The steps a held key makes over ``elapsed_seconds``."""
+
+        if self._held is None:
+            return []
+        key, name, delta, left = self._held
+        if name != self.focus:
+            self._held = None
+            return []
+        steps = []
+        left -= elapsed_seconds
+        while left <= 0:
+            steps.append((STEP, name, delta))
+            left += STEP_REPEAT_INTERVAL_SECONDS
+        self._held = (key, name, delta, left)
+        return steps
+
+    def reload_keys(self, bindings=None):
+        """Take up changed key settings, such as after Input Keys."""
+
+        self.key_map = menu_key_map(bindings)
+
+    def draw(self, surface, border_radius=5):
+        """The focus's yellow border, while the keys are in use."""
+
+        rect = self.rects.get(self.focus)
+        if self.input_mode == KEYBOARD and rect is not None:
+            draw_focus(surface, rect, border_radius)
+
+
+def step_slider(slider, delta, sounds=None):
+    """Step a slider a notch, sounding a move unless it is at its end."""
+    was = slider.value
+    slider.adjust_value(delta > 0)
+    if slider.value != was and sounds:
+        sounds.play_sound(ui.MOVE_SOUND)
+
+
+def use_menu_command(command, sliders, buttons, back, sounds=None):
+    """Do what a ``MenuFocus`` command asks of a menu: step one of
+    ``sliders``, press one of ``buttons`` (a success), or go ``back`` (a
+    move). Action 1 on a slider does nothing."""
+    kind, target = command[0], command[1]
+    if kind == STEP:
+        step_slider(sliders[target], command[2], sounds)
+    elif kind == BACK:
+        if sounds:
+            sounds.play_sound(ui.MOVE_SOUND)
+        back()
+    elif target in buttons:
+        if sounds:
+            sounds.play_sound(ui.SUCCESS_SOUND)
+        buttons[target].callback()

@@ -7,6 +7,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
+import src.const as const
 from src.UI import ui, ui_button
 
 
@@ -38,9 +39,9 @@ class ButtonMenuAudioTests(unittest.TestCase):
 
         button.handle_event(click(), sound_manager)
 
-        self.assertEqual(sound_manager.played, ["menu"])
+        self.assertEqual(sound_manager.played, ["success"])
         self.assertEqual(
-            trace, [("sound", "menu"), ("callback", None)]
+            trace, [("sound", "success"), ("callback", None)]
         )
 
     def test_buttons_keep_passed_sound_managers_isolated(self):
@@ -50,7 +51,7 @@ class ButtonMenuAudioTests(unittest.TestCase):
 
         button.handle_event(click(), first_manager)
 
-        self.assertEqual(first_manager.played, ["menu"])
+        self.assertEqual(first_manager.played, ["success"])
         self.assertEqual(second_manager.played, [])
         self.assertFalse(hasattr(ui, "sound_manager"))
 
@@ -71,9 +72,9 @@ class ToggleButtonMenuAudioTests(unittest.TestCase):
         toggle.handle_event(click(), sound_manager)
 
         self.assertTrue(toggle.value)
-        self.assertEqual(sound_manager.played, ["menu"])
+        self.assertEqual(sound_manager.played, ["success"])
         self.assertEqual(
-            trace, [("sound", "menu"), ("callback", True)]
+            trace, [("sound", "success"), ("callback", True)]
         )
 
     def test_toggle_without_manager_still_changes_state(self):
@@ -86,6 +87,27 @@ class ToggleButtonMenuAudioTests(unittest.TestCase):
 
         self.assertTrue(toggle.value)
         self.assertEqual(states, [True])
+
+
+class MenuSoundsTests(unittest.TestCase):
+    def test_uqms_move_success_and_failure_sounds_are_loaded(self):
+        loaded = {}
+
+        class AudioService:
+            enabled = True
+
+            def load_effect(self, path, volume):
+                loaded[path] = volume
+                return object()
+
+        manager = ui.SoundManager(audio_service=AudioService())
+        manager.load_sounds()
+
+        self.assertEqual(
+            set(manager.sounds), {ui.MOVE_SOUND, ui.SUCCESS_SOUND, ui.FAILURE_SOUND}
+        )
+        self.assertEqual(set(loaded), set(const.MENU_SOUND_PATHS))
+        self.assertTrue(all(path.exists() for path in loaded))
 
 
 if __name__ == "__main__":

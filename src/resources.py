@@ -980,8 +980,9 @@ class AssetManager:
                 )
             progress.update("validations", checked_ditties, total_validations)
 
-        # Menu sound.
-        self.sound(const.MENU_WAV_PATH, 1.0)
+        # Menu sounds.
+        for path in const.MENU_SOUND_PATHS:
+            self.sound(path, 1.0)
         progress.complete("menu_sound")
 
         return list(self._asset_errors)

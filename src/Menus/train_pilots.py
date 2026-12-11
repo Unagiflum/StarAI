@@ -1001,19 +1001,19 @@ class TrainingScreen:
         charted = self._charted_at(event.pos)
         if charted is not None:
             if self.sounds:
-                self.sounds.play_sound("menu")
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
             self._open_chart(*charted)
             return
         if not editable:
             return
         if self.pace_off_rect.collidepoint(event.pos):
             if self.sounds:
-                self.sounds.play_sound("menu")
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.pace_off = not self.pace_off
             return
         if self._sort_button_rect().collidepoint(event.pos):
             if self.sounds:
-                self.sounds.play_sound("menu")
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
             self._sort_by_name()
             return
         if self._check_all_rect().inflate(8, 4).collidepoint(event.pos):

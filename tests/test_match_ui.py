@@ -968,8 +968,8 @@ class BattleResumeFlowTests(unittest.TestCase):
             calls,
             [
                 mock.call.audio.pause(),
-                mock.call.sounds.play_sound("menu"),
-                mock.call.sounds.play_sound("menu"),
+                mock.call.sounds.play_sound("move"),
+                mock.call.sounds.play_sound("move"),
                 mock.call.audio.pause(),
             ],
         )

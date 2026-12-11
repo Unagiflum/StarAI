@@ -422,6 +422,8 @@ class ShipSelectionFleet(Fleet):
         super().__init__(*args, **kwargs)
         self.current_ship_count = 0
         self.current_cost = 0
+        # Off when something covers the header's end, as a survivor's panel.
+        self.show_player_name = True
 
     def set_current_fleet(self, ships):
         """Set the live fleet totals displayed in the panel header."""
@@ -432,10 +434,8 @@ class ShipSelectionFleet(Fleet):
     def summary_label(self):
         player_name = self.title.removesuffix(" Fleet")
         ship_label = "Ship" if self.current_ship_count == 1 else "Ships"
-        return (
-            f"{player_name}: {self.current_ship_count} {ship_label}, "
-            f"Cost: {self.current_cost}"
-        )
+        summary = f"{self.current_ship_count} {ship_label}, Cost: {self.current_cost}"
+        return f"{player_name}: {summary}" if self.show_player_name else summary
 
     def draw(self, screen, font, player_font=None):
         pygame.draw.rect(screen, ui.BLACK, self.rect)

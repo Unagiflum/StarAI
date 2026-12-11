@@ -21,11 +21,16 @@ from src.Menus.pick_fleet import (
     PICKER_CELL_COLOR,
     PICKER_CELL_GAP,
     PICKER_PILOT_DOT_COLORS,
+    FLEET_COLUMNS,
     ShipPickerModal,
     cost_FONT_SIZE,
     fleet_control_rects,
+    overlay_area,
+    player_at,
     player_control_rects,
+    player_half,
 )
+from src.Menus import pick_fleet
 from src.Menus.pick_ship import (
     ShipSelectionAutomation,
     fleet_slot_indices_for_ships,
@@ -679,6 +684,111 @@ class ShipPickerModalTests(unittest.TestCase):
         self.assertEqual(self._dot_colors({"user"}), [user, None])
         self.assertEqual(self._dot_colors({"default"}), [default, None])
         self.assertEqual(self._dot_colors(set()), [None, None])
+
+    def test_a_legend_under_the_catalog_names_the_pilots_its_dots_show(self):
+        catalog = {
+            name: SimpleNamespace(cost=5, ship_type="Scout")
+            for name in ("Earthling", "Shofixti")
+        }
+        sprites = {name: pygame.Surface((20, 10), pygame.SRCALPHA) for name in catalog}
+
+        def legend(sources):
+            picker = ShipPickerModal(1, 0, catalog, sprites, pilot_sources=sources)
+            rendered = []
+            picker.legend_font = mock.Mock()
+            picker.legend_font.render.side_effect = (
+                lambda text, *args: rendered.append(text) or pygame.Surface((30, 10))
+            )
+            screen = pygame.Surface((Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT))
+            with mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)):
+                picker.draw(screen, pygame.font.SysFont(None, 40))
+            return picker, rendered, screen
+
+        picker, rendered, screen = legend(
+            {"Earthling": {"default"}, "Shofixti": {"default", "user"}}
+        )
+        self.assertEqual(rendered, ["Default pilot", "User pilot"])
+        self.assertLess(picker.cell_rects[-1].bottom, picker.legend_rect.top)
+        self.assertLessEqual(picker.legend_rect.bottom, picker.content_rect.bottom)
+        row = {
+            screen.get_at((x, picker.legend_rect.centery))[:3]
+            for x in range(picker.legend_rect.left, picker.legend_rect.right)
+        }
+        self.assertTrue(set(PICKER_PILOT_DOT_COLORS.values()) <= row)
+
+        # Only the pilots some ship has; none, and no row.
+        _, rendered, _ = legend({"Earthling": {"default"}})
+        self.assertEqual(rendered, ["Default pilot"])
+        picker, rendered, _ = legend({})
+        self.assertEqual(rendered, [])
+        self.assertEqual(
+            picker.content_rect.bottom - picker.cell_rects[-1].bottom, PICKER_CELL_GAP
+        )
+
+    def test_each_players_picker_is_on_their_half_over_their_fleet(self):
+        catalog = {
+            name: SimpleNamespace(cost=5, ship_type="Scout")
+            for name in ("Earthling", "Shofixti")
+        }
+        sprites = {name: pygame.Surface((20, 10), pygame.SRCALPHA) for name in catalog}
+        for sources in ({}, {"Earthling": {"default", "user"}}):
+            for player in (1, 2):
+                picker = ShipPickerModal(player, None, catalog, sprites, pilot_sources=sources)
+                area = overlay_area(player)
+                self.assertTrue(area.contains(picker.rect), (player, sources))
+                self.assertTrue(player_half(player).contains(picker.rect))
+                # Clear of Confirm and Cancel, which stay usable.
+                self.assertLess(picker.rect.bottom, ui.ok_button_top)
+                # Centred over the fleet, or as near as the half allows.
+                fleet_centre = FLEET_COLUMNS[player] + ui.SELECTION_WIDTH // 2
+                if area.left < picker.rect.left and picker.rect.right < area.right:
+                    self.assertEqual(picker.rect.centerx, fleet_centre)
+                else:
+                    self.assertLessEqual(abs(picker.rect.centerx - fleet_centre), 5)
+                # As large as fits: the area's height, but for the pixels
+                # left over from sharing it among a column's cells.
+                self.assertLess(area.height - picker.rect.height, pick_fleet.PICKER_ROWS)
+
+    def test_the_halves_split_the_screen_between_the_players(self):
+        middle = Const.SCREEN_WIDTH // 2
+        self.assertEqual(player_at((middle - 1, 0)), 1)
+        self.assertEqual(player_at((middle, 0)), 2)
+        self.assertEqual(player_half(1).union(player_half(2)), pygame.Rect(0, 0, Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT))
+        self.assertFalse(player_half(1).colliderect(player_half(2)))
+
+    def test_a_pickers_ship_names_stay_on_its_half(self):
+        long_name = "A Ship With A Very Long Name"
+        catalog = {
+            **{f"Ship {index}": SimpleNamespace(cost=5, ship_type="Scout") for index in range(4)},
+            long_name: SimpleNamespace(cost=5, ship_type="Dreadnought"),
+        }
+        sprites = {name: pygame.Surface((20, 10), pygame.SRCALPHA) for name in catalog}
+        screen = pygame.Surface((Const.SCREEN_WIDTH, Const.SCREEN_HEIGHT))
+        real = pick_fleet.menu_keys.draw_focused_ship_tooltip
+        for player in (1, 2):
+            picker = ShipPickerModal(player, None, catalog, sprites)
+            # The catalog's right-hand column, the edge nearer the middle
+            # for player 1; its left-hand one for player 2.
+            picker.focus = 4 if player == 1 else 0
+            if player == 2:
+                picker.ships[0], picker.ships[4] = picker.ships[4], picker.ships[0]
+            drawn = []
+            with mock.patch.object(
+                pick_fleet.menu_keys,
+                "draw_focused_ship_tooltip",
+                side_effect=lambda *args, **kwargs: drawn.append(real(*args, **kwargs)),
+            ):
+                picker.draw(screen, pygame.font.SysFont(None, 40), keyboard=True)
+            self.assertEqual(len(drawn), 1)
+            self.assertTrue(player_half(player).contains(drawn[0]), (player, drawn[0]))
+            unbounded = ui.tooltip_rect(
+                pygame.Surface((drawn[0].width, drawn[0].height)),
+                picker.cell_rects[picker.focus].center,
+                picker.cell_rects[picker.focus],
+                screen.get_rect(),
+                padding=(0, 0),
+            )
+            self.assertFalse(player_half(player).contains(unbounded), player)
 
     def test_catalog_larger_than_grid_is_rejected(self):
         catalog = {

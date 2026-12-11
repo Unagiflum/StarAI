@@ -102,6 +102,37 @@ def uqm_font(size, face=STARCON_FONT):
     return font
 
 
+class _FallbackFont:
+    """``primary``, a UQM font, but for text with a character it lacks,
+    which ``fallback`` draws: a key named in another alphabet, say."""
+
+    def __init__(self, primary, fallback):
+        self.primary = primary
+        self.fallback = fallback
+
+    def _for(self, text):
+        glyphs = self.primary.font.glyphs
+        return self.primary if all(char in glyphs for char in text) else self.fallback
+
+    def render(self, text, antialias=True, color=(255, 255, 255), background=None):
+        return self._for(text).render(text, antialias, color, background)
+
+    def size(self, text):
+        return self._for(text).size(text)
+
+    def get_height(self):
+        return self.primary.get_height()
+
+    def get_linesize(self):
+        return self.primary.get_linesize()
+
+
+def key_name_font(size):
+    """StarCon for key names, standing in for pygame's default at
+    ``size``; DejaVu for a name StarCon can't spell."""
+    return _FallbackFont(uqm_font(size), monospace_font(max(1, int(size * 0.7))))
+
+
 def _mixed(colour, towards, share):
     return tuple(round(c + (t - c) * share) for c, t in zip(colour[:3], towards))
 
@@ -212,11 +243,13 @@ def centered_text_rect(text_surface, container_rect):
     )
 
 
-def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect, *, clear_of=None, avoid=()):
+def draw_ship_tooltip(
+    screen, label, mouse_pos, anchor_rect, *, clear_of=None, avoid=(), bounds=None
+):
     """Draw a ship's name in UQM's StarCon font on a panel like UQM's ship
     status panel, edged in black, below the cursor, or clear of
-    ``clear_of`` and ``avoid`` (``tooltip_rect``), and return its
-    rectangle, edge included."""
+    ``clear_of`` and ``avoid`` (``tooltip_rect``), inside ``bounds`` (the
+    screen by default), and return its rectangle, edge included."""
     font = default_assets().bitmap_font(STARCON_FONT)
     scale = Const.SHIP_NAME_TEXT_SCALE
     text = font.render(label, Const.SHIP_NAME_TEXT_COLOR, scale)
@@ -234,8 +267,13 @@ def draw_ship_tooltip(screen, label, mouse_pos, anchor_rect, *, clear_of=None, a
         Const.SHIP_TOOLTIP_PADDING[1] + bevel + edge,
     )
     outer = tooltip_rect(
-        lettering, mouse_pos, anchor_rect, screen.get_rect(), padding=padding,
-        clear_of=clear_of, avoid=avoid,
+        lettering,
+        mouse_pos,
+        anchor_rect,
+        screen.get_rect() if bounds is None else pygame.Rect(bounds),
+        padding=padding,
+        clear_of=clear_of,
+        avoid=avoid,
     )
     screen.fill(Const.SHIP_NAME_PANEL_OUTLINE, outer)
     rect = outer.inflate(-2 * edge, -2 * edge)
@@ -347,6 +385,14 @@ def draw_tooltip(
     return rect
 
 
+# The menu sounds, as UQM uses them (sounds.h): MOVE for a focus moved, a
+# value stepped or something closed unchanged; SUCCESS for something chosen
+# or done; FAILURE for a press refused, such as Confirm with a fleet empty.
+MOVE_SOUND = "move"
+SUCCESS_SOUND = "success"
+FAILURE_SOUND = "failure"
+
+
 class SoundManager:
     def __init__(self, enabled=True, resources=None, audio_service=None):
         self.resources = resources or default_assets()
@@ -363,7 +409,9 @@ class SoundManager:
         if not self.enabled:
             return
         sound_files = {
-            "menu": Const.MENU_WAV_PATH,
+            MOVE_SOUND: Const.MENU_MOVE_WAV_PATH,
+            SUCCESS_SOUND: Const.MENU_SUCCESS_WAV_PATH,
+            FAILURE_SOUND: Const.MENU_FAILURE_WAV_PATH,
         }
         for sound_name, path in sound_files.items():
             try:

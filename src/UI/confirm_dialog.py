@@ -2,7 +2,9 @@
 
 The screen passes events to ``handle_event`` while the dialog is open and
 draws it last. With ``typed`` the confirm button only works once that word
-has been typed (case aside), for actions that can't be undone.
+has been typed (case aside), for actions that can't be undone. With
+``player_keys`` (never with ``typed``, whose word the keys would type) either
+player's keys move a focus between the buttons, starting on Cancel.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from collections.abc import Callable
 
 import pygame
 
-from src.UI import ui, ui_button
+from src.UI import menu_keys, ui, ui_button
 
 SCRIM_ALPHA = 170
 PANEL_COLOR = (35, 35, 35)
@@ -45,6 +47,7 @@ class ConfirmDialog:
         font,
         *,
         typed: str | None = None,
+        player_keys: bool = False,
     ):
         self.message = message
         self.on_confirm = on_confirm
@@ -74,6 +77,12 @@ class ConfirmDialog:
             self.rect.centerx + 12, button_y, button_width, button_height, "Cancel",
             self.close, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
+        self.focus = None
+        if player_keys and not typed:
+            self.focus = menu_keys.MenuFocus(
+                {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect},
+                "cancel",
+            )
         self.scrim = pygame.Surface(screen_rect.size, pygame.SRCALPHA)
         self.scrim.fill((0, 0, 0, SCRIM_ALPHA))
         if typed:
@@ -93,6 +102,18 @@ class ConfirmDialog:
 
     def handle_event(self, event, sounds=None) -> None:
         self.confirm_button.enabled = self.can_confirm
+        if self.focus is not None:
+            command = self.focus.handle(event, sounds)
+            if command is not None:
+                if command[0] == menu_keys.SELECT and command[1] == "confirm":
+                    if sounds:
+                        sounds.play_sound(ui.SUCCESS_SOUND)
+                    self._confirm()
+                else:
+                    if sounds:
+                        sounds.play_sound(ui.MOVE_SOUND)
+                    self.close()
+                return
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 self.close()
@@ -125,3 +146,5 @@ class ConfirmDialog:
         self.confirm_button.enabled = self.can_confirm
         self.confirm_button.draw(surface, self.font)
         self.cancel_button.draw(surface, self.font)
+        if self.focus is not None:
+            self.focus.draw(surface)

@@ -76,8 +76,9 @@ class EndMatchDialog:
 
     def handle_event(self, event, sound_manager=None):
         """True to end the match, False to go on with it, None while
-        undecided. A choice sounds, by key or a click on either button, and
-        so does a key's focus move, unless the edge keeps the focus."""
+        undecided. A choice sounds, by key or a click on either button:
+        ending the match as a success, going on with it as a move, as does
+        a key's focus move, unless the edge keeps the focus."""
         command = menu_keys.menu_command(event, self.key_map)
         if command is not None:
             _player, command = command
@@ -85,19 +86,16 @@ class EndMatchDialog:
                 was = self.focus
                 self.focus = menu_keys.next_focus(self.focus_rects(), was, command)
                 if self.focus != was and sound_manager:
-                    sound_manager.play_sound("menu")
+                    sound_manager.play_sound(ui.MOVE_SOUND)
                 return None
-            if sound_manager:
-                sound_manager.play_sound("menu")
-            if command == menu_keys.BACK:
-                return False
-            return self.focus == "confirm"
+            decision = command != menu_keys.BACK and self.focus == "confirm"
+            _sound_decision(sound_manager, decision)
+            return decision
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
             return None
         for button, decision in ((self.confirm_button, True), (self.cancel_button, False)):
             if button.rect.collidepoint(event.pos):
-                if sound_manager:
-                    sound_manager.play_sound("menu")
+                _sound_decision(sound_manager, decision)
                 return decision
         return None
 
@@ -118,13 +116,20 @@ class EndMatchDialog:
         menu_keys.draw_focus(screen, self.focus_rects()[self.focus], 5)
 
 
+def _sound_decision(sound_manager, decision):
+    """The prompt's answer: ending the match is a success, going on with it
+    closes the prompt unchanged."""
+    if sound_manager:
+        sound_manager.play_sound(ui.SUCCESS_SOUND if decision else ui.MOVE_SOUND)
+
+
 def confirm_end_match(screen, menu_sound_manager=None):
     """Block on an end-match prompt and return True only when confirmed.
     It sounds as it opens."""
     background = screen.copy()
     dialog = EndMatchDialog(screen, menu_keys.menu_key_map())
     if menu_sound_manager:
-        menu_sound_manager.play_sound("menu")
+        menu_sound_manager.play_sound(ui.SUCCESS_SOUND)
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
 
     while True:

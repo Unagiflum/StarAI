@@ -115,21 +115,21 @@ class Slider:
                 handle_rect = self.get_handle_rect()
                 if handle_rect.collidepoint(event.pos):
                     if sound_manager:
-                        sound_manager.play_sound("menu")
+                        sound_manager.play_sound(ui.MOVE_SOUND)
                     self.dragging = True
                 elif self.line_rect.collidepoint(event.pos):
                     if sound_manager:
-                        sound_manager.play_sound("menu")
+                        sound_manager.play_sound(ui.MOVE_SOUND)
                     self.value = self.position_to_value(event.pos[0])
                     self.handle_x = self.value_to_position(self.value)
             elif self.is_hovered:  # Mouse wheel
                 if event.button == 4:  # Scroll up
                     if sound_manager:
-                        sound_manager.play_sound("menu")
+                        sound_manager.play_sound(ui.MOVE_SOUND)
                     self.adjust_value(True)
                 elif event.button == 5:  # Scroll down
                     if sound_manager:
-                        sound_manager.play_sound("menu")
+                        sound_manager.play_sound(ui.MOVE_SOUND)
                     self.adjust_value(False)
 
         elif event.type == pygame.MOUSEBUTTONUP:

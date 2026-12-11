@@ -33,7 +33,7 @@ class Button:
         if event.type == pygame.MOUSEBUTTONDOWN:
             if self.rect.collidepoint(event.pos):
                 if sound_manager:
-                    sound_manager.play_sound("menu")
+                    sound_manager.play_sound(ui.SUCCESS_SOUND)
                 self.callback()
 
     def draw(self, surface, font, mouse_pos=None):
@@ -169,7 +169,7 @@ class ToggleButton(Button):
         if event.type == pygame.MOUSEBUTTONDOWN:
             if self.rect.collidepoint(event.pos):
                 if sound_manager:
-                    sound_manager.play_sound("menu")
+                    sound_manager.play_sound(ui.SUCCESS_SOUND)
                 self.is_on = not self.is_on
                 if self.callback:
                     self.callback(self.is_on)
@@ -180,10 +180,14 @@ class ToggleButton(Button):
 
 
 class RadioButton(Button):
+    # Its text is centred in the room right of its circle.
+    TEXT_OFFSET = (15, 0)
+
     def __init__(self, x, y, width, height, text, callback, selected=False):
         super().__init__(
             x, y, width, height, text, callback,
             ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
+            text_offset=self.TEXT_OFFSET,
         )
         self.selected = selected
 
@@ -223,7 +227,7 @@ class Checkbox(Button):
             return
         if event.type == pygame.MOUSEBUTTONDOWN and self.rect.collidepoint(event.pos):
             if sound_manager:
-                sound_manager.play_sound("menu")
+                sound_manager.play_sound(ui.SUCCESS_SOUND)
             self.is_checked = not self.is_checked
 
     def draw(self, surface, font, mouse_pos=None):
@@ -253,6 +257,12 @@ class Checkbox(Button):
 
 
 class KeyBinding(Button):
+    """One control's key on the Input Keys page: the control's name to the
+    left of a box showing its key, or "Press a key..." while it waits for
+    one. The page decides which binding waits and what a key press does;
+    a key the binding may not keep is shown in red, and a binding whose
+    key another took in a swap is lit up a moment (``flash_seconds``)."""
+
     def __init__(
         self,
         x,
@@ -260,8 +270,8 @@ class KeyBinding(Button):
         width,
         height,
         label,
-        default_key,
-        callback=None,
+        key_code,
+        name=None,
         bg_color=ui.DARK_GREY,
         hover_color=ui.DARK_GREEN,
         text_color=ui.WHITE,
@@ -272,37 +282,34 @@ class KeyBinding(Button):
             y,
             width,
             height,
-            text=default_key.upper(),
-            callback=callback,
+            text="",
+            callback=None,
             bg_color=bg_color,
             hover_color=hover_color,
             text_color=text_color,
         )
+        # The key settings' name for the control, and the name shown.
         self.label = label
-        self.default_key = default_key
-        self.key = default_key
+        self.name = label if name is None else name
+        self.key = key_code
         self.waiting_for_key = False
+        self.conflict = False
+        self.flash_seconds = 0.0
         self.border_color = border_color
 
-    def handle_event(self, event, sound_manager=None):
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            if self.rect.collidepoint(event.pos):
-                if sound_manager:
-                    sound_manager.play_sound("menu")
-                self.waiting_for_key = True
-        elif event.type == pygame.KEYDOWN and self.waiting_for_key:
-            if sound_manager:
-                sound_manager.play_sound("menu")
-            self.key = pygame.key.name(event.key)
-            self.text = self.key.upper()
-            self.waiting_for_key = False
-            if self.callback:
-                self.callback(self.label, self.key)
+    def clicked(self, event):
+        return (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.button == 1
+            and self.rect.collidepoint(event.pos)
+        )
 
-    def draw(self, surface, font):
-        # Draw the label
-        label_font = pygame.font.SysFont(None, int(0.03 * Const.SCREEN_HEIGHT))
-        label_surf = label_font.render(self.label, True, ui.WHITE)
+    def key_text(self):
+        return pygame.key.name(self.key).upper()
+
+    def draw(self, surface, font, label_font=None):
+        label_font = label_font or font
+        label_surf = label_font.render(self.name, True, ui.WHITE)
         label_rect = label_surf.get_rect(
             midright=(
                 self.rect.x - int(0.01 * Const.SCREEN_WIDTH),
@@ -311,12 +318,8 @@ class KeyBinding(Button):
         )
         surface.blit(label_surf, label_rect)
 
-        # Determine button color based on hover state
-        mouse_pos = pygame.mouse.get_pos()
-        if self.rect.collidepoint(mouse_pos):
-            color = self.hover_color
-        else:
-            color = self.bg_color
+        lit = self.flash_seconds > 0 or self.rect.collidepoint(pygame.mouse.get_pos())
+        color = self.hover_color if lit else self.bg_color
 
         # Alpha-blend the fill while keeping the border fully opaque.
         button_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
@@ -327,23 +330,14 @@ class KeyBinding(Button):
             border_radius=5,
         )
         surface.blit(button_surface, self.rect)
-        pygame.draw.rect(
-            surface,
-            self.border_color,
-            self.rect,
-            2,
-            border_radius=5,
-        )
+        border_color = ui.RED if self.conflict and not self.waiting_for_key else self.border_color
+        pygame.draw.rect(surface, border_color, self.rect, 2, border_radius=5)
 
-        # Decide which text to display
         if self.waiting_for_key:
             display_text = "Press a key..."
-            text_color = ui.RED  # Change text color for prompt visibility
+            text_color = ui.RED
         else:
-            display_text = self.key.upper()
-            text_color = self.text_color
-
-        # Render the appropriate text
+            display_text = self.key_text()
+            text_color = ui.RED if self.conflict else self.text_color
         key_surf = font.render(display_text, True, text_color)
-        key_rect = key_surf.get_rect(center=self.rect.center)
-        surface.blit(key_surf, key_rect)
+        surface.blit(key_surf, key_surf.get_rect(center=self.rect.center))

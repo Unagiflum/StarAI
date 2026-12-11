@@ -1,7 +1,7 @@
 import pygame
 
 import src.const as const
-from src.UI import ui, ui_button, ui_slider
+from src.UI import menu_keys, ui, ui_button, ui_slider
 from src.UI.loading_screen import preload_assets
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.configuration import DisplaySettingsRepository
@@ -37,7 +37,7 @@ def save_settings(values):
 def run(screen, menu_sound_manager=None, audio_service=None):
     """Run the display settings menu."""
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
-    font = pygame.font.SysFont(None, int(0.03 * const.SCREEN_HEIGHT))
+    font = ui.uqm_font(int(0.03 * const.SCREEN_HEIGHT))
     settings = load_settings()
     background = ui.load_background(
         const.MENU_BG_PATH, const.SCREEN_WIDTH, const.SCREEN_HEIGHT
@@ -148,11 +148,42 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         "Cancel", go_back, ui.CAN_RED, ui.CAN_RED_HI,
     )
 
+    # Either player's keys move one focus over the controls: Left and Right
+    # step the frame rate, and Action 1 picks a crosshair choice or ticks
+    # the box.
+    controls = {
+        **{f"crosshairs {value}": button for button, (_, value) in zip(radio_buttons, CROSSHAIR_OPTIONS)},
+        "gravity_marker": gravity_marker,
+        "save": save_button,
+        "cancel": cancel_button,
+    }
+    focus = menu_keys.MenuFocus(
+        {"frame_rate": frame_rate.rect, **{name: control.rect for name, control in controls.items()}},
+        "frame_rate",
+        steppers=("frame_rate",),
+    )
+
+    def use(command):
+        if command[1] == "gravity_marker" and command[0] == menu_keys.SELECT:
+            if menu_sound_manager:
+                menu_sound_manager.play_sound(ui.SUCCESS_SOUND)
+            gravity_marker.is_checked = not gravity_marker.is_checked
+            return
+        menu_keys.use_menu_command(
+            command, {"frame_rate": frame_rate}, controls, go_back, menu_sound_manager
+        )
+
     while True:
-        clock.tick()
+        elapsed_seconds = clock.tick()
+        for command in focus.update(elapsed_seconds):
+            menu_keys.step_slider(frame_rate, command[2], menu_sound_manager)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 quit_game(screen, menu_sound_manager)
+                continue
+            command = focus.handle(event, menu_sound_manager)
+            if command is not None:
+                use(command)
                 continue
             frame_rate.handle_event(event, menu_sound_manager)
             for button in radio_buttons:
@@ -169,8 +200,10 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         else:
             screen.fill(ui.BG_COLOR)
         ui.draw_title(
-            screen, "Display Settings", TITLE_FONT_SIZE,
-            int(0.1 * const.SCREEN_HEIGHT),
+            screen,
+            "Display Settings",
+            y_pos=int(0.1 * const.SCREEN_HEIGHT),
+            font=ui.uqm_font(TITLE_FONT_SIZE),
         )
         for panel_rect, panel_surface in zip(panel_rects, panel_surfaces):
             screen.blit(panel_surface, panel_rect)
@@ -183,5 +216,6 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         gravity_marker.draw(screen, font)
         save_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        focus.draw(screen)
         draw_training_cue(screen)
         pygame.display.flip()
