@@ -2,6 +2,7 @@ import os
 import random
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -110,6 +111,40 @@ class BitmapFontTests(unittest.TestCase):
                     partial = int(((scaled > 0) & (scaled < 255)).sum())
                     smeared = int(((stretched > 0) & (stretched < 255)).sum())
                     self.assertLess(partial, 0.4 * smeared)
+
+
+    def test_only_text_scaled_far_up_is_smoothed_and_it_keeps_its_weight(self):
+        # The countdown's digits, 11 by 17 pictures drawn about 12 times
+        # larger, have their outlines smoothed; menu text is left alone.
+        from src.UI import bitmap_font
+
+        font = default_assets().bitmap_font("StarCon")
+
+        def alpha(text, scale, smoothing):
+            font._texts.clear()
+            limit = bitmap_font.SMOOTH_FROM_SCALE if smoothing else 1000
+            with mock.patch.object(bitmap_font, "SMOOTH_FROM_SCALE", limit):
+                rendered = font.render(text, (255, 255, 255), scale)
+            font._texts.clear()
+            return pygame.surfarray.array_alpha(rendered), rendered.get_bounding_rect()
+
+        for digit in "0123456789":
+            with self.subTest(digit=digit):
+                smooth, smooth_ink = alpha(digit, 12, True)
+                linear, linear_ink = alpha(digit, 12, False)
+                self.assertFalse(np.array_equal(smooth, linear))
+                weight = (smooth >= 128).sum() / (linear >= 128).sum()
+                self.assertGreater(weight, 0.95)
+                self.assertLess(weight, 1.05)
+                for side in ("left", "top", "right", "bottom"):
+                    self.assertLessEqual(
+                        abs(getattr(smooth_ink, side) - getattr(linear_ink, side)), 3
+                    )
+        for scale in (1.5, 2.4, bitmap_font.SMOOTH_FROM_SCALE - 0.5):
+            with self.subTest(scale=scale):
+                self.assertTrue(
+                    np.array_equal(alpha("Fwiffo 2418-B", scale, True)[0], alpha("Fwiffo 2418-B", scale, False)[0])
+                )
 
 
 class SizedFontTests(unittest.TestCase):

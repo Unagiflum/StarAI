@@ -255,16 +255,19 @@ MENU_WAV_PATH = source_path("UI/Resources/Menu.wav")
 # The window's icon: the picture in StarAI.ico, which the executables carry.
 WINDOW_ICON_PATH = source_path("UI/Resources/Icon.png")
 
-# Default settings
+# Default settings. Down does nothing in battle: it moves a player's focus
+# down the Play Game screens, as Forward moves it up.
 DEFAULT_KEYS = {
     "Player 1: Left": pygame.K_a,
     "Player 1: Right": pygame.K_d,
     "Player 1: Forward": pygame.K_w,
+    "Player 1: Down": pygame.K_s,
     "Player 1: Action 1": pygame.K_TAB,
     "Player 1: Action 2": pygame.K_BACKQUOTE,
     "Player 2: Left": pygame.K_LEFT,
     "Player 2: Right": pygame.K_RIGHT,
     "Player 2: Forward": pygame.K_UP,
+    "Player 2: Down": pygame.K_DOWN,
     "Player 2: Action 1": pygame.K_RCTRL,
     "Player 2: Action 2": pygame.K_RSHIFT,
 }

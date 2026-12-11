@@ -5,10 +5,11 @@ the controls: frames 1 to 5 turn (1 right, 3 centred, 5 left), 6 to 8 thrust,
 9 to 11 weapon and 12 to 14 special, each resting on its first frame and held
 on its last (the ship may choose other special frames). A control that
 changes shows the frame between for one game frame. When the ship dies the
-window flashes, closes to a line and then a dot, and goes dark, as UQM's
-status.c draws it.
+window flashes, closes to a line and then a dot, as UQM's status.c draws
+it, and then shows static, as it does when there is no captain to show.
 """
 
+import random
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
@@ -237,9 +238,53 @@ def draw_death(surface, rect, step):
         surface.fill(colour, _scaled_rect(rect, source_rect))
 
 
+# Static: a short loop of frames of random grey grains, each grain this many
+# pixels a side, one frame a game frame. The greys stay a little short of
+# black and white, so the static doesn't outshine the HUD around it.
+STATIC_FRAMES = 4
+STATIC_GRAIN = 2
+STATIC_DARKEST = 16
+STATIC_LIGHTEST = 200
+_STATIC_SEED = 0x57A71C
+_static_loops = {}
+
+
+def static_frames(size):
+    """The static loop's frames at size, made once for each size."""
+    size = (max(1, size[0]), max(1, size[1]))
+    frames = _static_loops.get(size)
+    if frames is None:
+        grains = (-(-size[0] // STATIC_GRAIN), -(-size[1] // STATIC_GRAIN))
+        rng = random.Random(_STATIC_SEED)
+        span = STATIC_LIGHTEST - STATIC_DARKEST + 1
+        frames = []
+        for _ in range(STATIC_FRAMES):
+            greys = bytes(
+                STATIC_DARKEST + byte * span // 256
+                for byte in rng.randbytes(grains[0] * grains[1])
+            )
+            rgb = bytes(channel for grey in greys for channel in (grey, grey, grey))
+            grain = pygame.image.frombytes(rgb, grains, "RGB")
+            enlarged = pygame.transform.scale(
+                grain, (grains[0] * STATIC_GRAIN, grains[1] * STATIC_GRAIN)
+            )
+            frames.append(enlarged.subsurface((0, 0, *size)).copy())
+        frames = tuple(frames)
+        _static_loops[size] = frames
+    return frames
+
+
+def draw_static(surface, rect, frame_id):
+    """The static loop's frame for this game frame in the window."""
+    rect = pygame.Rect(rect)
+    frames = static_frames(rect.size)
+    surface.blit(frames[frame_id % len(frames)], rect.topleft)
+
+
 def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_color=None):
     """Draw the player's captain in rect, bordered in border_color if one is
-    given. With no ship, or no art for it, the window stays dark."""
+    given. With no ship, no art for it, or once its death has played out,
+    the window shows static."""
     rect = pygame.Rect(rect)
     assets = None
     if ship is not None:
@@ -247,7 +292,7 @@ def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_
         if resources is not None:
             assets = resources.captain(ship.name)
     if assets is None:
-        surface.fill((0, 0, 0), rect)
+        draw_static(surface, rect, frame_id)
     else:
         window = captain_window(player_id, ship)
         step = window.death_step(alive, frame_id)
@@ -256,6 +301,8 @@ def draw_captain_window(surface, rect, player_id, ship, alive, frame_id, border_
                 assets, ship.name, window.frames(frame_id), rect.size
             )
             surface.blit(picture, rect.topleft)
+        elif step >= DEATH_STEPS:
+            draw_static(surface, rect, frame_id)
         else:
             draw_death(surface, rect, step)
     if border_color is not None:

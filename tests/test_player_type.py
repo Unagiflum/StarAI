@@ -32,7 +32,7 @@ class PlayerTypeButtonTests(unittest.TestCase):
             [player_type_label(controller) for controller in PLAYER_TYPE_CONTROLLERS],
             [
                 "Player: AI, Default",
-                "Player: AI, User-Trained",
+                "Player: AI, User",
                 "Player: AI, Coded",
                 "Player: Human",
             ],
@@ -63,10 +63,10 @@ class PlayerTypeButtonTests(unittest.TestCase):
         button = PlayerTypeButton(0, 0, 280, 54)
         for setting, value, text in (
             ("default", "default", "Player: AI, Default"),
-            ("user", "user", "Player: AI, User-Trained"),
+            ("user", "user", "Player: AI, User"),
             ("coded", "coded", "Player: AI, Coded"),
             ("human", "human", "Player: Human"),
-            (True, "user", "Player: AI, User-Trained"),
+            (True, "user", "Player: AI, User"),
             ("baseline", "coded", "Player: AI, Coded"),
             (False, "human", "Player: Human"),
         ):
@@ -169,6 +169,26 @@ class ControllerIconTests(unittest.TestCase):
         self.assertGreater(clear, 0)
         # Outside the letter the body is solid.
         self.assertEqual(icon.get_at((int(0.1 * size), int(0.9 * size))).a, 255)
+
+    def test_the_person_has_a_neck_and_stands_flat_like_the_robot(self):
+        size = 100
+        person = controller_icon("human", size)
+        robot = controller_icon("default", size)
+
+        def width(icon, y):
+            return sum(icon.get_at((x, y)).a >= 128 for x in range(size))
+
+        head, neck, chest = width(person, 22), width(person, 46), width(person, 80)
+        self.assertLess(neck, head)
+        self.assertGreater(neck, 0.15 * size)
+        self.assertLess(neck, 0.25 * size)
+        self.assertGreater(chest, 0.8 * size)
+        # A flat bottom as wide as the robot's, its corners a little round.
+        bottom = size - 1
+        self.assertGreater(width(person, bottom), 0.75 * size)
+        self.assertLessEqual(abs(width(person, bottom) - width(robot, bottom)), 1)
+        self.assertLess(person.get_at((int(0.07 * size), bottom)).a, 128)
+        self.assertEqual(person.get_at((int(0.15 * size), bottom)).a, 255)
 
     def test_icons_take_the_ink_colour(self):
         icon = controller_icon("human", 40, ui.GREY)

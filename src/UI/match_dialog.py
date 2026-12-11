@@ -1,7 +1,7 @@
 import pygame
 
 import src.const as const
-from src.UI import ui, ui_button
+from src.UI import menu_keys, ui, ui_button
 from src.UI.training_cue import quit_game
 from src.frame_timing import PresentationClock
 
@@ -12,9 +12,13 @@ PANEL_BORDER_COLOR = (190, 190, 190)
 
 
 class EndMatchDialog:
-    """Opaque end-match confirmation displayed over a darkened snapshot."""
+    """Opaque end-match confirmation displayed over a darkened snapshot.
 
-    def __init__(self, screen):
+    Either player's keys answer it too: their direction keys move the
+    focus, on Cancel to start with, Action 1 presses the focused button and
+    Action 2 cancels."""
+
+    def __init__(self, screen, key_map=None):
         screen_rect = screen.get_rect()
         panel_width = min(int(screen_rect.width * 0.56), 800)
         panel_height = min(int(screen_rect.height * 0.30), 290)
@@ -64,8 +68,24 @@ class EndMatchDialog:
         # The popup's text is in UQM's StarCon font, as the menus' is.
         self.title_font = ui.uqm_font(max(42, int(panel_height * 0.22)))
         self.button_font = ui.uqm_font(max(28, int(button_height * 0.55)))
+        self.key_map = {} if key_map is None else key_map
+        self.focus = "cancel"
+
+    def focus_rects(self):
+        return {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect}
 
     def handle_event(self, event):
+        """True to end the match, False to go on with it, None while
+        undecided."""
+        command = menu_keys.menu_command(event, self.key_map)
+        if command is not None:
+            _player, command = command
+            if command in menu_keys.DIRECTIONS:
+                self.focus = menu_keys.next_focus(self.focus_rects(), self.focus, command)
+                return None
+            if command == menu_keys.BACK:
+                return False
+            return self.focus == "confirm"
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
             return None
         if self.confirm_button.rect.collidepoint(event.pos):
@@ -88,12 +108,13 @@ class EndMatchDialog:
 
         self.confirm_button.draw(screen, self.button_font)
         self.cancel_button.draw(screen, self.button_font)
+        menu_keys.draw_focus(screen, self.focus_rects()[self.focus], 5)
 
 
 def confirm_end_match(screen, menu_sound_manager=None):
     """Block on an end-match prompt and return True only when confirmed."""
     background = screen.copy()
-    dialog = EndMatchDialog(screen)
+    dialog = EndMatchDialog(screen, menu_keys.menu_key_map())
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
 
     while True:

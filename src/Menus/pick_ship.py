@@ -1,7 +1,7 @@
 import pygame
 import random
 
-from src.UI import ui, ui_button, ui_box
+from src.UI import menu_keys, ui, ui_button, ui_box
 from src.UI.match_dialog import confirm_end_match
 from src.UI.player_type import PlayerTypeButton
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -519,6 +519,84 @@ def run(
         if confirm_end_match(screen, menu_sound_manager):
             running = False
 
+    def play_menu_sound():
+        if menu_sound_manager:
+            menu_sound_manager.play_sound("menu")
+
+    def choose_slot(player, slot_index):
+        """Select the ship in the slot, or deselect it if it is selected
+        or the slot holds no ship of this round's fleet."""
+        selectable_index = next(
+            (
+                index
+                for index, (candidate_slot, _) in enumerate(
+                    selectable_panel_slots[player]
+                )
+                if candidate_slot == slot_index
+            ),
+            None,
+        )
+        if selectable_index is None:
+            changed = selection_state.deselect(player)
+        else:
+            changed = selection_state.toggle_index(player, selectable_index)
+        if changed:
+            play_menu_sound()
+
+    # Keyboard control: each human player's focus, on Pick Random to start
+    # with, moves over Pick Random, their fleet's ships, and Continue and
+    # Cancel. An AI player picks for itself and has none. Presses made
+    # before the screen opened are let go.
+    pygame.event.clear(pygame.KEYDOWN)
+    key_map = menu_keys.menu_key_map()
+    input_mode = menu_keys.MOUSE
+    focus = {
+        player: "random"
+        for player in (1, 2)
+        if not is_ai_controller(player_controllers[player])
+    }
+
+    def focus_rects(player):
+        """What the player's focus can be on, and where: a ship by its
+        slot's index, a button by its name."""
+        rects = {"random": random_buttons[player].rect}
+        for slot_index, _ in selectable_panel_slots[player]:
+            rects[slot_index] = panels[player].slot_rect(slot_index)
+        rects["continue"] = confirm_button.rect
+        rects["cancel"] = cancel_button.rect
+        return rects
+
+    def keyboard_command(player, command):
+        """Move or use the player's focus. Action 2 takes back the
+        player's selection. True when Continue was used."""
+        if player not in focus:
+            return False
+        if command in menu_keys.DIRECTIONS:
+            focus[player] = menu_keys.next_focus(
+                focus_rects(player), focus[player], command
+            )
+            return False
+        if command == menu_keys.BACK:
+            if selection_state.deselect(player):
+                play_menu_sound()
+            return False
+        target = focus[player]
+        if isinstance(target, int):
+            if selection_state.selection_allowed(player):
+                choose_slot(player, target)
+        elif target == "random":
+            if random_buttons[player].enabled:
+                play_menu_sound()
+                pick_random(player)
+        elif target == "continue":
+            if selection_state.confirmation_ready:
+                play_menu_sound()
+                return True
+        elif target == "cancel":
+            play_menu_sound()
+            request_end_match()
+        return False
+
     while running:
         elapsed_seconds = clock.tick()
 
@@ -530,8 +608,19 @@ def run(
                 quit_game(screen, menu_sound_manager)
                 continue
 
+            input_mode = menu_keys.last_input(event, input_mode)
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 request_end_match()
+                continue
+
+            command = menu_keys.menu_command(event, key_map)
+            if command is not None:
+                if keyboard_command(*command):
+                    return activate_continue()
+                if not running:
+                    break
+                for player, button in random_buttons.items():
+                    button.enabled = selection_state.selection_allowed(player)
                 continue
 
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -543,26 +632,8 @@ def run(
                         mouse_pos
                     ) and selection_state.selection_allowed(player):
                         slot_index = panel.slot_index_at_pos(mouse_pos)
-                        selectable_index = next(
-                            (
-                                index
-                                for index, (candidate_slot, _) in enumerate(
-                                    selectable_panel_slots[player]
-                                )
-                                if candidate_slot == slot_index
-                            ),
-                            None,
-                        )
-                        if slot_index is None:
-                            changed = False
-                        elif selectable_index is None:
-                            changed = selection_state.deselect(player)
-                        else:
-                            changed = selection_state.toggle_index(
-                                player, selectable_index
-                            )
-                        if changed and menu_sound_manager:
-                            menu_sound_manager.play_sound("menu")
+                        if slot_index is not None:
+                            choose_slot(player, slot_index)
                         break
 
             for button in random_buttons.values():
@@ -682,6 +753,8 @@ def run(
             pygame.draw.rect(screen, ui.WHITE, panels[player].slot_rect(slot_index), 3)
 
         hover_alpha = ui_box.ship_selection_hover_alpha(pygame.time.get_ticks())
+        if input_mode == menu_keys.KEYBOARD:
+            hovered_slots = {}
         for player, slot_index in hovered_slots.items():
             if selected_slots.get(player) == slot_index:
                 continue
@@ -699,27 +772,45 @@ def run(
             indicator.draw(screen, font)
         confirm_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        for player, target in focus.items():
+            menu_keys.draw_focus(
+                screen,
+                focus_rects(player)[target],
+                0 if isinstance(target, int) else 5,
+            )
 
-        for player, panel in panels.items():
-            if not selection_state.selection_allowed(player):
-                continue
-            hovered = panel.occupied_slot_at_pos(mouse_pos)
-            if hovered is None:
-                continue
-            slot_index, (_, name, cost, _) = hovered
+        def draw_slot_tooltip(panel, slot_index, anchor):
+            _, name, cost, _ = panel.ships[slot_index]
             definition = ships_data[name]
             label = ui.format_ship_tooltip(
                 name,
                 getattr(definition, "ship_type", ""),
                 cost,
             )
-            ui.draw_ship_tooltip(
-                screen,
-                label,
-                mouse_pos,
-                panel.slot_rect(slot_index),
-            )
-            break
+            ui.draw_ship_tooltip(screen, label, anchor, panel.slot_rect(slot_index))
+
+        if input_mode == menu_keys.KEYBOARD:
+            # The name of each focused ship, as the pointer shows one.
+            for player, target in focus.items():
+                if (
+                    isinstance(target, int)
+                    and selection_state.selection_allowed(player)
+                    and panels[player].ships[target] is not None
+                ):
+                    draw_slot_tooltip(
+                        panels[player],
+                        target,
+                        menu_keys.tooltip_anchor(panels[player].slot_rect(target)),
+                    )
+        else:
+            for player, panel in panels.items():
+                if not selection_state.selection_allowed(player):
+                    continue
+                hovered = panel.occupied_slot_at_pos(mouse_pos)
+                if hovered is None:
+                    continue
+                draw_slot_tooltip(panel, hovered[0], mouse_pos)
+                break
 
         draw_training_cue(screen)
         pygame.display.flip()

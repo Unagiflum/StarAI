@@ -12,6 +12,12 @@ any size; the outline is cut on a grid finer than the size asked, and each
 pixel at the size keeps the share of its fine points inside. Stretching the
 picture instead smears each edge across as many pixels as the scale. Only
 pygame is used: the lightweight build leaves numpy out.
+
+Interpolated linearly, the outline bends at every pixel of the glyph, and
+once each is several pixels on screen (the battle countdown draws an 11 by
+17 glyph about 190 pixels tall) its edges look wavy. From SMOOTH_FROM_SCALE
+on, the alpha is blurred over SMOOTH_RADIUS of a glyph pixel before it is
+cut, which rounds the bends into curves and keeps the strokes' weight.
 """
 
 import math
@@ -24,6 +30,10 @@ LETTER_SPACING = 2
 # The fine grid has at least this many points a side for each pixel of the
 # size asked.
 _SUPERSAMPLE = 4
+# Text scaled this much or more has its outline smoothed, by a blur this
+# share of a glyph pixel wide.
+SMOOTH_FROM_SCALE = 4
+SMOOTH_RADIUS = 0.6
 _WHITE = (255, 255, 255, 255)
 _CLEAR = (255, 255, 255, 0)
 
@@ -31,18 +41,27 @@ _CLEAR = (255, 255, 255, 0)
 def outline_scaled(surface, size):
     """surface's alpha redrawn in white at size from the outline it traces."""
     width, height = surface.get_size()
+    scale = max(size[0] / width, size[1] / height)
+    smooth = scale >= SMOOTH_FROM_SCALE
     # Each pixel becomes k by k fine points, k odd, interpolated linearly
     # between the pixels' centres. smoothscale puts its output pixel i at
     # source x = i * (w - 1) / n, off centre and stretching narrow text, so
-    # it enlarges the surface with a clear pixel added all round to
-    # k * (w + 1) by k * (h + 1), and the fine grid starts (k + 1) / 2 in:
-    # there i is at x = (i + 1/2) / k - 1/2, as it should be.
-    k = 2 * math.ceil(_SUPERSAMPLE * max(size[0] / width, size[1] / height) / 2) + 1
-    padded = pygame.Surface((width + 2, height + 2), pygame.SRCALPHA)
+    # it enlarges the surface with clear pixels added all round (one, or
+    # two to blur into) to k * (w + 2 * pad - 1) by k * (h + 2 * pad - 1),
+    # and the fine grid starts (k + 1) / 2 + k * (pad - 1) in: there i is
+    # at x = (i + 1/2) / k - 1/2, as it should be.
+    k = 2 * math.ceil(_SUPERSAMPLE * scale / 2) + 1
+    pad = 2 if smooth else 1
+    padded = pygame.Surface((width + 2 * pad, height + 2 * pad), pygame.SRCALPHA)
     padded.fill(_CLEAR)
-    padded.blit(surface, (1, 1))
-    enlarged = pygame.transform.smoothscale(padded, (k * (width + 1), k * (height + 1)))
-    fine = enlarged.subsurface(((k + 1) // 2, (k + 1) // 2, k * width, k * height))
+    padded.blit(surface, (pad, pad))
+    enlarged = pygame.transform.smoothscale(
+        padded, (k * (width + 2 * pad - 1), k * (height + 2 * pad - 1))
+    )
+    if smooth:
+        enlarged = pygame.transform.gaussian_blur(enlarged, max(1, round(SMOOTH_RADIUS * k)))
+    start = (k + 1) // 2 + k * (pad - 1)
+    fine = enlarged.subsurface((start, start, k * width, k * height))
     inside = pygame.mask.from_surface(fine, 127).to_surface(setcolor=_WHITE, unsetcolor=_CLEAR)
     # Shrinking averages the fine points, but rounds a pixel wholly inside
     # a little short of opaque: make those opaque again.

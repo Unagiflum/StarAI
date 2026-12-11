@@ -3,7 +3,7 @@ names the choice, and the overlay that changes it."""
 
 import pygame
 
-from src.UI import ui, ui_button
+from src.UI import menu_keys, ui, ui_button
 import src.const as const
 from src.configuration import (
     CONTROLLER_CODED,
@@ -18,7 +18,7 @@ from src.configuration import (
 # The overlay's rows, top to bottom: controller, label, description.
 PLAYER_TYPES = (
     (CONTROLLER_DEFAULT, "AI, Default", "Trained pilots that come with the game"),
-    (CONTROLLER_USER, "AI, User-Trained", "Pilots you trained; other ships fly Default"),
+    (CONTROLLER_USER, "AI, User", "Pilots you trained; other ships fly Default"),
     (CONTROLLER_CODED, "AI, Coded", "Hand-written rules, no trained pilot"),
     (CONTROLLER_HUMAN, "Human", "You fly the ships yourself"),
 )
@@ -82,10 +82,20 @@ def _box(side, left, top, right, bottom) -> pygame.Rect:
 
 
 def _paint_person(surface, color) -> None:
-    # A head resting just above a shoulders ellipse.
+    # A head on a neck, and a torso as wide as the robot's body: shoulders
+    # rounded over the top, straight sides, and a flat bottom with slightly
+    # rounded corners.
     side = surface.get_width()
-    pygame.draw.circle(surface, color, (side / 2, 0.235 * side), 0.225 * side)
-    pygame.draw.ellipse(surface, color, _box(side, 0.07, 0.50, 0.93, 1.0))
+    pygame.draw.circle(surface, color, (side / 2, 0.215 * side), 0.2 * side)
+    pygame.draw.rect(surface, color, _box(side, 0.405, 0.38, 0.595, 0.56))
+    pygame.draw.ellipse(surface, color, _box(side, 0.07, 0.51, 0.93, 0.87))
+    pygame.draw.rect(
+        surface,
+        color,
+        _box(side, 0.07, 0.69, 0.93, 1.0),
+        border_bottom_left_radius=round(0.06 * side),
+        border_bottom_right_radius=round(0.06 * side),
+    )
 
 
 def _paint_robot(surface, color, letter) -> None:
@@ -342,9 +352,28 @@ class PlayerTypePicker:
                 self.title_rect.left, top, inner_width, row_height
             )
             top += row_height + PICKER_GAP
+        # The keyboard focus: a player type, or "cancel". It starts on the
+        # one shown.
+        self.focus = (
+            self.shown
+            if self.is_available(self.shown)
+            else next(iter(self.focus_rects()))
+        )
 
     def is_available(self, controller) -> bool:
         return controller in self.available
+
+    def focus_rects(self):
+        """What the keyboard focus can be on, and where: the player types
+        some ship can fly, and Cancel."""
+
+        rects = {
+            controller: rect
+            for controller, rect in self.row_rects.items()
+            if self.is_available(controller)
+        }
+        rects["cancel"] = self.cancel_rect
+        return rects
 
     def controller_at(self, pos):
         """The available player type at ``pos``, or None."""
@@ -381,6 +410,12 @@ class PlayerTypePicker:
 
         for controller, rect in self.row_rects.items():
             self._draw_row(screen, controller, rect, mouse_pos)
+
+        focus_rect = self.focus_rects().get(self.focus)
+        if focus_rect is not None:
+            menu_keys.draw_focus(
+                screen, focus_rect, 5 if self.focus == "cancel" else 0
+            )
 
     def _draw_row(self, screen, controller, rect, mouse_pos):
         available = self.is_available(controller)

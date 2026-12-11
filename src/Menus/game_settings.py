@@ -75,8 +75,9 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
     pressed_key_font = pygame.font.SysFont(None, int(0.028 * const.SCREEN_HEIGHT))
 
     key_bindings = []
-    start_y = int(0.25 * const.SCREEN_HEIGHT)
-    y_spacing = int(0.08 * const.SCREEN_HEIGHT)
+    # Six keys a player, above the keys-pressed panel.
+    start_y = int(0.22 * const.SCREEN_HEIGHT)
+    y_spacing = int(0.075 * const.SCREEN_HEIGHT)
     player_labels = (
         (
             player1_binding_left,
@@ -85,6 +86,7 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
                 "Player 1: Left",
                 "Player 1: Right",
                 "Player 1: Forward",
+                "Player 1: Down",
                 "Player 1: Action 1",
                 "Player 1: Action 2",
             ),
@@ -96,6 +98,7 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
                 "Player 2: Left",
                 "Player 2: Right",
                 "Player 2: Forward",
+                "Player 2: Down",
                 "Player 2: Action 1",
                 "Player 2: Action 2",
             ),

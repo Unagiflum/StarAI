@@ -16,9 +16,15 @@ from src.Battle.captain_window import (
     DEATH_STEPS,
     SOURCE_HEIGHT,
     SOURCE_WIDTH,
+    STATIC_DARKEST,
+    STATIC_FRAMES,
+    STATIC_GRAIN,
+    STATIC_LIGHTEST,
     CaptainWindow,
     death_shape,
     draw_captain_window,
+    draw_static,
+    static_frames,
     frame_between,
     held_frames,
     window_height,
@@ -165,23 +171,68 @@ class DrawCaptainWindowTests(unittest.TestCase):
         self.assertEqual(surface.get_at((24, 14))[:3], (0, 0, 200))
         self.assertEqual(surface.get_at((30, 20))[:3], (50, 50, 50))
 
-    def test_without_art_the_window_is_dark(self):
+    def _assert_static(self, surface, frame_id):
+        window = surface.subsurface((5, 5, 22, 12))
+        expected = static_frames((22, 12))[frame_id % STATIC_FRAMES]
+        # Inside the 2-pixel border.
+        for x in range(2, 20):
+            for y in range(2, 10):
+                self.assertEqual(window.get_at((x, y)), expected.get_at((x, y)))
+        self.assertEqual(surface.get_at((30, 20))[:3], (50, 50, 50))
+
+    def test_without_art_the_window_shows_static(self):
         self.resources.captain.return_value = None
         ship = _ship()
         ship.resources = self.resources
-        surface = self._draw(ship)
-        self.assertEqual(surface.get_at((15, 10))[:3], (0, 0, 0))
+        self._assert_static(self._draw(ship, frame_id=3), 3)
 
-    def test_without_a_ship_the_window_is_dark(self):
-        surface = self._draw(None)
-        self.assertEqual(surface.get_at((15, 10))[:3], (0, 0, 0))
+    def test_without_a_ship_the_window_shows_static(self):
+        self._assert_static(self._draw(None, frame_id=6), 6)
 
-    def test_long_dead_ship_leaves_the_window_dark(self):
+    def test_static_follows_the_death_once_it_has_played_out(self):
         ship = _ship()
         ship.resources = self.resources
         self._draw(ship, alive=False, frame_id=0)
-        surface = self._draw(ship, alive=False, frame_id=DEATH_STEPS)
-        self.assertEqual(surface.get_at((15, 10))[:3], (0, 0, 0))
+        last_step = self._draw(ship, alive=False, frame_id=DEATH_STEPS - 1)
+        colour, (left, top, _w, _h) = death_shape(DEATH_STEPS - 1)
+        dot = (5 + round(left * 22 / SOURCE_WIDTH), 5 + round(top * 12 / SOURCE_HEIGHT))
+        self.assertEqual(last_step.get_at(dot)[:3], colour)
+        self._assert_static(self._draw(ship, alive=False, frame_id=DEATH_STEPS), DEATH_STEPS)
+        self._assert_static(
+            self._draw(ship, alive=False, frame_id=DEATH_STEPS + 5), DEATH_STEPS + 5
+        )
+
+
+class StaticTests(unittest.TestCase):
+    def test_a_short_loop_of_grey_grains(self):
+        frames = static_frames((41, 23))
+        self.assertEqual(len(frames), STATIC_FRAMES)
+        self.assertIs(static_frames((41, 23)), frames)
+        for frame in frames:
+            self.assertEqual(frame.get_size(), (41, 23))
+            greys = set()
+            for x in range(0, 40, STATIC_GRAIN):
+                for y in range(0, 22, STATIC_GRAIN):
+                    red, green, blue = frame.get_at((x, y))[:3]
+                    self.assertEqual(red, green)
+                    self.assertEqual(green, blue)
+                    self.assertTrue(STATIC_DARKEST <= red <= STATIC_LIGHTEST)
+                    greys.add(red)
+                    # Each grain is STATIC_GRAIN pixels a side.
+                    self.assertEqual(frame.get_at((x + 1, y + 1)), frame.get_at((x, y)))
+            self.assertGreater(len(greys), 50)
+        self.assertNotEqual(
+            pygame.image.tobytes(frames[0], "RGB"), pygame.image.tobytes(frames[1], "RGB")
+        )
+
+    def test_the_loop_moves_on_a_frame_every_game_frame(self):
+        surface = pygame.Surface((20, 10))
+        shown = []
+        for frame_id in range(STATIC_FRAMES + 1):
+            draw_static(surface, surface.get_rect(), frame_id)
+            shown.append(pygame.image.tobytes(surface, "RGB"))
+        self.assertEqual(len(set(shown[:STATIC_FRAMES])), STATIC_FRAMES)
+        self.assertEqual(shown[STATIC_FRAMES], shown[0])
 
     def test_window_keeps_uqms_shape(self):
         self.assertEqual(window_height(SOURCE_WIDTH), SOURCE_HEIGHT)

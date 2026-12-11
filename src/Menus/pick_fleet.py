@@ -1,6 +1,6 @@
 import pygame
 
-from src.UI import ui, ui_button, ui_box
+from src.UI import menu_keys, ui, ui_button, ui_box
 from src.UI.player_type import PlayerTypeButton, PlayerTypePicker
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.UI.ship_sprites import (
@@ -47,16 +47,16 @@ PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
 }
-# The player selector is wide enough for "Player: AI, User-Trained" in
-# StarCon beside its pictogram; the ship screen puts its own there, at the
-# same width.
+# The player selector is wide enough for its widest label, "Player: AI,
+# Default", in StarCon beside its pictogram; the ship screen puts its own
+# there, at the same width.
 FLEET_CONTROL_WEIGHTS = {
-    "ai": 47,
-    "one_of_each": 16,
-    "2x": 9,
-    "4x": 9,
-    "fill": 9,
-    "clear": 10,
+    "ai": 40,
+    "one_of_each": 18,
+    "2x": 10,
+    "4x": 10,
+    "fill": 10,
+    "clear": 12,
 }
 
 
@@ -201,6 +201,27 @@ class ShipPickerModal:
             for name, definition in ships_data.items()
         ]
         self.cost_font = ui.uqm_font(const.SHIP_CATALOG_COST_FONT_SIZE)
+        # The keyboard focus: a ship's index, or "cancel". It starts on the
+        # first ship, or on the one a slot has, set by the screen.
+        self.focus = 0 if self.ships else "cancel"
+
+    def focus_rects(self):
+        """What the keyboard focus can be on, and where."""
+        rects = {index: self.cell_rects[index] for index in range(len(self.ships))}
+        rects["cancel"] = self.cancel_rect
+        return rects
+
+    def index_of(self, name):
+        """The index of the ship named, or None."""
+        return next(
+            (index for index, ship in enumerate(self.ships) if ship[0] == name), None
+        )
+
+    def focused_ship(self):
+        """The ship with the keyboard focus, or None on Cancel."""
+        if isinstance(self.focus, int) and 0 <= self.focus < len(self.ships):
+            return self.ships[self.focus]
+        return None
 
     def ship_at_pos(self, pos):
         for index, ship in enumerate(self.ships):
@@ -222,7 +243,10 @@ class ShipPickerModal:
             screen_rect,
         )
 
-    def draw(self, screen, title_font):
+    def draw(self, screen, title_font, keyboard=False):
+        """The picker, its focus ringed; the name shown is the focused
+        ship's while the keyboard is in use (``keyboard``), else the one
+        under the pointer."""
         pygame.draw.rect(screen, self.color, self.rect)
         pygame.draw.rect(screen, PICKER_BOX_COLOR, self.content_rect)
 
@@ -266,15 +290,30 @@ class ShipPickerModal:
                 self.pilot_sources.get(name, frozenset()),
             )
 
-        hovered = self._hovered_ship(mouse_pos)
+        focus_rect = self.focus_rects().get(self.focus)
+        if focus_rect is not None:
+            menu_keys.draw_focus(
+                screen, focus_rect, 5 if self.focus == "cancel" else 0
+            )
+
+        if keyboard:
+            focused = self.focused_ship()
+            hovered = (
+                None if focused is None else (focused, self.cell_rects[self.focus])
+            )
+            anchor = None if hovered is None else menu_keys.tooltip_anchor(hovered[1])
+        else:
+            hovered = self._hovered_ship(mouse_pos)
+            anchor = mouse_pos
         if hovered is not None:
             (name, ship_type, _, _), cell_rect = hovered
-            pygame.draw.rect(screen, ui.WHITE, cell_rect, 1)
+            if not keyboard:
+                pygame.draw.rect(screen, ui.WHITE, cell_rect, 1)
             label = ui.format_ship_tooltip(name, ship_type, include_cost=False)
             ui.draw_ship_tooltip(
                 screen,
                 label,
-                mouse_pos,
+                anchor,
                 cell_rect,
             )
 
@@ -584,6 +623,144 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         text_color=ui.WHITE,
     )
 
+    def play_menu_sound():
+        if menu_sound_manager:
+            menu_sound_manager.play_sound("menu")
+
+    def open_slot_picker(player, slot_index):
+        """The ship picker for one slot, its focus on the slot's ship."""
+        nonlocal ship_picker
+        ship_picker = ShipPickerModal(
+            player,
+            slot_index,
+            ships_data,
+            selection_sprites,
+            pilot_sources=ship_pilot_sources,
+        )
+        occupant = fleets[player].ships[slot_index]
+        if occupant is not None:
+            index = ship_picker.index_of(occupant[1])
+            if index is not None:
+                ship_picker.focus = index
+
+    def place_ship(selected):
+        """Put the ship picked in the picker's slot, or after the fleet's
+        last ship as often as it asks, and close the picker."""
+        nonlocal ship_picker
+        name, _, cost, _ = selected
+        fleet = fleets[ship_picker.player]
+        if ship_picker.slot_index is not None:
+            added_count = int(
+                fleet.set_ship_at_slot(
+                    ship_picker.slot_index,
+                    fleet_sprites[name],
+                    name,
+                    cost,
+                )
+            )
+        else:
+            added_count = fleet.add_ships_after_last(
+                fleet_sprites[name],
+                name,
+                cost,
+                ship_picker.quantity,
+            )
+        if added_count:
+            print(f"Added {added_count} {name} ship(s) in {fleet.title}")
+            play_menu_sound()
+        ship_picker = None
+
+    def remove_ship(player, slot_index):
+        fleet = fleets[player]
+        if fleet.remove_ship_at_index(slot_index):
+            print(f"Removed a ship from {fleet.title}")
+            play_menu_sound()
+
+    def pick_player_type(controller):
+        nonlocal player_picker
+        ai_toggles[player_picker.player].set_setting(controller)
+        play_menu_sound()
+        player_picker = None
+
+    # Keyboard control: each player's focus, on their player selector to
+    # start with, moves over their control row, their fleet's slots and
+    # the Confirm and Cancel buttons.
+    key_map = menu_keys.menu_key_map()
+    input_mode = menu_keys.MOUSE
+    focus = {1: "ai", 2: "ai"}
+    row_controls = {
+        player: {
+            "ai": ai_toggles[player],
+            "one_of_each": one_of_each_buttons[player],
+            "2x": bulk_buttons[2][player],
+            "4x": bulk_buttons[4][player],
+            "fill": bulk_buttons[None][player],
+            "clear": clear_buttons[player],
+        }
+        for player in (1, 2)
+    }
+
+    def focus_rects(player):
+        """What the player's focus can be on, and where: a slot by its
+        index, a control by its name."""
+        rects = {name: control.rect for name, control in row_controls[player].items()}
+        for index in range(fleets[player].max_fleet_size):
+            rects[index] = fleets[player].slot_rect(index)
+        rects["confirm"] = confirm_button.rect
+        rects["cancel"] = cancel_button.rect
+        return rects
+
+    def use_focus(player, command):
+        """Action 1 uses the focused control, opening a slot's picker;
+        Action 2 takes the focused slot's ship out."""
+        target = focus[player]
+        if isinstance(target, int):
+            if command == menu_keys.BACK:
+                remove_ship(player, target)
+            else:
+                play_menu_sound()
+                open_slot_picker(player, target)
+        elif command == menu_keys.SELECT:
+            play_menu_sound()
+            if target == "confirm":
+                confirm_callback()
+            elif target == "cancel":
+                cancel_callback()
+            else:
+                row_controls[player][target].callback()
+
+    def keyboard_command(player, command):
+        nonlocal ship_picker, player_picker
+        if player_picker is not None:
+            # Only the player whose overlay it is uses it.
+            if player != player_picker.player:
+                return
+            if command in menu_keys.DIRECTIONS:
+                player_picker.focus = menu_keys.next_focus(
+                    player_picker.focus_rects(), player_picker.focus, command
+                )
+            elif command == menu_keys.BACK or player_picker.focus == "cancel":
+                player_picker = None
+            else:
+                pick_player_type(player_picker.focus)
+        elif ship_picker is not None:
+            if player != ship_picker.player:
+                return
+            if command in menu_keys.DIRECTIONS:
+                ship_picker.focus = menu_keys.next_focus(
+                    ship_picker.focus_rects(), ship_picker.focus, command
+                )
+            elif command == menu_keys.BACK or ship_picker.focused_ship() is None:
+                ship_picker = None
+            else:
+                place_ship(ship_picker.focused_ship())
+        elif command in menu_keys.DIRECTIONS:
+            focus[player] = menu_keys.next_focus(
+                focus_rects(player), focus[player], command
+            )
+        else:
+            use_focus(player, command)
+
     while running:
         clock.tick()
 
@@ -592,24 +769,28 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 quit_game(screen, menu_sound_manager)
                 continue
 
-            if player_picker is not None:
-                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            input_mode = menu_keys.last_input(event, input_mode)
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                if player_picker is not None or ship_picker is not None:
                     player_picker = None
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    ship_picker = None
+                continue
+            command = menu_keys.menu_command(event, key_map)
+            if command is not None:
+                keyboard_command(*command)
+                continue
+
+            if player_picker is not None:
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     picked = player_picker.controller_at(event.pos)
                     if picked is not None:
-                        ai_toggles[player_picker.player].set_setting(picked)
-                        if menu_sound_manager:
-                            menu_sound_manager.play_sound("menu")
-                        player_picker = None
+                        pick_player_type(picked)
                     elif player_picker.closes_at(event.pos):
                         player_picker = None
                 continue
 
             if ship_picker is not None:
-                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                    ship_picker = None
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if (
                         not ship_picker.rect.collidepoint(event.pos)
                         or ship_picker.cancel_rect.collidepoint(event.pos)
@@ -618,32 +799,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                     else:
                         selected = ship_picker.ship_at_pos(event.pos)
                         if selected is not None:
-                            name, _, cost, _ = selected
-                            fleet = fleets[ship_picker.player]
-                            if ship_picker.slot_index is not None:
-                                added_count = int(
-                                    fleet.set_ship_at_slot(
-                                        ship_picker.slot_index,
-                                        fleet_sprites[name],
-                                        name,
-                                        cost,
-                                    )
-                                )
-                            else:
-                                added_count = fleet.add_ships_after_last(
-                                    fleet_sprites[name],
-                                    name,
-                                    cost,
-                                    ship_picker.quantity,
-                                )
-                            if added_count:
-                                print(
-                                    f"Added {added_count} {name} ship(s) "
-                                    f"in {fleet.title}"
-                                )
-                                if menu_sound_manager:
-                                    menu_sound_manager.play_sound("menu")
-                            ship_picker = None
+                            place_ship(selected)
                 continue
 
             for controls in control_groups:
@@ -658,20 +814,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                     slot_index = fleet.slot_index_at_pos(event.pos)
                     if slot_index is not None:
                         if fleet.ships[slot_index] is not None:
-                            fleet.remove_ship_at_index(slot_index)
-                            print(f"Removed a ship from {fleet.title}")
-                            if menu_sound_manager:
-                                menu_sound_manager.play_sound("menu")
+                            remove_ship(player, slot_index)
                         else:
-                            ship_picker = ShipPickerModal(
-                                player,
-                                slot_index,
-                                ships_data,
-                                selection_sprites,
-                                pilot_sources=ship_pilot_sources,
-                            )
-                            if menu_sound_manager:
-                                menu_sound_manager.play_sound("menu")
+                            open_slot_picker(player, slot_index)
+                            play_menu_sound()
                         break
 
         # Update confirm button state
@@ -710,26 +856,40 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             fleet.draw(screen, font)
         confirm_button.draw(screen, font)
         cancel_button.draw(screen, font)
+        for player in (1, 2):
+            menu_keys.draw_focus(
+                screen,
+                focus_rects(player)[focus[player]],
+                0 if isinstance(focus[player], int) else 5,
+            )
 
-        if controls_enabled:
+        def draw_slot_tooltip(fleet, slot_index, anchor):
+            _, name, cost, _ = fleet.ships[slot_index]
+            definition = ships_data[name]
+            label = ui.format_ship_tooltip(
+                name,
+                getattr(definition, "ship_type", ""),
+                cost,
+            )
+            ui.draw_ship_tooltip(screen, label, anchor, fleet.slot_rect(slot_index))
+
+        if controls_enabled and input_mode == menu_keys.KEYBOARD:
+            # The name of each focused ship, as the pointer shows one.
+            for player, fleet in fleets.items():
+                slot_index = focus[player]
+                if isinstance(slot_index, int) and fleet.ships[slot_index] is not None:
+                    draw_slot_tooltip(
+                        fleet,
+                        slot_index,
+                        menu_keys.tooltip_anchor(fleet.slot_rect(slot_index)),
+                    )
+        elif controls_enabled:
             mouse_pos = pygame.mouse.get_pos()
             for fleet in fleets.values():
                 hovered = fleet.occupied_slot_at_pos(mouse_pos)
                 if hovered is None:
                     continue
-                slot_index, (_, name, cost, _) = hovered
-                definition = ships_data[name]
-                label = ui.format_ship_tooltip(
-                    name,
-                    getattr(definition, "ship_type", ""),
-                    cost,
-                )
-                ui.draw_ship_tooltip(
-                    screen,
-                    label,
-                    mouse_pos,
-                    fleet.slot_rect(slot_index),
-                )
+                draw_slot_tooltip(fleet, hovered[0], mouse_pos)
                 break
 
         if not controls_enabled:
@@ -741,7 +901,11 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 dark_border = tuple(int(channel * 0.35) for channel in color)
                 pygame.draw.rect(screen, dark_border, fleet.rect, 3)
             if ship_picker is not None:
-                ship_picker.draw(screen, picker_title_font)
+                ship_picker.draw(
+                    screen,
+                    picker_title_font,
+                    keyboard=input_mode == menu_keys.KEYBOARD,
+                )
             else:
                 player_picker.draw(screen)
 
