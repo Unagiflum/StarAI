@@ -44,6 +44,27 @@ def _key(code):
     return pygame.event.Event(pygame.KEYDOWN, key=code, mod=0, unicode="")
 
 
+def _ring_halves(surface, rect):
+    """The colours of the focus ring round ``rect``: its left half's, on
+    its side and its top, and its right half's."""
+    rect = pygame.Rect(rect)
+    return (
+        {
+            tuple(surface.get_at((rect.left - 2, rect.centery))[:3]),
+            tuple(surface.get_at((rect.centerx - 2, rect.top - 2))[:3]),
+        },
+        {
+            tuple(surface.get_at((rect.centerx + 2, rect.top - 2))[:3]),
+            tuple(surface.get_at((rect.right + 1, rect.centery))[:3]),
+        },
+    )
+
+
+P1_RING = ({const.P1_COLOR}, {const.P1_COLOR})
+P2_RING = ({const.P2_COLOR}, {const.P2_COLOR})
+SPLIT_RING = ({const.P1_COLOR}, {const.P2_COLOR})
+
+
 P1 = {
     UP: pygame.K_w,
     DOWN: pygame.K_s,
@@ -142,14 +163,62 @@ class NextFocusTests(unittest.TestCase):
         self.assertEqual(next_focus(self.rects, "wide", UP), "wide")
         self.assertEqual(next_focus(self.rects, "button", DOWN), "button")
 
-    def test_the_focus_is_ringed_in_yellow_just_outside_the_control(self):
-        surface = pygame.Surface((60, 60))
+
+class FocusRingTests(unittest.TestCase):
+    BACKGROUND = (90, 90, 90)
+
+    def _surface(self, size=(80, 60)):
+        surface = pygame.Surface(size)
+        surface.fill(self.BACKGROUND)
+        return surface
+
+    def test_a_focus_either_player_moves_is_ringed_in_yellow_just_outside_the_control(self):
+        surface = self._surface()
         rect = pygame.Rect(20, 20, 20, 20)
         draw_focus(surface, rect)
         self.assertEqual(surface.get_at((rect.left - 1, rect.centery))[:3], FOCUS_COLOR)
         self.assertEqual(surface.get_at((rect.left - FOCUS_WIDTH, rect.centery))[:3], FOCUS_COLOR)
-        self.assertEqual(surface.get_at((rect.left, rect.centery))[:3], (0, 0, 0))
-        self.assertEqual(surface.get_at((rect.left - FOCUS_WIDTH - 1, rect.centery))[:3], (0, 0, 0))
+        # No black lines: the control and what is round it are untouched.
+        self.assertEqual(surface.get_at((rect.left, rect.centery))[:3], self.BACKGROUND)
+        self.assertEqual(
+            surface.get_at((rect.left - FOCUS_WIDTH - 1, rect.centery))[:3], self.BACKGROUND
+        )
+
+    def test_a_players_focus_is_ringed_in_their_colour_between_black_lines(self):
+        rect = pygame.Rect(30, 20, 20, 20)
+        left, y = rect.left, rect.centery
+        for player, colour in ((1, const.P1_COLOR), (2, const.P2_COLOR)):
+            with self.subTest(player=player):
+                surface = self._surface()
+                draw_focus(surface, rect, players=(player,))
+                self.assertEqual(surface.get_at((left + 1, y))[:3], self.BACKGROUND)
+                self.assertEqual(surface.get_at((left, y))[:3], (0, 0, 0))
+                self.assertEqual(surface.get_at((left - 1, y))[:3], colour)
+                self.assertEqual(surface.get_at((left - FOCUS_WIDTH, y))[:3], colour)
+                self.assertEqual(surface.get_at((left - FOCUS_WIDTH - 1, y))[:3], (0, 0, 0))
+                self.assertEqual(
+                    surface.get_at((left - FOCUS_WIDTH - 2, y))[:3], self.BACKGROUND
+                )
+        self.assertEqual(menu_keys.focus_bounds(rect).left, left - FOCUS_WIDTH - 1)
+
+    def test_a_control_both_players_are_on_is_split_player_one_on_the_left(self):
+        surface = self._surface()
+        rect = pygame.Rect(20, 20, 40, 20)
+        draw_focus(surface, rect, 5, players=(2, 1))
+        self.assertEqual(_ring_halves(surface, rect), SPLIT_RING)
+
+    def test_each_players_focus_is_drawn_and_one_control_both_are_on_split(self):
+        shared = pygame.Rect(20, 20, 40, 20)
+        own = pygame.Rect(20, 60, 40, 20)
+        surface = self._surface((80, 100))
+        menu_keys.draw_player_focuses(surface, {1: (shared, 5), 2: (shared.copy(), 5)})
+        self.assertEqual(_ring_halves(surface, shared), SPLIT_RING)
+        self.assertEqual(surface.get_at((own.left - 2, own.centery))[:3], self.BACKGROUND)
+
+        surface = self._surface((80, 100))
+        menu_keys.draw_player_focuses(surface, {1: (shared, 5), 2: (own, 0)})
+        self.assertEqual(_ring_halves(surface, shared), P1_RING)
+        self.assertEqual(_ring_halves(surface, own), P2_RING)
 
 
 class EndMatchKeyboardTests(unittest.TestCase):
@@ -242,21 +311,41 @@ class OverlayFocusTests(unittest.TestCase):
             picker.draw(screen, font, keyboard=True)
             tooltip.assert_called_once()
             self.assertIn(names[2], tooltip.call_args.args[1])
-            # It hangs clear of the focused ship's ring, not from its middle.
+            # It hangs clear of the focused ship's ring and the ring's black
+            # line, not from its middle.
             self.assertEqual(
                 tooltip.call_args.kwargs["clear_of"],
-                menu_keys.focus_ring(picker.cell_rects[2]),
+                menu_keys.focus_bounds(picker.cell_rects[2]),
             )
             tooltip.reset_mock()
             picker.draw(screen, font)
             tooltip.assert_not_called()
+        # The picker's player's focus, in their colour.
         rect = picker.cell_rects[2]
-        self.assertEqual(screen.get_at((rect.centerx, rect.top - 2))[:3], FOCUS_COLOR)
+        self.assertEqual(screen.get_at((rect.centerx, rect.top - 2))[:3], const.P1_COLOR)
+
+    def test_an_overlays_focus_is_in_its_players_colour(self):
+        names = list(SHIP_DEFINITIONS)[:3]
+        catalog = {name: SHIP_DEFINITIONS[name] for name in names}
+        sprites = {name: pygame.Surface((20, 10), pygame.SRCALPHA) for name in names}
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        font = pygame.font.SysFont(None, 30)
+        with mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)):
+            ships = pick_fleet.ShipPickerModal(2, 0, catalog, sprites)
+            ships.draw(screen, font)
+            rect = ships.cell_rects[0]
+            self.assertEqual(screen.get_at((rect.centerx, rect.top - 2))[:3], const.P2_COLOR)
+            types = PlayerTypePicker(
+                2, pygame.Rect(50, 100, 500, 400), "human", ("coded", "human")
+            )
+            types.draw(screen)
+            rect = types.focus_rects()["human"]
+            self.assertEqual(screen.get_at((rect.centerx, rect.top - 2))[:3], const.P2_COLOR)
 
     def test_a_focused_ships_name_hides_neither_the_ship_nor_its_ring(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         label = "Androsynth Guardian: 15"
-        ring = menu_keys.focus_ring
+        ring = menu_keys.focus_bounds
 
         # Below the ring, with nothing in the way.
         ship = pygame.Rect(200, 200, 150, 150)
@@ -349,13 +438,17 @@ class FleetScreenKeyboardTests(unittest.TestCase):
             P1[RIGHT], P1[SELECT],
         )
 
-    def _run(self, events, heard=None):
+    def _run(self, events, heard=None, screen=None):
         """The fleet screen run on ``events``: the save's and the ship
         screen's mocks. With ``heard``, a list, it is left once the events
-        are spent, and each sound adds the index of its event."""
-        get = _scripted_events(self, events, stop=heard is not None)
+        are spent, and each sound adds the index of its event; with
+        ``screen`` too, which then holds the last frame drawn."""
+        get = _scripted_events(
+            self, events, stop=heard is not None or screen is not None
+        )
         sounds = None if heard is None else _sound_recorder(get, heard)
-        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        if screen is None:
+            screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(
             const, "FLEETS_JSON_PATH", Path(directory) / "fleets.json"
         ), mock.patch.object(
@@ -439,6 +532,25 @@ class FleetScreenKeyboardTests(unittest.TestCase):
         save, _ = self._run([event for event, _ in clicks], heard)
         save.assert_not_called()
         self.assertEqual(heard, _expected_sounds(clicks))
+
+    def test_each_players_focus_is_in_their_colour_split_on_a_button_both_are_on(self):
+        confirm = pygame.Rect(
+            ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height
+        )
+        cancel = confirm.move(ui.can_button_left - ui.ok_button_left, 0)
+        # Each player down to the bottom row and left to Confirm.
+        both_on_confirm = _presses(
+            *([P1[DOWN]] * 12), P1[LEFT], P1[LEFT], *([P2[DOWN]] * 12), P2[LEFT], P2[LEFT]
+        )
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        self._run(both_on_confirm, screen=screen)
+        self.assertEqual(_ring_halves(screen, confirm), SPLIT_RING)
+
+        # Player 2 moves on to Cancel: Confirm is player 1's alone.
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        self._run(both_on_confirm + _presses(P2[RIGHT]), screen=screen)
+        self.assertEqual(_ring_halves(screen, confirm), P1_RING)
+        self.assertEqual(_ring_halves(screen, cancel), P2_RING)
 
 
 class FleetScreenHalvesTests(unittest.TestCase):
@@ -586,15 +698,17 @@ class ShipScreenKeyboardTests(unittest.TestCase):
             fleet_slot_index=slot,
         )
 
-    def _run(self, events, player1_ai="human", heard=None, spathi_alive=True):
+    def _run(self, events, player1_ai="human", heard=None, spathi_alive=True, screen=None):
         """The ship screen run on ``events``, player 1's Earthling and
         Spathi against player 2's Orz: its result, the ships and the
-        end-match prompt's mock. With ``heard``, as the fleet screen's."""
-        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        end-match prompt's mock. With ``heard`` or ``screen``, as the fleet
+        screen's."""
+        get = _scripted_events(self, events, stop=heard is not None or screen is not None)
+        if screen is None:
+            screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         earthling, spathi = self._ship("Earthling", 0), self._ship("Spathi", 1)
         spathi.currently_alive = spathi_alive
         orz = self._ship("Orz", 0)
-        get = _scripted_events(self, events, stop=heard is not None)
         sounds = None if heard is None else _sound_recorder(get, heard)
         result = None
         with mock.patch.object(
@@ -697,6 +811,23 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         self.assertEqual(result, (earthling, orz))
         self.assertIs(drawn.call_args.args[2], earthling)
         self.assertEqual(heard, _expected_sounds(presses))
+
+    def test_each_players_focus_is_in_their_colour_split_on_a_button_both_are_on(self):
+        continue_ = pygame.Rect(
+            ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height
+        )
+        cancel = continue_.move(ui.can_button_left - ui.ok_button_left, 0)
+        both_on_continue = _presses(
+            *([P1[DOWN]] * 12), P1[LEFT], P1[LEFT], *([P2[DOWN]] * 12), P2[LEFT], P2[LEFT]
+        )
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        self._run(both_on_continue, screen=screen)
+        self.assertEqual(_ring_halves(screen, continue_), SPLIT_RING)
+
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        self._run(both_on_continue + _presses(P2[RIGHT]), screen=screen)
+        self.assertEqual(_ring_halves(screen, continue_), P1_RING)
+        self.assertEqual(_ring_halves(screen, cancel), P2_RING)
 
     def test_cancel_asks_to_end_the_match(self):
         events = _presses(*([P2[DOWN]] * 9), P2[SELECT])

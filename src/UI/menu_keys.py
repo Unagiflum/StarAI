@@ -3,7 +3,10 @@
 Each player moves their own focus with their direction keys (Forward is
 up), uses what it is on with Action 1, and backs out with Action 2: it
 closes an overlay, or takes a ship out of a fleet slot. A control with a
-player's focus is bordered in yellow.
+player's focus is bordered in their colour, edged in black; one with both
+players' focus, as Confirm or Cancel can be, is split between their
+colours, player 1's on the left. A focus either player's keys move, as a
+menu's, is bordered in yellow.
 
 Focus moves to the nearest control the way the key points: up and down to
 any control above or below, preferring one in line; left and right only to
@@ -36,8 +39,14 @@ MENU_CONTROLS = {
     "Action 2": BACK,
 }
 
+# A focus either player's keys move.
 FOCUS_COLOR = (255, 220, 0)
 FOCUS_WIDTH = 3
+# A player's own focus, edged by a black line on each side, so it stands
+# apart from the frames and fills in their colour that it can touch.
+PLAYER_FOCUS_COLORS = {1: const.P1_COLOR, 2: const.P2_COLOR}
+FOCUS_EDGE_COLOR = (0, 0, 0)
+FOCUS_EDGE_WIDTH = 1
 # Up and down weigh a control's distance out of line this much more than its
 # distance in the key's direction.
 OUT_OF_LINE_WEIGHT = 2
@@ -118,18 +127,64 @@ def next_focus(rects: Mapping, current, direction):
 
 
 def focus_ring(rect) -> pygame.Rect:
-    """The outside of the yellow border round a focused control."""
+    """The outside of the coloured border round a focused control."""
 
     return pygame.Rect(rect).inflate(2 * FOCUS_WIDTH, 2 * FOCUS_WIDTH)
 
 
-def draw_focus(surface, rect, border_radius=0) -> None:
-    """The yellow border of a control with a player's focus, just outside
-    the control."""
+def focus_bounds(rect) -> pygame.Rect:
+    """The outside of all a player's focus draws round a control: its
+    border and the black line round that."""
 
+    return focus_ring(rect).inflate(2 * FOCUS_EDGE_WIDTH, 2 * FOCUS_EDGE_WIDTH)
+
+
+def draw_focus(surface, rect, border_radius=0, players=()) -> None:
+    """The border of a focused control, just outside it: yellow for a
+    focus either player's keys move; for ``players``' own focus, in their
+    colour, split down the middle when both are on it, player 1's colour
+    on the left, with a black line just outside the border and another
+    just inside it, on the control's edge."""
+
+    rect = pygame.Rect(rect)
     ring = focus_ring(rect)
     radius = border_radius + FOCUS_WIDTH if border_radius else 0
-    pygame.draw.rect(surface, FOCUS_COLOR, ring, FOCUS_WIDTH, border_radius=radius)
+    if not players:
+        pygame.draw.rect(surface, FOCUS_COLOR, ring, FOCUS_WIDTH, border_radius=radius)
+        return
+
+    edge = FOCUS_EDGE_WIDTH
+    pygame.draw.rect(
+        surface,
+        FOCUS_EDGE_COLOR,
+        focus_bounds(rect),
+        edge,
+        border_radius=radius + edge if radius else 0,
+    )
+    pygame.draw.rect(surface, FOCUS_EDGE_COLOR, rect, edge, border_radius=border_radius)
+    players = sorted(set(players))
+    clip = surface.get_clip()
+    for index, player in enumerate(players):
+        left = ring.left + ring.width * index // len(players)
+        right = ring.left + ring.width * (index + 1) // len(players)
+        surface.set_clip(pygame.Rect(left, ring.top, right - left, ring.height).clip(clip))
+        pygame.draw.rect(
+            surface, PLAYER_FOCUS_COLORS[player], ring, FOCUS_WIDTH, border_radius=radius
+        )
+    surface.set_clip(clip)
+
+
+def draw_player_focuses(surface, focuses) -> None:
+    """Each player's focus, ``focuses`` mapping a player to the rect their
+    focus is on and its corner radius: a control both are on, as Confirm,
+    gets one border split between them."""
+
+    controls = {}
+    for player, (rect, border_radius) in sorted(focuses.items()):
+        rect = pygame.Rect(rect)
+        controls.setdefault(tuple(rect), (rect, border_radius, []))[2].append(player)
+    for rect, border_radius, players in controls.values():
+        draw_focus(surface, rect, border_radius, players)
 
 
 def last_input(event, previous):
@@ -146,12 +201,12 @@ def last_input(event, previous):
 
 def draw_focused_ship_tooltip(surface, label, rect, focused_rects=(), bounds=None):
     """A focused ship's name, hung just below its ring, or above it, so
-    it hides neither the ship nor its ring, nor another of the
-    ``focused_rects`` (the other player's focus) where it can help it;
-    inside ``bounds``, the screen by default."""
+    it hides neither the ship nor its ring and the ring's black line, nor
+    another of the ``focused_rects`` (the other player's focus) where it
+    can help it; inside ``bounds``, the screen by default."""
 
-    ring = focus_ring(rect)
-    others = [focus_ring(other) for other in focused_rects if pygame.Rect(other) != pygame.Rect(rect)]
+    ring = focus_bounds(rect)
+    others = [focus_bounds(other) for other in focused_rects if pygame.Rect(other) != pygame.Rect(rect)]
     return ui.draw_ship_tooltip(
         surface, label, ring.center, rect, clear_of=ring, avoid=others, bounds=bounds
     )

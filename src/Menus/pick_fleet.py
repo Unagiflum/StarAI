@@ -375,7 +375,10 @@ class ShipPickerModal:
         focus_rect = self.focus_rects().get(self.focus)
         if focus_rect is not None:
             menu_keys.draw_focus(
-                screen, focus_rect, 5 if self.focus == "cancel" else 0
+                screen,
+                focus_rect,
+                5 if self.focus == "cancel" else 0,
+                players=(self.player,),
             )
 
         if keyboard:
@@ -1055,12 +1058,16 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         confirm_button.draw(screen, font)
         cancel_button.draw(screen, font)
         free_players = [player for player in (1, 2) if overlays[player] is None]
-        for player in free_players:
-            menu_keys.draw_focus(
-                screen,
-                focus_rects(player)[focus[player]],
-                0 if isinstance(focus[player], int) else 5,
-            )
+        menu_keys.draw_player_focuses(
+            screen,
+            {
+                player: (
+                    focus_rects(player)[focus[player]],
+                    0 if isinstance(focus[player], int) else 5,
+                )
+                for player in free_players
+            },
+        )
 
         def slot_tooltip_label(fleet, slot_index):
             _, name, cost, _ = fleet.ships[slot_index]

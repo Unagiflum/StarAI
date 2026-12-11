@@ -903,15 +903,18 @@ def run(
             confirm_button.draw(screen, font)
             cancel_button.draw(screen, font)
         else:
-            # Both players' focus is on it from the start.
+            # Both players' focus is on it from the start, and it is all
+            # either has: one focus, either player's keys answering it, so
+            # yellow.
             outcome_button.draw(screen, font)
             menu_keys.draw_focus(screen, outcome_button.rect, 5)
-        for player, target in focus.items():
-            menu_keys.draw_focus(
-                screen,
-                focus_rects(player)[target],
-                0 if isinstance(target, int) else 5,
-            )
+        menu_keys.draw_player_focuses(
+            screen,
+            {
+                player: (focus_rects(player)[target], 0 if isinstance(target, int) else 5)
+                for player, target in focus.items()
+            },
+        )
 
         def slot_tooltip_label(panel, slot_index):
             _, name, cost, _ = panel.ships[slot_index]

@@ -414,7 +414,10 @@ class PlayerTypePicker:
         focus_rect = self.focus_rects().get(self.focus)
         if focus_rect is not None:
             menu_keys.draw_focus(
-                screen, focus_rect, 5 if self.focus == "cancel" else 0
+                screen,
+                focus_rect,
+                5 if self.focus == "cancel" else 0,
+                players=(self.player,),
             )
 
     def _draw_row(self, screen, controller, rect, mouse_pos):
