@@ -102,6 +102,33 @@ def uqm_font(size, face=STARCON_FONT):
     return font
 
 
+def _mixed(colour, towards, share):
+    return tuple(round(c + (t - c) * share) for c, t in zip(colour[:3], towards))
+
+
+def draw_embossed(surface, rect, colour, bevel, light=0.55, shade=0.6):
+    """Fill rect with colour and edge it as a raised plate, lit from the
+    upper left: its top and left edges lighter, its bottom and right
+    darker, ``bevel`` pixels wide and strongest at the outside. ``light``
+    and ``shade`` are how far the outermost pixels go to white and black."""
+
+    rect = pygame.Rect(rect)
+    surface.fill(colour, rect)
+    bevel = max(0, min(bevel, rect.width // 2, rect.height // 2))
+    for ring in range(bevel):
+        strength = (bevel - ring) / bevel
+        lit = _mixed(colour, (255, 255, 255), light * strength)
+        dark = _mixed(colour, (0, 0, 0), shade * strength)
+        left, top = rect.left + ring, rect.top + ring
+        right, bottom = rect.right - 1 - ring, rect.bottom - 1 - ring
+        # Each ring's corners meet on the diagonal, the light edges taking
+        # the upper right and lower left corners.
+        surface.fill(lit, (left, top, right - left + 1, 1))
+        surface.fill(lit, (left, top, 1, bottom - top + 1))
+        surface.fill(dark, (left + 1, bottom, right - left, 1))
+        surface.fill(dark, (right, top + 1, 1, bottom - top))
+
+
 def draw_title(screen, text, font_size=40, y_pos=50, font=None):
     """Draw a title centred across the screen at ``y_pos``, in ``font`` or
     pygame's default font at ``font_size``."""

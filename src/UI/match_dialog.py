@@ -61,8 +61,9 @@ class EndMatchDialog:
             bg_color=(70, 110, 70, 255),
             hover_color=(90, 155, 90, 255),
         )
-        self.title_font = pygame.font.SysFont(None, max(42, int(panel_height * 0.22)))
-        self.button_font = pygame.font.SysFont(None, max(28, int(button_height * 0.55)))
+        # The popup's text is in UQM's StarCon font, as the menus' is.
+        self.title_font = ui.uqm_font(max(42, int(panel_height * 0.22)))
+        self.button_font = ui.uqm_font(max(28, int(button_height * 0.55)))
 
     def handle_event(self, event):
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:

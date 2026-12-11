@@ -121,6 +121,7 @@ def package_smoke_test():
                 for error in asset_errors
             )
             raise RuntimeError(f"Packaged assets failed to load:\n{failures}")
+        pygame.image.load(str(const.WINDOW_ICON_PATH))
 
         from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
         from src.Objects.Ships.registry import get_ability_class, get_ship_class
@@ -225,6 +226,15 @@ def main_menu_items(training_available=TORCH_AVAILABLE):
     return items
 
 
+def set_window_icon(path=None):
+    """Give the game's window StarAI's icon in place of pygame's, before
+    the window opens: some systems take an icon only then."""
+    try:
+        pygame.display.set_icon(pygame.image.load(str(path or const.WINDOW_ICON_PATH)))
+    except (pygame.error, OSError) as error:
+        print(f"Could not load the window icon: {error}")
+
+
 def main():
     # Create writable per-user copies of the bundled configuration defaults.
     const.initialize_user_data()
@@ -235,6 +245,7 @@ def main():
     pygame.init()
     audio_service = initialize_pygame_audio()
 
+    set_window_icon()
     screen = pygame.display.set_mode((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
     pygame.display.set_caption("StarAI")
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)

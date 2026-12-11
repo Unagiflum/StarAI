@@ -252,6 +252,8 @@ BATTLE_MUSIC_VOLUME = 0.2
 MAIN_BG_PATH = source_path("UI/Resources/Main.png")
 MENU_BG_PATH = source_path("UI/Resources/Menu.png")
 MENU_WAV_PATH = source_path("UI/Resources/Menu.wav")
+# The window's icon: the picture in StarAI.ico, which the executables carry.
+WINDOW_ICON_PATH = source_path("UI/Resources/Icon.png")
 
 # Default settings
 DEFAULT_KEYS = {

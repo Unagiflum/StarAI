@@ -471,14 +471,20 @@ class BattleHudLayoutTests(unittest.TestCase):
                 badge = controller_badge_rect(hud_rect)
                 self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P2_COLOR)
 
-    def test_the_heading_sits_above_the_viewport(self):
-        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, controller_badge_rect
+    def test_the_heading_sits_above_the_viewport_under_the_plates_edge(self):
+        from src.Battle.battle_draw import (
+            HUD_HEADING_HEIGHT,
+            HUD_HEADING_TOP,
+            HUD_PANEL_BEVEL,
+            controller_badge_rect,
+        )
 
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
         badge = controller_badge_rect(hud_rect)
-        self.assertLessEqual(badge.bottom, HUD_HEADING_HEIGHT)
-        self.assertGreaterEqual(badge.top, 0)
-        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_HEIGHT)
+        self.assertGreaterEqual(HUD_HEADING_TOP, HUD_PANEL_BEVEL)
+        self.assertGreaterEqual(badge.top, HUD_HEADING_TOP)
+        self.assertLessEqual(badge.bottom, HUD_HEADING_TOP + HUD_HEADING_HEIGHT)
+        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_TOP + HUD_HEADING_HEIGHT)
 
     def test_the_ship_name_is_centred_in_the_heading_between_its_badges(self):
         from src.Battle.battle_draw import (
@@ -555,7 +561,11 @@ class BattleHudLayoutTests(unittest.TestCase):
         )
 
     def test_the_status_light_sits_in_the_heading_over_the_crew_bar(self):
-        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, _draw_heading_indicator
+        from src.Battle.battle_draw import (
+            HUD_HEADING_HEIGHT,
+            HUD_HEADING_TOP,
+            _draw_heading_indicator,
+        )
 
         panel = pygame.Surface((288, 300))
         ship = SimpleNamespace(hud_indicator_color=(0, 255, 0), hud_indicator_size=35, hud_indicator_gap=3)
@@ -563,8 +573,10 @@ class BattleHudLayoutTests(unittest.TestCase):
         right = _draw_heading_indicator(panel, ship, 7)
 
         self.assertEqual(right, 7 + 35)
-        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_HEIGHT // 2))[:3], (0, 255, 0))
-        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_HEIGHT + 2))[:3], (0, 0, 0))
+        middle = HUD_HEADING_TOP + HUD_HEADING_HEIGHT // 2
+        self.assertEqual(panel.get_at((7 + 17, middle))[:3], (0, 255, 0))
+        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_TOP + HUD_HEADING_HEIGHT + 2))[:3], (0, 0, 0))
+        self.assertEqual(panel.get_at((7 + 17, HUD_HEADING_TOP - 2))[:3], (0, 0, 0))
         plain = SimpleNamespace()
         self.assertEqual(_draw_heading_indicator(panel, plain, 7), 7)
 
@@ -672,6 +684,185 @@ class BattleHudLayoutTests(unittest.TestCase):
             )
         ]
         self.assertEqual((min(text_rows) + max(text_rows)) / 2, center_y)
+
+    def _drawn_hud(self, ship):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
+        layout = BattleDrawLayout(
+            arena_rect=pygame.Rect(0, 0, 1, 1),
+            player1_hud_rect=hud_rect,
+            player2_hud_rect=None,
+        )
+        with mock.patch("src.Battle.battle_draw._render_world_to_surface"):
+            BattleDrawController().draw(
+                screen,
+                self._empty_snapshot(ships=(ship,), live_ships=(ship,)),
+                layout,
+                (255, 255, 255),
+                mock.Mock(),
+                options=BattleDrawOptions(draw_arena=False),
+            )
+        return screen, hud_rect
+
+    def test_the_ships_part_and_the_captains_name_are_raised_plates(self):
+        from src.Battle.battle_draw import (
+            HUD_DIVIDER_WIDTH,
+            HUD_PANEL_BEVEL,
+            hud_panel_fill,
+            hud_panel_rect,
+        )
+        from src.Battle.captain_window import window_height
+
+        ship = self._ship(1)
+        ship.captain_name = "Decker"
+        screen, hud_rect = self._drawn_hud(ship)
+        panel = hud_panel_rect(hud_rect)
+        fill = hud_panel_fill(1)
+        divider_top = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
+        strip = pygame.Rect(
+            panel.left,
+            divider_top + HUD_DIVIDER_WIDTH + window_height(panel.width),
+            panel.width,
+            0,
+        )
+        strip.height = panel.bottom - strip.top
+        brightness = lambda point: sum(screen.get_at(point)[:3])
+
+        for plate in (pygame.Rect(panel.left, panel.top, panel.width, divider_top - panel.top), strip):
+            with self.subTest(plate=plate):
+                middle_x, middle_y = plate.centerx, plate.top + HUD_PANEL_BEVEL
+                inside_y = plate.bottom - HUD_PANEL_BEVEL - 1
+                # Lit along the top and left, shaded along the bottom and
+                # right, the plate's own colour within.
+                self.assertGreater(brightness((middle_x, plate.top)), sum(fill))
+                self.assertGreater(brightness((plate.left, plate.centery)), sum(fill))
+                self.assertLess(brightness((middle_x, plate.bottom - 1)), sum(fill))
+                self.assertLess(brightness((plate.right - 1, plate.centery)), sum(fill))
+                self.assertEqual(screen.get_at((plate.left + HUD_PANEL_BEVEL, inside_y))[:3], fill)
+                # Strongest at the outside.
+                self.assertGreater(brightness((middle_x, plate.top)), brightness((middle_x, middle_y - 1)))
+                self.assertLess(brightness((middle_x, plate.bottom - 1)), brightness((middle_x, inside_y + 1)))
+
+        # The name lies within the strip's edges.
+        white_rows = [
+            y
+            for y in range(strip.top, strip.bottom)
+            if any(screen.get_at((x, y))[:3] == (255, 255, 255) for x in range(strip.left, strip.right))
+        ]
+        self.assertTrue(white_rows)
+        self.assertGreaterEqual(min(white_rows), strip.top + HUD_PANEL_BEVEL)
+        self.assertLess(max(white_rows), strip.bottom - HUD_PANEL_BEVEL)
+
+    def test_the_plates_edges_leave_the_bars_clear_and_the_panel_fits_its_sidebar(self):
+        from src.Battle.battle_draw import HUD_PANEL_BEVEL, hud_panel_rect
+        from src.Battle.status_bar import StatusBar
+        from src.Objects.Ships.catalog import SHIP_DEFINITIONS
+
+        hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
+        content_left = (hud_rect.width - BAR_WIDTH * 2 - VIEWPORT_COLUMN_WIDTH) // 2
+        self.assertGreater(content_left, HUD_PANEL_BEVEL)
+        highest = max(
+            StatusBar.calculate_height(value)
+            for definition in SHIP_DEFINITIONS.values()
+            for value in (definition.max_hp, definition.max_energy)
+        )
+        panel = hud_panel_rect(hud_rect, max(highest, VIEWPORT_SIZE))
+        self.assertTrue(hud_rect.contains(panel))
+
+    def test_the_plates_are_the_players_colour_over_black(self):
+        from src.Battle.battle_draw import hud_panel_fill
+
+        for player, colour in ((1, const.P1_COLOR), (2, const.P2_COLOR)):
+            backing = pygame.Surface((1, 1))
+            tint = pygame.Surface((1, 1))
+            tint.fill(colour)
+            tint.set_alpha(const.HUD_PANEL_ALPHA)
+            backing.blit(tint, (0, 0))
+            for got, want in zip(hud_panel_fill(player), backing.get_at((0, 0))[:3]):
+                self.assertLessEqual(abs(got - want), 1)
+
+
+class EmbossedPlateTests(unittest.TestCase):
+    def test_a_plate_is_lit_above_and_left_and_shaded_below_and_right(self):
+        from src.UI import ui
+
+        surface = pygame.Surface((40, 30))
+        colour = (40, 100, 120)
+        ui.draw_embossed(surface, (5, 5, 30, 20), colour, 3)
+        brightness = lambda point: sum(surface.get_at(point)[:3])
+
+        self.assertEqual(surface.get_at((0, 0))[:3], (0, 0, 0))
+        self.assertEqual(surface.get_at((20, 15))[:3], colour)
+        for ring in range(3):
+            with self.subTest(ring=ring):
+                self.assertGreater(brightness((20, 5 + ring)), sum(colour))
+                self.assertGreater(brightness((5 + ring, 15)), sum(colour))
+                self.assertLess(brightness((20, 24 - ring)), sum(colour))
+                self.assertLess(brightness((34 - ring, 15)), sum(colour))
+        self.assertGreater(brightness((20, 5)), brightness((20, 7)))
+        self.assertLess(brightness((20, 24)), brightness((20, 22)))
+        # The corners where lit meets shaded split on the diagonal.
+        self.assertEqual(surface.get_at((34, 5)), surface.get_at((20, 5)))
+        self.assertEqual(surface.get_at((34, 6)), surface.get_at((34, 15)))
+        self.assertEqual(surface.get_at((5, 24)), surface.get_at((5, 15)))
+        self.assertEqual(surface.get_at((6, 24)), surface.get_at((20, 24)))
+
+    def test_a_plate_too_small_for_its_edges_is_still_drawn(self):
+        from src.UI import ui
+
+        surface = pygame.Surface((10, 10))
+        ui.draw_embossed(surface, (2, 2, 3, 3), (90, 90, 90), 4)
+        ui.draw_embossed(surface, (0, 0, 0, 0), (90, 90, 90), 4)
+        self.assertNotEqual(surface.get_at((3, 3))[:3], (0, 0, 0))
+
+
+class BattlePopupFontTests(unittest.TestCase):
+    """The countdown, the pause and the end-match prompt are set in UQM's
+    StarCon font, not pygame's."""
+
+    def _no_pygame_font(self):
+        return mock.patch(
+            "pygame.font.SysFont", side_effect=AssertionError("pygame's font")
+        )
+
+    def _white(self, screen):
+        return any(
+            screen.get_at((x, y))[:3] == (255, 255, 255)
+            for x in range(0, screen.get_width(), 2)
+            for y in range(0, screen.get_height(), 2)
+        )
+
+    def test_the_countdown_is_in_starcon(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        with (
+            self._no_pygame_font(),
+            mock.patch("src.Menus.pick_ship.PresentationClock"),
+            mock.patch("src.Menus.pick_ship.pygame.mouse.set_pos"),
+            mock.patch("src.Menus.pick_ship.pygame.event.get", return_value=[]),
+            mock.patch("src.Menus.pick_ship.pygame.display.flip"),
+        ):
+            show_battle_countdown(screen, steps=1, step_time=0)
+        self.assertTrue(self._white(screen))
+
+    def test_the_pause_is_in_starcon(self):
+        from src.Battle.battle_draw import _draw_pause_overlay
+
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        with self._no_pygame_font():
+            _draw_pause_overlay(screen)
+        self.assertTrue(self._white(screen))
+
+    def test_the_end_match_prompt_is_in_starcon(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        with self._no_pygame_font():
+            dialog = EndMatchDialog(screen)
+            dialog.draw(screen, pygame.Surface(screen.get_size()))
+        self.assertTrue(self._white(screen))
+        for button in (dialog.confirm_button, dialog.cancel_button):
+            with self.subTest(button=button.text):
+                self.assertLessEqual(
+                    dialog.button_font.size(button.text)[0], button.rect.width
+                )
 
 
 class BattleResumeFlowTests(unittest.TestCase):

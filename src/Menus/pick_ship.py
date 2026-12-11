@@ -47,7 +47,7 @@ def show_battle_countdown(
     if steps < 0 or step_time < 0:
         raise ValueError("Countdown steps and time must be non-negative")
 
-    font = pygame.font.SysFont(None, int(Const.SCREEN_HEIGHT * 0.35))
+    font = ui.uqm_font(int(Const.SCREEN_HEIGHT * 0.35))
     clock = PresentationClock(Const.FPS, Const.VIDEO_FPS_MULTIPLIER)
     overlay = None
     if background is not None:

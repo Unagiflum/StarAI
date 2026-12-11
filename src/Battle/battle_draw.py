@@ -41,6 +41,9 @@ VIEWPORT_COLUMN_WIDTH = (
 
 # Shared HUD colour (fill only; HUD_BORDER is imported from status_bar)
 HUD_FILL = (0, 0, 0)
+# The ship's part of the HUD and the captain's name under the captain are
+# raised plates in the player's colour, their edges this many pixels wide.
+HUD_PANEL_BEVEL = 4
 # The status row under the viewport: room for a marine on its yellow mark.
 HUD_BOTTOM_PADDING = 24
 # Under the status row, a border across the sidebar at the arena's middle
@@ -48,11 +51,13 @@ HUD_BOTTOM_PADDING = 24
 # sidebar.
 HUD_DIVIDER_GAP = 3
 HUD_DIVIDER_WIDTH = 2
-# Under the captain, the captain's name in UQM's Tiny font.
+# Under the captain, the captain's name in UQM's Tiny font on its plate:
+# the gap from the captain to the name's row, and from the row to the
+# plate's foot, each take in the plate's edge.
 HUD_CAPTAIN_NAME_SCALE = 1.5
-HUD_CAPTAIN_NAME_GAP = 4
+HUD_CAPTAIN_NAME_GAP = HUD_PANEL_BEVEL + 3
 HUD_CAPTAIN_NAME_HEIGHT = 28
-HUD_CAPTAIN_BOTTOM_MARGIN = VIEWPORT_MARGIN
+HUD_CAPTAIN_BOTTOM_MARGIN = HUD_PANEL_BEVEL + 3
 # Names in UQM's bitmap fonts are white, edged in black.
 HUD_TEXT_OUTLINE = (0, 0, 0)
 HUD_TEXT_OUTLINE_WIDTH = 1
@@ -60,7 +65,9 @@ HUD_TEXT_OUTLINE_WIDTH = 1
 # plays on the right and the ship's name between them. Under it, limpets on
 # the left and boarded marines on the right.
 HUD_HEADING_HEIGHT = 48
-HUD_TOP_HEIGHT = HUD_HEADING_HEIGHT
+# The heading starts under the plate's top edge.
+HUD_HEADING_TOP = HUD_PANEL_BEVEL
+HUD_TOP_HEIGHT = HUD_HEADING_TOP + HUD_HEADING_HEIGHT
 HUD_HEADING_GAP = 10
 # Space kept above and below the name's letters.
 HUD_NAME_MARGIN = 6
@@ -614,19 +621,16 @@ def _draw_player_hud(
 
     highest_bar = max(hp_height, energy_height, VIEWPORT_SIZE)
 
-    player_border_color = const.P1_COLOR if player_id == 1 else const.P2_COLOR
-
     panel_rect = hud_panel_rect(hud_rect, highest_bar)
     panel_h = panel_rect.height
     panel_surface = pygame.Surface((panel_w, panel_h))
-    panel_surface.fill((0, 0, 0))
-
-    color_surface = pygame.Surface((panel_w, panel_h))
-    color_surface.fill(player_border_color)
-    color_surface.set_alpha(const.HUD_PANEL_ALPHA)
-    panel_surface.blit(color_surface, (0, 0))
+    panel_fill = hud_panel_fill(player_id)
 
     local_base_y = HUD_TOP_HEIGHT + highest_bar
+    divider_top = local_base_y + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP + HUD_PANEL_BEVEL
+    ui.draw_embossed(
+        panel_surface, (0, 0, panel_w, divider_top), panel_fill, HUD_PANEL_BEVEL
+    )
     draw_x_offset = (panel_w - _TOTAL_WIDTH) // 2
 
     if live_ship:
@@ -710,13 +714,18 @@ def _draw_player_hud(
         captain_ship = next(
             (s for s in original_ships if s.player == player_id), None
         )
-    divider_top = local_base_y + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP
     panel_surface.fill(
         const.HUD_VIEWPORT_BORDER,
         pygame.Rect(0, divider_top, panel_w, HUD_DIVIDER_WIDTH),
     )
     captain_rect = pygame.Rect(
         0, divider_top + HUD_DIVIDER_WIDTH, panel_w, window_height(panel_w)
+    )
+    ui.draw_embossed(
+        panel_surface,
+        (0, captain_rect.bottom, panel_w, panel_h - captain_rect.bottom),
+        panel_fill,
+        HUD_PANEL_BEVEL,
     )
     draw_captain_window(
         panel_surface,
@@ -764,7 +773,13 @@ def hud_panel_rect(hud_rect, highest_bar=VIEWPORT_SIZE):
 
     hud_rect = pygame.Rect(hud_rect)
     divider_top = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
-    ship_part = HUD_TOP_HEIGHT + highest_bar + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP
+    ship_part = (
+        HUD_TOP_HEIGHT
+        + highest_bar
+        + HUD_BOTTOM_PADDING
+        + HUD_DIVIDER_GAP
+        + HUD_PANEL_BEVEL
+    )
     below_divider = (
         HUD_DIVIDER_WIDTH
         + window_height(hud_rect.width)
@@ -775,6 +790,14 @@ def hud_panel_rect(hud_rect, highest_bar=VIEWPORT_SIZE):
     return pygame.Rect(
         hud_rect.left, divider_top - ship_part, hud_rect.width, ship_part + below_divider
     )
+
+
+def hud_panel_fill(player_id):
+    """The HUD's plates' colour: the player's, at the panel's alpha over
+    black."""
+
+    colour = const.P1_COLOR if player_id == 1 else const.P2_COLOR
+    return tuple(round(c * const.HUD_PANEL_ALPHA / 255) for c in colour)
 
 
 _name_scales = {}
@@ -839,7 +862,7 @@ def _draw_ship_name(panel_surface, ship, content_left):
         text,
         (
             content_left + _TOTAL_WIDTH // 2 - text.get_bounding_rect().centerx,
-            HUD_HEADING_HEIGHT // 2 - font.capitals(scale, outline=True).centery,
+            HUD_HEADING_TOP + HUD_HEADING_HEIGHT // 2 - font.capitals(scale, outline=True).centery,
         ),
     )
 
@@ -874,7 +897,7 @@ def _draw_heading_indicator(panel_surface, ship, left):
         return left
     box = pygame.Rect(
         left - gap,
-        (HUD_HEADING_HEIGHT - size) // 2 - gap,
+        HUD_HEADING_TOP + (HUD_HEADING_HEIGHT - size) // 2 - gap,
         size + 2 * gap,
         size + 2 * gap,
     ).clip(panel_surface.get_rect())
@@ -930,7 +953,7 @@ def controller_badge_rect(hud_rect):
     right = hud_rect.left + (hud_rect.width - _TOTAL_WIDTH) // 2 + _TOTAL_WIDTH
     return pygame.Rect(
         int(right - HUD_CONTROLLER_BADGE_SIZE),
-        int(hud_rect.top + (HUD_HEADING_HEIGHT - HUD_CONTROLLER_BADGE_SIZE) // 2),
+        int(hud_rect.top + HUD_HEADING_TOP + (HUD_HEADING_HEIGHT - HUD_CONTROLLER_BADGE_SIZE) // 2),
         HUD_CONTROLLER_BADGE_SIZE,
         HUD_CONTROLLER_BADGE_SIZE,
     )
@@ -1040,10 +1063,8 @@ def _draw_battle_instructions(screen):
 
 
 def _draw_pause_overlay(screen):
-    from src.UI.ui import WHITE
-
-    font = pygame.font.SysFont(None, 72)
-    text = font.render("PAUSED", True, WHITE)
+    font = ui.uqm_font(72)
+    text = font.render("PAUSED", True, ui.WHITE)
     text_rect = text.get_rect(
         center=(const.SCREEN_WIDTH // 2, const.SCREEN_HEIGHT // 2)
     )

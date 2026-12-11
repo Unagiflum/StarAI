@@ -71,7 +71,7 @@ class BattleCountdownTests(unittest.TestCase):
                 "src.Menus.pick_ship.PresentationClock", return_value=fake_clock
             ),
             mock.patch(
-                "src.Menus.pick_ship.pygame.font.SysFont",
+                "src.Menus.pick_ship.ui.uqm_font",
                 return_value=RecordingFont(),
             ),
             mock.patch("src.Menus.pick_ship.pygame.mouse.set_pos") as set_pos,
