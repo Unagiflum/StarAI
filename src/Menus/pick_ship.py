@@ -348,7 +348,8 @@ def run(
             ships_data,
         )
         panels[player].set_current_fleet(
-            player_ships[player], fleet_slot_indices_for_ships(player_ships[player])
+            player_ships[player], fleet_slot_indices_for_ships(player_ships[player]),
+            original_sprites=original_sprites,
         )
     selectable_panel_slots = {
         player: tuple(
@@ -399,7 +400,7 @@ def run(
     def draw_locked_panel(panel, label="LOCKED", color=LOCKED_COLOR):
         overlay = pygame.Surface(panel.rect.size, pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 145))
-        # Leave the white silhouettes and grey slots readable after locking.
+        # Leave the defeated ships and grey slots readable after locking.
         for index in panel.defeated:
             slot = panel.slot_rect(index).move(-panel.rect.x, -panel.rect.y)
             overlay.fill((0, 0, 0, 0), slot)

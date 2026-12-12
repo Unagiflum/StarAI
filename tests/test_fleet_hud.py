@@ -108,7 +108,8 @@ class FleetPlateDrawingTests(unittest.TestCase):
         self.assertTrue(colour_in(surface, slots[3], ring_colour))
         self.assertFalse(colour_in(surface, slots[0], ring_colour))
         self.assertEqual(surface.get_at(slots[10].topleft)[:3], defeated_ship.BACKGROUND)
-        self.assertTrue(colour_in(surface, slots[10], (255, 255, 255)))
+        self.assertTrue(colour_in(surface, slots[10], defeated_ship.OUTLINE))
+        self.assertFalse(colour_in(surface, slots[10], (255, 255, 255)))
         for x in range(slots[10].left, slots[10].right):
             for y in range(slots[10].top, slots[10].bottom):
                 red, green, blue = surface.get_at((x, y))[:3]

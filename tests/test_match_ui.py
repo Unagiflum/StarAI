@@ -52,8 +52,11 @@ class BattleButtonTests(unittest.TestCase):
         pause, exit_rect = buttons.rects.values()
         original = (pause.copy(), exit_rect.copy())
         self.assertEqual(pause.size, exit_rect.size)
-        self.assertEqual(pause.left, const.SCREEN_WIDTH - exit_rect.right)
-        self.assertLess(pause.right, const.SCREEN_LEFT)
+        arena = pygame.Rect(const.SCREEN_LEFT, 0, const.SCREEN_HEIGHT, const.SCREEN_HEIGHT)
+        layout = create_play_battle_layout(arena)
+        for button, sidebar in ((pause, layout.player1_hud_rect), (exit_rect, layout.player2_hud_rect)):
+            self.assertEqual(button.centerx, sidebar.centerx)
+            self.assertTrue(sidebar.contains(button))
         font = battle_buttons.ui.uqm_font(36)
         with (
             mock.patch.object(battle_buttons.ui, "uqm_font", return_value=mock.Mock(wraps=font)) as get_font,

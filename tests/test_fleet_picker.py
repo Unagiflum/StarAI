@@ -883,6 +883,19 @@ class UniformScalingTests(unittest.TestCase):
 
 
 class ShipSelectionFleetLayoutTests(unittest.TestCase):
+    def test_defeated_icon_samples_edges_from_the_original_art(self):
+        fleet = ShipSelectionFleet(0, 0, 640, 360, "Fleet", (0, 0))
+        source = pygame.Surface((4, 4), pygame.SRCALPHA)
+        source.fill("white", (0, 0, 1, 4))
+        icon = pygame.transform.scale(source, (2, 2))
+        fleet.set_ship_at_slot(0, icon, "First", 12)
+        fleet.set_current_fleet(
+            [SimpleNamespace(currently_alive=False, cost=12)],
+            original_sprites={"First": source},
+        )
+        # A column covering half a display pixel gives a half-opacity outline.
+        self.assertAlmostEqual(fleet.defeated[0].get_at((0, 1)).a, 128, delta=1)
+
     def test_ship_selection_fleet_is_black_without_slot_panels(self):
         fleet = ShipSelectionFleet(0, 0, 640, 360, "Fleet", (0, 0))
         first_slot = fleet.slot_rect(0)

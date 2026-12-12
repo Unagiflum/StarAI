@@ -2,8 +2,8 @@
 
 The plate fills the sidebar under the captain's name, edge to edge and down
 to the screen's foot, and always holds the fleet screen's whole 7 by 7 grid, each ship in
-the slot it has there and empty slots dark, whatever the fleet's size. A
-ship that has died is outlined in white on grey, as on the ship screen, and
+the slot it has there and empty slots dark, whatever the fleet's size.
+Defeated ships have dark grey outlines, as on the ship screen, and
 the ship flying is ringed in the menus' yellow focus colour: the player's
 own colour would vanish against their plate. Over the grid, the fleet's tally: ships and
 points still alive, against what it started with. A battle that knows no

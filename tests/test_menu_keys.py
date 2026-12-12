@@ -941,7 +941,7 @@ class ShipScreenKeyboardTests(unittest.TestCase):
             outcome([ship(5, False)], [ship(7, False)]), (None, "The match ends in a tie!")
         )
 
-    def test_a_defeated_ship_has_a_one_pixel_white_silhouette(self):
+    def test_a_defeated_ship_has_a_one_pixel_dark_grey_outline(self):
         sprite = pygame.Surface((5, 5), pygame.SRCALPHA)
         sprite.fill((0, 200, 255, 255), (0, 2, 5, 1))
         grey = defeated_ship.outlined(sprite)
@@ -950,9 +950,22 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         self.assertEqual(green, blue)
         self.assertLess(red, 200)
         self.assertEqual(alpha, 255)
+        shade = defeated_ship.OUTLINE[0]
+        self.assertGreater(shade, 0)
+        self.assertLess(shade, defeated_ship.BACKGROUND[0])
         for point in ((0, 3), (6, 3), (3, 2), (3, 4)):
-            self.assertEqual(grey.get_at(point), (255, 255, 255, 255))
+            self.assertEqual(grey.get_at(point), (shade, shade, shade, 255))
         self.assertEqual(grey.get_at((3, 1))[3], 0)
+
+    def test_defeated_outline_preserves_partial_alpha_and_softens_corners(self):
+        sprite = pygame.Surface((2, 1), pygame.SRCALPHA)
+        sprite.set_at((0, 0), (255, 0, 0, 255))
+        sprite.set_at((1, 0), (255, 0, 0, 90))
+        grey = defeated_ship.outlined(sprite)
+        self.assertEqual(grey.get_at((3, 1)), (*defeated_ship.OUTLINE, 90))
+        corner = grey.get_at((0, 0))
+        self.assertEqual(corner[:3], defeated_ship.OUTLINE)
+        self.assertTrue(0 < corner.a < 255)
 
     def test_only_the_defeated_ship_gets_a_full_grey_square(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
@@ -965,7 +978,8 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         slot = panel.slot_rect(1)
         self.assertEqual(screen.get_at(slot.topleft)[:3], defeated_ship.BACKGROUND)
         before = pygame.image.tobytes(screen.subsurface(slot), "RGB")
-        self.assertIn(bytes(ui.WHITE), before)
+        self.assertIn(bytes(defeated_ship.OUTLINE), before)
+        self.assertNotIn(bytes(ui.WHITE), before)
         with mock.patch.object(const, "AI_SHIP_SELECTION_DELAY_SECONDS", 0):
             self._run(_presses(P2[UP]), player1_ai="coded", spathi_alive=False, screen=screen)
         self.assertEqual(pygame.image.tobytes(screen.subsurface(slot), "RGB"), before)

@@ -166,25 +166,28 @@ Notes:
 
 ## Battle and ship selection updates, 2026-12-12
 
-1. Defeated ships keep their fleet slots in both views. A grey square and
-   dark grayscale ship with a one-pixel white silhouette replace the red X
-   so the smallest ships remain recognizable. The outline is applied at
-   display size. Living ships and the yellow focus ring are unchanged.
-   All 114 fleet HUD, fleet picker, menu key and survivor panel tests passed.
-   Inspected a source render of both views with the dummy SDL driver.
+1. Defeated ships keep their fleet slots in both views. A dark grayscale
+   ship on a grey square replaces the red X. The one-pixel outline now uses
+   dark grey (`#141414`) on `#4C4C4C` to reduce glare. Both views scale the
+   original art smoothly and preserve partial opacity along the outline
+   to soften jagged edges. Living ships and the yellow focus ring are unchanged.
 
 2. The battle's corner instructions are now clickable raised buttons.
-   Pause, Resume and Exit use fixed 190 by 50 pixel bounds. A left click
+   Pause, Resume and Exit use fixed 190 by 50 pixel bounds centered
+   horizontally in their sidebars, with 49 pixels on either side. A left click
    released on the same button takes the F1 or Esc path, including audio,
    confirmation and countdown. The training cue stays below Exit.
-   All 90 match UI, training session, battle entry and battle AI tests
-   passed. Inspected source renders of the normal, paused and pressed states.
 
 3. AI picks use the same cached pilot as battle. Confirming the fleets
    refreshes the cache before the first pick. Subsequent rounds keep it.
    The hidden lock covers both AI picks and human random picks. A second
    AI in forced order waits its full delay even when player 1 chooses first.
-   The lock overlay leaves defeated slots clear to preserve the white edge.
+   The lock overlay leaves defeated slots clear to preserve outline contrast.
+
+All 207 focused source tests passed across match UI, fleet HUD, fleet
+picker, menu keys, survivor panel, training session, battle entry and
+battle AI. Inspected headless renders of the battle controls and all 25
+defeated ships at both sizes. Every outlined icon fit inside its slot.
 
 ### Matchup measurements
 

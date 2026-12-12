@@ -91,6 +91,13 @@ Requirements:
 - A side marked AI remains AI-controlled even when no trained model is found.
   In that case it uses fallback controls and displays `AI: None found`.
 
+### Defeated ships
+
+Keep defeated ships in their slots in both the ship picker and the battle
+fleet list. Draw the grayscale ship on grey with a one-pixel antialiased
+dark grey outline. The outline should be darker than the slot so the ship
+remains recognizable without a bright edge competing with living ships.
+
 ### Ship Selection Automation
 
 When a side is AI-controlled:
@@ -141,7 +148,8 @@ When a side is AI-controlled:
 - F1 pause must still work.
 - Escape/end-match must still work.
 - The battle can still be paused, resumed, and exited by the user.
-- The upper corners offer the same actions by mouse. Yellow Pause (F1)
+- Center the mouse controls horizontally at the top of their respective
+  sidebars, Pause on the left and Exit on the right. Yellow Pause (F1)
   becomes Resume (F1) when paused. Red Exit (Esc) opens the end-match
   dialog even while paused. Both buttons keep identical fixed dimensions
   and positions through label and interaction changes.

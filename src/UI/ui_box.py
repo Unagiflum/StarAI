@@ -426,7 +426,7 @@ class ShipSelectionFleet(Fleet):
         # Off when something covers the header's end, as a survivor's panel.
         self.show_player_name = True
 
-    def set_current_fleet(self, ships, slot_indices=None):
+    def set_current_fleet(self, ships, slot_indices=None, *, original_sprites=None):
         """Set the live totals and prepare defeated sprites once per round."""
         current_ships = [ship for ship in ships if ship.currently_alive]
         self.current_ship_count = len(current_ships)
@@ -437,10 +437,15 @@ class ShipSelectionFleet(Fleet):
         for ship, index in zip(ships, slot_indices):
             if ship.currently_alive:
                 continue
-            sprite = self.ships[index][0]
-            room = self.icon_size[0] - 2
-            if max(sprite.get_size()) > room:
-                sprite = pygame.transform.scale_by(sprite, room / max(sprite.get_size()))
+            sprite, name, _, rect = self.ships[index]
+            # Sample the original art so the outline gets smooth edges even
+            # when the living icon was scaled with nearest-neighbour sampling.
+            room = self.slot_rect(index).inflate(-2, -2)
+            size = rect.size if room.contains(rect) else rect.fit(room).size
+            if original_sprites is not None:
+                sprite = original_sprites[name]
+            if sprite.get_size() != size:
+                sprite = pygame.transform.smoothscale(sprite, size)
             self.defeated[index] = defeated_ship.outlined(sprite)
 
     def summary_label(self):

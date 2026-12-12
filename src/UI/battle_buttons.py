@@ -2,21 +2,23 @@
 
 import pygame
 
+import src.const as const
 from src.UI import ui
 from src.UI.training_cue import draw_training_cue
 
 
 BUTTON_SIZE = (190, 50)
-MARGIN = 20
+TOP_MARGIN = 20
 CUE_GAP = 8
 YELLOW = (255, 210, 30)
 RED = (190, 32, 36)
 
 
 def button_rects(width):
-    pause = pygame.Rect((MARGIN, MARGIN), BUTTON_SIZE)
+    pause = pygame.Rect((0, TOP_MARGIN), BUTTON_SIZE)
+    pause.centerx = const.SCREEN_LEFT // 2
     exit_rect = pause.copy()
-    exit_rect.right = width - MARGIN
+    exit_rect.right = width - pause.left
     return {pygame.K_F1: pause, pygame.K_ESCAPE: exit_rect}
 
 
