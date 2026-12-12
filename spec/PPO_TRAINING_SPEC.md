@@ -795,8 +795,8 @@ Decided 2026-12-06.
   fingerprint, and the game can fly it. The release manifest ships the
   source fingerprint so a pilot checked by that bundle can be released
   from the matching source. Without the stamp the executable's own hash
-  keeps its checks local. Otherwise the ship has no Default pilot, and Default falls back to
-  Coded. Pilots aren't compared with each other or with earlier Default
+  keeps its checks local. A ship that fails the release checks falls back
+  to Coded for Default. Pilots aren't compared with each other or with earlier Default
   pilots, which may have trained under other conditions; every check is
   against the baseline under the same fixed settings. Every copy is read
   back, and the choice is made from it; a pair that changed while it was

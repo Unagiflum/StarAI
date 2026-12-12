@@ -68,3 +68,48 @@ completed step and verification here. Leave packaging to its own schedule.
    including during the random-choice delay. It uses the confirmed roster
    directly and displays a warning on save failure. Menu keys, state,
    focus, fleet picker, match UI and battle names passed (172 tests).
+
+8. Complete. On 2026-12-12 all 1,733 tests passed under
+   `.venv\Scripts\python.exe -B -m unittest discover -s tests` with dummy
+   SDL video and audio. No user pilots were retrained or replaced. No
+   packaging or packaged smoke tests were run.
+
+## Additional verification
+
+A read-only check compared turn readiness with the next tick and the
+first available turn in 14,000 states, including cooldown changes, empty
+and full buckets, fractional credits and timers. All predictions agreed
+and no projection changed the ship. Off-slot projectile probes covered
+the nearest eight slots being full, a faster ninth or tenth shot, expiry,
+receding motion and an incoming shot across the arena boundary.
+
+### Paired pilot results
+
+These results compare the coded controller at `7e64a7c4` (before step 4)
+with `36d0c163` in the same current simulator. Only player 1's coded
+controller and its strategy, engine, observation view and threat logic
+varied. The opponent used the current controller throughout. The setup
+used `arena.apply_arena_settings` defaults, seeds 0 through 19, all four
+strong/weak combinations, rebirth and `deployment.measure(full=False)`.
+There were 80 paired deployments per matchup, or 1,280 fights total.
+
+The scores are equal-cell means of harm dealt per deployment. The
+interval is the paired 95% interval for the change from
+`deployment.compare`. The last column gives the 90th percentile of the
+longest quiet spell in frames, before and after.
+
+| Coded pilot | Opponent | Before | After | Change, 95% interval | Quiet frames |
+|---|---|---:|---:|---:|---:|
+| Utwig | Kzer-Za | 1.3472 | 1.4086 | −0.0272 to +0.1501 | 404 → 404 |
+| Earthling | Kzer-Za | 0.6580 | 0.7207 | −0.0719 to +0.1972 | 251 → 225 |
+| Earthling | Mycon | 0.2785 | 0.2918 | −0.0095 to +0.0361 | 590 → 572 |
+| Earthling | Orz | 0.4234 | 0.4470 | −0.0619 to +0.1091 | 303 → 285 |
+| Arilou | Kzer-Za | 0.9635 | 0.9664 | −0.0027 to +0.0084 | 637 → 637 |
+| Arilou | Orz | 0.0691 | 0.0845 | −0.0085 to +0.0393 | 273 → 273 |
+| Spathi | Melnorme | 0.2847 | 0.2847 | 0 to 0 | 168 → 168 |
+| Pkunk | Melnorme | 0.7942 | 0.7942 | 0 to 0 | 138 → 138 |
+
+All eight verdicts were ties. Each interval includes zero. The choice
+to keep the fixes rests on the reproducible control and scoring errors.
+This sample covers the listed matchups only. It cannot establish a
+roster-wide improvement.
