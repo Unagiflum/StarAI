@@ -1274,7 +1274,7 @@ class TrainingScreen:
     def _run_count(self, plan, ship) -> tuple[int, int | None]:
         progress = self.progress[ship]
         start = whole_turns(plan.start_of(ship, progress.iteration), plan.turn_iterations)
-        done = max(0, (progress.iteration if progress.copied else 0) - start)
+        done = max(0, self._trained_iterations(ship) - start)
         if plan.endless:
             return done, None
         return min(plan.run_length, done), plan.run_length
@@ -1283,8 +1283,7 @@ class TrainingScreen:
         progress = self.progress[ship]
         plan = self._plan()
         if ship in plan.ships:
-            done = progress.iteration if progress.copied else 0
-            return _count_text(done, plan.target(ship, progress.iteration))
+            return _count_text(self._trained_iterations(ship), plan.target(ship, progress.iteration))
         if progress.stage == "waiting":
             return None
         return f"{progress.iteration}"
@@ -1336,10 +1335,22 @@ class TrainingScreen:
         total = plan.exploiter_phases() * len(plan.ships) * EXPLOITER_ITERATIONS
         return max(0, total - counting.exploiter_iterations_left()), total
 
-    def _done(self):
-        """Each ship's iterations, counting none until its copy is made."""
+    def _trained_iterations(self, ship):
+        """``ship``'s iterations, counting none until its copy is made. The
+        ship training now counts each update as it is made, not when it is
+        saved: a turn's last is saved only after its check, and a pause
+        during the check drops it again."""
 
-        return {ship: progress.iteration if progress.copied else 0 for ship, progress in self.progress.items()}
+        progress = self.progress[ship]
+        saved = progress.iteration if progress.copied else 0
+        if self.current == (ship, MAIN) and self.session.trained_iteration is not None:
+            return max(saved, self.session.trained_iteration)
+        return saved
+
+    def _done(self):
+        """Each ship's iterations, as ``_trained_iterations`` counts them."""
+
+        return {ship: self._trained_iterations(ship) for ship in self.progress}
 
     def _totals(self):
         """The totals row: the run's iterations done and wanted, its ships'
@@ -1356,7 +1367,7 @@ class TrainingScreen:
         run = _count_text(
             sum(done for done, _length in counts), None if endless else sum(length for _done, length in counts)
         )
-        done = sum(self._done()[ship] for ship in ships)
+        done = sum(self._trained_iterations(ship) for ship in ships)
         wanted = None if endless else sum(plan.target(ship, self.progress[ship].iteration) for ship in ships)
         found = self._estimates(plan)
         remaining = sum(self.ship_remaining(ship, found[ship]) for ship in ships if ship in found)

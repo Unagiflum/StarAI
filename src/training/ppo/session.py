@@ -60,6 +60,7 @@ class TrainingSession:
         # the step under way's progress, (done, total): the status's own
         # count, or an exploiter iteration's fights.
         self.current: tuple[str, str] | None = None
+        self.trained_iteration: int | None = None
         self.turn_seconds = 0.0
         self.turn_began: float | None = None
         self.status: tuple | None = None
@@ -148,11 +149,14 @@ class TrainingSession:
             self.log(message.get("text", ""))
         elif kind == "turn":
             self.current = (message.get("ship"), message.get("role"))
+            self.trained_iteration = None
             self.turn_seconds = float(message.get("seconds") or 0.0)
             self.turn_began = time.time()
             self.status = None
             self.step = None
             self.exploiter_step_at = self.turn_began
+        elif kind == "trained":
+            self.trained_iteration = message["iteration"]
         elif kind == "status":
             status = (message.get("ship"), message.get("text"), message.get("done"), message.get("total"))
             if self.status is None or status[1:3] != self.status[1:3]:

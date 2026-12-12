@@ -866,6 +866,9 @@ class ShipTraining:
     ``status`` hears what it is doing, for the training screen: a word and,
     where there are steps, how many are done of how many (``"Panel", 340,
     1200``).
+
+    ``on_update`` hears the iteration reached as each update is made, before
+    the iteration's check (at the end of a turn) and its save.
     """
 
     def __init__(
@@ -879,6 +882,7 @@ class ShipTraining:
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
         status: Callable[[str, int | None, int | None], None] | None = None,
+        on_update: Callable[[int], None] | None = None,
         pace: PaceRule = DEFAULT_PACE,
         fight_frames: int = arena.DEFAULT_FRAMES,
     ):
@@ -895,6 +899,7 @@ class ShipTraining:
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.log = log
         self.status = status or (lambda text, done=None, total=None, **_: None)
+        self.on_update = on_update
         self.pool = pool
         self.role = role
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
@@ -1309,6 +1314,8 @@ class ShipTraining:
         )
         stats = self.learner.update(fights, iteration)
         self.state["iteration"] = iteration + 1
+        if self.on_update is not None:
+            self.on_update(self.iteration)
         record = {"iteration": iteration + 1, **asdict(stats), "fly_seconds": flown,
                   "learn_seconds": time.time() - began - flown}
         self.state["history"].append(record)

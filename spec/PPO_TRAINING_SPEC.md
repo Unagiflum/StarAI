@@ -413,6 +413,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     keeps its place, with room for 5 digits on each side, and both numbers
     are right-aligned, so every row's digits line up, the totals' included.
     Both counts start at their column's left, under the heading.
+  - An iteration counts in both columns, and in the totals, as soon as its
+    update is made (decided 2026-12-11), rather than when it is saved: a
+    turn's last iteration is saved only after its check, which showed it one
+    short for the whole check. A pause during the check drops that iteration,
+    and the counts fall back to the saved one when training stops.
   - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
     against the newer pool versions (D8), side by side.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering

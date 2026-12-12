@@ -27,6 +27,9 @@ Messages to the screen are dictionaries with a ``kind``:
 - ``status``: ``ship``, ``text`` and, where there are steps, ``done`` of
   ``total``: what the training is doing now.
 - ``progress``: ``ship``, ``stage``, ``iteration``.
+- ``trained``: ``ship``, ``iteration``: a main pilot's update is made. It
+  comes before the iteration is saved, which for a turn's last waits for
+  its check.
 - ``finished``: every scheduled ship reached its target.
 - ``stopped``: the process is about to end (``error`` set if it failed).
 """
@@ -199,6 +202,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             replace_existing=True,
             pool=opponent_pool,
             status=_status(messages, ship),
+            on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration),
             pace=schedule.pace,
             fight_frames=schedule.fight_frames,
         )

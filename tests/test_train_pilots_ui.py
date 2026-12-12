@@ -312,6 +312,32 @@ class TrainingScreenTests(unittest.TestCase):
         screen._poll()
         self.assertIsNone(screen.step_fraction())
 
+    def test_check_shows_the_trained_iteration_before_it_is_saved(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        plan = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=10, exploiters=False)
+        save_schedule(plan.start_run({"Yehat": 20}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 29)
+        process = screen.session.process = FakeProcess()
+        process.messages = [
+            {"kind": "turn", "ship": "Yehat", "role": "main"},
+            {"kind": "trained", "ship": "Yehat", "iteration": 30},
+            {"kind": "status", "ship": "Yehat", "text": "Checking", "done": 5, "total": 100},
+        ]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Checking 5/100")
+        self.assertEqual(screen._run_label("Yehat"), "10/10")
+        self.assertEqual(screen._iterations_label("Yehat"), "30/30")
+        totals = screen._totals()
+        self.assertEqual((totals["run"], totals["iterations"]), ("10/10", "30/30"))
+
+        # A pause during checking drops the unsaved update.
+        process.alive = False
+        with mock.patch.object(screen, "_refresh_progress"):
+            screen._poll()
+        self.assertEqual(screen._run_label("Yehat"), "9/10")
+
     def test_the_totals_add_the_run_ships_and_exploiters_times_and_time_left(self):
         from src.training.ppo.schedule import ShipProgress
 
@@ -1392,6 +1418,47 @@ class ServiceTests(unittest.TestCase):
                                None, lambda: False)
 
         self.assertEqual(lasts, [True])
+
+    def test_a_turn_tells_the_screen_of_each_update_as_it_is_made(self):
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import MAIN, Step
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        schedule_file = Path(directory.name) / "pilot_training.json"
+        save_schedule(Schedule(ships=("Yehat",), turn_iterations=10).start_run({"Yehat": 0}), schedule_file)
+
+        class Training:
+            stage, iteration, saved_at = "ppo", 0, None
+
+            def __init__(self, *args, on_update=None, **options):
+                self.on_update = on_update
+
+            def run(self, pool, **options):
+                # The turn's last update is reported before its check and save.
+                for iteration in (1, 2):
+                    self.iteration = iteration
+                    self.on_update(iteration)
+
+            def end_turn(self, pool, **options):
+                pass
+
+            def close(self):
+                pass
+
+        messages = queue.Queue()
+        with mock.patch.object(trainer, "ShipTraining", Training):
+            service._ship_turn(Step(MAIN, "Yehat", 2), schedule_file, None, None, None, lambda _: None,
+                               messages, lambda: False)
+
+        found = []
+        while not messages.empty():
+            found.append(messages.get())
+        self.assertEqual([message["kind"] for message in found], ["turn", "trained", "trained", "progress", "progress"])
+        self.assertEqual(found[1:3], [
+            {"kind": "trained", "ship": "Yehat", "iteration": 1},
+            {"kind": "trained", "ship": "Yehat", "iteration": 2},
+        ])
         self.assertEqual(load_schedule(schedule_file).next_index, 1)
 
     def test_turns_and_exploiters_train_under_the_schedules_pace_rule(self):

@@ -848,11 +848,16 @@ class PlayablePilotTests(TrainerTestCase):
         # Checks used to come every 10 iterations, whatever the turn (2026-12-05).
         training = self.trained(iteration=3)
         before = len(training.state["evaluations"])
+        events = []
+        training.on_update = events.append
+        training.checks.status = lambda label, done, total: events.append(label)
 
         training.run(FakeWorkers(net=0.25), target_iterations=5)
 
         self.assertEqual(training.iteration, 5)
         self.assertEqual(len(training.state["evaluations"]) - before, 1)
+        self.assertEqual([event for event in events if isinstance(event, int)], [4, 5])
+        self.assertLess(events.index(5), events.index("Checking"))
 
     def test_a_check_keeps_each_fight_but_the_pilots_metadata_does_not(self):
         training = self.trained(iteration=9)
