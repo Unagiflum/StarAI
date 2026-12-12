@@ -1,5 +1,14 @@
 # Repository workflow
 
+## Specifications
+
+- Consult the relevant active spec in `spec\` before changing behavior it
+  covers. Resolve any conflict with the spec before implementing the change.
+- If a change intentionally revises a requirement, update the spec in the
+  same change and explain why.
+- Track implementation updates in the corresponding `*_PROGRESS.md` file
+  under `spec\`, or in the spec itself if there is no separate progress file.
+
 ## Verification
 
 - Do not run PyInstaller, full application builds, archive creation, or packaged
