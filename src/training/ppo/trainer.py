@@ -505,6 +505,38 @@ def game_fingerprint() -> str:
     return _game_as_loaded()[0]
 
 
+@functools.cache
+def _bundled_source_fingerprint() -> str:
+    """The source tree used to build this executable, for portable checks."""
+    from src.training.release_pilots import MANIFEST_FILE
+
+    try:
+        manifest = read_json(Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE)
+    except EXPECTED_READ_ERRORS:
+        manifest = None
+    if isinstance(manifest, Mapping):
+        digest = manifest.get("source_fingerprint")
+        if isinstance(digest, str) and len(digest) == 64:
+            return digest
+    # Older bundles cannot prove equivalence with a source checkout.
+    return game_fingerprint()
+
+
+def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) -> str:
+    """Identity of a check, including the game and the ordered fight panel.
+
+    AI builds ship the source fingerprint in the existing release manifest.
+    This lets a pilot checked in that build qualify in the matching source
+    tree, whose local baseline cache has a different executable hash.
+    """
+    source = _bundled_source_fingerprint() if getattr(sys, "frozen", False) else game_fingerprint()
+    rules = (
+        source, HARM_VERSION, ship, tuple(seeds), bool(greedy), SHIP_TYPE_CATALOG_ORDER,
+        arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, arena.DEFAULT_FRAMES,
+    )
+    return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
+
+
 def game_changed() -> bool:
     """Whether the game on disk has changed since this process loaded it
     (``_game_as_loaded``), as when ``src`` is edited during a run. Its
@@ -707,6 +739,7 @@ class PilotChecks:
         return {
             "iteration": iteration,
             "harm": HARM_VERSION,
+            "fingerprint": evaluation_fingerprint(self.ship, seeds, greedy=greedy),
             "seeds": list(seeds),
             "pilot": summarize(rows),
             "baseline": summarize(base),
@@ -813,7 +846,12 @@ def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) 
     """The paired difference of ``result`` over the playable pilot's check,
     fight by fight, or None if they didn't fly the same fights."""
 
-    if list(champion.get("seeds", ())) != list(result.get("seeds", ())):
+    if (
+        not champion.get("fingerprint")
+        or champion["fingerprint"] != result.get("fingerprint")
+        or champion.get("harm") != result.get("harm")
+        or list(champion.get("seeds", ())) != list(result.get("seeds", ()))
+    ):
         return None
     theirs, mine = champion.get("nets"), result.get("nets")
     if not theirs or not mine or len(theirs) != len(mine):
@@ -1030,9 +1068,13 @@ class ShipTraining:
         if champion:
             # Scored under another harm, its margin shows blank until it is
             # checked again (``_recheck_playable``).
-            scored = champion.get("harm") == HARM_VERSION
+            scored = (
+                champion.get("harm") == HARM_VERSION
+                and champion.get("fingerprint") == evaluation_fingerprint(self.ship)
+            )
             playable = {
                 "iteration": int(champion["iteration"]),
+                "fingerprint": champion.get("fingerprint"),
                 "net_difference": champion.get("net_difference") if scored else None,
                 "net_half_width": champion.get("net_half_width") if scored else None,
             }
@@ -1108,10 +1150,8 @@ class ShipTraining:
         champion = self.state.get("champion")
         compared = playable_comparison(champion, result) if champion else None
         if champion and compared is None:
-            self.log(
-                f"{self.ship} {pilot_name(iteration)} flew other fights than the playable "
-                f"{pilot_name(champion['iteration'])}; it plays now"
-            )
+            self.log(f"{self.ship} keeps its playable pilot until the checks can be paired")
+            return False
         elif compared is not None:
             difference, half = compared
             # A tie plays the newer pilot; rounding mustn't make it a loss.
@@ -1128,6 +1168,7 @@ class ShipTraining:
         self.state["champion"] = {
             "iteration": iteration,
             "harm": result.get("harm"),
+            "fingerprint": result.get("fingerprint"),
             "pilot": pilot_arrays(pilot),
             "seeds": list(result.get("seeds", ())),
             "nets": list(result.get("nets", ())),
@@ -1137,19 +1178,26 @@ class ShipTraining:
         return True
 
     def _recheck_playable(self, pool) -> None:
-        """Check the playable pilot again if its fights were scored under
-        another harm (``HARM_VERSION``), so the next checked pilot is
-        compared with it like for like. It flies only then, as part of that
-        check, never just to refresh its margin."""
+        """Refresh missing or incompatible scores before pairing fights."""
 
         champion = self.state.get("champion")
-        if not champion or champion.get("harm") == HARM_VERSION:
+        if not champion:
+            return
+        same_harm = champion.get("harm") == HARM_VERSION
+        fights = len(EVALUATION_SEEDS) * len(arena.CELLS) * len(SHIP_TYPE_CATALOG_ORDER)
+        if (
+            same_harm
+            and champion.get("fingerprint") == evaluation_fingerprint(self.ship)
+            and tuple(champion.get("seeds", ())) == EVALUATION_SEEDS
+            and len(champion.get("nets", ())) == fights
+        ):
             return
         iteration = int(champion["iteration"])
         pilot = pilot_from_arrays(champion["pilot"])
         result = self.checks.evaluate_pilot(pool, self._pilot_file(pilot, "playable"), iteration=iteration)
         champion.update(
             harm=result["harm"],
+            fingerprint=result["fingerprint"],
             seeds=list(result.get("seeds", ())),
             nets=list(result.get("nets", ())),
             net_difference=result.get("net_difference"),
@@ -1157,7 +1205,7 @@ class ShipTraining:
         )
         self.log(
             f"{self.ship} {pilot_name(iteration)}, the playable pilot, checked again under "
-            f"the new harm: {result['net_difference']:+.3f} ±{result['net_half_width']:.3f} vs baseline"
+            f"the new {'evaluation rules' if same_harm else 'harm'}: {result['net_difference']:+.3f} ±{result['net_half_width']:.3f} vs baseline"
         )
 
     def _check_copy_for_play(self, pool) -> None:

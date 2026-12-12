@@ -82,6 +82,10 @@ def unreleasable(metadata: Any) -> str | None:
         return "no check has chosen it yet"
     if training.get("harm") != HARM_VERSION:
         return "it was checked under an earlier harm; train it on to check it again"
+    from src.training.ppo.trainer import evaluation_fingerprint
+
+    if training["playable"].get("fingerprint") != evaluation_fingerprint(metadata.get("ship")):
+        return "its check is missing or from a different game or evaluation panel"
     difference, half_width = _margin(training["playable"])
     if difference is None:
         return "its check has no result"
@@ -200,6 +204,8 @@ def release_pilots(
 
     from src.training.model_registry import model_paths
 
+    from src.training.ppo.trainer import game_fingerprint
+
     user_dir, release_dir = Path(user_dir), Path(release_dir)
     staging = release_dir.with_name(release_dir.name + ".new")
     shutil.rmtree(staging, ignore_errors=True)
@@ -224,6 +230,7 @@ def release_pilots(
             staging / MANIFEST_FILE,
             {
                 "created": time.time(),
+                "source_fingerprint": game_fingerprint(),
                 "pilots": [asdict(pilot) for pilot in released],
                 "coded": coded,
             },

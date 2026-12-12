@@ -31,7 +31,10 @@ def write_pilot(
     )
     training = {"method": "ppo", "harm": HARM_VERSION if harm is None else harm}
     if checked:
+        from src.training.ppo.trainer import evaluation_fingerprint
+
         training["playable"] = {
+            "fingerprint": evaluation_fingerprint(ship),
             "iteration": iteration,
             "net_difference": difference,
             "net_half_width": half_width,
@@ -121,6 +124,30 @@ class ReleasePilotsTests(unittest.TestCase):
             self.assertIn(reason, release.coded[ship])
             self.assertTrue(any(line.startswith(f"{ship} flies Coded: ") for line in self.lines), ship)
         self.assertEqual(self.manifest()["coded"]["Arilou"], release.coded["Arilou"])
+
+    def test_a_check_from_a_different_game_or_missing_fingerprint_cannot_release(self):
+        from src.training.release_pilots import unreleasable
+
+        _, path = write_pilot(self.user_dir, "Yehat")
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        playable = metadata["training"]["playable"]
+        self.assertIsNone(unreleasable(metadata))
+        playable["fingerprint"] = "different"
+        self.assertIn("different game", unreleasable(metadata))
+        del playable["fingerprint"]
+        self.assertIn("missing", unreleasable(metadata))
+
+    def test_bundled_source_stamp_matches_the_evaluating_source(self):
+        from src.training.ppo import trainer
+
+        self.release()
+        self.assertEqual(self.manifest()["source_fingerprint"], trainer.game_fingerprint())
+        with mock.patch.object(trainer.const, "DEFAULT_PILOTS_PATH", self.release_dir):
+            self.assertEqual(trainer._bundled_source_fingerprint.__wrapped__(), trainer.game_fingerprint())
+        normal = trainer.evaluation_fingerprint("Yehat")
+        self.assertNotEqual(normal, trainer.evaluation_fingerprint("Yehat", (1, 2)))
+        self.assertNotEqual(normal, trainer.evaluation_fingerprint("Yehat", greedy=False))
+        self.assertNotEqual(normal, trainer.evaluation_fingerprint("Orz"))
 
     def test_a_pilot_from_before_the_alphabetical_ship_order_is_not_released(self):
         _pth_path, metadata_path = write_pilot(self.user_dir, "Yehat")

@@ -806,7 +806,10 @@ def check(iteration, nets, seeds=(1000, 1001), harm=None):
 
     from src.training.harm import HARM_VERSION
 
+    from src.training.ppo.trainer import evaluation_fingerprint
+
     return {"iteration": iteration, "harm": HARM_VERSION if harm is None else harm,
+            "fingerprint": evaluation_fingerprint("Yehat", seeds),
             "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
             "net_difference": float(np.mean(nets)), "net_half_width": 0.1}
 
@@ -843,6 +846,29 @@ class PlayablePilotTests(TrainerTestCase):
         np.testing.assert_array_equal(self.played().layers[0][0], better.layers[0][0])
         # The schedule still reads the training's own progress.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, training.iteration)
+
+    def test_changed_or_unknown_game_rechecks_before_promotion(self):
+        from src.training.ppo import trainer
+
+        training = self.trained(iteration=9)
+        old = random_pilot(width=512, seed=8)
+        training.state["champion"] = None
+        training.consider_playable(check(5, [2.0] * 200), old)
+        workers = FakeWorkers(net=0.25)
+        for fingerprint in ("old-game", None):
+            champion = training.state["champion"]
+            champion["fingerprint"] = fingerprint
+            fresh = check(10, [2.5] * 200)
+            self.assertIsNone(trainer.playable_comparison(champion, fresh))
+            self.assertFalse(training.consider_playable(fresh, old))
+            workers.jobs.clear()
+            training._recheck_playable(workers)
+            self.assertEqual(champion["fingerprint"], fresh["fingerprint"])
+            self.assertEqual(len(champion["nets"]), 200)
+            self.assertTrue(any(getattr(job, "pilot_path", None) for job in workers.jobs))
+            workers.jobs.clear()
+            training._recheck_playable(workers)
+            self.assertFalse(workers.jobs)
 
     def test_a_turn_is_checked_once_at_its_end(self):
         # Checks used to come every 10 iterations, whatever the turn (2026-12-05).

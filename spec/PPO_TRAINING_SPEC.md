@@ -294,6 +294,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   200 fights to an iteration's 300, so short turns cost more: about a third
   more time at 2 per turn. Iterations per Turn therefore starts at 5 (about
   13% more); at 10 it costs what the old 10-iteration checks did.
+- From 2026-12-12 a checked pilot and the playable champion carry an
+  evaluation fingerprint. Identical seeds can yield different fights
+  after a change to mechanics or coded opponents. Bind the score to the
+  source fingerprint used for baseline caching, harm version, ship,
+  ordered opponents, cells, seeds, decision mode, delay and frame cap.
+  Before comparing pilots, recheck a champion with a missing or changed
+  fingerprint, outdated harm, different seeds or incomplete rows. Keep
+  the incumbent if a pair cannot be compared. Its previous margin is
+  withheld when saving until it has a matching check again.
 - The baseline's half of a check is kept (decided 2026-12-08). On the same
   seeds the baseline flies the same fights the same way, so its results are
   kept in `<models>/baseline_checks/<Ship>.json` under a fingerprint of the
@@ -782,8 +791,11 @@ Decided 2026-12-06.
   machine's User-Trained pilots. A ship's Default pilot is the pilot
   User-Trained flies (the one a check chose: `training.playable`) if that
   check clearly beat the baseline: the net harm difference less its
-  half-width is above zero, scored under the current harm, and the game can
-  fly it. Otherwise the ship has no Default pilot, and Default falls back to
+  half-width is above zero, scored under the current harm and evaluation
+  fingerprint, and the game can fly it. The release manifest ships the
+  source fingerprint so a pilot checked by that bundle can be released
+  from the matching source. Without the stamp the executable's own hash
+  keeps its checks local. Otherwise the ship has no Default pilot, and Default falls back to
   Coded. Pilots aren't compared with each other or with earlier Default
   pilots, which may have trained under other conditions; every check is
   against the baseline under the same fixed settings. Every copy is read

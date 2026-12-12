@@ -57,3 +57,9 @@ completed step and verification here. Leave packaging to its own schedule.
    checks for a quiet clock inside the actual pilot prefix. Deployment,
    deployment_pilot, battle_ai and pilot_network passed (83 tests), including
    live clock increments with saved schema 11, 12 and 13 models.
+
+6. Complete. Playable checks, champion state and release metadata share
+   an evaluation fingerprint. A source stamp in the existing pilot manifest
+   links a bundled trainer to its matching checkout. PPO league, PPO
+   training and release selection passed (96 tests). The manifest path
+   was exercised with temporary pilot files in source tests only.
