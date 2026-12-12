@@ -1,8 +1,8 @@
 """Frame-by-frame flight of one ship, as the battle simulation moves it.
 
 The baseline rules that look ahead (the planet and incoming shots) fly
-the ship forward with this model: one heading step every ``turn_wait + 1``
-frames, one thrust increment every ``thrust_wait + 1`` frames with the
+the ship forward with the battle's fine turn credits and one thrust
+increment every ``thrust_wait + 1`` frames with the
 simulation's speed caps, the planet's pull inside its well, a Verlet step
 and the speed limit. Positions and headings are in the frame of the ship at
 the start: ``x`` forward, ``y`` to the right, bearings clockwise from the
@@ -13,10 +13,13 @@ top speed along the nose, and thrust turns them about.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import lru_cache
 import math
 
 import src.const as const
 from src.training.baseline.ship_specs import PLANET_GRAVITY, PLANET_RADIUS, ShipSpec
+from src.turn_credits import accrue_turn_credits, available_turn_credits, spend_turn_credits
 
 
 def planet_gravity(x: float, y: float, distance: float, pull: float) -> tuple[float, float]:
@@ -56,9 +59,68 @@ def thrusted_velocity(
 
 
 def turn_step_degrees() -> float:
-    """Degrees one heading step turns the nose."""
+    """Nominal rotation per full cooldown, used for coarse horizons."""
 
     return float(const.TURN_ANGLE) * const.DIRECTIONS_MULTIPLIER
+
+
+@dataclass(frozen=True, slots=True)
+class FlightTiming:
+    credits: int = const.DIRECTIONS_MULTIPLIER
+    progress: int = 0
+    spend: int | None = None
+    held: int = 0
+    turn_timer: int = 0
+    thrust_timer: int = 0
+
+
+def turn_command(error: float, held: int, available: int) -> int:
+    """Release before a held turn would overshoot, then tap on the next tick."""
+    if abs(error) <= const.TURN_ANGLE / 2:
+        return 0
+    direction = 1 if error > 0 else -1
+    if held == direction and abs(error) < (available - 0.5) * const.TURN_ANGLE:
+        return 0
+    return direction
+
+
+class _Turn:
+    __slots__ = (
+        "turn_credit_capacity", "turn_credits", "turn_credit_progress",
+        "turn_spend_progress", "_turn_credit_cooldown", "held", "timer", "wait",
+    )
+
+    def __init__(self, wait: int, timing: FlightTiming):
+        self.wait = wait
+        self.turn_credit_capacity = const.DIRECTIONS_MULTIPLIER
+        self._turn_credit_cooldown = const.cooldown_frames(wait)
+        self.turn_credits = timing.credits
+        self.turn_credit_progress = timing.progress
+        self.turn_spend_progress = self._turn_credit_cooldown if timing.spend is None else timing.spend
+        self.held = timing.held
+        self.timer = timing.turn_timer
+
+    def advance(self, error: float | None) -> int:
+        if self.timer:
+            self.timer -= 1
+        if self.turn_credits < self.turn_credit_capacity or self.turn_spend_progress < self._turn_credit_cooldown:
+            accrue_turn_credits(self, self.wait)
+        available = 0 if self.timer else available_turn_credits(self)
+        direction = turn_command(error or 0.0, self.held, available)
+        request = available if direction == self.held else 1
+        self.held = direction
+        return direction * spend_turn_credits(self, request) if direction and available else 0
+
+
+@lru_cache(maxsize=4096)
+def turn_frames(steps: int, wait: int, timing: FlightTiming) -> int:
+    """Ticks until the nose reaches a signed number of fine steps."""
+    turn = _Turn(wait, timing)
+    frames = 0
+    while steps:
+        steps -= turn.advance(steps * const.TURN_ANGLE)
+        frames += 1
+    return frames
 
 
 class ShipFlight:
@@ -88,10 +150,8 @@ class ShipFlight:
         "_pull",
         "_gx",
         "_gy",
-        "_turn_step",
-        "_turn_period",
+        "_turn",
         "_thrust_period",
-        "_next_turn",
         "_next_thrust",
         "_drifting",
     )
@@ -104,6 +164,7 @@ class ShipFlight:
         *,
         planet: tuple[float, float] | None = None,
         drifting: bool = False,
+        timing: FlightTiming = FlightTiming(),
     ):
         self.spec = spec
         self.x, self.y = float(position[0]), float(position[1])
@@ -123,11 +184,9 @@ class ShipFlight:
             self._pull = (
                 const.GRAVITY_MULTIPLIER * PLANET_GRAVITY if spec.inertial else 0.0
             )
-        self._turn_step = turn_step_degrees()
-        self._turn_period = spec.turn_wait + 1
+        self._turn = _Turn(spec.turn_wait, timing)
         self._thrust_period = spec.thrust_wait + 1
-        self._next_turn = 0
-        self._next_thrust = 0
+        self._next_thrust = max(0, timing.thrust_timer - 1)
         self._drifting = bool(drifting)
         self._update_gravity_source()
         self._gx, self._gy = self._gravity()
@@ -190,14 +249,10 @@ class ShipFlight:
         if spec.constant_speed and thrust:
             # A fresh thrust press turns the ship about before it turns.
             self.nose = (self.nose + 360.0) % 360.0 - 180.0
-        if (
-            turn_error is not None
-            and frame >= self._next_turn
-            and abs(turn_error) > self._turn_step / 2.0
-        ):
-            nose = self.nose + math.copysign(self._turn_step, turn_error)
+        steps = self._turn.advance(turn_error)
+        if steps:
+            nose = self.nose + steps * const.TURN_ANGLE
             self.nose = (nose + 180.0) % 360.0 - 180.0
-            self._next_turn = frame + self._turn_period
         if hop > 0.0:
             radians = math.radians(self.nose)
             self.x -= math.cos(radians) * hop

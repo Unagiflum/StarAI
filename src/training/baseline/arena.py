@@ -44,7 +44,7 @@ from types import SimpleNamespace
 from typing import Iterable, Mapping, Sequence
 
 import src.const as const
-from src.training.baseline.behaviours import ShipBehaviour, ship_behaviour
+from src.training.baseline.behaviours import REENGAGE_AFTER, ShipBehaviour, ship_behaviour
 from src.training.baseline.strategies import (
     DEFAULT_VARIANT,
     STRATEGY_VARIANTS,
@@ -468,7 +468,7 @@ def run_match(
         HarmTracker,
     )
     from src.training.event_ledger import EVENT_CREW_CHANGED
-    from src.training.observation import build_observation_context, encode_observation
+    from src.training.observation import QUIET_CLOCK_ATTRIBUTE, build_observation_context, encode_observation
 
     simulation, ledger = new_arena_battle(match, rebirth=rebirth)
     given = dict(controllers or {})
@@ -485,6 +485,17 @@ def run_match(
     abandon = _abandon
     if on_step is not None:
         on_step(simulation)
+    # A deployment, copy recorder or training observer can already own a
+    # watch. Its initial snapshot writes the clock before the first decision.
+    watches = []
+    for player, ship in flown.items():
+        matchup = (ship.name, flown[3 - player].name)
+        if matchup in REENGAGE_AFTER and not hasattr(ship, QUIET_CLOCK_ATTRIBUTE):
+            from src.training.baseline.deployment import PressureWatch
+
+            watch = PressureWatch(player)
+            watch.snapshot(simulation)
+            watches.append(watch)
     for _ in range(frame_limit):
         if abandon is not None and flown_frames % ABANDON_CHECK_FRAMES == 0 and abandon.is_set():
             raise FightAbandoned()
@@ -523,6 +534,8 @@ def run_match(
         )
         event_start = len(ledger.events)
         simulation.step(actions=actions)
+        for watch in watches:
+            watch.on_step(simulation)
         if on_step is not None:
             on_step(simulation)
         events = ledger.events[event_start:]

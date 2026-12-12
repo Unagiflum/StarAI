@@ -73,11 +73,16 @@ class UnseenShotTests(unittest.TestCase):
         self.assertEqual(self.context(distance=5000.0).unseen_shots(), [])
 
     def test_rule_1_dodges_them_only_when_asked(self):
-        plain = self.context(distance=600.0)
+        # At 600 the fresh 5.625-degree tap leaves too little time to
+        # dodge. Give the ship enough runway to actually clear the shot.
+        plain = self.context(distance=700.0)
         self.assertFalse(plain.evade_threats())
-        dodging = self.context(distance=600.0)
+        dodging = self.context(distance=700.0)
         dodging.behaviour = replace(dodging.behaviour, dodge_unseen=True)
         self.assertTrue(dodging.evade_threats())
+        too_late = self.context(distance=600.0)
+        too_late.behaviour = dodging.behaviour
+        self.assertFalse(too_late.evade_threats())
 
 
 class ScreenCandidateTests(unittest.TestCase):

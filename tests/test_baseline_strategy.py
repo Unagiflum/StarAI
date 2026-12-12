@@ -195,6 +195,7 @@ class ControlPlanTests(unittest.TestCase):
 class TurningTests(unittest.TestCase):
     def _context(self, *, held_left=False, held_right=False):
         view = mock.Mock()
+        view.has_readiness = False
         view.me.held.side_effect = lambda control: (
             (control == "left" and held_left) or (control == "right" and held_right)
         )
@@ -356,6 +357,13 @@ def _rule_context(
     view.enemy_objects = tuple(enemy_objects)
     view.shield_bypassing_crew_loss = 0.0
     view.pending_shield_energy = 0.0
+    view.quiet_frames = 0
+    view.enemy_confusion_frames = 0
+    view.readiness.return_value = 0
+    view.has_readiness = False
+    view.me.limpets = 0
+    view.enemy_block.timer_seconds.return_value = 0.0
+    view.enemy_block.orz_turret_bearing = 0.0
     view.me.damage_shield_active = False
     view.enemy_block.battery = 10.0
     view.objects.side_effect = lambda group: tuple(

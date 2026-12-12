@@ -25,14 +25,18 @@ from src.training.contracts import (
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
     PERCEPTION_DELAY_INDEX,
+    QUIET_CLOCK_INDEX,
     READINESS_FIELDS,
     READINESS_INDEX,
     SELF_SHIP_BLOCK_OFFSET,
     SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_FIELDS,
     SHIP_TYPE_CATALOG_ORDER,
+    STATUS_INPUTS_INDEX,
+    STATUS_INPUTS_PER_SHIP,
     UNIT_ATTACK_DELAY_INDEX,
 )
+from src.training.observation import CONFUSION_FRAMES, QUIET_CLOCK_UNIT_FRAMES
 
 _SHIP_FIELD = {name: index for index, name in enumerate(SHIP_BLOCK_FIELDS)}
 _SLOT_FIELD = {name: index for index, name in enumerate(OBJECT_SLOT_FIELDS)}
@@ -289,9 +293,27 @@ class ObservationView:
         self._groups: dict[str, tuple[ObservedObject, ...]] = {}
 
     @property
+    def quiet_frames(self) -> int:
+        if len(self.values) <= QUIET_CLOCK_INDEX:
+            return 0
+        return round(float(self.values[QUIET_CLOCK_INDEX]) * QUIET_CLOCK_UNIT_FRAMES)
+
+    @property
+    def enemy_confusion_frames(self) -> int:
+        index = STATUS_INPUTS_INDEX + STATUS_INPUTS_PER_SHIP
+        return round(float(self.values[index]) * CONFUSION_FRAMES) if len(self.values) > index else 0
+
+    @property
+    def has_readiness(self) -> bool:
+        return len(self.values) >= READINESS_INDEX + 2 * len(READINESS_FIELDS)
+
+    def readiness(self, field: str, *, enemy: bool = False) -> float:
+        index = READINESS_INDEX + int(enemy) * len(READINESS_FIELDS) + READINESS_FIELDS.index(field)
+        return float(self.values[index]) if len(self.values) > index else 0.0
+
+    @property
     def pending_shield_energy(self) -> float:
-        index = READINESS_INDEX + READINESS_FIELDS.index("pending_shield_energy")
-        return float(self.values[index]) * 50.0 if len(self.values) > index else 0.0
+        return self.readiness("pending_shield_energy") * _CREW_SCALE
 
     @property
     def shield_bypassing_crew_loss(self) -> float:

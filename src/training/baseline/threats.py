@@ -20,7 +20,8 @@ import math
 from typing import Callable, Sequence
 
 import src.const as const
-from src.training.baseline.flight import ShipFlight, planet_gravity, turn_step_degrees
+from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+from src.training.baseline.flight import FlightTiming, ShipFlight, planet_gravity, turn_step_degrees
 from src.training.baseline.observation_view import ObservedObject, bearing_of
 from src.training.baseline.ship_specs import (
     PLANET_GRAVITY,
@@ -32,6 +33,49 @@ from src.training.baseline.ship_specs import (
 
 # A shot's own reach beyond the hull's: small shots are about this wide.
 THREAT_SIZE = 10.0
+# Approximate opaque half-widths measured on the eleven plasma masks.
+# A surviving hit shortens the timer, advancing the plasma to a later mask.
+PLASMA_RADII = (24, 28, 33, 39, 49, 60, 70, 76, 70, 56, 45)
+
+
+def threat_radius(obj: ObservedObject, enemy_name: str | None, frames: int = 0) -> float:
+    if obj.group == "enemy_ship":
+        return 45.0
+    if obj.group == "enemy_a1":
+        if enemy_name == "Mycon":
+            period = ABILITY_DEFINITIONS["MyconA1"].frame_delay
+            left = max(1, round(obj.remaining_seconds * const.FPS) - frames)
+            stage = max(0, len(PLASMA_RADII) - math.ceil(left / period))
+            return PLASMA_RADII[stage]
+        if enemy_name == "KohrAh":
+            return 39.0
+        if enemy_name == "Melnorme":
+            return 22.0 if obj.crew_effect >= -2 else 40.0
+        if enemy_name in ("Chenjesu", "Androsynth", "Orz", "Thraddash"):
+            return 15.0
+    return THREAT_SIZE
+
+
+def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, window: float) -> bool:
+    """Sweep through the time window, clipped to the shot's remaining life."""
+    if obj.expires:
+        window = min(window, obj.remaining_seconds * const.FPS)
+        if window <= 0:
+            return False
+    # A large plasma may already overlap the hull long before its centre
+    # reaches the nearest point. Allow it to expand during the approach.
+    reach = hull + threat_radius(obj, enemy_name)
+    if obj.distance <= reach:
+        return True
+    if obj.closing_speed <= 0.0:
+        return False
+    closest, _ = obj.closest_approach()
+    t = min(window, closest)
+    if enemy_name == "Mycon" and obj.group == "enemy_a1":
+        reach = max(reach, hull + threat_radius(obj, enemy_name, math.ceil(t)))
+    return math.hypot(obj.forward + obj.velocity_forward * t, obj.right + obj.velocity_right * t) <= reach
+
+
 # My shot destroys a threat when their swept centres pass this close, and a
 # beam when it passes this close to the threat's centre.
 SHOT_CONTACT = 20.0
@@ -79,6 +123,7 @@ class ThreatTrack:
     inertial: bool = False
     # Centre distance at which it hurts me when it hurts from afar.
     standoff: float = 0.0
+    radius: float = THREAT_SIZE
     # Positions of a straight threat, once flown: (frames, xs, ys).
     fixed_path: tuple[int, list[float], list[float]] | None = None
 
@@ -89,7 +134,7 @@ class ThreatTrack:
     def contact(self, hull_reach: float) -> float:
         """Centre distance at which this threat lands on a hull of ``hull_reach``."""
 
-        return max(hull_reach + THREAT_SIZE, self.standoff)
+        return max(hull_reach + self.radius, self.standoff)
 
 
 @dataclass(slots=True)
@@ -166,6 +211,7 @@ def threat_tracks(
                 turn_period=(weapon.turn_wait + 1) if homing and weapon is not None else 0,
                 inertial=bool(weapon is not None and weapon.inertial),
                 standoff=_STANDOFF_REACH.get(name, 0.0),
+                radius=threat_radius(obj, enemy_name),
             )
         )
     return tracks
@@ -259,6 +305,7 @@ def fly_move(
     *,
     planet: tuple[float, float] | None,
     recoil: tuple[float, float] | None = None,
+    timing: FlightTiming = FlightTiming(),
 ) -> tuple[FlownPath, list[int]]:
     """Fly ``frames`` frames under ``controller``.
 
@@ -268,7 +315,7 @@ def fly_move(
     Druuge cannon does. Returns the path and the frames fired on.
     """
 
-    flight = ShipFlight(spec, (0.0, 0.0), velocity, planet=planet)
+    flight = ShipFlight(spec, (0.0, 0.0), velocity, planet=planet, timing=timing)
     xs, ys = [0.0], [0.0]
     vxs, vys = [flight.vx], [flight.vy]
     noses = [0.0]

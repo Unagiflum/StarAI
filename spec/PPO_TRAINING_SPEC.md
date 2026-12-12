@@ -743,7 +743,10 @@ rule into training rather than rely on checks):
   flown by a pilot gets the training's event ledger and a watch
   (`battle_ai.PilotPressure`); the watch drops the events it has read. Every
   playable schema includes this clock, including legacy pilots with an input
-  wrapper. Coded pilots get no watch.
+  wrapper. As of the December 12 coded pilot review, coded tactics that
+  use the clock also get a watch in battle and on either side of an arena
+  fight. The teacher and its copy must see the same timing signal (see
+  CODED_PILOTS_SPEC.md). No model input or reward changes.
 - **The checks stay.** Every check against the baseline (after the copy and
   every 10 iterations) compares pace: each fight's longest spell without
   pressure, against the limit the pilot trains under. With the rule off the

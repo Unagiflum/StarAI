@@ -12,6 +12,7 @@ not fire anyway.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import cached_property
 import math
 import struct
 from typing import Callable
@@ -30,7 +31,9 @@ from src.training.baseline.behaviours import (
     WeaponUse,
     ship_behaviour,
 )
-from src.training.baseline.flight import ShipFlight, turn_step_degrees
+from src.training.baseline.flight import (
+    FlightTiming, ShipFlight, turn_command, turn_frames, turn_step_degrees,
+)
 from src.training.baseline.threats import (
     SHOT_CONTACT,
     THREAT_SIZE,
@@ -38,6 +41,7 @@ from src.training.baseline.threats import (
     ThreatTrack,
     inactive_unit,
     arrival_frames,
+    contact_soon,
     fly_move,
     judge_move,
     pass_frames,
@@ -468,9 +472,38 @@ class BaselineContext:
                 reach = max(reach, weapon.range)
         return reach
 
-    @property
+    @cached_property
     def spec(self) -> ShipSpec:
-        return ship_spec(self.ship_name, self.form)
+        spec = ship_spec(self.ship_name, self.form)
+        if not self.me.limpets:
+            return spec
+        return replace(
+            spec, max_thrust=self.me.max_thrust,
+            thrust_increment=self.me.raw("thrust_increment") * 10,
+            thrust_wait=round(self.me.raw("thrust_wait") * const.FPS),
+            turn_wait=round(self.me.turn_wait),
+        )
+
+    @cached_property
+    def timing(self) -> FlightTiming:
+        timers = dict(
+            held=_held_turn_state(self.view),
+            turn_timer=round(self.me.timer_seconds("turn_timer") * const.FPS),
+            thrust_timer=round(self.me.timer_seconds("thrust_timer") * const.FPS),
+        )
+        if not self.view.has_readiness:
+            return FlightTiming(**timers)
+        period = const.cooldown_frames(self.spec.turn_wait)
+        return FlightTiming(
+            credits=round(self.view.readiness("turn_credits") * const.DIRECTIONS_MULTIPLIER),
+            progress=round(self.view.readiness("turn_credit_progress") * period),
+            spend=round(self.view.readiness("turn_spend_progress") * period),
+            **timers,
+        )
+
+    @cached_property
+    def next_turn_steps(self) -> int:
+        return round(self.view.readiness("turn_steps_next_frame") * const.DIRECTIONS_MULTIPLIER)
 
     def weapon(self, action: int) -> WeaponSpec:
         return weapon_spec(self.ship_name, int(action), self.form)
@@ -487,11 +520,10 @@ class BaselineContext:
     def imminent(self, obj: ObservedObject, seconds: float) -> bool:
         """Whether ``obj`` will touch me within ``seconds`` plus one decision."""
 
-        if obj.distance <= COLLISION_MARGIN:
-            return True
-        frames, miss = obj.closest_approach()
         window = float(seconds) * const.FPS + self.span_frames
-        return 0.0 <= frames <= window and miss <= COLLISION_MARGIN
+        # Leave room to slide across the incoming path before it arrives.
+        hull = max(50.0, self.spec.shot_reach) if self.ship_name == "Supox" else self.spec.shot_reach
+        return contact_soon(obj, self.enemy_name, hull, window)
 
     def threats(self) -> tuple[ObservedObject, ...]:
         """Enemy objects, plus the enemy hull when it is a blazer."""
@@ -518,6 +550,10 @@ class BaselineContext:
 
     def shield_needed(self, seconds: float, *, on_crew_loss: bool) -> bool:
         """Would the shield repel an incoming boarder or absorb a hit?"""
+        # Yehat pays for the full duration with each press. Utwig has to
+        # keep holding its shield, even during a paid cycle.
+        if self.ship_name == "Yehat" and self.me.damage_shield_active:
+            return False
         if on_crew_loss and self.crew_dropped():
             lost = self.memory.previous_crew - self.me.crew
             bypassed = self.view.shield_bypassing_crew_loss - self.memory.previous_bypass_loss
@@ -929,6 +965,8 @@ class BaselineContext:
         """Turn command that brings the nose to ``bearing`` without overshoot."""
 
         bearing = wrap_degrees(bearing)
+        if self.view.has_readiness:
+            return turn_command(bearing, _held_turn_state(self.view), self.next_turn_steps)
         tolerance = max(float(const.TURN_ANGLE) / 2.0, self.memory.tap_degrees / 2.0)
         if abs(bearing) <= tolerance:
             return TURN_NONE
@@ -1055,7 +1093,7 @@ class BaselineContext:
         for sign in (1, -1):
             for index, offset in enumerate(PLANET_ESCAPE_OFFSETS):
                 result = simulate_planet_pass(
-                    position, velocity, frames, spec, escape=(sign, offset)
+                    position, velocity, frames, spec, escape=(sign, offset), timing=self.timing
                 )
                 heading = wrap_degrees(planet.bearing + sign * offset)
                 # Ties go to the heading the nose reaches soonest.
@@ -1110,7 +1148,7 @@ class BaselineContext:
             if previous is not None:
                 self.memory.touched_sides.add(key)
             return False
-        step = turn_step_degrees()
+        step = const.TURN_ANGLE if self.view.has_readiness else turn_step_degrees()
 
         def blocked(heading: float, reach: float = reach) -> bool:
             return heading_meets_planet(planet, heading, reach, spec)
@@ -1147,6 +1185,9 @@ class BaselineContext:
             self.plan.bearing = heading
             changed = True
         turned = {TURN_LEFT: -step, TURN_RIGHT: step}.get(self.plan.turn, 0.0)
+        if self.view.has_readiness:
+            held = self.timing.held == self.plan.turn
+            turned *= self.next_turn_steps if held else min(1, self.next_turn_steps)
         near = PLANET_SKIRT_THRUST_FRAMES * spec.max_thrust
         if blocked(0.0, near) or blocked(turned, near):
             self.plan.thrust = False
@@ -1192,7 +1233,7 @@ class BaselineContext:
                 enemy_form=self.enemy_form,
             )
             if straight_line_danger(
-                track, EVADE_HORIZON_FRAMES, reach + THREAT_SIZE + EVADE_PATH_SLACK
+                track, EVADE_HORIZON_FRAMES, reach + track.radius + EVADE_PATH_SLACK
             )
         ]
         stopped = self.stopped_threats(tracks)
@@ -1219,6 +1260,7 @@ class BaselineContext:
                 frames,
                 controller,
                 planet=planet_centre,
+                timing=self.timing,
                 recoil=kwargs.pop("recoil", None),
             )
             return path, judge_move(tracks, path, reach, planet=planet_centre, **kwargs)
@@ -1300,35 +1342,51 @@ class BaselineContext:
         return claim()
 
     def unseen_shots(self) -> list[ObservedObject]:
-        """Straight shots the opponent may have fired along its nose that
-        the perception delay still hides: one just fired, one fired as long
-        ago as the delay. Only while closing on it within its weapon 1's
-        reach (a straight projectile); rule 1 weighs them as it does seen
-        ones, so they matter only when its nose is on my path."""
+        """Infer possible straight shots from visible ship state alone.
+
+        A running cooldown dates a recent launch. For a ready gun consider
+        a new shot and an older one only if it could already have reloaded.
+        """
 
         enemy = self.enemy
-        if enemy is None or enemy.closing_speed <= 0.0 or self.enemy_name is None:
+        if enemy is None or self.enemy_name is None:
             return []
         weapon = weapon_spec(self.enemy_name, 1, self.enemy_form)
         if weapon.kind != "projectile" or weapon.tracking or weapon.speed <= 0.0 or weapon.damage <= 0.0:
             return []
-        if enemy.distance > weapon.range + TYPICAL_HULL_RADIUS:
+        delay = self.view.perception_delay
+        if delay <= 0 or enemy.distance > weapon.range + TYPICAL_HULL_RADIUS:
             return []
+        block = self.enemy_block
+        timer = round(block.timer_seconds("a1_timer") * const.FPS)
+        period = const.cooldown_frames(SHIP_DEFINITIONS[self.enemy_name].a1_wait)
+        if timer:
+            age = max(0, period - timer)
+            if age >= delay:
+                return []
+            ages = [age + 1]
+        else:
+            if enemy.closing_speed <= 0 or block.battery < ship_spec(self.enemy_name, self.enemy_form).a1_cost:
+                return []
+            ages = [0, delay] if period < delay else [0]
         own_forward, own_right = self.me.velocity_forward, self.me.velocity_right
         enemy_forward = enemy.velocity_forward + own_forward
         enemy_right = enemy.velocity_right + own_right
-        nose = self.enemy_block.heading - self.me.heading
-        delay = max(0, self.view.perception_delay)
+        nose = block.heading - self.me.heading
+        if self.enemy_name == "Orz":
+            nose += block.orz_turret_bearing
         shots = []
         for gun in sorted(set(weapon.gun_directions)):
             radians = math.radians(nose + gun)
             vx = weapon.speed * math.cos(radians) + weapon.parent_velocity * enemy_forward - own_forward
             vy = weapon.speed * math.sin(radians) + weapon.parent_velocity * enemy_right - own_right
-            for age in sorted({0, delay}):
+            for age in ages:
                 life = weapon.life_frames - age
                 if life <= 0.0:
                     continue
-                x, y = enemy.forward + vx * age, enemy.right + vy * age
+                # Rewind the launch platform, then advance the projectile.
+                x = enemy.forward + (vx - enemy.velocity_forward) * age
+                y = enemy.right + (vy - enemy.velocity_right) * age
                 distance = max(math.hypot(x, y), 1e-6)
                 shots.append(ObservedObject(
                     group="enemy_a1", distance=distance, bearing=math.degrees(math.atan2(y, x)),
@@ -1451,13 +1509,11 @@ class BaselineContext:
     def turn_seconds(self, bearing: float) -> float:
         """Seconds the nose takes to turn to ``bearing``."""
 
-        fine = float(const.TURN_ANGLE)
-        step = fine * const.DIRECTIONS_MULTIPLIER
-        steps = math.ceil(max(0.0, abs(float(bearing)) - fine / 2.0) / step)
-        if steps <= 0:
-            return 0.0
-        frames = (steps - 1) * (self.spec.turn_wait + 1) + 1
-        return frames / float(const.FPS)
+        return self._turn_frames(bearing) / const.FPS
+
+    def _turn_frames(self, bearing: float) -> int:
+        steps = round(wrap_degrees(bearing) / const.TURN_ANGLE)
+        return turn_frames(steps, self.spec.turn_wait, self.timing)
 
     def _evade_coast(self) -> bool:
         self.plan.claim_turn(TURN_NONE)
@@ -1476,7 +1532,7 @@ class BaselineContext:
         ):
             return []
         held_value = self.held_shot_value()
-        ready_frame = int(math.ceil(max(0.0, self.me.timer_seconds("a1_timer")) * const.FPS))
+        ready_frame = self._ready_frame(1)
         if self.ship_name == "Melnorme":
             # The shot is the charge, flown on release at its current damage.
             charge = self.held_shot() if held_value is not None else None
@@ -1493,8 +1549,6 @@ class BaselineContext:
         forgone = held_value or 0.0
         recoil = DRUUGE_RECOIL if self.ship_name == "Druuge" else None
         fine = float(const.TURN_ANGLE)
-        step = float(const.TURN_ANGLE) * const.DIRECTIONS_MULTIPLIER
-        period = self.spec.turn_wait + 1
         guns = self._gun_offsets(1)
         own_heading = self.me.heading
         options = []
@@ -1506,8 +1560,7 @@ class BaselineContext:
                 continue
             gun = min(guns, key=lambda offset: abs(wrap_degrees(aim - offset)))
             error = wrap_degrees(aim - gun)
-            turns = int(math.ceil(max(0.0, abs(error) - fine / 2.0) / step))
-            fire_frame = max(ready_frame, (turns - 1) * period + 1 if turns else 0)
+            fire_frame = max(ready_frame, self._turn_frames(error))
             if fire_frame >= len(coast_path.xs) - 1:
                 continue
             refined = _lead_bearing(track, coast_path, weapon, fire_frame)
@@ -1517,11 +1570,13 @@ class BaselineContext:
             # The nose can only point along the ship's own heading steps.
             absolute = round((own_heading + error) / fine) * fine
             nose = wrap_degrees(absolute - own_heading)
+            fire_frame = max(fire_frame, self._turn_frames(nose))
+            if fire_frame >= len(coast_path.xs) - 1:
+                continue
             direction = nose + gun
 
             def controller(flight, nose=nose, fire_frame=fire_frame):
                 if flight.frame == fire_frame:
-                    flight.nose = nose
                     return None, False, True
                 if flight.frame < fire_frame:
                     return flight.steering_toward(nose), False, False
@@ -1555,9 +1610,7 @@ class BaselineContext:
 
         weapon = self.weapon(1)
         turret = self.me.orz_turret_bearing
-        turret_ready = int(
-            math.ceil(max(0.0, self.me.timer_seconds("a2_timer")) * const.FPS)
-        )
+        turret_ready = self._ready_frame(2)
         cost = EVADE_SHOT_COST * self.spec.a1_cost / max(1.0, self.me.max_battery)
         options = []
         for index, track in enumerate(tracks):
@@ -1605,11 +1658,15 @@ class BaselineContext:
             )
         return options
 
+    def _ready_frame(self, action: int) -> int:
+        """Timers tick before controls, so a remaining tick permits firing now."""
+        return max(0, round(self.me.timer_seconds(f"a{action}_timer") * const.FPS) - 1)
+
     def _turret_shoot_down(self, bearing: float) -> bool:
         self.plan.claim_thrust(False)
         if self.turn_turret(bearing):
             self.plan.claim_turn(TURN_NONE)
-            if self.me.a1_ready:
+            if self._ready_frame(1) == 0:
                 self.a1(True)
                 self.a2(False)
         return True
@@ -1625,9 +1682,9 @@ class BaselineContext:
         if self.ship_name in HELD_WEAPON_SHIPS:
             # A held crystal or saw is let go first; A1 stays released until
             # the nose is on, so nothing else fires it early.
-            self.a1(aligned and self.me.a1_ready and not self.held("a1"))
+            self.a1(aligned and self._ready_frame(1) == 0 and not self.held("a1"))
             return True
-        if aligned and self.me.a1_ready:
+        if aligned and self._ready_frame(1) == 0:
             self.a1(True)
             if self.ship_name == "Orz":
                 # Weapon 1 with weapon 2 launches a marine instead.
@@ -2060,6 +2117,17 @@ class BaselineContext:
                 threatened = self.imminent_threat(use.threat_seconds) is not None or (
                     use.on_crew_loss and self.crew_dropped()
                 )
+                if (
+                    not threatened and self.ship_name == "Arilou"
+                    and self.enemy_name in ("Orz", "Thraddash")
+                    and self.enemy_block.timer_seconds("a1_timer") > 0
+                ):
+                    # A teleport cancels the entire turn. Require evidence
+                    # of a launch and a projected hit in the next two ticks.
+                    threatened = any(
+                        contact_soon(shot, self.enemy_name, self.spec.shot_reach, 2)
+                        for shot in self.unseen_shots()
+                    )
             if not threatened:
                 return False
         else:
@@ -2142,9 +2210,10 @@ def heading_meets_planet(
 
 
 def turn_about_frames(spec: ShipSpec) -> int:
-    """Frames the ship takes to turn its nose 180 degrees, as
-    ``flight.ShipFlight`` turns it: the first step at once, then one every
-    ``turn_wait + 1`` frames."""
+    """Nominal half-turn used to size the fixed observation horizon.
+
+    Keep this independent of the pilot's live turn credit phase.
+    """
 
     steps = math.ceil(180.0 / turn_step_degrees() - 1e-9)
     return (steps - 1) * (spec.turn_wait + 1) + 1
@@ -2303,6 +2372,7 @@ def simulate_planet_pass(
     frames: int,
     spec: ShipSpec,
     escape: tuple[int, float] | None = None,
+    timing: FlightTiming = FlightTiming(),
 ) -> PlanetPass:
     """Fly the ship past the planet for up to ``frames`` frames.
 
@@ -2317,7 +2387,7 @@ def simulate_planet_pass(
     """
 
     flight = ShipFlight(
-        spec, position, velocity, planet=(0.0, 0.0), drifting=escape is None
+        spec, position, velocity, planet=(0.0, 0.0), drifting=escape is None, timing=timing
     )
     contact = planet_contact_distance(spec)
     closest = flight.planet_distance

@@ -166,10 +166,18 @@ class BaselineBattleController:
         self._controller = None
         self._ship = None
 
+    @staticmethod
+    def needs_clock(ship, enemy) -> bool:
+        from src.training.baseline.behaviours import REENGAGE_AFTER
+
+        return (getattr(ship, "name", None), getattr(enemy, "name", None)) in REENGAGE_AFTER
+
     def actions_for_frame(self, simulation) -> dict[str, bool]:
         from src.training.baseline import BaselineController
 
         self_ship, enemy_ship = _ships_for_player(simulation, self.player)
+        if self.needs_clock(self_ship, enemy_ship):
+            PilotPressure.of(simulation).update(simulation, self.player)
         ship_name = str(getattr(self_ship, "name", ""))
         if self._controller is None or self._controller.ship_name != ship_name:
             self._controller = BaselineController(ship_name)
@@ -256,7 +264,9 @@ class BattleAIManager:
         for player, controller in self._controllers.items():
             ship, enemy = _ships_for_player(simulation, player)
             if getattr(ship, "entry_frames_left", 0) or not getattr(ship, "currently_alive", True):
-                if getattr(controller, "reads_quiet_clock", False):
+                if getattr(controller, "reads_quiet_clock", False) or (
+                    isinstance(controller, BaselineBattleController) and controller.needs_clock(ship, enemy)
+                ):
                     PilotPressure.of(simulation).update(simulation, player)
                 continue
             try:

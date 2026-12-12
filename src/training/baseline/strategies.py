@@ -8,6 +8,7 @@ After the strategy, the last rule builds speed for a ship nothing moves.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 from typing import Callable
 
@@ -17,6 +18,7 @@ from src.training.baseline.engine import (
     APPROACH_ANGLE_OFFSET,
     AVOID_ANGLE_OFFSET,
     CHMMR_LASER_RANGE,
+    DRUUGE_RECOIL,
     ILWRATH_FLAME_REACH,
     PERPENDICULAR_AWAY_OFFSET,
     ORZ_TURRET_STEP,
@@ -33,7 +35,8 @@ from src.training.baseline.engine import (
     _smallest_positive_root,
     fire_gate_open,
 )
-from src.training.baseline.behaviours import ARILOU_TELEPORT_SECONDS, SHIP_BEHAVIOURS
+from src.training.baseline.behaviours import ARILOU_TELEPORT_SECONDS, REENGAGE_AFTER, SHIP_BEHAVIOURS
+from src.training.baseline.flight import thrusted_velocity
 from src.training.baseline.observation_view import ObservedObject, bearing_of, wrap_degrees
 from src.training.baseline.ship_specs import (
     FORM_BASE,
@@ -505,6 +508,9 @@ def _chmmr_tractor_helps(ctx: BaselineContext) -> bool:
         return False
     if ctx.distance <= ctx.weapon(1).range + CHMMR_TRACTOR_ESCAPE_MARGIN:
         return enemy.closing_speed < 0.0
+    if ctx.enemy_name == "Thraddash" and ctx.enemy_block.battery < 5:
+        # Start pulling earlier when it can only sustain a short burn.
+        return ctx.distance < 2000
     return ctx.distance <= CHMMR_TRACTOR_FAR
 
 
@@ -1765,6 +1771,30 @@ def _umgah_pass_sign(ctx: BaselineContext) -> int:
     return -1 if facing > 0.0 else 1
 
 
+def _umgah_druuge_pass(ctx: BaselineContext, enemy: ObservedObject) -> ObservedObject:
+    """Lead the Mauler by the time to hop past it. A hop loses our drift."""
+    vx = enemy.velocity_forward + ctx.me.velocity_forward
+    vy = enemy.velocity_right + ctx.me.velocity_right
+    block = ctx.enemy_block
+    if (
+        block.timer_seconds("a1_timer") <= 1 / const.FPS
+        and block.battery >= ship_spec("Druuge").a1_cost
+        and block.opponent_bearing is not None and abs(block.opponent_bearing) <= 10
+        and enemy.distance <= weapon_spec("Druuge", 1).range
+    ):
+        angle = math.radians(block.heading - ctx.me.heading)
+        vx, vy = thrusted_velocity(
+            vx, vy, -math.cos(angle), -math.sin(angle), *DRUUGE_RECOIL, inside_well=False
+        )
+    hops = min(math.ceil(enemy.distance / UMGAH_HOP_DISTANCE), int(ctx.me.battery))
+    frames = max(0, hops - 1) * UMGAH_HOP_FRAMES
+    x, y = enemy.forward + vx * frames, enemy.right + vy * frames
+    return replace(
+        enemy, forward=x, right=y, distance=math.hypot(x, y), bearing=bearing_of(x, y),
+        velocity_forward=0.0, velocity_right=0.0,
+    )
+
+
 def _umgah_tail_heading(ctx: BaselineContext, enemy) -> float:
     """Nose bearing that points the tail just beside the opponent."""
 
@@ -1849,6 +1879,14 @@ def umgah(
     if ctx.enemy_name == "Chmmr":
         _umgah_vs_chmmr(ctx)
         return
+    if ctx.enemy_name == "Earthling" and (
+        ctx.me.crew > math.ceil(ctx.me.max_crew / 4)
+        or ctx.enemy_block.crew <= math.ceil(ctx.enemy_block.max_crew / 4)
+    ):
+        # The direct run catches the Cruiser before it gets away. When
+        # badly damaged against a healthy Cruiser, keep the screened path.
+        umgah_hop_in(ctx)
+        return
     recharging = _umgah_recharging(ctx)
     _umgah_dodge(ctx)
     if any(item.distance <= UMGAH_HOSTILE_RANGE for item in ctx.view.enemy_objects):
@@ -1875,6 +1913,17 @@ def umgah(
         ctx.point_at_opponent()
         ctx.plan.claim_thrust(False)
         return
+    if ctx.enemy_name == "Druuge":
+        enemy = _umgah_druuge_pass(ctx, enemy)
+        if _stalled(ctx) and not recharging and enemy.forward < 0:
+            # A retreating Mauler may never be inside a single full run.
+            # Spend part of the battery to close and line up again.
+            heading = _umgah_tail_heading(ctx, enemy)
+            if abs(heading) <= UMGAH_HOP_ALIGN_TOLERANCE and _umgah_path_clear(ctx, 2):
+                ctx.point_at(heading)
+                ctx.plan.claim_thrust(False)
+                ctx.a2(True)
+                return
     beyond = ctx.distance > run_max_distance and not ctx.memory.values.get("umgah_running", False)
     if beyond and close_in and not recharging:
         ctx.approach_opponent()
@@ -2310,6 +2359,19 @@ def _androsynth_blazer(ctx: BaselineContext) -> None:
     it, else where the opponent will be)."""
 
     battery = ctx.me.battery_fraction
+    if ctx.enemy_name == "Druuge":
+        if ctx.me.androsynth_blazer:
+            ctx.steer(ctx.intercept_heading())
+        elif battery >= 0.80 and ctx.distance < 2400:
+            ctx.a1(False)
+            ctx.a2(True)
+        else:
+            # Close through the Mauler's recoil before committing to a
+            # ram. One bubble at a time leaves energy for the intercept.
+            ctx.approach_opponent()
+            if ctx.view.friendly_a1_objects:
+                ctx.a1(False)
+        return
     if ctx.me.androsynth_blazer:
         if battery > 0.10:
             if ctx.enemy_name in ANDROSYNTH_STRAIGHT_RAM_OPPONENTS:
@@ -2474,6 +2536,12 @@ def _earthling_nuke(ctx: BaselineContext) -> None:
     enemy = ctx.enemy
     if enemy is None:
         return
+    if ctx.enemy_name == "Androsynth" and ctx.enemy_block.androsynth_blazer:
+        if enemy.distance <= EARTHLING_NUKE_MIN_DISTANCE:
+            ctx.steer(ctx.side("comet", enemy.bearing, 110.0))
+            return
+        if enemy.closing_speed > 0 and (not ctx.me.a1_ready or ctx.me.battery < ctx.spec.a1_cost):
+            ctx.steer(ctx.side("comet", enemy.bearing, 110.0))
     can_nuke = (
         ctx.me.battery >= ctx.spec.a1_cost
         and ctx.me.a1_ready
@@ -2615,10 +2683,64 @@ def _mmrnmrhm_attack(ctx: BaselineContext) -> None:
         ctx.approach_opponent()
 
 
-def _melnorme_charge(ctx: BaselineContext) -> None:
-    """Special: keep a shot charging, and release it on target in range."""
+# Only spend a setup turn when disabling the secondary improves the follow-up.
+CONFUSION_TARGETS = frozenset({"Yehat", "Utwig", "Thraddash"})
 
+
+def _melnorme_pulse_bearing(ctx: BaselineContext) -> float:
+    """Lead in the moving launcher's frame, allowing for the muzzle."""
+    enemy = ctx.enemy
+    vx, vy = enemy.velocity_forward, enemy.velocity_right
+    x, y = enemy.forward, enemy.right
+    speed = ctx.weapon(2).speed
+    # Forward distance to the pulse centre at launch with battle assets.
+    forward = 92.5
+    flight = _smallest_positive_root(
+        vx * vx + vy * vy - speed * speed,
+        2 * (x * vx + y * vy - forward * speed),
+        x * x + y * y - forward * forward,
+    )
+    if flight is None:
+        return enemy.bearing
+    return bearing_of(x + vx * flight, y + vy * flight)
+
+
+def _melnorme_charge(ctx: BaselineContext) -> None:
+    """Set up the primary with confusion against a usable defence."""
     charging = ctx.held("a1")
+    if ctx.enemy_name in CONFUSION_TARGETS:
+        block = ctx.enemy_block
+        shield = ctx.enemy_name in ("Yehat", "Utwig")
+        active = shield and block.damage_shield_active
+        can_defend = active or block.battery >= ship_spec(ctx.enemy_name).a2_cost
+        # The enemy's status timer confirms a hit. An A2 in flight can
+        # still miss or be destroyed. A held A1 prevents energy recovery.
+        confused = ctx.view.enemy_confusion_frames > math.ceil(ctx.distance / ctx.weapon(1).speed)
+        pending = bool(ctx.view.objects("friendly_non_a1"))
+        setup = can_defend and not confused and not _stalled(ctx)
+        ready = ctx.me.battery >= ctx.spec.a2_cost and ctx.me.a2_ready
+        if setup and not pending and ready and ctx.in_range(1):
+            # The pulse carries our velocity. Lead using relative motion.
+            heading = _melnorme_pulse_bearing(ctx)
+            ctx.point_at(heading)
+            ctx.a2(abs(heading) <= const.TURN_ANGLE / 2)
+            ctx.a1(
+                ctx.view.readiness("held_charge") > 0
+                or ctx.me.battery >= ctx.spec.a2_cost + ctx.spec.a1_cost
+            )
+            return
+        ctx.a2(False)
+        if active or (pending and not confused):
+            ctx.a1(True)
+            return
+        # A missed pulse must not lock us into an endless charge. Spend
+        # a strong shot, take a close pass or finish a vulnerable target.
+        if shield and setup:
+            charge = ctx.view.readiness("held_charge")
+            level = int(charge * 3)
+            if 0.1 <= charge and level < 2 and block.crew > (2 << level) and ctx.distance >= 700:
+                ctx.a1(True)
+                return
     if charging and ctx.in_range(1) and ctx.pointing(1):
         ctx.a1(False)
     ctx.a1(True)
@@ -3111,12 +3233,78 @@ def idle(ctx: BaselineContext) -> None:
             rule(ctx)
 
 
+def _stalled(ctx: BaselineContext) -> bool:
+    seconds = REENGAGE_AFTER.get((ctx.ship_name, ctx.enemy_name))
+    return seconds is not None and ctx.view.quiet_frames >= seconds * const.FPS
+
+
+def _resume_pursuit(ctx: BaselineContext) -> None:
+    """Change the approach after a quiet spell. Leave safety rules in charge."""
+    if ctx.enemy is None or not _stalled(ctx):
+        return
+    if ctx.ship_name == "Arilou":
+        # Break a losing chase with a fresh position. Keep the energy
+        # for a laser pass and avoid interrupting a successful approach.
+        # Seconds, minimum battery, distance and closing speed.
+        delay, reserve, distance, closing = (
+            (3, 5, 500, 30) if ctx.enemy_name == "Thraddash" else (5, 6, 550, 15)
+        )
+        if (
+            ctx.view.quiet_frames > delay * const.FPS and ctx.me.battery >= reserve
+            and ctx.distance > distance and ctx.enemy.closing_speed < closing
+        ):
+            ctx.a2(True)
+    if ctx.plan.steering_claimed:
+        return
+    if ctx.ship_name == "Umgah":
+        return  # Its fallback needs the tail, hop budget and a clear path.
+    if ctx.ship_name == "Melnorme":
+        if not ctx.in_range(1):
+            ctx.movement_taken = ctx.steer(ctx.intercept_heading())
+        elif ctx.distance > 900:
+            ctx.point_weapon(1)
+        return
+    reach = ILWRATH_FLAME_REACH if ctx.ship_name == "Ilwrath" else ctx.weapon(1).range
+    if ctx.distance <= reach or ctx.enemy_block.androsynth_blazer:
+        return
+    if ctx.ship_name == "Chmmr":
+        # The Torch turns away as we close. A long lead chases its
+        # previous burn, while a direct approach keeps the tractor on it.
+        ctx.movement_taken = ctx.approach_opponent()
+        return
+    if ctx.ship_name == "Ilwrath":
+        if ctx.enemy_name != "Thraddash" and ctx.view.quiet_frames >= 7 * const.FPS:
+            ctx.movement_taken = ctx.approach_opponent()
+            return
+        planet = ctx.planet
+        if (
+            planet is not None and planet.distance > const.GRAVITY_RANGE
+            and ctx.me.speed <= ctx.spec.max_thrust + 2
+            and ctx.view.quiet_frames < 10 * const.FPS
+        ):
+            ctx.movement_taken = ctx.steer(ctx.side("swing", planet.bearing, 12))
+        else:
+            # Chasing the next wrap fails against an opponent that keeps
+            # circling. Limit how far ahead we commit to its current path.
+            enemy = ctx.enemy
+            frames = min(30, ctx.distance / ctx.spec.max_thrust)
+            ctx.movement_taken = ctx.steer(bearing_of(
+                enemy.forward + (enemy.velocity_forward + ctx.me.velocity_forward) * frames,
+                enemy.right + (enemy.velocity_right + ctx.me.velocity_right) * frames,
+            ))
+        return
+    heading = ctx.intercept_heading()
+    if heading is None:
+        heading = ctx.enemy.bearing
+    ctx.movement_taken = ctx.steer(heading, thrust=abs(heading) <= 90)
+
+
 def shared(ctx: BaselineContext) -> None:
-    """A strategy run wholly from the ship's table entry, in priority order:
-    specials, mode switch, recharge or band, late specials, then each
-    weapon."""
+    """Run any timed pursuit, then the table's specials, mode switch,
+    recharge or band, late specials, and weapons."""
 
     behaviour = ctx.behaviour
+    _resume_pursuit(ctx)
     for name in behaviour.specials:
         SPECIAL_RULES[name](ctx)
     if behaviour.form_switch is not None:
@@ -3129,8 +3317,14 @@ def shared(ctx: BaselineContext) -> None:
         ctx.hold_band()
     for name in behaviour.late_specials:
         SPECIAL_RULES[name](ctx)
-    for action in (1, 2):
-        ctx.fire_weapon(action)
+    if ctx.ship_name == "Yehat":
+        ctx.fire_weapon(2)
+        if ctx.plan.a2 and ctx.me.battery < ctx.spec.a1_cost + ctx.spec.a2_cost:
+            ctx.a1(False)
+        ctx.fire_weapon(1)
+    else:
+        for action in (1, 2):
+            ctx.fire_weapon(action)
 
 
 # Whole rules a table entry can run as a special: per-opponent rules kept

@@ -2,6 +2,12 @@
 
 ## Status And Authority
 
+The [December 12 coded pilot update](CODED_PILOTS_SPEC.md) supplements
+the controller rules and the progress record below. In particular, use
+fine turn credits for live flight predictions because a fresh tap does
+not rotate through a full nominal step. Keep the existing observation
+horizon, harm and pacing definitions.
+
 This document is the implementation source of truth and progress tracker for:
 
 1. Satellite HP bars on Chmmr satellites.

@@ -148,9 +148,9 @@ class ShipBehaviour:
         the arena showed shoot-downs cost more than they saved.
         ``run_from_threats``: rule 1 also weighs flying straight away from
         the threats.
-        ``dodge_unseen``: while closing on the opponent within its weapon's
-        reach, rule 1 also weighs the straight shots it may have fired
-        along its nose that the perception delay still hides.
+        ``dodge_unseen``: rule 1 also weighs straight shots the perception
+        delay may hide, using the visible gun or turret heading, battery
+        and cooldown. A recent launch can still hit while separating.
     Avoid the planet (rule 0):
         ``planet_horizon_frames``: how far ahead rule 0 follows the coasting
         path; None derives it from the ship's turn and acceleration.
@@ -237,6 +237,25 @@ class ShipBehaviour:
 # due within this many seconds.
 ARILOU_TELEPORT_SECONDS = 0.1
 
+# Active seconds without pressure before changing the approach. The same
+# table tells battle and arena which coded sides need a pressure watch.
+REENGAGE_AFTER = {
+    ("Arilou", "Orz"): 3,
+    ("Arilou", "Spathi"): 3,
+    ("Arilou", "Thraddash"): 3,
+    ("Chmmr", "Thraddash"): 5,
+    ("Druuge", "Androsynth"): 6,
+    ("Earthling", "Androsynth"): 6,
+    ("Ilwrath", "Thraddash"): 3,
+    ("Ilwrath", "ZoqFotPik"): 3,
+    ("Ilwrath", "Spathi"): 4,
+    ("Ilwrath", "Syreen"): 3,
+    ("Melnorme", "Utwig"): 6,
+    ("Melnorme", "Yehat"): 6,
+    ("Melnorme", "Thraddash"): 6,
+    ("Umgah", "Druuge"): 5,
+}
+
 DEFAULT_BEHAVIOUR = ShipBehaviour()
 
 # Pass 2 (per opponent): against each opponent, the ship's band was flown
@@ -277,7 +296,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             # (outrun fighters expire, which neither harm nor pace credits);
             # +0.179 [+0.078, +0.279], P90 12.0 -> 24.8 s.
             **dict.fromkeys(("KzerZa", "Orz"), {"specials": ("androsynth_escort_blaze",)}),
-            "KohrAh": {"specials": ("androsynth_saved_ram",), "band": None},
+            # Bubbles keep the pressure clock busy even in a stalemate.
+            # Save the battery for the intercept from any distance.
+            **dict.fromkeys(
+                ("KohrAh", "Earthling", "Thraddash"),
+                {"specials": ("androsynth_saved_ram",), "band": None},
+            ),
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
             "Yehat": {"band": Band(1000.0, None, approach_speed=math.inf, run_offset=110.0, back_off=True)},

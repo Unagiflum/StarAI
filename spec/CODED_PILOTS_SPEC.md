@@ -1,0 +1,207 @@
+# Coded pilots, 2026-12-12
+
+This supplements the Harm and PPO specs. The user approved the baseline
+review and asked that a neural pilot be able to copy timed decisions.
+Keep the existing battle rules, action space, observations and scores.
+Leave saved pilots alone. Track the steps and the evidence here.
+
+## Steps
+
+1. Use the existing saved comet attack against Earthling and Thraddash.
+   Test the earlier Umgah approach against Earthling, retaining the safer
+   run when badly damaged against a fresh opponent. Keep the response to
+   a charging comet in the reciprocal check.
+2. Predict first contact with the hull, including large homing plasma.
+   Give Yehat credit for shield time already purchased. Use the observed
+   turret angle, cooldown, energy and perception delay for anticipated
+   shots. Keep hidden objects hidden.
+3. Project turns with the battle's credit cadence, held and fresh keys,
+   effective movement including limpets, and actual timer phases. Check
+   that a projected intercept can turn in time. Use this in evasion and
+   planet escapes. Keep observations and the physical simulator independent
+   of changes to the coded controller.
+4. Adjust charge release, approach and pursuit for the reviewed matchups.
+   Switch tactics on selected long pursuits using the existing quiet clock.
+   Only use observations available to the copying network for the trigger.
+   Keep the current pressure definition, pauses, reset and 30 s cap.
+   Supply the clock on either side of the arena, including copy and PPO
+   opponents, and in battle. Avoid duplicate watches for measured sides.
+5. Verify source tests and paired deployments with both controllers updated.
+   Report harm, pace, regressions and sampling limits. Recheck both sides
+   where a counter changes. Preserve the 15 s pace target and check special
+   cases against the established rules in the Harm spec.
+
+## Progress
+
+Before implementation, 100 fresh seeds per starting cell confirmed the
+saved ram against Earthling and Thraddash and the earlier Umgah hop against
+Earthling. The latter lost ground starting weak against a strong Earthling.
+The same ram against Druuge had a 35 s quiet P90, so use a hybrid there.
+
+### 1. Approach and counters
+
+Androsynth uses the saved ram against Earthling and Thraddash. Against
+Druuge it approaches with one bubble at a time and commits below 2,400
+units with at least 80% battery. When the Mauler recoils through the wrap,
+the comet can aim for the earlier meeting across an arena edge. Earthling
+crosses the comet's path when it cannot launch a useful nuke and keeps
+point defence. Umgah uses the earlier hop against Earthling except when
+at or below a quarter crew against a healthier opponent. Against Druuge,
+lead the pass by the flight time, dropping the Umgah's drift and allowing
+for a ready, aligned Mauler's recoil.
+
+### 2. Defence
+
+The defensive sweep uses hull and projectile sizes, remaining life and
+relative movement. Mycon plasma changes radius as it ages. These are
+estimates of contact with the sprite masks. Leave a little extra room for
+a Supox slide. Yehat saves the cost of refreshing active protection and
+gives a needed shield priority when it cannot afford both actions. Utwig
+continues to hold a paid shield. Project delayed shots only from visible
+state, including an Orz turret's bearing. An Arilou can teleport from a
+predicted imminent hit if cooldown provides evidence of a launch.
+
+### 3. Flight
+
+Live projections use the same credit accounting as battle controls,
+including a fresh tap, a held key, the initial turn and thrust timers and
+the movement penalties from limpets. A shot interception has to fit the
+time to turn after refining the lead. Preserve the nominal horizon in
+the existing observation. Verify turns and speed against the simulator.
+
+### 4. Timing and attacks
+
+The quiet clock is elapsed active time without pressure, not elapsed
+fight time or time since damage. The trigger reads the same normalized
+value as a copied pilot. A fresh ship resets it. A watch already running
+for scoring or training supplies the value, otherwise the arena or live
+battle supplies a watch for the selected side. A teacher label at the
+threshold must change with only that input changed in a controlled
+example. This tests whether the decision can be represented. How often a
+trained pilot reproduces it still depends on the training data and fit.
+
+Use a direct approach for Chmmr after a quiet spell against Thraddash.
+Extend tractor range against a low-energy Torch. Holding the tractor
+back until the Torch ran low made this fight worse. Keep pulling Shofixti.
+Ilwrath can try a gravity pass and then a limited lead. An indefinitely
+long intercept made it keep chasing a target that had already turned.
+Arilou tries to cut across the wrap and can change position by teleporting
+if it cannot close. Druuge and Earthling can also intercept a distant
+Androsynth. A stalled Umgah can use a partial run against Druuge.
+
+Melnorme uses the existing enemy confusion time, active shield flag,
+battery, own charge and visible friendly secondary slots. Aim confusion
+before releasing the primary against a usable shield. Keep the charge
+through the pulse's flight. Confirm that confusion will last until impact
+and that existing protection has ended. If the pulse misses, take an open
+shot or finish charging. Keeping a shot indefinitely blocks regeneration.
+Do not renew confusion unnecessarily. The charge can still be used to
+intercept a dangerous shot by the higher priority evasion rule.
+
+### 5. Verification and limits
+
+The pulse launches on the centreline about 92.5 units ahead, using the
+actual arena assets. The small test placeholders gave a spurious lateral
+offset. The live regression test now checks the launch position and the
+first release against a shielding Yehat and Utwig. After six quiet seconds,
+try to intercept or take an open shot instead of prolonging the setup.
+Apply the same sequence to Thraddash to interrupt the afterburner.
+Trying it indiscriminately against other secondaries cost harm or pace
+in the exploratory runs, so the remaining matchups keep their usual aim.
+
+In a controlled copy check, record one Ilwrath position against a fleeing
+Thraddash at each clock value from 0 through 144 frames. Only input 622
+differs. Fit the regular CPU `fit_copy` model in memory on the even frames
+repeated 160 times, seed 37. It agreed on all 72 unseen odd frames and
+changed actions at frame 72, like the coded pilot. This isolates a timing
+decision. It does not measure the quality of a complete trained pilot.
+
+#### Development comparisons
+
+Use `arena.build_matches` with the standard five-frame delay, compact
+arena assets, all four starting strength combinations and equal weight
+per combination. Run `deployment.measure(match, full=False)` on the
+original and revised controllers with the same seeds and both sides
+updated. The rows below used seeds 16500–16519 for 80 deployments or
+16500–16507 for 32. Some of these seeds also informed tuning. Harm is
+mean deployment damage plus kill credit. The approximate
+95% margins use 1.96 times the standard error of the equal-weight mean
+of paired differences across the four cells. P90 is the 90th percentile
+of the longest spell without pressure per deployment, in seconds. The
+last column counts deployments with at least one frame of pressure.
+
+| Pilot vs opponent | Pairs | Harm | Change | Quiet P90 (s) | Any pressure |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Androsynth vs Earthling | 80 | 0.119 → 1.834 | +1.715 ±0.188 | 4.8 → 11.5 | 100% → 100% |
+| Earthling vs Androsynth | 80 | 0.022 → 0.110 | +0.088 ±0.063 | 50.0 → 2.8 | 14% → 99% |
+| Androsynth vs Thraddash | 80 | 0.284 → 1.763 | +1.479 ±0.295 | 9.8 → 13.2 | 99% → 100% |
+| Thraddash vs Androsynth | 80 | 0.096 → 0.167 | +0.071 ±0.084 | 50.0 → 2.4 | 60% → 81% |
+| Androsynth vs Druuge | 80 | 0.035 → 1.054 | +1.019 ±0.156 | 19.6 → 14.0 | 100% → 100% |
+| Druuge vs Androsynth | 80 | 0.029 → 0.406 | +0.377 ±0.139 | 50.0 → 7.5 | 15% → 89% |
+| Arilou vs Orz | 80 | 0.130 → 0.510 | +0.380 ±0.133 | 14.0 → 50.0 | 18% → 63% |
+| Arilou vs Thraddash | 80 | 0.018 → 0.363 | +0.346 ±0.110 | 21.6 → 50.0 | 4% → 56% |
+| Arilou vs Spathi | 80 | 0.004 → 0.054 | +0.050 ±0.036 | 50.0 → 50.0 | 10% → 54% |
+| Yehat vs Mycon | 80 | 0.268 → 0.461 | +0.193 ±0.105 | 22.5 → 41.8 | 68% → 86% |
+| Utwig vs Mycon | 80 | 1.088 → 2.362 | +1.273 ±0.253 | 18.7 → 28.3 | 70% → 99% |
+| Yehat vs KzerZa | 80 | 0.228 → 0.295 | +0.067 ±0.114 | 46.3 → 38.9 | 55% → 64% |
+| Melnorme vs Yehat | 80 | 0.230 → 0.763 | +0.533 ±0.143 | 13.0 → 12.6 | 98% → 95% |
+| Umgah vs Earthling | 80 | 0.090 → 0.188 | +0.098 ±0.083 | 20.6 → 17.7 | 24% → 31% |
+| Umgah vs Druuge | 80 | 0.063 → 0.111 | +0.048 ±0.054 | 44.5 → 45.8 | 8% → 14% |
+| Ilwrath vs Thraddash | 80 | 0.009 → 0.025 | +0.017 ±0.032 | 19.5 → 23.4 | 5% → 8% |
+| Ilwrath vs ZoqFotPik | 80 | 0.016 → 0.046 | +0.030 ±0.035 | 10.3 → 16.5 | 6% → 20% |
+| Chmmr vs Thraddash | 80 | 0.090 → 0.268 | +0.178 ±0.087 | 50.0 → 50.0 | 10% → 34% |
+| Chmmr vs Shofixti | 80 | 0.143 → 0.153 | +0.009 ±0.025 | 9.7 → 10.3 | 68% → 65% |
+| Pkunk vs Melnorme | 80 | 0.804 → 0.857 | +0.052 ±0.166 | 6.6 → 6.0 | 89% → 91% |
+| Melnorme vs Utwig | 80 | 0.479 → 0.748 | +0.269 ±0.152 | 18.0 → 11.8 | 88% → 88% |
+| Melnorme vs Thraddash | 80 | 2.925 → 3.142 | +0.217 ±0.391 | 13.3 → 10.5 | 100% → 99% |
+| Ilwrath vs Spathi | 32 | 0.007 → 0.059 | +0.052 ±0.070 | 36.0 → 33.3 | 16% → 31% |
+| Ilwrath vs Syreen | 32 | 0.052 → 0.121 | +0.069 ±0.108 | 11.4 → 12.1 | 19% → 28% |
+
+The 15 s target, scoring and automatic promotion rules are unchanged.
+These results include tradeoffs in the requested controller changes.
+They are not a new settlement of every pairing. In particular, improved
+survival can expose a longer quiet spell. Against Orz, Arilou reached
+the cap in 79% of these runs, up from 0%, but still had many empty
+passes. Against Mycon, Utwig went from 14% to 93% surviving the cap.
+Arilou, Chmmr and Ilwrath still struggle to force contact in some fights.
+The small changes against Kzer-Za and Druuge for Yehat and Umgah,
+respectively, and the Ilwrath results remain uncertain.
+
+Reciprocal screens used eight seeds per cell. Some opponents lost harm
+as the other side learned to defend. Mycon against Utwig fell from 1.211
+to 0.042, Orz against Arilou from 4.167 to 0.306, and Yehat against
+Melnorme from 1.963 to 0.519. Kohr-Ah against Thraddash fell from 3.620
+to 1.613. Repeating the latter with the old small-shot radius restored
+much of Kohr-Ah's advantage. Keep the more realistic reach of the
+roughly 84 by 74 blade so opponents can respond to it. Raw harm against
+another changing baseline cannot establish a fleet-wide gain.
+
+#### Fresh seeds
+
+After selecting the rules, repeat the comparisons on seeds 16700–16711.
+These 528 paired deployments cover 11 directed matchups with 48 pairs
+each. The same conditions, weighting and uncertainty estimates apply.
+
+| Pilot vs opponent | Harm | Change | Quiet P90 (s) |
+| --- | ---: | ---: | ---: |
+| Melnorme vs Yehat | 0.254 → 0.760 | +0.505 ±0.166 | 13.0 → 13.4 |
+| Melnorme vs Utwig | 0.574 → 0.921 | +0.347 ±0.214 | 19.8 → 11.5 |
+| Melnorme vs Thraddash | 2.872 → 2.990 | +0.119 ±0.341 | 11.6 → 13.5 |
+| Androsynth vs Druuge | 0.117 → 1.010 | +0.893 ±0.195 | 14.5 → 15.6 |
+| Androsynth vs Earthling | 0.097 → 1.854 | +1.757 ±0.235 | 3.7 → 11.2 |
+| Androsynth vs Thraddash | 0.320 → 1.944 | +1.624 ±0.334 | 12.0 → 10.7 |
+| Arilou vs Orz | 0.068 → 0.459 | +0.390 ±0.153 | 14.9 → 50.0 |
+| Arilou vs Thraddash | 0.060 → 0.294 | +0.234 ±0.126 | 30.4 → 50.0 |
+| Chmmr vs Thraddash | 0.090 → 0.135 | +0.045 ±0.084 | 50.0 → 50.0 |
+| Yehat vs Mycon | 0.397 → 0.662 | +0.265 ±0.195 | 25.2 → 39.3 |
+| Utwig vs Mycon | 1.146 → 2.414 | +1.268 ±0.294 | 19.2 → 30.5 |
+
+Both shield matchups for Melnorme improved in this check. The intervals
+for Melnorme and Chmmr against Thraddash both include zero. Androsynth
+against Druuge came in slightly above the 15 s target. The longer gaps
+against Orz, Thraddash and Mycon persisted for the more survivable
+defenders. No pace threshold or automatic score was adjusted to hide them.
+
+The source suite passed all 1,782 tests with dummy SDL drivers using
+`python -B -m unittest discover -s tests`. No packaging or saved-pilot
+changes were involved.
