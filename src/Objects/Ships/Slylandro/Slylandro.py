@@ -1,3 +1,4 @@
+from functools import lru_cache
 import math
 
 import pygame
@@ -10,6 +11,7 @@ from src.Objects.Ships.space_ship import SpaceShip
 from src.Objects.Ships.Slylandro.A1.SlylandroA1 import SlylandroA1
 from src.Objects.Ships.Slylandro.A2.SlylandroA2 import SlylandroA2
 from src.Objects.object import PlayerObject
+from src.resources import AssetManager, directional_sprite
 from src.toroidal import wrapped_distance
 
 
@@ -27,6 +29,10 @@ class Slylandro(SpaceShip):
         self.sprites = tuple(self.sprites[::stride])
         self.masks = tuple(self.masks[::stride])
         self.base_sprites = self.sprites
+        self._phase_stride = len(self.masks) // const.ASSET_SPRITE_DIRECTIONS
+        self._hull_sizes, self._candidate_sizes = self._animation_sizes(
+            self.sprites[::self._phase_stride], self.masks[::self._phase_stride]
+        )
         self.animation_frame = 0
         self.animation_direction = None
 
@@ -73,10 +79,9 @@ class Slylandro(SpaceShip):
         next_phase = (
             self.animation_frame + self.animation_direction
         ) % self.animation_phases
-        next_sprite = next_phase % len(self.masks)
-        if not self._sprite_would_overlap(next_sprite):
+        if not self._sprite_would_overlap(next_phase):
             self.animation_frame = next_phase
-            self.size = list(self._opaque_mask_size(self.masks[next_sprite]))
+            self.size = list(self._hull_sizes[next_phase])
         return True
 
     def update_physics(self):
@@ -161,23 +166,27 @@ class Slylandro(SpaceShip):
 
     def _sprite_would_overlap(self, frame):
         candidate_mask = self.masks[self._animation_asset_index(frame)]
-        candidate_masks = tuple(candidate_mask for _ in self.masks)
         return ship_shape_change_blocked(
             self,
-            candidate_masks,
-            self._opaque_mask_size(candidate_mask),
+            (candidate_mask,) * len(self.masks),
+            self._candidate_sizes[frame % const.ASSET_SPRITE_DIRECTIONS],
         )
 
-    @staticmethod
-    def _opaque_mask_size(mask):
-        bounds = mask.get_bounding_rects()
-        if not bounds:
-            return (0, 0)
-        left = min(rect.left for rect in bounds)
-        top = min(rect.top for rect in bounds)
-        right = max(rect.right for rect in bounds)
-        bottom = max(rect.bottom for rect in bounds)
-        return (right - left, bottom - top)
+    @classmethod
+    @lru_cache(maxsize=2)
+    def _animation_sizes(cls, sprites, masks):
+        # The original 120 Hz battle took its logical size from the first
+        # 32 interpolated phases (16 source frames x 5). Its overlap test
+        # and collision mask instead use the 16 source frames twice. Keep
+        # both sequences independent of display rate and worker layout.
+        step = 360.0 / (const.ASSET_SPRITE_DIRECTIONS * 5)
+        hull = tuple(
+            AssetManager._opaque_size(
+                pygame.mask.from_surface(directional_sprite(sprites, phase * step))
+            )
+            for phase in range(cls.animation_phases)
+        )
+        return hull, tuple(AssetManager._opaque_size(mask) for mask in masks)
 
     @classmethod
     def _limpet_phase_offset(cls, offset_x, offset_y, phase):
@@ -225,10 +234,7 @@ class Slylandro(SpaceShip):
         return self.masks[self._animation_asset_index(self.animation_frame)]
 
     def _animation_asset_index(self, phase):
-        return (
-            (phase % const.ASSET_SPRITE_DIRECTIONS)
-            * const.VIDEO_FPS_MULTIPLIER
-        ) % len(self.masks)
+        return (phase % const.ASSET_SPRITE_DIRECTIONS) * self._phase_stride
 
     def plan_action1(self):
         if not self.can_action1():

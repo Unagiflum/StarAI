@@ -6,7 +6,7 @@ from unittest import mock
 from src.Battle import collisions
 from src.Battle.collision_contract import CollisionOutcome
 from src.Battle.collision_geometry import objects_overlap_during_frame
-from src.Battle.collision_spatial_index import ToroidalSpatialIndex
+from src.Battle.collision_spatial_index import ToroidalSpatialIndex, swept_cell_masks
 from src.collision_capabilities import PhysicalCollisionCapabilities
 from src import const
 
@@ -34,6 +34,25 @@ def index_for(objects, *, category="objects", cell_size=128):
 
 
 class ToroidalSpatialIndexTests(unittest.TestCase):
+    def test_axis_masks_cover_exactly_the_same_cells_as_the_default_grid(self):
+        grid = ToroidalSpatialIndex()
+        rng = random.Random(87105)
+        cases = [
+            body((100, 500), previous=(7900, 500)),
+            body((7900, 7900), previous=(100, 100)),
+            body((0, 0), size=(const.ARENA_SIZE, const.ARENA_SIZE)),
+            body((300, 200), size=(2, 2), mask=SimpleNamespace(get_size=lambda: (600, 300))),
+        ]
+        for _ in range(250):
+            start = [rng.uniform(0, const.ARENA_SIZE) for _ in range(2)]
+            end = [(x + rng.uniform(-900, 900)) % const.ARENA_SIZE for x in start]
+            cases.append(body(end, previous=start, size=(rng.randrange(1, 350), 10)))
+        for obj in cases:
+            columns, rows = swept_cell_masks(obj)
+            cells = grid._object_cells(obj)
+            self.assertEqual(columns, sum(1 << x for x in {x for x, _ in cells}))
+            self.assertEqual(rows, sum(1 << y for y in {y for _, y in cells}))
+
     def test_axis_cells_preserve_first_visit_order_on_small_and_wrapped_grids(self):
         for count in (1, 2, 3, 8):
             grid = ToroidalSpatialIndex(cell_size=10, arena_size=10 * count)

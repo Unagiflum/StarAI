@@ -5,6 +5,18 @@ used by `handle_collisions()`. The grid is a candidate generator only. Role
 eligibility, swept sampling, pixel masks, and response handlers remain the
 authoritative collision tests.
 
+At the default cell size, frames with up to 22 world objects can store
+each swept rectangle as two bit sets, one for its columns and one for
+its rows. Two rectangles share a grid cell exactly when both sets of
+columns intersect and both sets of rows intersect. Physical phases scan
+their ordered groups directly, reading shared membership again after
+each response. Intangible contacts still reach the handler at any distance.
+Lasers and area effects already scan directly at this size.
+
+Larger frames, custom grids, metrics, shadow validation and unsupported
+body layouts use the bucket index. Both representations use the same
+wrapped bounds and collision responses.
+
 ## Invariants
 
 - The index is built after object updates and discarded after the collision
@@ -17,10 +29,10 @@ authoritative collision tests.
 - Seam-crossing paths are kept as short unwrapped intervals, then cell
   coordinates are reduced modulo the arena grid. A seam crossing therefore
   covers edge cells, not the whole arena.
-- Queries deduplicate by object identity and return candidates by stable world
-  index. Physical dispatch filters that result through the original phase group
-  order, preserving phase order, unique pairs, stop-after-handled behavior, and
-  relative second-object order.
+- Bucket queries deduplicate by object identity and return candidates by
+  stable world index. Physical dispatch filters that result through the
+  original phase group order, preserving phase order, unique pairs,
+  stop-after-handled behavior, and relative second-object order.
 - Physical responses may separate either participant. Both participants are
   reindexed after a handled response; position changes are also detected after
   ignored responses. If the outer participant changes cells, its unvisited
@@ -28,8 +40,9 @@ authoritative collision tests.
   are never revisited. Responses that move an unrelated third object are not a
   supported response contract.
 - Animated objects are indexed from current post-update masks and dimensions.
-  Geometry values are cached only within the collision frame and invalidated
-  after authoritative responses.
+  Pair geometry is cached only within the collision frame and invalidated
+  after authoritative responses. Slylandro caches the fixed dimensions of
+  each animation phase independently of display interpolation.
 
 Laser queries traverse every wrapped collision segment with a 2-D DDA and
 expand traversed cells by half the configured beam width. Target extent is

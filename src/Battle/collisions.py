@@ -25,6 +25,7 @@ from src.Battle.collision_spatial_index import (
     DEFAULT_CELL_SIZE,
     SpatialIndexMetrics,
     ToroidalSpatialIndex,
+    swept_cell_masks,
 )
 from src.Battle.laser_dispatch import LaserTargetRegistry
 
@@ -45,6 +46,11 @@ BROAD_PHASE_BRUTE_FORCE = "brute_force"
 # ordinary battles.  Physical pair handling still uses the grid at all sizes.
 _LASER_SPATIAL_QUERY_MIN_TARGETS = 32
 _AREA_SPATIAL_QUERY_MIN_TARGETS = 256
+# On small frames it costs less to intersect two axis masks per ordered
+# pair than to populate grid buckets and sort their candidate lists.
+_CELL_MASK_MAX_OBJECTS = min(
+    22, _LASER_SPATIAL_QUERY_MIN_TARGETS - 1, _AREA_SPATIAL_QUERY_MIN_TARGETS - 1
+)
 
 
 @dataclass
@@ -571,6 +577,66 @@ def _is_intangible(obj):
     return bool(physics and physics.is_intangible)
 
 
+@dataclass(slots=True)
+class _MaskedBody:
+    obj: object
+    columns: int
+    rows: int
+
+
+class _PhysicalCellMasks:
+    """Small-frame equivalent of the grid for the ordered physical phases."""
+
+    def __init__(self):
+        self.bodies = {}
+
+    @classmethod
+    def from_groups(cls, groups, categories):
+        index = cls()
+        for name, objects in groups.items():
+            for obj in objects:
+                identity = id(obj)
+                position = getattr(obj, "position", None)
+                if (
+                    name not in categories.get(identity, ())
+                    or position is None
+                    or len(position) < 2
+                ):
+                    # The general index handles partially initialized bodies
+                    # and objects whose role differs from their phase group.
+                    return None
+                if identity not in index.bodies:
+                    # Even distant intangible contacts affect stop-after-handled.
+                    masks = (-1, -1) if _is_intangible(obj) else swept_cell_masks(obj)
+                    index.bodies[identity] = _MaskedBody(obj, *masks)
+        return index
+
+    def update(self, obj):
+        body = self.bodies.get(id(obj))
+        if body is None or body.columns == -1:
+            return False
+        old = body.columns, body.rows
+        body.columns, body.rows = swept_cell_masks(obj)
+        return old != (body.columns, body.rows)
+
+
+def _dispatch_masked_pairs(phase, groups, context, index):
+    first_group = groups[phase.first_group]
+    second_group = first_group if phase.unique_pairs else groups[phase.second_group]
+    for i, first in enumerate(first_group):
+        if phase.first_is_active and not phase.first_is_active(first.obj):
+            continue
+        start = i + 1 if phase.unique_pairs else 0
+        for j in range(start, len(second_group)):
+            second = second_group[j]
+            if first.columns & second.columns and first.rows & second.rows:
+                # Re-read both memberships on every pair. A response can
+                # move either body, including a repeated list reference.
+                outcome, _ = _dispatch_and_refresh(first.obj, second.obj, context, index)
+                if outcome.handled and not phase.unique_pairs and phase.stop_after_handled:
+                    break
+
+
 COLLISION_PHASES = (
     _CollisionPhase("ships", unique_pairs=True),
     _CollisionPhase("ships", "asteroids", stop_after_handled=False),
@@ -661,16 +727,31 @@ def _handle_collision_frame(
     effects = []
     frame = world.collision_snapshot()
     all_asteroids = frame.asteroids
-    spatial_index = (
-        ToroidalSpatialIndex(
-            frame.objects,
-            categories=frame.spatial_categories,
-            cell_size=cell_size,
-            metrics=metrics.spatial if metrics is not None else None,
-        )
-        if broad_phase == BROAD_PHASE_SPATIAL
-        else None
-    )
+    groups = {
+        "ships": frame.live_ships,
+        "asteroids": frame.live_asteroids,
+        "projectiles": frame.colliding_projectiles,
+        "special_objects": frame.colliding_special_objects,
+        "planets": frame.planets,
+    }
+    spatial_index = None
+    if broad_phase == BROAD_PHASE_SPATIAL:
+        # Laser and area phases already scan directly at this size. Keep
+        # the bucket index for spatial queries, diagnostics and custom grids.
+        if (
+            len(frame.objects) <= _CELL_MASK_MAX_OBJECTS
+            and cell_size == DEFAULT_CELL_SIZE
+            and metrics is None
+            and not shadow_validate
+        ):
+            spatial_index = _PhysicalCellMasks.from_groups(groups, frame.spatial_categories)
+        if spatial_index is None:
+            spatial_index = ToroidalSpatialIndex(
+                frame.objects,
+                categories=frame.spatial_categories,
+                cell_size=cell_size,
+                metrics=metrics.spatial if metrics is not None else None,
+            )
     _handle_area_damage(
         world,
         effects,
@@ -685,7 +766,7 @@ def _handle_collision_frame(
         ),
     )
 
-    ships = [
+    ships = groups["ships"] = [
         ship
         for ship in frame.live_ships
         if id(ship) not in excluded_ids and not _is_intangible(ship)
@@ -727,13 +808,7 @@ def _handle_collision_frame(
         ),
     )
     _run_collision_phases(
-        {
-            "ships": ships,
-            "asteroids": asteroids,
-            "projectiles": projectiles,
-            "special_objects": special_objects,
-            "planets": planets,
-        },
+        groups,
         effects,
         spatial_index=spatial_index,
         shadow_validate=shadow_validate,
@@ -771,6 +846,8 @@ def _handle_area_damage(
     world = World.coerce(game_objects)
     frame = frame or world.collision_snapshot()
     area_abilities = frame.pending_area_damage
+    if not area_abilities:
+        return
     frame_positions = _group_positions(frame.objects)
 
     for ability in area_abilities:
@@ -964,14 +1041,20 @@ def _run_collision_phases(
     metrics=None,
 ):
     """Run physical contact phases in their gameplay-significant order."""
-    spatial_ordering = (
-        {
+    masked_groups = None
+    spatial_ordering = {}
+    if isinstance(spatial_index, _PhysicalCellMasks):
+        bodies = spatial_index.bodies
+        default_context = CollisionContext(effects, CollisionEnvironment())
+        masked_groups = {
+            name: [bodies[id(obj)] for obj in objects]
+            for name, objects in groups.items()
+        }
+    elif spatial_index is not None:
+        spatial_ordering = {
             name: (_group_positions(objects), _intangible_indices(objects))
             for name, objects in groups.items()
         }
-        if spatial_index is not None
-        else {}
-    )
     for phase in COLLISION_PHASES:
         first_objects = groups[phase.first_group]
         if phase.unique_pairs:
@@ -985,6 +1068,12 @@ def _run_collision_phases(
             if phase.includes_ship_environment
             else None
         )
+        if masked_groups is not None:
+            context = default_context
+            if not phase.collects_effects or environment is not None:
+                context = CollisionContext(phase_effects, environment or default_context.environment)
+            _dispatch_masked_pairs(phase, masked_groups, context, spatial_index)
+            continue
         if metrics is not None:
             if phase.unique_pairs:
                 active = phase.first_is_active or _always_active
@@ -1051,6 +1140,8 @@ def _handle_laser_collisions(
     metrics=None,
     use_spatial_queries=True,
 ):
+    if not lasers:
+        return
     target_groups = (
         ships,
         projectiles,

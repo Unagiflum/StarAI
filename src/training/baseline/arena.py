@@ -288,25 +288,19 @@ def _arena_resources():
 def _match_resources(match: ArenaMatch):
     """Select the worker's sprite layout before constructing either ship."""
 
-    ships = (match.ship, match.opponent)
     if _COMPACT_RESOURCES is not None:
-        # Slylandro.update uses the interpolated animation masks to set the
-        # hull size. Preserve the original worker layout for its entire fight.
-        full = "Slylandro" in ships
-        rate = const.DEFAULT_DISPLAY["video_frame_rate"] if full else const.FPS
-        if const.VIDEO_FPS != rate:
+        if const.VIDEO_FPS != const.FPS:
             const.apply_display_settings(SimpleNamespace(
-                video_frame_rate=rate,
+                video_frame_rate=const.FPS,
                 ship_crosshairs=const.SHIP_CROSSHAIRS,
                 show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
             ))
-        if not full:
-            if _RESOURCES is not None:
-                _drop_full_assets()
-            # At one sprite per gameplay heading the entire catalog's
-            # ship and ability assets fit in about 346 MiB per worker.
-            return _COMPACT_RESOURCES
-    _limit_cached_ship_types(ships)
+        if _RESOURCES is not None:
+            _drop_full_assets()
+        # One sprite per heading fits the whole catalog in about 346 MiB.
+        # Slylandro caches its logical hull sizes independently.
+        return _COMPACT_RESOURCES
+    _limit_cached_ship_types((match.ship, match.opponent))
     return _arena_resources()
 
 

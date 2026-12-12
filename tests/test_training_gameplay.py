@@ -17,11 +17,96 @@ import src.const as const
 from src.Battle.battle import BattleSimulation
 from src.Battle.effects import BattleEffect
 from src.Objects.Ships.registry import create_ship
+from src.Objects.Space.space_obj import Asteroid, Planet
 from src.audio import RecordingAudioService
+from src.resources import AssetManager, HeadlessAssetManager
+from src.training.baseline import arena
+from src.training.contracts import TrainingAction
 from src.training.event_ledger import BattleEventLedger
+from src.training.observation import encode_observation
 
 
 class TrainingGameplayTests(unittest.TestCase):
+    def test_pkunk_audio_leaves_the_battle_random_sequence_unchanged(self):
+        for sound in (True, False):
+            with self.subTest(sound=sound):
+                audio = RecordingAudioService(enabled=sound)
+                ship = create_ship("Pkunk", 1, audio_service=audio)
+                ship.rng = random.Random(739)
+                ship.current_energy = 1
+                state = ship.rng.getstate()
+                ship.perform_action2()
+                self.assertGreater(ship.current_energy, 1)
+                self.assertEqual(ship.last_insult_index is not None, sound)
+                self.assertEqual(ship.rng.getstate(), state)
+
+    def test_compact_arena_and_game_match_frame_by_frame_during_combat(self):
+        def display(rate):
+            const.apply_display_settings(SimpleNamespace(
+                video_frame_rate=rate,
+                ship_crosshairs=const.SHIP_CROSSHAIRS,
+                show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+            ))
+
+        def replay(sim):
+            # The two modes intentionally draw different spawns. Start both
+            # at the same active frame, facing each other across the seam.
+            sim.rng.seed(742)
+            planet = Planet.create_center(sim.resources, sim.rng)
+            rock = Asteroid(sim.resources, sim.rng)
+            rock.set_planet(planet)
+            rock.position = [3200, 1200]
+            rock.previous_position = rock.position.copy()
+            a, b = sim.player1, sim.player2
+            a.animation_direction = 1
+            a.initialize_in_battle([const.ARENA_SIZE - 100, 1200], 16)
+            b.initialize_in_battle([650, 1200], 48)
+            for ship in (a, b):
+                ship.input_repeat_delay_frames = const.AI_INPUT_REPEAT_DELAY_FRAMES
+                ship.set_planet(planet)
+            sim.game_objects = [a, b, planet, rock]
+            frames = []
+            for frame in range(72):
+                sim.step(actions={
+                    1: TrainingAction.from_mask(4 if 12 <= frame < 28 else 0),
+                    2: TrainingAction.from_mask(8 if frame == 0 else 0),
+                })
+                self.assertIs(sim.player1, a)
+                self.assertIs(sim.player2, b)
+                frames.append((
+                    a.animation_frame, tuple(a.size),
+                    tuple((tuple(s.position), tuple(s.velocity), s.heading, s.current_hp,
+                           s.current_energy) for s in (a, b)),
+                    tuple(encode_observation(s, enemy, frame_id=sim.frame_id,
+                                             game_objects=sim.world, validate=False)
+                          for s, enemy in ((a, b), (b, a))),
+                ))
+            self.assertLess(a.current_hp, a.start_hp)
+            return frames
+
+        self.addCleanup(display, const.VIDEO_FPS)
+        match = arena.ArenaMatch("Slylandro", "Yehat", 7)
+        with (
+            mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()),
+            mock.patch.object(arena, "_RESOURCES", None),
+        ):
+            training, _ = arena.new_arena_battle(match)
+            expected = replay(training)
+        for rate in (48, 120):
+            with self.subTest(rate=rate):
+                display(rate)
+                resources = AssetManager()
+                game = BattleSimulation(
+                    None,
+                    create_ship(match.ship, 1, resources=resources),
+                    create_ship(match.opponent, 2, resources=resources),
+                    audio_service=RecordingAudioService(),
+                    resources=resources,
+                    seed=7,
+                )
+                for frame, actual in enumerate(replay(game)):
+                    self.assertEqual(expected[frame], actual, msg=f"combat frame {frame + 1}")
+
     def create_simulation(self, trainee="Earthling", opponent="Earthling", seed=7):
         audio = RecordingAudioService()
         simulation = BattleSimulation(

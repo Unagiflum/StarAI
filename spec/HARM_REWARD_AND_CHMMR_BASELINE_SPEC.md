@@ -2569,7 +2569,10 @@ taken is at most 3 times the extra harm dealt.
 
   An earlier measurement favoured 16 over 22 workers, but on first-kill fights
   of uneven length, which left workers idle at the end.
-- The battle simulation is the game's own code and is left alone.
+- The arena uses the game's battle simulation. Both share the swept
+  collision grid and the same Slylandro hull sizes at all display rates.
+  Pkunk audio draws are independent of combat. See D18 in
+  `PPO_TRAINING_SPEC.md` for the paired checks on 2026-12-12.
 
 ### Process
 

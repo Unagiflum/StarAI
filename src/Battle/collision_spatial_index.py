@@ -40,6 +40,46 @@ from src.toroidal import wrapped_delta
 DEFAULT_CELL_SIZE = 128.0
 
 
+def _swept_bounds(obj):
+    """The same unwrapped, expanded rectangle for both physical indexes."""
+    previous = sweep_previous_position(obj)
+    dx, dy = wrapped_delta(previous, obj.position)
+    x, y = previous[0], previous[1]
+    end_x, end_y = x + dx, y + dy
+    extent_x, extent_y = collision_extents(obj)
+    if x > end_x:
+        x, end_x = end_x, x
+    if y > end_y:
+        y, end_y = end_y, y
+    return x - extent_x, end_x + extent_x, y - extent_y, end_y + extent_y
+
+
+# A swept rectangle occupies the Cartesian product of its rows and
+# columns. On the default grid each axis fits in one 63-bit integer.
+_AXIS_COUNT = math.ceil(const.ARENA_SIZE / DEFAULT_CELL_SIZE)
+_AXIS_STEP = const.ARENA_SIZE / _AXIS_COUNT
+_ALL_CELLS = (1 << _AXIS_COUNT) - 1
+
+
+def _axis_mask(low, high):
+    first = math.floor(low / _AXIS_STEP)
+    last = math.floor(high / _AXIS_STEP)
+    start = first % _AXIS_COUNT
+    if first == last:
+        return 1 << start
+    count = last - first + 1
+    if count >= _AXIS_COUNT:
+        return _ALL_CELLS
+    bits = ((1 << count) - 1) << start
+    return (bits & _ALL_CELLS) | (bits >> _AXIS_COUNT)
+
+
+def swept_cell_masks(obj):
+    """Return the default grid's column and row memberships, including wrap."""
+    left, right, top, bottom = _swept_bounds(obj)
+    return _axis_mask(left, right), _axis_mask(top, bottom)
+
+
 @dataclass
 class SpatialIndexMetrics:
     """Optional counters used by diagnostics and the collision benchmark."""
@@ -256,20 +296,7 @@ class ToroidalSpatialIndex:
         return any(cell in second_cells for cell in first_entry.cells)
 
     def _object_cells(self, obj: Any) -> tuple[tuple[int, int], ...]:
-        previous = sweep_previous_position(obj)
-        current = obj.position
-        delta = wrapped_delta(previous, current)
-        end_x = previous[0] + delta[0]
-        end_y = previous[1] + delta[1]
-        extent_x, extent_y = collision_extents(obj)
-        return tuple(
-            self._cells_for_bounds(
-                min(previous[0], end_x) - extent_x,
-                max(previous[0], end_x) + extent_x,
-                min(previous[1], end_y) - extent_y,
-                max(previous[1], end_y) + extent_y,
-            )
-        )
+        return self._cells_for_bounds(*_swept_bounds(obj))
 
     def _cells_for_bounds(self, left, right, top, bottom):
         x_cells = self._axis_cells(left, right)

@@ -1061,6 +1061,16 @@ def _interpolate_frames(frames, multiplier, loop=True, fade_to_transparent=False
     return tuple(interpolated)
 
 
+def directional_sprite(base_sprites, target_angle):
+    """Rotate the nearest source sprite to an angle in degrees."""
+    asset_step = 360.0 / const.ASSET_SPRITE_DIRECTIONS
+    nearest_idx = round(target_angle / asset_step) % const.ASSET_SPRITE_DIRECTIONS
+    delta = (nearest_idx * asset_step - target_angle + 180) % 360 - 180
+    if abs(delta) < 0.001:
+        return base_sprites[nearest_idx]
+    return pygame.transform.rotozoom(base_sprites[nearest_idx], delta, 1.0)
+
+
 def _expand_directional_sprites(base_sprites, base_masks=None):
     """Expand A base directional sprites to TOTAL_SPRITE_DIRECTIONS sprites.
 
@@ -1074,24 +1084,12 @@ def _expand_directional_sprites(base_sprites, base_masks=None):
             base_masks = tuple(pygame.mask.from_surface(s) for s in base_sprites)
         return tuple(base_sprites), tuple(base_masks)
 
-    asset_step = 360.0 / base_count
     total_step = const.TOTAL_SPRITE_STEP
     sprites = []
     masks = []
 
     for i in range(total):
-        target_angle = i * total_step
-        nearest_idx = round(target_angle / asset_step) % base_count
-        nearest_angle = nearest_idx * asset_step
-
-        delta = nearest_angle - target_angle
-        delta = (delta + 180) % 360 - 180
-
-        if abs(delta) < 0.001:
-            sprite = base_sprites[nearest_idx]
-        else:
-            sprite = pygame.transform.rotozoom(base_sprites[nearest_idx], delta, 1.0)
-
+        sprite = directional_sprite(base_sprites, i * total_step)
         sprites.append(sprite)
         masks.append(pygame.mask.from_surface(sprite))
 

@@ -1,10 +1,18 @@
+import random
+
 from src.Objects.Ships.ability import Ability, ABILITIES_DATA
 import src.const as const
+
+
+# Silent fights have no clips to choose from. Audio must never advance the
+# battle's random stream, including when only some clips could be loaded.
+_INSULT_RNG = random.Random()
 
 
 class PkunkA2(Ability):
     def __init__(self, parent):
         super().__init__("PkunkA2", parent)
+        self.rng = _INSULT_RNG
         ability_data = ABILITIES_DATA["PkunkA2"]
         self.ENERGY_GAIN = ability_data.get("energy_gain", 2)
         self.file_path = ability_data.get("file_path")

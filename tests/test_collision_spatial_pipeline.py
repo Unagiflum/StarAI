@@ -14,7 +14,9 @@ pygame.display.set_mode((1, 1))
 
 from collision_test_support import CollisionTestCase
 from src.Battle import collisions
+from src.Battle.collision_contract import CollisionOutcome
 from src.Battle.world import World
+from src.collision_capabilities import PhysicalCollisionCapabilities
 from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.registry import create_ability, create_ship
 from src import const
@@ -314,6 +316,52 @@ class CollisionSpatialPipelineTests(CollisionTestCase):
         finally:
             Ability.sound_enabled = original_sound
 
+    def test_small_frame_catches_fast_sweep_across_seam(self):
+        ship = self.make_ship()
+        shot = self.make_projectile(self.make_ship())
+        shot.previous_position = [const.ARENA_SIZE - 400, 100]
+        shot.position = [400, 100]
+        with mock.patch.object(collisions, "ToroidalSpatialIndex", side_effect=AssertionError):
+            self.run_without_effect_assets([ship, shot])
+        self.assertEqual(ship.current_hp, 6)
+        self.assertFalse(shot.currently_alive)
+
+    def test_small_frame_refreshes_moved_bodies_and_preserves_duplicate_order(self):
+        ship = self.make_ship()
+        rock = self.make_asteroid(ship.position)
+        next_rock = self.make_asteroid([1000, 100])
+        planet = self.make_planet([2000, 100])
+        seen = []
+
+        def contact(first, second, context):
+            seen.append((first, second))
+            if first is ship and second is rock:
+                ship.position = next_rock.position.copy()
+                rock.position = planet.position.copy()
+            return CollisionOutcome.IGNORED
+
+        with mock.patch.object(collisions, "_dispatch_collision_pair", contact):
+            self.run_without_effect_assets([ship, rock, next_rock, next_rock, planet])
+        self.assertEqual(
+            seen,
+            [(ship, rock), (ship, next_rock), (ship, next_rock),
+             (rock, next_rock), (rock, next_rock), (next_rock, next_rock), (rock, planet)],
+        )
+
+    def test_small_frame_distant_intangible_stops_scan_before_nearby_target(self):
+        first = self.make_projectile(self.make_ship())
+        first.physical_collision_capabilities = PhysicalCollisionCapabilities(is_intangible=True)
+        first.position = first.previous_position = [2000, 100]
+        # The projectile/ship phase stops at its first handled pair.
+        ship = self.make_ship()
+        other = self.make_ship()
+        other.position = other.previous_position = first.position
+        with mock.patch.object(
+            collisions, "_dispatch_collision_pair", wraps=collisions._dispatch_collision_pair
+        ) as dispatch:
+            self.run_without_effect_assets([first, ship, other])
+        self.assertEqual([call.args[:2] for call in dispatch.call_args_list], [(first, ship)])
+
     def test_randomized_spatial_and_brute_force_results_match(self):
         rng = random.Random(91237)
 
@@ -342,16 +390,17 @@ class CollisionSpatialPipelineTests(CollisionTestCase):
                 specs.append((label, 1 + label % 2, position, previous))
 
             outcomes = []
-            for mode in (
-                collisions.BROAD_PHASE_BRUTE_FORCE,
-                collisions.BROAD_PHASE_SPATIAL,
+            for mode, shadow in (
+                (collisions.BROAD_PHASE_BRUTE_FORCE, False),
+                (collisions.BROAD_PHASE_SPATIAL, True),
+                (collisions.BROAD_PHASE_SPATIAL, False),
             ):
                 objects = build_scene(specs)
                 originals = list(objects)
                 blast, boom = self.run_without_effect_assets(
                     objects,
                     broad_phase=mode,
-                    shadow_validate=(mode == collisions.BROAD_PHASE_SPATIAL),
+                    shadow_validate=shadow,
                 )
                 survivors = [
                     obj.label for obj in originals if obj in objects
@@ -374,6 +423,7 @@ class CollisionSpatialPipelineTests(CollisionTestCase):
                 outcomes[1],
                 msg=f"scene {scene_index} diverged",
             )
+            self.assertEqual(outcomes[2], outcomes[1], msg=f"masked scene {scene_index} diverged")
 
     def test_shadow_validation_detects_an_omitted_real_collision(self):
         first, second = self.make_projectile_pair()

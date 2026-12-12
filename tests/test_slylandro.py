@@ -2,6 +2,7 @@ import math
 import os
 import random
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -20,6 +21,7 @@ from src.Objects.Ships.Slylandro.A1.SlylandroA1 import SlylandroA1
 from src.Objects.Ships.Slylandro.A2.SlylandroA2 import SlylandroA2
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships.registry import create_ship
+from src.resources import AssetManager, HeadlessAssetManager
 
 
 class SlylandroTests(unittest.TestCase):
@@ -266,6 +268,42 @@ class SlylandroTests(unittest.TestCase):
         with mock.patch.object(self.ship, "_sprite_would_overlap", return_value=True):
             self.ship.update()
         self.assertEqual(self.ship.animation_frame, 3)
+
+    def test_animation_geometry_matches_original_120_hz_at_every_display_rate(self):
+        def display(rate):
+            const.apply_display_settings(SimpleNamespace(
+                video_frame_rate=rate,
+                ship_crosshairs=const.SHIP_CROSSHAIRS,
+                show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+            ))
+
+        self.addCleanup(display, const.VIDEO_FPS)
+        display(120)
+        reference = AssetManager().ship("Slylandro").masks[::const.DIRECTIONS_MULTIPLIER]
+        for rate in (24, 48, 72, 96, 120):
+            display(rate)
+            for resources in (AssetManager(), HeadlessAssetManager()):
+                with self.subTest(rate=rate, assets=type(resources).__name__):
+                    ship = create_ship("Slylandro", 1, resources=resources)
+                    ship.initialize_in_battle([500.0, 500.0], 0)
+                    ship.animation_direction = 1
+                    with mock.patch(
+                        "src.Objects.Ships.Slylandro.Slylandro.ship_shape_change_blocked",
+                        return_value=False,
+                    ) as blocked:
+                        for frame in range(1, 33):
+                            ship.update()
+                            phase = frame % 32
+                            self.assertEqual(ship.animation_frame, phase)
+                            self.assertEqual(tuple(ship.size), AssetManager._opaque_size(reference[phase]))
+                            mask = ship.get_collision_mask()
+                            expected = reference[(phase % 16) * 5]
+                            self.assertEqual(mask.get_size(), expected.get_size())
+                            self.assertEqual(mask.count(), expected.count())
+                            self.assertEqual(mask.overlap_area(expected, (0, 0)), expected.count())
+                            _, candidates, size = blocked.call_args.args
+                            self.assertTrue(all(candidate is mask for candidate in candidates))
+                            self.assertEqual(size, AssetManager._opaque_size(expected))
 
     def test_animation_direction_is_randomized_once_per_probe(self):
         probe = create_ship("Slylandro", 1)

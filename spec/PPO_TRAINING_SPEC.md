@@ -982,15 +982,13 @@ their order, seeds, delay draws, opponent probabilities, reward, samples,
 checks, pause behavior and learner settings unchanged.
 
 - PPO workers keep one sprite per gameplay heading (64) and skip display
-  interpolation. Slylandro reads its hull size from animation masks.
-  Skipping interpolation changed its size on 30 of 32 phases. Keep the
-  standard worker layout for the whole fight if either ship is Slylandro.
-  The game and the calling process keep their display settings.
+  interpolation for every matchup. Slylandro uses the same cached hull
+  dimensions as the game. The game and the calling process keep their
+  display settings.
 - Workers reuse the compact assets across opponents and turns without
   regrouping fights. The catalog's ship and ability surfaces and masks
   took an estimated 346 MiB in this layout, down from 1,791 MiB at 120 Hz.
-  The separate full layout retains the six-type limit and is released
-  when a worker returns to compact fights.
+  The standard arena asset cache retains its six-type limit.
 - Read each opponent's pool once per draw of the iteration's opponents.
   Honor empty pools and make the same random draws in match order.
 - Encode occupied slots directly into the zeroed observation. Reuse the
@@ -1021,6 +1019,49 @@ at seed 112345, rotating the starting condition across matchups. All
 1,225 fights (1,464,617 samples) matched the original SHA-256 hashes of
 observations, actions, rewards, episode ends, final observations and quiet
 costs. The repeated batches also matched. All 1,758 source tests passed.
+
+### D18. Compact Slylandro fights and shared combat geometry (2026-12-12)
+
+With the same active battle state, random stream and controls, training
+and regular play must agree on combat regardless of display rate, visual
+effects or sound. Keep the arena's starting conditions, pilot sampling,
+input delays and training rules for death and replacement.
+
+- D17 originally kept full assets in Slylandro fights because dropping
+  interpolation changed the logical hull on 30 of 32 phases. Cache the
+  32 sizes from the original 120 Hz layout independently of display
+  interpolation. Keep the 16 source masks and their own bounds for
+  overlap checks. A blocked animation keeps its previous phase and size.
+  This removes the worker exception and corrects the different hull
+  sizes in games at lower display rates.
+- On small frames, use bit sets for occupied rows and columns of the same
+  swept collision grid. Preserve the order of contacts, movement after a
+  response, and the existing exact tests. See `COLLISION_PERFORMANCE.md`.
+- Pkunk voice selection uses a separate random stream. Choosing a clip
+  used to change later combat draws in games with audio.
+
+**Paired check against `148d0b32`.** Timed one run per version with 24
+workers and saved pilots, mixing coded and saved opponents at seeds
+131700–131702 across all four starting conditions. Times include dispatch
+and return of the fights and exclude learner updates and evaluation.
+
+| Batch | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Slylandro, 300 fights | 46.693 s | 36.594 s | 21.6% |
+| Yehat, 300 fights | 36.637 s | 36.337 s | 0.8% |
+| Orz, 300 fights | 47.764 s | 46.389 s | 2.9% |
+| Combined | 131.094 s | 119.320 s | 9.0% |
+
+Also repeated the 625 pilot versus coded opponent pairings at seed
+112345. Across all 1,525 fights, the same fields hashed in D17 matched
+for all 1,825,085 samples. Rechecked the 85 fights involving Pkunk
+after separating its audio draws.
+
+Compared the compact arena with the regular game simulation using full
+assets, effects and recorded audio calls. At each of 24, 48, 72, 96 and
+120 Hz, ran 25 scripted pairings covering every ship on both sides for
+up to 120 frames or the first death. All 125 comparisons matched.
+The source suite passed all 1,765 tests.
 
 ## Suggestions (not decided)
 
