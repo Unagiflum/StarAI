@@ -1,0 +1,223 @@
+"""Each player's fleet in battle, on a plate under the captain's name.
+
+The plate fills the sidebar under the captain's name, edge to edge and down
+to the screen's foot, and always holds the fleet screen's whole 7 by 7 grid, each ship in
+the slot it has there and empty slots dark, whatever the fleet's size. A
+ship that has died is greyed out under a red X, as on the ship screen, and
+the ship flying is ringed in the menus' yellow focus colour: the player's
+own colour would vanish against their plate. Over the grid, the fleet's tally: ships and
+points still alive, against what it started with. A battle that knows no
+fleet shows the ship flying as a fleet of one. The grid takes all the room
+inside the plate's edge and under the tally that a square grid can, and the
+plate's colour fills what is left at its sides.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pygame
+
+import src.const as const
+from src.resources import TINY_FONT, default_assets
+from src.UI import ui
+from src.UI.defeated_ship import draw_x, greyed_out
+from src.UI.menu_keys import FOCUS_EDGE_WIDTH, FOCUS_WIDTH, draw_focus
+
+CAPACITY = const.SHIP_COLS * const.SHIP_ROWS
+# The plate's raised edge, as wide as the HUD's other plates'. Inside it,
+# the tally's row, then the grid, its slots this far apart, as on the fleet
+# screen.
+PLATE_BEVEL = 4
+TALLY_HEIGHT = 20
+TALLY_SCALE = 1.5
+SLOT_SPACING = 3
+SLOT_COLOR = const.SHIP_PANEL_BACKGROUND_COLOR
+# A ship keeps clear of its slot's edge by the ring's width, and a little
+# more, so the flying ship's ring sits in its slot round it.
+SHIP_INSET = FOCUS_WIDTH + FOCUS_EDGE_WIDTH
+TEXT_OUTLINE = (0, 0, 0)
+
+
+def fleet_slot_indices(ships):
+    """Each ship's slot in the fleet grid: the one it was given on the fleet
+    screen, or, for a ship without one or whose slot another took, the
+    first slot left free."""
+    occupied = set()
+    slot_indices = []
+    next_open_slot = 0
+    for ship in ships:
+        slot_index = getattr(ship, "fleet_slot_index", None)
+        if (
+            not isinstance(slot_index, int)
+            or not 0 <= slot_index < CAPACITY
+            or slot_index in occupied
+        ):
+            while next_open_slot < CAPACITY and next_open_slot in occupied:
+                next_open_slot += 1
+            if next_open_slot >= CAPACITY:
+                break
+            slot_index = next_open_slot
+        occupied.add(slot_index)
+        slot_indices.append(slot_index)
+    return tuple(slot_indices)
+
+
+@dataclass(frozen=True)
+class FleetTally:
+    ships_alive: int
+    ships: int
+    points_alive: int
+    points: int
+
+    def text(self):
+        return (
+            f"Ships {self.ships_alive}/{self.ships}"
+            f"  Points {self.points_alive}/{self.points}"
+        )
+
+
+def _alive(ship):
+    return bool(getattr(ship, "currently_alive", True))
+
+
+def _cost(ship):
+    try:
+        return int(getattr(ship, "cost", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def fleet_tally(ships):
+    """Ships and points alive in the fleet, and in all."""
+    ships = list(ships)
+    alive = [ship for ship in ships if _alive(ship)]
+    return FleetTally(
+        len(alive), len(ships), sum(map(_cost, alive)), sum(map(_cost, ships))
+    )
+
+
+def plate_rect(hud_rect, above_bottom):
+    """The plate under the HUD panel, whose foot is at ``above_bottom``:
+    the sidebar's whole width, down to its foot; None if no room is
+    left."""
+    hud_rect = pygame.Rect(hud_rect)
+    height = hud_rect.bottom - above_bottom
+    if height <= 2 * PLATE_BEVEL + TALLY_HEIGHT:
+        return None
+    return pygame.Rect(hud_rect.left, above_bottom, hud_rect.width, height)
+
+
+def _inside(plate):
+    return pygame.Rect(plate).inflate(-2 * PLATE_BEVEL, -2 * PLATE_BEVEL)
+
+
+def tally_rect(plate):
+    inner = _inside(plate)
+    return pygame.Rect(inner.left, inner.top, inner.width, TALLY_HEIGHT)
+
+
+def slot_rects(plate):
+    """The grid's slots, row by row: square, as large as fit inside the
+    plate's edge under the tally, and centred there."""
+    inner = _inside(plate)
+    room = pygame.Rect(
+        inner.left, inner.top + TALLY_HEIGHT, inner.width, inner.height - TALLY_HEIGHT
+    )
+    slot = max(
+        1,
+        min(
+            (room.width - (const.SHIP_COLS - 1) * SLOT_SPACING) // const.SHIP_COLS,
+            (room.height - (const.SHIP_ROWS - 1) * SLOT_SPACING) // const.SHIP_ROWS,
+        ),
+    )
+    pitch = slot + SLOT_SPACING
+    grid_width = const.SHIP_COLS * pitch - SLOT_SPACING
+    grid_height = const.SHIP_ROWS * pitch - SLOT_SPACING
+    left = room.left + (room.width - grid_width) // 2
+    top = room.top + (room.height - grid_height) // 2
+    return tuple(
+        pygame.Rect(left + column * pitch, top + row * pitch, slot, slot)
+        for row in range(const.SHIP_ROWS)
+        for column in range(const.SHIP_COLS)
+    )
+
+
+_sprites = {}
+
+
+def ship_sprite(name, size, defeated=False):
+    """The ship's menu sprite scaled so its longer side is ``size`` pixels,
+    greyed out if ``defeated``; None without art. Each ship fills its slot:
+    at the fleet screen's one scale for all, small ships would be specks."""
+    key = (name, size, defeated)
+    if key in _sprites:
+        return _sprites[key]
+    resources = default_assets()
+    try:
+        source = resources.menu_ship_sprite(name)
+    except (OSError, pygame.error, KeyError):
+        sprite = None
+    else:
+        scale = size / max(1, *source.get_size())
+        sprite = pygame.transform.smoothscale(
+            source,
+            tuple(max(1, round(side * scale)) for side in source.get_size()),
+        )
+        if defeated:
+            sprite = greyed_out(sprite)
+    _sprites[key] = sprite
+    return sprite
+
+
+def _draw_tally(surface, rect, tally):
+    font = default_assets().bitmap_font(TINY_FONT)
+    text = tally.text()
+    width = font.width(text)
+    scale = TALLY_SCALE
+    if width and font.height:
+        scale = min(
+            scale,
+            (rect.width - 2) / width,
+            (rect.height - 2) / font.height,
+        )
+    rendered = font.render(text, ui.WHITE, scale, TEXT_OUTLINE)
+    capitals = font.capitals(scale, outline=True)
+    surface.blit(
+        rendered,
+        (
+            rect.centerx - rendered.get_bounding_rect().centerx,
+            rect.centery - capitals.centery,
+        ),
+    )
+
+
+def draw_fleet_plate(surface, plate, fleet, current, fill):
+    """The player's fleet on its plate in ``fill``: ``fleet`` its ships in
+    their order, ``current`` the ship it flies, ringed while it lives."""
+    ui.draw_embossed(surface, plate, fill, PLATE_BEVEL)
+    ships = list(fleet or ())
+    if not ships and current is not None:
+        ships = [current]
+    _draw_tally(surface, tally_rect(plate), fleet_tally(ships))
+    slots = slot_rects(plate)
+    for slot in slots:
+        surface.fill(SLOT_COLOR, slot)
+    ring = None
+    for ship, index in zip(ships, fleet_slot_indices(ships)):
+        slot = slots[index]
+        ship_room = slot.inflate(-2 * SHIP_INSET, -2 * SHIP_INSET)
+        alive = _alive(ship)
+        sprite = ship_sprite(
+            getattr(ship, "name", None),
+            max(1, ship_room.width),
+            defeated=not alive,
+        )
+        if sprite is not None:
+            surface.blit(sprite, sprite.get_rect(center=slot.center))
+        if not alive:
+            draw_x(surface, slot.center, ship_room.width)
+        elif ship is current:
+            ring = ship_room
+    if ring is not None:
+        draw_focus(surface, ring)

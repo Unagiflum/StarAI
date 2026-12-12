@@ -171,10 +171,13 @@ class CueAndQuitTests(unittest.TestCase):
         # Drawing it read the training's messages.
         self.assertEqual(self.session.current, ("Orz", "main"))
         self.assertTrue(self.drawn(self.corner()))
-        # In battle it sits higher, above the exit instruction.
+        # In battle it hangs from the top given, under the exit instruction.
         self.surface.fill((0, 0, 0))
-        training_cue.draw_training_cue(self.surface, bottom=self.surface.get_height() - 100)
-        self.assertFalse(self.drawn(pygame.Rect(0, self.surface.get_height() - 99, self.surface.get_width(), 99)))
+        training_cue.draw_training_cue(self.surface, top=60)
+        width = self.surface.get_width()
+        self.assertFalse(self.drawn(pygame.Rect(0, 0, width, 60)))
+        self.assertTrue(self.drawn(pygame.Rect(width // 2, 60, width // 2, 40)))
+        self.assertFalse(self.drawn(self.corner()))
 
     def events(self, *batches):
         """``pygame.event.get`` giving each batch in turn, then nothing."""

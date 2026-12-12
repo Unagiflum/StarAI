@@ -2,6 +2,8 @@ import pygame
 import random
 
 from src.UI import menu_keys, survivor_panel, ui, ui_button, ui_box
+from src.UI import defeated_ship
+from src.UI.defeated_ship import DEFEATED_SHADE, X_COLOR, greyed_out
 from src.UI.match_dialog import confirm_end_match
 from src.UI.player_type import PlayerTypeButton
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -20,6 +22,7 @@ from src.configuration import (
 from src.menu_state import ShipSelectionState
 
 from src.Battle import battle
+from src.Battle.fleet_hud import fleet_slot_indices as fleet_slot_indices_for_ships
 from src.frame_timing import PresentationClock
 from src.Objects.Ships.captain_names import assign_captain_names
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
@@ -29,11 +32,8 @@ TITLE_FONT_SIZE = int(Const.SCREEN_HEIGHT * 0.08)
 LOCKED_COLOR = (120, 120, 120)
 BANNER_ALPHA = 175
 FLEET_ICON_SIZE = Const.FLEET_ICON_SIZE
-# A defeated ship is greyed out under a red X; the X's alpha is halfway
-# from the 100 it once had to opaque.
-X_COLOR = (255, 100, 100, 178)
-X_THICKNESS = int(0.2 * FLEET_ICON_SIZE[0])
-DEFEATED_SHADE = (150, 150, 150)
+# A defeated ship is greyed out under a red X (src/UI/defeated_ship.py).
+X_THICKNESS = defeated_ship.x_thickness(FLEET_ICON_SIZE[0])
 # The match's outcome takes the place of Continue and Cancel once a fleet
 # has no ship left. Keys answer it only after this long, so a fire key still
 # held or hammered from the battle doesn't dismiss it unread.
@@ -86,21 +86,7 @@ def show_battle_countdown(
 
 def draw_x(surface, rect):
     """Draw a red X in a square box sized to the largest ship dimension."""
-    size = FLEET_ICON_SIZE[0]
-    x_rect = pygame.Rect(rect.centerx - size // 2, rect.centery - size // 2, size, size)
-
-    x_surface = pygame.Surface((size, size), pygame.SRCALPHA)
-    pygame.draw.line(x_surface, X_COLOR, (0, 0), (size, size), X_THICKNESS)
-    pygame.draw.line(x_surface, X_COLOR, (0, size), (size, 0), X_THICKNESS)
-
-    surface.blit(x_surface, x_rect)
-
-
-def greyed_out(sprite):
-    """A defeated ship's sprite: grey, and darker than the living ships."""
-    grey = pygame.transform.grayscale(sprite)
-    grey.fill(DEFEATED_SHADE, special_flags=pygame.BLEND_RGB_MULT)
-    return grey
+    defeated_ship.draw_x(surface, rect.center, FLEET_ICON_SIZE[0], X_THICKNESS)
 
 
 def match_outcome(selection_state, player_ships):
@@ -147,29 +133,6 @@ def load_fleet_data(audio_service=None):
     # No two captains in the match share a name.
     assign_captain_names(player1_ships + player2_ships)
     return fleets.to_json_dict(), player1_ships, player2_ships
-
-
-def fleet_slot_indices_for_ships(ships):
-    """Map compact runtime ship order back to unique fleet positions."""
-    capacity = Const.SHIP_COLS * Const.SHIP_ROWS
-    occupied = set()
-    slot_indices = []
-    next_open_slot = 0
-    for ship in ships:
-        slot_index = getattr(ship, "fleet_slot_index", None)
-        if (
-            not isinstance(slot_index, int)
-            or not 0 <= slot_index < capacity
-            or slot_index in occupied
-        ):
-            while next_open_slot < capacity and next_open_slot in occupied:
-                next_open_slot += 1
-            if next_open_slot >= capacity:
-                break
-            slot_index = next_open_slot
-        occupied.add(slot_index)
-        slot_indices.append(slot_index)
-    return tuple(slot_indices)
 
 
 def fleet_slots_for_ships(ships):
@@ -367,7 +330,7 @@ def run(
 
     # Update globals that use fleet size
     global X_THICKNESS
-    X_THICKNESS = int(0.2 * fleet_size)
+    X_THICKNESS = defeated_ship.x_thickness(fleet_size)
 
     # The fleet screen's layout; imported here, as it imports this module.
     from src.Menus.pick_fleet import FLEET_TOP, player_control_rects

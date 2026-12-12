@@ -123,6 +123,8 @@ class EndMatchDialogTests(unittest.TestCase):
 
 
 class BattleHudLayoutTests(unittest.TestCase):
+    CUE_COLOUR = (9, 99, 199)
+
     def _empty_snapshot(self, ships=(), live_ships=()):
         return RenderSnapshot(
             stars=(),
@@ -385,6 +387,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         ):
             render = cue_font.return_value.render
             render.return_value = pygame.Surface((100, 16))
+            render.return_value.fill(self.CUE_COLOUR)
             draw_battle(
                 screen,
                 [],
@@ -416,6 +419,16 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertFalse(white_in(pygame.Rect(15, const.SCREEN_HEIGHT - 45, 200, 30)))
         rendered = [call.args[0] for call in render.call_args_list]
         self.assertEqual(rendered, ["Currently Training: Orz"])
+        # The cue hangs under "Press Esc to Exit", clear of the fleet plate.
+        cue_rows = [
+            y
+            for y in range(const.SCREEN_HEIGHT)
+            if screen.get_at((const.SCREEN_WIDTH - 21, y))[:3] == self.CUE_COLOUR
+        ]
+        self.assertTrue(cue_rows)
+        self.assertGreater(min(cue_rows), 45)
+        self.assertLess(max(cue_rows), panel.top)
+        self.assertNotEqual(screen.get_at((const.SCREEN_WIDTH - 20, cue_rows[0]))[:3], self.CUE_COLOUR)
 
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect
@@ -916,8 +929,18 @@ class BattleResumeFlowTests(unittest.TestCase):
             mock.patch("src.Battle.battle.pygame.event.clear"),
             mock.patch("src.Battle.battle.draw_battle") as draw,
         ):
-            battle.run(screen, mock.Mock(), mock.Mock(), player1_ai=True, player2_ai=True)
+            fleet1, fleet2 = [mock.Mock()], [mock.Mock(), mock.Mock()]
+            battle.run(
+                screen,
+                mock.Mock(),
+                mock.Mock(),
+                fleet1,
+                fleet2,
+                player1_ai=True,
+                player2_ai=True,
+            )
 
+        self.assertEqual(draw.call_args.kwargs["fleets"], {1: fleet1, 2: fleet2})
         self.assertEqual(draw.call_args.kwargs["hud_badges"], {
             1: HudBadge("user"),
             2: HudBadge("coded"),

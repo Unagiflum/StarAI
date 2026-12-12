@@ -17,6 +17,7 @@ from src.Battle.status_bar import (
 )
 from src.Battle.battle_entry import draw_entry_silhouettes
 from src.Battle.captain_window import draw_captain_window, window_height
+from src.Battle.fleet_hud import draw_fleet_plate, plate_rect
 from src.resources import STARCON_FONT, TINY_FONT, default_assets
 import src.const as const
 from src.toroidal import view_center_and_size, wrapped_delta, wrapped_midpoint
@@ -73,6 +74,8 @@ HUD_HEADING_GAP = 10
 HUD_NAME_MARGIN = 6
 HUD_INSTRUCTION_SCALE = 1.25
 HUD_INSTRUCTION_MARGIN = 20
+# What trains in the background hangs this far under "Press Esc to Exit".
+HUD_INSTRUCTION_GAP = 8
 HUD_BADGE_SIZE = 35
 HUD_BADGE_GAP = 3
 HUD_BADGE_BORDER_WIDTH = 2
@@ -187,6 +190,9 @@ class BattleDrawOptions:
     show_entry_trails: bool = True
     interp_t: float = 0.0
     hud_badges: Mapping[int, HudBadge] | None = None
+    # Each player's fleet, its ships in order, for the plates under the
+    # captains; without it a plate shows the ship flying alone.
+    fleets: Mapping[int, object] | None = None
 
 
 def create_play_battle_layout(arena_rect):
@@ -539,6 +545,7 @@ def _draw_play_huds(
     interp_t=0.0,
     midpoint=None,
     hud_badges=None,
+    fleets=None,
 ):
     # Draw status bars and viewports for both players.
     global _viewport_surface
@@ -571,6 +578,7 @@ def _draw_play_huds(
             interp_t=interp_t,
             midpoint=midpoint,
             hud_badge=(hud_badges or {}).get(player_id),
+            fleet=(fleets or {}).get(player_id),
         )
 
 
@@ -587,6 +595,7 @@ def _draw_player_hud(
     interp_t=0.0,
     midpoint=None,
     hud_badge=None,
+    fleet=None,
 ):
     if hud_rect.width <= 0 or hud_rect.height <= 0:
         return
@@ -763,6 +772,19 @@ def _draw_player_hud(
     screen.set_clip(hud_rect)
     screen.blit(panel_surface, panel_rect.topleft)
     draw_hud_badge(screen, panel_rect, player_id, hud_badge)
+    fleet_plate = plate_rect(hud_rect, panel_rect.bottom)
+    if fleet_plate is not None:
+        current_ship = next(
+            (s for s in original_ships or () if getattr(s, "player", None) == player_id),
+            live_ship or ship_to_track,
+        )
+        draw_fleet_plate(
+            screen,
+            fleet_plate,
+            fleet,
+            current_ship,
+            panel_fill,
+        )
     screen.set_clip(previous_clip)
 
 
@@ -1041,7 +1063,7 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
 
 def _draw_battle_instructions(screen):
     """How to pause and exit, in UQM's StarCon font in the upper corners;
-    at the lower right, what trains in the background, if anything."""
+    under how to exit, what trains in the background, if anything."""
     font = default_assets().bitmap_font(STARCON_FONT)
     pause_text = font.render(
         "Press F1 to Pause", ui.WHITE, HUD_INSTRUCTION_SCALE, HUD_TEXT_OUTLINE
@@ -1053,13 +1075,14 @@ def _draw_battle_instructions(screen):
         pause_text,
         pause_text.get_rect(topleft=(HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)),
     )
-    screen.blit(
-        exit_text,
-        exit_text.get_rect(
-            topright=(const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)
-        ),
+    exit_rect = exit_text.get_rect(
+        topright=(const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)
     )
-    draw_training_cue(screen, with_notice=False)
+    screen.blit(exit_text, exit_rect)
+    # Under it, clear of the fleet plate in the lower right.
+    draw_training_cue(
+        screen, top=exit_rect.bottom + HUD_INSTRUCTION_GAP, with_notice=False
+    )
 
 
 def _draw_pause_overlay(screen):
@@ -1200,6 +1223,7 @@ class BattleDrawController:
                 interp_t=options.interp_t,
                 midpoint=midpoint,
                 hud_badges=options.hud_badges,
+                fleets=options.fleets,
             )
 
         if options.draw_instructions:
@@ -1253,6 +1277,7 @@ def draw_battle(
     is_paused=False,
     interp_t=0.0,
     hud_badges=None,
+    fleets=None,
 ):
     screen.fill(ui.BLACK)
     BattleDrawController().draw(
@@ -1270,6 +1295,7 @@ def draw_battle(
             is_paused=is_paused,
             interp_t=interp_t,
             hud_badges=hud_badges,
+            fleets=fleets,
         ),
     )
 

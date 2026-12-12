@@ -70,6 +70,17 @@ def _controller_hud_badges(ai_manager):
     }
 
 
+def _battle_fleets(player1_ships, player2_ships):
+    """Each player's fleet for the HUD's fleet plates, or None when the
+    battle was started without them."""
+    fleets = {
+        player: list(ships)
+        for player, ships in ((1, player1_ships), (2, player2_ships))
+        if ships
+    }
+    return fleets or None
+
+
 def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
     """Create interactive AI without importing the optional model stack eagerly."""
     global BattleAIManager, game_pilot_cache, PilotRepository
@@ -1265,6 +1276,7 @@ def run(
                 is_paused=is_paused,
                 interp_t=interp_t,
                 hud_badges=_controller_hud_badges(ai_manager),
+                fleets=_battle_fleets(player1_ships, player2_ships),
             )
 
         if resume_countdown_pending:

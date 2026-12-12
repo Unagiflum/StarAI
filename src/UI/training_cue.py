@@ -1,7 +1,8 @@
 """Training in the background, as the other screens see it.
 
 While training runs, every screen but the training screen shows a small
-cue in its lower right: "Currently Training: Orz". Leaving the training
+cue in its lower right: "Currently Training: Orz"; battle hangs it under
+"Press Esc to Exit" instead, clear of the fleet plate. Leaving the training
 screen while it runs adds a notice above the cue for a few seconds, except
 in battle. Drawing the cue also reads the
 training's messages (``TrainingSession.poll``).
@@ -46,11 +47,11 @@ def cue_font():
 
 
 def draw_training_cue(
-    screen, *, bottom: int | None = None, with_notice: bool = True
+    screen, *, top: int | None = None, with_notice: bool = True
 ) -> None:
     """Read the training's messages and draw its cue, with any notice
     above it unless ``with_notice`` is false, right-aligned at the screen's
-    lower right (its bottom at ``bottom`` if given). Nothing shows while no
+    lower right, or hung from ``top`` if given. Nothing shows while no
     training runs."""
 
     session = training_session.current()
@@ -65,7 +66,14 @@ def draw_training_cue(
         return
     font = cue_font()
     right = screen.get_width() - CUE_MARGIN
-    y = screen.get_height() - CUE_MARGIN if bottom is None else bottom
+    if top is not None:
+        for text, color in lines:
+            rendered = font.render(text, True, color)
+            rect = rendered.get_rect(topright=(right, top))
+            screen.blit(rendered, rect)
+            top = rect.bottom + CUE_LINE_GAP
+        return
+    y = screen.get_height() - CUE_MARGIN
     for text, color in reversed(lines):
         rendered = font.render(text, True, color)
         rect = rendered.get_rect(bottomright=(right, y))
