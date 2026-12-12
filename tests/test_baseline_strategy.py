@@ -353,6 +353,8 @@ def _rule_context(
     view.planet = planet
     view.enemy_ship_type = enemy_name
     view.enemy_objects = tuple(enemy_objects)
+    view.shield_bypassing_crew_loss = 0.0
+    view.enemy_block.battery = 10.0
     view.objects.side_effect = lambda group: tuple(
         item for item in enemy_objects if item.group == group
     )
@@ -2932,17 +2934,15 @@ class ChmmrMatchupMoreTests(unittest.TestCase):
         context.view.me.crew = 16
         return context
 
-    def test_orz_tells_a_marine_heading_home_from_one_heading_out(self):
-        home = _seen(90.0, 500.0, closing=10.0, group="friendly_non_a1")
-        out = _seen(0.0, 500.0, closing=-10.0, group="friendly_non_a1")
+    def test_orz_reads_which_marines_head_home_from_the_observation(self):
+        home = dataclasses.replace(_seen(0.0, 500.0, group="friendly_non_a1"), heading_home=True)
+        # Flying straight at the Orz, but on its way out: not heading home.
+        out = _seen(90.0, 500.0, closing=10.0, group="friendly_non_a1")
         context = self._orz_marines_context((home, out))
         self.assertEqual(strategy_module._orz_returning_marines(context), (home,))
-        # One riding the opponent isn't heading home, whatever its motion.
-        riding = _seen(0.0, 1450.0, closing=10.0, group="friendly_non_a1")
-        self.assertEqual(strategy_module._orz_returning_marines(self._orz_marines_context((riding,))), ())
 
     def test_orz_launches_without_counting_marines_heading_home(self):
-        home = _seen(90.0, 500.0, closing=10.0, group="friendly_non_a1")
+        home = dataclasses.replace(_seen(90.0, 500.0, closing=10.0, group="friendly_non_a1"), heading_home=True)
         counted = self._orz_marines_context((home,))
         strategy_module._orz_marines(counted)
         self.assertFalse(counted.plan.a2)

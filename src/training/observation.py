@@ -18,11 +18,14 @@ from src.training.contracts import (
     PERCEPTION_DELAY_INDEX,
     PLANET_INPUT_COUNT,
     PLANET_INPUTS_INDEX,
+    HEADING_HOME_INDEX,
     QUIET_CLOCK_INDEX,
+    SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
     STATUS_INPUTS_INDEX,
     STATUS_INPUTS_PER_SHIP,
+    UNIT_ATTACK_DELAY_INDEX,
 )
 
 
@@ -294,6 +297,7 @@ def encode_observation(
         self_ship,
         observed_enemy,
         context,
+        values,
     )
     values[PERCEPTION_DELAY_INDEX] = perception_delay_input(
         const.perception_delay_for(self_ship)
@@ -308,7 +312,8 @@ def encode_observation(
             None,
         ),
     )
-    values[STATUS_INPUTS_INDEX:] = status_inputs(self_ship) + status_inputs(observed_enemy)
+    values[STATUS_INPUTS_INDEX:SHIELD_BYPASS_LOSS_INDEX] = status_inputs(self_ship) + status_inputs(observed_enemy)
+    values[SHIELD_BYPASS_LOSS_INDEX] = _number(self_ship, "shield_bypassing_crew_loss") / 50.0
 
     if validate:
         _validate_observation(values)
@@ -616,6 +621,7 @@ def _object_slots(
     self_ship,
     enemy_ship,
     context: ObservationFrameContext,
+    values: list[float],
 ) -> list[float]:
     groups = _classify_object_slots(self_ship, enemy_ship, context.observed_objects)
     slots: list[float] = []
@@ -626,7 +632,12 @@ def _object_slots(
     shared = context.shared
     for group_name, count in OBJECT_SLOT_GROUPS:
         selected = _nearest_objects(self_position, groups[group_name], count)
-        for observed in selected:
+        for index, observed in enumerate(selected):
+            if group_name == "enemy_non_a1":
+                values[UNIT_ATTACK_DELAY_INDEX + index] = _unit_attack_delay(observed, self_ship)
+            home_index = HEADING_HOME_INDEX.get(group_name)
+            if home_index is not None:
+                values[home_index + index] = _heading_home(observed.obj)
             own = shared.get(id(observed.obj))
             if own is None:
                 own = shared[id(observed.obj)] = _object_slot_own(observed.obj)
@@ -645,6 +656,28 @@ def _object_slots(
         if count > len(selected):
             slots.extend([0.0] * (OBJECT_SLOT_SIZE * (count - len(selected))))
     return slots
+
+
+def _unit_attack_delay(observed, viewer):
+    """Zero for inactive units. Otherwise (frames to board or fire + 1) / FPS."""
+    obj = observed.obj
+    if observed.name == "OrzA3" and getattr(obj, "mode", None) in ("launching", "outbound"):
+        frames = 0
+    elif observed.name == "KzerZaA2" and hasattr(obj, "frames_until_laser"):
+        frames = obj.frames_until_laser(viewer)
+    elif observed.name == "ChmmrSatellite":
+        frames = _number(obj, "laser_timer")
+    else:
+        return 0.0
+    return (1.0 + frames) / const.FPS if math.isfinite(frames) else 0.0
+
+
+def _heading_home(obj) -> float:
+    """1 for a launched unit flying back to its ship to be recovered (an
+    Orz marine or a Kzer-Za fighter), which can attack nothing on the way."""
+
+    recover = getattr(obj, "can_recover_with_parent", None)
+    return _flag(callable(recover) and recover())
 
 
 def _classify_object_slots(

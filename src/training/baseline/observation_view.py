@@ -19,14 +19,17 @@ from typing import Sequence
 import src.const as const
 from src.training.contracts import (
     ENEMY_SHIP_BLOCK_OFFSET,
+    HEADING_HOME_INDEX,
     OBJECT_SLOT_FIELDS,
     OBJECT_SLOT_GROUPS,
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
     PERCEPTION_DELAY_INDEX,
     SELF_SHIP_BLOCK_OFFSET,
+    SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_FIELDS,
     SHIP_TYPE_CATALOG_ORDER,
+    UNIT_ATTACK_DELAY_INDEX,
 )
 
 _SHIP_FIELD = {name: index for index, name in enumerate(SHIP_BLOCK_FIELDS)}
@@ -89,6 +92,12 @@ class ObservedObject:
     hit_points: float
     expires: bool
     remaining_seconds: float
+    # For an enemy unit: seconds until it can next board or fire at me, inf
+    # if it can't (heading home, aboard, or not a unit). NaN where the
+    # observation doesn't say, so comparisons with it are all false.
+    unit_attack_seconds: float = math.nan
+    # A unit of either side flying back to its ship to be recovered.
+    heading_home: bool = False
 
     @property
     def relative_speed(self) -> float:
@@ -278,6 +287,12 @@ class ObservationView:
         self._groups: dict[str, tuple[ObservedObject, ...]] = {}
 
     @property
+    def shield_bypassing_crew_loss(self) -> float:
+        if len(self.values) <= SHIELD_BYPASS_LOSS_INDEX:
+            return 0.0
+        return float(self.values[SHIELD_BYPASS_LOSS_INDEX]) * _CREW_SCALE
+
+    @property
     def perception_delay(self) -> int:
         """My perception delay in frames, from its observation input."""
 
@@ -304,7 +319,17 @@ class ObservationView:
             base = offset + slot_index * OBJECT_SLOT_SIZE
             if self.values[base + _SLOT_FIELD["present"]] <= 0.5:
                 continue
-            decoded.append(_decode_slot(group_name, self.values, base))
+            delay = math.nan
+            if group_name == "enemy_non_a1" and len(self.values) > UNIT_ATTACK_DELAY_INDEX + slot_index:
+                encoded = self.values[UNIT_ATTACK_DELAY_INDEX + slot_index]
+                delay = max(0.0, float(encoded) - 1.0 / const.FPS) if encoded > 0 else math.inf
+            home_index = HEADING_HOME_INDEX.get(group_name)
+            home = (
+                home_index is not None
+                and len(self.values) > home_index + slot_index
+                and self.values[home_index + slot_index] > 0.5
+            )
+            decoded.append(_decode_slot(group_name, self.values, base, delay, home))
         result = tuple(decoded)
         self._groups[group_name] = result
         return result
@@ -336,7 +361,9 @@ class ObservationView:
         return self.objects("syreen_crew")
 
 
-def _decode_slot(group_name: str, values: Sequence[float], base: int) -> ObservedObject:
+def _decode_slot(
+    group_name: str, values: Sequence[float], base: int, unit_delay: float, heading_home: bool
+) -> ObservedObject:
     def field(name: str) -> float:
         return float(values[base + _SLOT_FIELD[name]])
 
@@ -368,4 +395,6 @@ def _decode_slot(group_name: str, values: Sequence[float], base: int) -> Observe
         hit_points=field("current_hit_points") * _CREW_SCALE,
         expires=field("expires") > 0.5,
         remaining_seconds=field("remaining_timer"),
+        unit_attack_seconds=unit_delay,
+        heading_home=heading_home,
     )

@@ -43,6 +43,8 @@ LIMPET_WEIGHT = 1.0
 MARINE_WEIGHT = 1.0
 FIGHTER_WEIGHT = 1.0
 DRAIN_WEIGHT = 0.25
+# These secondaries hit through both damage shields.
+SHIELD_BYPASSING_PROJECTILES = frozenset({"Chenjesu", "Melnorme", "Vux"})
 # Enemy objects outside weapon 1, by ship, when they are not its weapon 2.
 _OTHER_ABILITIES = {"Orz": "OrzA3"}
 # Objects that chase me under their own logic although not flagged tracking.
@@ -123,6 +125,7 @@ def threat_tracks(
     *,
     enemy_name: str | None,
     enemy_form: str,
+    evade_confusion: bool = False,
 ) -> list[ThreatTrack]:
     """Tracks for the enemy objects that cost something on contact."""
 
@@ -131,10 +134,15 @@ def threat_tracks(
     for obj in objects:
         if not math.isfinite(obj.distance):
             continue
+        if obj.heading_home:
+            # A marine or fighter flying home boards and fires at nothing.
+            continue
         weapon = enemy_weapon_for(enemy_name, obj.group, enemy_form)
         name = weapon.ability_name if weapon is not None else ""
         weight = max(0.0, -obj.crew_effect) + DRAIN_WEIGHT * max(0.0, -obj.battery_effect)
         weight += _EXTRA_WEIGHTS.get(name, 0.0)
+        if evade_confusion and name == "MelnormeA2":
+            weight += 1.0
         if weight <= 0.0:
             continue
         homing = weapon is not None and (weapon.tracking or name in _CHASING_ABILITIES)

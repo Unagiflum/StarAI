@@ -10,7 +10,7 @@ from src.training import torch_backend
 from src.training.contracts import (
     ACTION_OUTPUT_SIZE,
     OBSERVATION_INPUT_SIZE,
-    OBSERVATION_SCHEMA_VERSION,
+    OBSERVATION_INPUT_SIZES,
 )
 from src.training.model_loader import load_inference_model
 from src.persistence import atomic_write_json
@@ -29,7 +29,7 @@ from src.training.pilot_network import (
 from src.training.checkpoint import save_training_checkpoint
 
 # A pilot saved before the last few inputs were appended.
-FEWER_INPUTS = OBSERVATION_INPUT_SIZE - 6
+FEWER_INPUTS = OBSERVATION_INPUT_SIZES[12]
 
 
 def random_pilot(seed=0, input_size=OBSERVATION_INPUT_SIZE, width=16, count=2):
@@ -142,12 +142,13 @@ class PilotNetworkTests(unittest.TestCase):
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
     def test_a_pilot_saved_with_a_legacy_schema_reads_the_first_inputs(self):
+        for schema, size in ((11, 627), (12, 633)):
+            with self.subTest(schema=schema):
+                self._check_legacy_pilot(schema, size)
+
+    def _check_legacy_pilot(self, legacy, size):
         torch = torch_backend.get_torch()
-        # Schema 11 lacks only the status inputs schema 12 appended.
-        legacy = 11
-        self.assertEqual(OBSERVATION_SCHEMA_VERSION, 12)
-        self.assertEqual(FEWER_INPUTS, 627)
-        pilot = random_pilot(input_size=FEWER_INPUTS)
+        pilot = random_pilot(input_size=size)
         network = pilot.to_network()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -159,7 +160,7 @@ class PilotNetworkTests(unittest.TestCase):
                 training={},
             )
             metadata["observation_schema_version"] = legacy
-            metadata["observation_input_size"] = FEWER_INPUTS
+            metadata["observation_input_size"] = size
             pth_path, metadata_path = model_paths(repository.default_dir, "Spathi")
             save_training_checkpoint(pth_path, network)
             atomic_write_json(metadata_path, metadata)
@@ -169,7 +170,7 @@ class PilotNetworkTests(unittest.TestCase):
         with torch.no_grad():
             np.testing.assert_allclose(
                 loaded.model(observation).numpy(),
-                network(observation[:, :FEWER_INPUTS]).numpy(),
+                network(observation[:, :size]).numpy(),
                 rtol=1e-6,
             )
 

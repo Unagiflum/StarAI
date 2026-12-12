@@ -92,9 +92,11 @@ Remove the Ship Directions setting. 64 becomes the only value.
   alphabetical order, Melnorme before Mmrnmrhm, which swapped two of the
   enemy ship type inputs; no pilot saved before it plays, and training state
   from before it (state version 1) is refused. Schema 12 (633 inputs,
-  2026-12-11) appended each ship's confusion and rebirth chance (D14). A model
-  saved under a schema that lacks only inputs appended since can still play,
-  reading only its own schema's first inputs (627 for schema 11), and
+  2026-12-11) appended each ship's confusion and rebirth chance (D14), and
+  schema 13 (655 inputs, 2026-12-12) what shields stop and which marines and
+  fighters are heading home (D15). A model saved under a schema that lacks
+  only inputs appended since can still play, reading only its own schema's
+  first inputs (627 for schema 11, 633 for schema 12), and
   training state made for fewer inputs is widened when it is read
   (`trainer.widen_state_inputs`), so training carries on; state for more
   inputs than the game gives is refused. A pilot whose metadata records
@@ -860,6 +862,57 @@ the pilots saw neither.
     limpets, boarding): each ship launches at most one such kind, so the
     enemy's ship type and the object's slot group already say which it is.
 
+### D15. Shields and units heading home
+
+Decided 2026-12-12.
+
+The coded Utwig and Yehat raised their shields against anything about to
+touch them. The shields stop only damage, so that wasted battery on Vux
+limpets (`VuxA2.handle_ship_contact` attaches one to any ship, as UQM's
+`limpet_collision` does), Melnorme confusion and Chenjesu Dogi, and on Orz
+marines and Kzer-Za fighters that could no longer board or fire. A marine
+heading home collides only with its own Orz, and a fighter heading home
+never fires, but the observation showed them like any other: a pilot saw
+one frame of each unit's motion, its own or the enemy's, and the coded Orz
+guessed which of its marines were heading home from how they flew.
+
+- **22 inputs close the observation** (schema 13, 655 inputs), after
+  D14's six:
+  - *shield-bypassing crew loss*: the crew the viewer has lost over its
+    life to damage no shield stops (marines aboard), in fifties, so a crew
+    drop the shield could have stopped can be told from one it couldn't;
+  - for each of the 8 enemy objects outside weapon 1, *when it can next
+    attack*: (frames + 1) / FPS until an Orz marine can board (0 frames
+    while it launches or flies out), a Kzer-Za fighter can fire from its
+    station at full speed (a launching one once its launch ends), or a
+    Chmmr satellite's laser is ready, and 0 for an object that can't
+    (heading home, aboard, or not such a unit);
+  - for each of those 8 and each of the viewer's own 5, *heading home*:
+    1 for an Orz marine or Kzer-Za fighter flying back to its ship to be
+    recovered (`can_recover_with_parent`).
+- The unit inputs follow their object slots, nearest first, so a unit held
+  back by the perception delay shows none.
+- **Training carries on.** Pilots and training state of schemas 11 and 12
+  gain the inputs with zero weights (D2).
+- **The baselines read them**, so seeded arena fights change for these
+  ships (not yet measured by the harm ranking):
+  - the Utwig and Yehat shield only when the shield would stop something:
+    a crew loss beyond the bypassing loss, a damaging shot or the
+    Androsynth's blazer about to land, a marine able to board, a fighter or satellite able
+    to fire within the shield horizon; never for limpets, confusion, Dogi,
+    the Syreen's song or the Slylandro's harvest. With the battery to shield,
+    the Utwig dodges only what its shield can't stop; both shield ships dodge
+    confusion. The Yehat against the Chmmr shields in laser range only while
+    the Chmmr can afford a shot;
+  - the Orz reads which of its marines are heading home from the input
+    (the HARM_REWARD_AND_CHMMR_BASELINE_SPEC's notes from play, item 7);
+  - dodging (rule 1), the Druuge's recoil escape, the Thraddash's
+    pursuers and the Shofixti's count of fighter lasers leave out units
+    heading home.
+- The coded Kzer-Za still counts fighters heading home toward the eight it
+  keeps out; whether to stop counting them, as the Orz does its marines, is
+  for a screen to say.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -894,7 +947,7 @@ retraining it, so settle them first:
 4. The reward (D10) and its quiet cost (D11)
 5. Any other observation or action change (the planet inputs are schema 10;
    the alphabetical ship order is schema 11; confusion and the Pkunk's heart
-   are schema 12)
+   are schema 12; shields and units heading home are schema 13)
 6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships

@@ -2791,7 +2791,10 @@ this order:
    or combined, and was not kept. **Kept:** the uncounted launch as the
    default; against the Arilou and Ilwrath, where it dealt clearly less,
    per-opponent screens confirmed the counting rule (+0.47 and +0.40 harm
-   dealt). Results: `orz_collect_all_*`, `orz_counted_*`.
+   dealt). Results: `orz_collect_all_*`, `orz_counted_*`. Since
+   observation schema 13 (2026-12-12, PPO_TRAINING_SPEC D15) the
+   observation marks each marine heading home, and `_orz_returning_marines`
+   reads that in place of the inference; not yet re-measured.
 8. **Running from escorts.** Against the Kzer-Za's fighters and the Orz's
    marines, the Syreen, Yehat and Shofixti were flown with rule 1 also
    weighing running from threats (`run_from_threats`), with and without

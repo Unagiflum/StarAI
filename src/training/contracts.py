@@ -11,20 +11,23 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 # schema 10 its planet inputs. Schema 11 put the ships in alphabetical order
 # (Melnorme before Mmrnmrhm), which moved two of the enemy ship type inputs,
 # so no pilot saved before it can play. Schema 12 appended each ship's
-# confusion and rebirth chance. A model saved with a legacy schema (one
+# confusion and rebirth chance. Schema 13 appended the viewer's crew lost
+# through its shield, when each enemy unit can next attack it, and which
+# units on either side are heading home (spec D15). A legacy model (one
 # lacking only inputs appended since) can still play, reading only its
 # schema's first OBSERVATION_INPUT_SIZES inputs, and its training state gains
 # the newer inputs with zero weights.
-OBSERVATION_SCHEMA_VERSION = 12
+OBSERVATION_SCHEMA_VERSION = 13
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11,)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11, 12)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 633
+OBSERVATION_INPUT_SIZE = 655
 OBSERVATION_INPUT_SIZES = {
     11: 627,
+    12: 633,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
@@ -126,7 +129,10 @@ OBJECT_SLOT_FIELDS = (
 # (``observation.status_inputs``; spec D14). They belong in the ship blocks,
 # but inputs can only be added at the end without unsettling every pilot:
 # Melnorme confusion's share of its time left and the way it turns the ship,
-# and the Pkunk's chance of rebirth.
+# and the Pkunk's chance of rebirth. Then, for the same reason, what object
+# slots lack (spec D15): the crew the viewer has lost through its shield,
+# when each enemy unit slot can next attack it, and whether each enemy and
+# own unit slot is heading home to be recovered.
 CONTEXT_FIELDS = (
     "perception_delay",
     "quiet_clock",
@@ -140,6 +146,10 @@ CONTEXT_FIELDS = (
     "enemy_confusion_time_left",
     "enemy_confusion_turn",
     "enemy_rebirth_chance",
+    "self_shield_bypassing_crew_loss",
+    *(f"enemy_non_a1_{i}_unit_attack_delay" for i in range(8)),
+    *(f"enemy_non_a1_{i}_heading_home" for i in range(8)),
+    *(f"friendly_non_a1_{i}_heading_home" for i in range(5)),
 )
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
 QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
@@ -147,6 +157,13 @@ PLANET_INPUTS_INDEX = CONTEXT_OFFSET + 2
 PLANET_INPUT_COUNT = 4
 STATUS_INPUTS_INDEX = PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT
 STATUS_INPUTS_PER_SHIP = 3
+SHIELD_BYPASS_LOSS_INDEX = STATUS_INPUTS_INDEX + 2 * STATUS_INPUTS_PER_SHIP
+UNIT_ATTACK_DELAY_INDEX = SHIELD_BYPASS_LOSS_INDEX + 1
+# One per object slot of each group, in slot order.
+HEADING_HOME_INDEX = {
+    "enemy_non_a1": UNIT_ATTACK_DELAY_INDEX + 8,
+    "friendly_non_a1": UNIT_ATTACK_DELAY_INDEX + 16,
+}
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),
@@ -188,6 +205,8 @@ if len(OBJECT_SLOT_FIELDS) != OBJECT_SLOT_SIZE:
     )
 if sum(count for _, count in OBJECT_SLOT_GROUPS) != OBJECT_SLOT_COUNT:
     raise RuntimeError("OBJECT_SLOT_GROUPS must define exactly 38 slots")
+if dict(OBJECT_SLOT_GROUPS)["enemy_non_a1"] != 8 or dict(OBJECT_SLOT_GROUPS)["friendly_non_a1"] != 5:
+    raise RuntimeError("The unit inputs in CONTEXT_FIELDS must match the unit slot counts")
 if len(OBSERVATION_FIELD_NAMES) != OBSERVATION_INPUT_SIZE:
     raise RuntimeError(
         f"OBSERVATION_FIELD_NAMES must define exactly {OBSERVATION_INPUT_SIZE} fields"

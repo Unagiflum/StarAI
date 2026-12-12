@@ -333,6 +333,7 @@ class BaselineMemory:
         # confusion), inferred from the headings seen.
         self.confused = False
         self.previous_crew: float | None = None
+        self.previous_bypass_loss = 0.0
         self.sides: dict[str, int] = {}
         self.touched_sides: set[str] = set()
         self.values: dict[str, object] = {}
@@ -363,6 +364,7 @@ class BaselineMemory:
             if key not in self.touched_sides:
                 del self.sides[key]
         self.previous_crew = view.me.crew
+        self.previous_bypass_loss = view.shield_bypassing_crew_loss
 
 
 def _held_turn_state(view: ObservationView) -> int:
@@ -504,6 +506,30 @@ class BaselineContext:
             if self.imminent(threat, seconds):
                 return threat
         return None
+
+    def shield_needed(self, seconds: float, *, on_crew_loss: bool) -> bool:
+        """Would the shield repel an incoming boarder or absorb a hit?"""
+        if on_crew_loss and self.crew_dropped():
+            lost = self.memory.previous_crew - self.me.crew
+            bypassed = self.view.shield_bypassing_crew_loss - self.memory.previous_bypass_loss
+            if lost > max(0.0, bypassed) + 1e-5:
+                return True
+        for obj in self.threats():
+            if obj.group == "enemy_non_a1":
+                if self.enemy_name in ("Slylandro", "Syreen"):
+                    # The asteroid harvest and the song have nominal damage.
+                    continue
+                if obj.unit_attack_seconds <= seconds + self.span_frames / const.FPS:
+                    if self.enemy_name == "KzerZa":
+                        # The fighter can reach its firing station in time.
+                        return True
+                    if self.enemy_name == "Chmmr" and obj.distance <= SATELLITE_LASER_RANGE:
+                        return True
+                    if self.enemy_name == "Orz" and self.imminent(obj, seconds):
+                        return True
+            if (obj.crew_effect < 0 or obj.group == "enemy_ship") and self.imminent(obj, seconds):
+                return True
+        return False
 
     def overspeed(self) -> bool:
         """Whether thrust would slow me: above top speed, outside a gravity well.
@@ -1144,6 +1170,10 @@ class BaselineContext:
         seen = list(self.view.enemy_objects)
         if self.behaviour.dodge_unseen:
             seen.extend(self.unseen_shots())
+        if self.ship_name == "Utwig" and self.me.battery >= self.spec.a2_cost:
+            # The evasion gate admits only the three shield-bypassing
+            # secondaries here. Leave their primary shots to the shield.
+            seen = [obj for obj in seen if obj.group == "enemy_non_a1"]
         tracks = [
             track
             for track in threat_tracks(
@@ -1151,6 +1181,7 @@ class BaselineContext:
                 (self.me.velocity_forward, self.me.velocity_right),
                 enemy_name=self.enemy_name,
                 enemy_form=self.enemy_form,
+                evade_confusion=self.ship_name in ("Utwig", "Yehat"),
             )
             if straight_line_danger(
                 track, EVADE_HORIZON_FRAMES, reach + THREAT_SIZE + EVADE_PATH_SLACK
@@ -1992,8 +2023,13 @@ class BaselineContext:
         elif use.kind == FIRE_DEFEND:
             if self.me.battery < cost + use.reserve:
                 return False
-            threatened = self.imminent_threat(use.threat_seconds) is not None
-            if not threatened and not (use.on_crew_loss and self.crew_dropped()):
+            if action == 2 and self.ship_name in ("Utwig", "Yehat"):
+                threatened = self.shield_needed(use.threat_seconds, on_crew_loss=use.on_crew_loss)
+            else:
+                threatened = self.imminent_threat(use.threat_seconds) is not None or (
+                    use.on_crew_loss and self.crew_dropped()
+                )
+            if not threatened:
                 return False
         else:
             return False

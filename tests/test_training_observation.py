@@ -217,18 +217,20 @@ class TrainingObservationTests(unittest.TestCase):
         )
         self.assertEqual(without[PLANET_INPUTS_INDEX:planet_end], [0.0] * PLANET_INPUT_COUNT)
 
-    def test_each_ships_status_inputs_close_the_observation(self):
+    def test_each_ships_status_inputs_follow_the_planet_inputs(self):
         from src.training.contracts import (
             PLANET_INPUT_COUNT,
             PLANET_INPUTS_INDEX,
+            SHIELD_BYPASS_LOSS_INDEX,
             STATUS_INPUTS_INDEX,
             STATUS_INPUTS_PER_SHIP,
         )
 
         self.assertEqual(STATUS_INPUTS_INDEX, PLANET_INPUTS_INDEX + PLANET_INPUT_COUNT)
-        self.assertEqual(STATUS_INPUTS_INDEX + 2 * STATUS_INPUTS_PER_SHIP, OBSERVATION_INPUT_SIZE)
+        self.assertEqual(STATUS_INPUTS_INDEX + 2 * STATUS_INPUTS_PER_SHIP, SHIELD_BYPASS_LOSS_INDEX)
+        status = slice(STATUS_INPUTS_INDEX, SHIELD_BYPASS_LOSS_INDEX)
         self.assertEqual(
-            OBSERVATION_FIELD_NAMES[STATUS_INPUTS_INDEX:],
+            OBSERVATION_FIELD_NAMES[status],
             tuple(
                 f"context.{side}_{name}"
                 for side in ("self", "enemy")
@@ -242,8 +244,8 @@ class TrainingObservationTests(unittest.TestCase):
         mine = encode_observation(trainee, enemy, frame_id=100)
         theirs = encode_observation(enemy, trainee, frame_id=100)
 
-        self.assertEqual(mine[STATUS_INPUTS_INDEX:], [0.5, -1.0, 0.0, 0.0, 0.0, 0.35])
-        self.assertEqual(theirs[STATUS_INPUTS_INDEX:], [0.0, 0.0, 0.35, 0.5, -1.0, 0.0])
+        self.assertEqual(mine[status], [0.5, -1.0, 0.0, 0.0, 0.0, 0.35])
+        self.assertEqual(theirs[status], [0.0, 0.0, 0.35, 0.5, -1.0, 0.0])
         # A turn direction left over without confusion means nothing.
         trainee.confused_timer = 0
         self.assertEqual(
@@ -258,7 +260,7 @@ class TrainingObservationTests(unittest.TestCase):
         enemy.currently_alive = False
         enemy.current_hp = 0
         self.assertEqual(
-            encode_observation(trainee, enemy, frame_id=100)[STATUS_INPUTS_INDEX + STATUS_INPUTS_PER_SHIP:],
+            encode_observation(trainee, enemy, frame_id=100)[status][STATUS_INPUTS_PER_SHIP:],
             [0.0] * STATUS_INPUTS_PER_SHIP,
         )
 

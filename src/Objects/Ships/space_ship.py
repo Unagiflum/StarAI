@@ -121,6 +121,7 @@ class SpaceShip(PlayerObject):
         self.cloaked = False
         self.trackable = True
         self.boarded_marines = []
+        self.shield_bypassing_crew_loss = 0
         self.input_pressed_frames = {}
         self.newly_pressed_controls = set()
         self.released_controls = set()
@@ -157,6 +158,7 @@ class SpaceShip(PlayerObject):
         self.last_lethal_damage_source = None
         self._laser_color_cycles.clear()
         self.boarded_marines.clear()
+        self.shield_bypassing_crew_loss = 0
         self.clear_confused()
         self.reset_controls()
         self.in_battle = True
@@ -477,6 +479,8 @@ class SpaceShip(PlayerObject):
         min_hp = 1 if non_lethal else 0
         self.current_hp = max(min_hp, self.current_hp - damage)
         applied = previous_hp - self.current_hp
+        if not shieldable:
+            self.shield_bypassing_crew_loss += applied
         if applied > 0 and self.current_hp <= 0:
             self.last_lethal_damage_source = source
         event_ledger.record_crew_changed(self, -applied, source=source)

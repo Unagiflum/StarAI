@@ -329,8 +329,11 @@ class LearnerTests(unittest.TestCase):
         spread = trainer.sample_evenly(1000, 4)
         self.assertEqual((spread[0], spread[-1], len(spread)), (0, 999, 4))
 
-        pilot = random_pilot(width=16)
-        observations = np.random.default_rng(4).normal(0, 1, (200, OBSERVATION_INPUT_SIZE)).astype(np.float32)
+        # A fixed width, so the random pilot's choices don't move each time
+        # the observation grows: copy_agreement reads any width.
+        inputs = 64
+        pilot = random_pilot(input_size=inputs, width=16)
+        observations = np.random.default_rng(4).normal(0, 1, (200, inputs)).astype(np.float32)
         chosen = pilot.logits(observations).argmax(1)
         firing = next(i for i, action in enumerate(ACTION_INDEX_TABLE) if action.a1)
         idle = next(i for i, action in enumerate(ACTION_INDEX_TABLE) if not (action.a1 or action.a2))

@@ -197,6 +197,21 @@ class KzerZaA2(Ability):
         side = 90 if destination is flank_destinations[0] else 270
         return self._attack_position(target, side + spread)
 
+    def frames_until_laser(self, target):
+        """Earliest shot at the target's current firing station, at full speed.
+
+        A launching fighter attacks once its launch ends: its weapon and its
+        flight wait until then. One heading home never fires again.
+        """
+        if self.mode == self.RETURNING or target is None:
+            return math.inf
+        launch = self.launch_timer if self.mode == self.LAUNCHING else 0
+        if self._parent_alive() and self.expiration_timer - launch < self.one_way_flight:
+            return math.inf
+        dx, dy = wrapped_delta(self.position, self._destination(target))
+        travel = math.hypot(dx, dy) / (self.speed * const.SPEED_SCALE)
+        return launch + max(self.weapon_timer, travel)
+
     def _attack_position(self, target, angle_offset):
         jitter_angle = (
             5 * self.formation_direction if self.jitter_angle_toggle else 0

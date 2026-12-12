@@ -12,6 +12,7 @@ import math
 from typing import Callable
 
 import src.const as const
+from src.training.baseline.threats import SHIELD_BYPASSING_PROJECTILES
 from src.training.baseline.engine import (
     APPROACH_ANGLE_OFFSET,
     AVOID_ANGLE_OFFSET,
@@ -220,12 +221,6 @@ ORZ_DASH_BATTERY = 18.0
 ORZ_DASH_DISTANCE = 900.0
 ORZ_DASH_FIRE_DISTANCE = 1000.0
 ORZ_DASH_RETREAT = 1250.0
-# A marine moving faster than this, within about 25 degrees of straight
-# home (the cosine), more toward me than toward the opponent, and farther
-# than this from the opponent, is heading home.
-ORZ_RETURNING_SPEED = 2.0
-ORZ_RETURNING_ENEMY_CLEARANCE = 200.0
-ORZ_RETURNING_HOMEWARD = 0.9
 # Opponents whose shots are too tough to shoot down and must be dodged:
 # the Orz aims with the hull alone, its turret kept as it is, which the
 # arena shows dodges them better.
@@ -526,7 +521,7 @@ def druuge(ctx: BaselineContext) -> None:
         [
             danger
             for danger in ctx.view.objects("enemy_non_a1")
-            if danger.distance < DRUUGE_ESCAPE_RANGE
+            if danger.distance < DRUUGE_ESCAPE_RANGE and not danger.heading_home
         ]
         if ctx.enemy_name in DRUUGE_ESCAPE_DANGER_SHIPS
         else []
@@ -1029,7 +1024,9 @@ def _instant_hit_damage(ctx: BaselineContext) -> float:
         definition = ABILITY_DEFINITIONS[escort_laser]
         reach = float(definition.range) + TYPICAL_HULL_RADIUS
         escorts = sum(
-            1 for item in ctx.view.objects("enemy_non_a1") if item.distance <= reach
+            1
+            for item in ctx.view.objects("enemy_non_a1")
+            if item.distance <= reach and not item.heading_home
         )
         total += float(definition.damage[0]) * escorts
     return total
@@ -1490,8 +1487,9 @@ def _thraddash_escape(ctx: BaselineContext) -> bool:
         values["thraddash_escaping"] = False
     escaping = bool(values.get("thraddash_escaping", False))
     # Escorts and homing shots chasing me (fighters, marines, Dogi,
-    # missiles): lead them through the trail.
-    pursuers = list(ctx.view.objects("enemy_non_a1"))
+    # missiles): lead them through the trail. Those heading home chase
+    # nothing.
+    pursuers = [item for item in ctx.view.objects("enemy_non_a1") if not item.heading_home]
     if ctx.enemy_name is not None and weapon_spec(ctx.enemy_name, 1, _enemy_form(ctx)).tracking:
         pursuers.extend(ctx.view.objects("enemy_a1"))
     swarm = [
@@ -1955,8 +1953,7 @@ def _shield_rules(ctx: BaselineContext) -> None:
         <= glory_radius + max(0.0, enemy.closing_speed) * ctx.span_frames
     )
     if (
-        ctx.imminent_threat(SHIELD_SECONDS) is not None
-        or ctx.crew_dropped()
+        ctx.shield_needed(SHIELD_SECONDS, on_crew_loss=True)
         or shofixti_closing
     ):
         ctx.a2(True)
@@ -1984,7 +1981,7 @@ def _utwig_vs_chmmr(ctx: BaselineContext) -> None:
     shot the Chmmr can still afford and firing in between.
     """
 
-    if ctx.imminent_threat(SHIELD_SECONDS) is not None or ctx.crew_dropped():
+    if ctx.shield_needed(SHIELD_SECONDS, on_crew_loss=True):
         ctx.a2(True)
     key = "utwig_chmmr"
     if ctx.enemy_block.battery_fraction >= UTWIG_CHMMR_RUN_BATTERY:
@@ -2007,9 +2004,11 @@ def _utwig_vs_chmmr(ctx: BaselineContext) -> None:
 
 
 def _utwig_may_evade(ctx: BaselineContext) -> bool:
-    """Dodge only without the battery to shield: shielded hits refill it."""
+    """Save shieldable shots for the battery and evade penetrating hazards."""
 
-    return ctx.me.battery < ctx.spec.a2_cost
+    return ctx.me.battery < ctx.spec.a2_cost or (
+        ctx.enemy_name in SHIELD_BYPASSING_PROJECTILES and bool(ctx.view.objects("enemy_non_a1"))
+    )
 
 
 def yehat(ctx: BaselineContext) -> None:
@@ -2029,7 +2028,10 @@ def _yehat_vs_chmmr(ctx: BaselineContext) -> None:
     # A satellite reaches no farther from the Chmmr (orbit 256 plus laser
     # 256) than the Chmmr laser does.
     exposed = ctx.distance <= CHMMR_LASER_RANGE
-    if exposed and not ctx.me.damage_shield_active and ctx.me.battery >= ctx.spec.a2_cost:
+    laser_ready = exposed and ctx.enemy_block.battery >= ship_spec("Chmmr").a1_cost
+    if (laser_ready or ctx.shield_needed(SHIELD_SECONDS, on_crew_loss=False)) and (
+        not ctx.me.damage_shield_active and ctx.me.battery >= ctx.spec.a2_cost
+    ):
         ctx.a2(True)
     ctx.approach_weapon_range(1)
     ctx.point_weapon(1)
@@ -2383,7 +2385,7 @@ def _druuge_recoil_escape(
     dangers = [
         danger
         for danger in ctx.view.objects("enemy_non_a1")
-        if danger.distance < DRUUGE_ESCAPE_RANGE
+        if danger.distance < DRUUGE_ESCAPE_RANGE and not danger.heading_home
     ]
     enemy = ctx.enemy
     if hull and enemy is not None and enemy.distance < DRUUGE_ESCAPE_HULL_RANGE:
@@ -2691,37 +2693,9 @@ def _mycon_plasmoid(ctx: BaselineContext) -> None:
 
 
 def _orz_returning_marines(ctx: BaselineContext) -> tuple[ObservedObject, ...]:
-    """My marines heading home.
+    """My marines heading home, as the observation marks them."""
 
-    The observation carries no marine mode. An outbound or boarded marine
-    rides with the opponent or flies at it, so one flying nearly straight at
-    me, more toward me than toward the opponent and clear of it, is
-    returning."""
-
-    enemy = ctx.enemy
-    returning = []
-    for marine in ctx.view.objects("friendly_non_a1"):
-        # Its own velocity, not relative to mine.
-        moving_forward = marine.velocity_forward + ctx.me.velocity_forward
-        moving_right = marine.velocity_right + ctx.me.velocity_right
-        speed = math.hypot(moving_forward, moving_right)
-        if speed <= ORZ_RETURNING_SPEED or marine.distance <= 0.0:
-            continue
-        # Cosine of the angle between its motion and the way home.
-        homeward = -(moving_forward * marine.forward + moving_right * marine.right) / (speed * marine.distance)
-        if homeward < ORZ_RETURNING_HOMEWARD:
-            continue
-        if enemy is not None:
-            to_enemy_forward = enemy.forward - marine.forward
-            to_enemy_right = enemy.right - marine.right
-            gap = math.hypot(to_enemy_forward, to_enemy_right)
-            if gap <= ORZ_RETURNING_ENEMY_CLEARANCE:
-                continue
-            chasing = (moving_forward * to_enemy_forward + moving_right * to_enemy_right) / (speed * gap)
-            if chasing >= homeward:
-                continue
-        returning.append(marine)
-    return tuple(returning)
+    return tuple(marine for marine in ctx.view.objects("friendly_non_a1") if marine.heading_home)
 
 
 def _orz_marines(ctx: BaselineContext, *, count_returning: bool = True) -> None:
