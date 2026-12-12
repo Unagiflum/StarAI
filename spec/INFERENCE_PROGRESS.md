@@ -166,9 +166,10 @@ Notes:
 
 ## Battle and ship selection updates, 2026-12-12
 
-1. Defeated ships keep their fleet slots in both views. A dark grayscale
-   ship on a grey square replaces the red X. The one-pixel outline now uses
-   dark grey (`#141414`) on `#4C4C4C` to reduce glare. Both views scale the
+1. Defeated ships keep their fleet slots in both views. The background
+   changed from neutral grey to dark red (`#802020`) to clearly distinguish
+   defeated slots. The ship stays grayscale and its one-pixel outline
+   stays dark grey (`#141414`). Both views scale the
    original art smoothly and preserve partial opacity along the outline
    to soften jagged edges. Living ships and the yellow focus ring are unchanged.
 
@@ -188,6 +189,8 @@ All 207 focused source tests passed across match UI, fleet HUD, fleet
 picker, menu keys, survivor panel, training session, battle entry and
 battle AI. Inspected headless renders of the battle controls and all 25
 defeated ships at both sizes. Every outlined icon fit inside its slot.
+After changing the background to dark red, checked mixed fleets in both views and
+reran the same 207 tests successfully.
 
 ### Matchup measurements
 

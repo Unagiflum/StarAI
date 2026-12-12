@@ -952,7 +952,7 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         self.assertEqual(alpha, 255)
         shade = defeated_ship.OUTLINE[0]
         self.assertGreater(shade, 0)
-        self.assertLess(shade, defeated_ship.BACKGROUND[0])
+        self.assertLess(shade, min(defeated_ship.BACKGROUND))
         for point in ((0, 3), (6, 3), (3, 2), (3, 4)):
             self.assertEqual(grey.get_at(point), (shade, shade, shade, 255))
         self.assertEqual(grey.get_at((3, 1))[3], 0)
@@ -967,7 +967,7 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         self.assertEqual(corner[:3], defeated_ship.OUTLINE)
         self.assertTrue(0 < corner.a < 255)
 
-    def test_only_the_defeated_ship_gets_a_full_grey_square(self):
+    def test_only_the_defeated_ship_gets_a_dark_red_square(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         self._run(_presses(P1[UP]), spathi_alive=False, screen=screen)
         panel = ui_box.ShipSelectionFleet(
@@ -976,7 +976,7 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         )
         self.assertEqual(screen.get_at(panel.slot_rect(0).topleft)[:3], ui.BLACK)
         slot = panel.slot_rect(1)
-        self.assertEqual(screen.get_at(slot.topleft)[:3], defeated_ship.BACKGROUND)
+        self.assertEqual(screen.get_at(slot.topleft)[:3], (128, 32, 32))
         before = pygame.image.tobytes(screen.subsurface(slot), "RGB")
         self.assertIn(bytes(defeated_ship.OUTLINE), before)
         self.assertNotIn(bytes(ui.WHITE), before)

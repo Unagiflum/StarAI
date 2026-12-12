@@ -94,7 +94,8 @@ Requirements:
 ### Defeated ships
 
 Keep defeated ships in their slots in both the ship picker and the battle
-fleet list. Draw the grayscale ship on grey with a one-pixel antialiased
+fleet list. Use a dark red background (`#802020`) to clearly distinguish
+defeated slots. Keep the ship grayscale with a one-pixel antialiased
 dark grey outline. The outline should be darker than the slot so the ship
 remains recognizable without a bright edge competing with living ships.
 

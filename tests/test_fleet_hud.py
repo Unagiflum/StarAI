@@ -99,7 +99,7 @@ class FleetTallyTests(unittest.TestCase):
 
 
 class FleetPlateDrawingTests(unittest.TestCase):
-    def test_a_dead_ship_is_outlined_on_grey_and_the_ship_flying_is_ringed(self):
+    def test_a_dead_ship_is_outlined_on_dark_red_and_the_ship_flying_is_ringed(self):
         flying = ship("Orz", slot=3)
         dead = ship("Spathi", slot=10, alive=False)
         surface, slots = draw([ship("Arilou", slot=0), flying, dead], flying)
@@ -107,13 +107,15 @@ class FleetPlateDrawingTests(unittest.TestCase):
         ring_colour = FOCUS_COLOR
         self.assertTrue(colour_in(surface, slots[3], ring_colour))
         self.assertFalse(colour_in(surface, slots[0], ring_colour))
-        self.assertEqual(surface.get_at(slots[10].topleft)[:3], defeated_ship.BACKGROUND)
+        self.assertEqual(surface.get_at(slots[10].topleft)[:3], (128, 32, 32))
         self.assertTrue(colour_in(surface, slots[10], defeated_ship.OUTLINE))
         self.assertFalse(colour_in(surface, slots[10], (255, 255, 255)))
-        for x in range(slots[10].left, slots[10].right):
-            for y in range(slots[10].top, slots[10].bottom):
-                red, green, blue = surface.get_at((x, y))[:3]
-                self.assertEqual((red, green), (green, blue))
+        # Check the sprite before the tinted background shows through its edges.
+        size = slots[10].width - 2 * fleet_hud.SHIP_INSET
+        sprite = fleet_hud.ship_sprite(dead.name, size, defeated=True)
+        pixels = pygame.image.tobytes(sprite, "RGB")
+        self.assertEqual(pixels[0::3], pixels[1::3])
+        self.assertEqual(pixels[1::3], pixels[2::3])
         self.assertNotEqual(surface.get_at(slots[0].center)[:3], fleet_hud.SLOT_COLOR)
         # An empty slot stays dark.
         self.assertEqual(surface.get_at(slots[48].center)[:3], fleet_hud.SLOT_COLOR)
