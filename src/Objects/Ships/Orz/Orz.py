@@ -95,7 +95,7 @@ class Orz(SpaceShip):
         self._marine_target_trajectory = ()
 
     def plan_action1(self):
-        if self.action2_active:
+        if self.secondary_held:
             return ActionPlan.invalid(1)
         return self.validate_action(1, self.action_factories[1])
 
@@ -113,7 +113,7 @@ class Orz(SpaceShip):
 
     def turn_input_enabled(self):
         # A2 changes the direction keys from hull steering to turret steering.
-        return not self.action2_active
+        return not self.secondary_held
 
     def plan_action3(self):
         self.active_marines = [

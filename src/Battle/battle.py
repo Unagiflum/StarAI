@@ -463,9 +463,17 @@ class BattleSimulation:
                 "simulation_aftermath",
                 stage_started_at,
             )
-            if entry is not None and entry_complete(entry, self.frame_id):
-                finish_entry(entry)
-                self.entry = None
+            if entry is not None:
+                for ship in entry.entering_ships:
+                    # The keyboard still tracks held keys. Taps and releases
+                    # during the trail must never queue actions for arrival.
+                    if hasattr(ship, "newly_pressed_controls"):
+                        ship.newly_pressed_controls.clear()
+                        ship.released_controls.clear()
+                    ship.entry_frames_left = max(0, ship.entry_frames_left - 1)
+                if entry_complete(entry, self.frame_id):
+                    finish_entry(entry)
+                    self.entry = None
 
         return self.state()
 

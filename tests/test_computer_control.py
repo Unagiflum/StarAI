@@ -49,6 +49,15 @@ class ComputerActionSafetyTests(unittest.TestCase):
 
         self.assertTrue(computer_action2_allowed(shofixti, enemy))
 
+    def test_shofixti_waits_for_entry_and_teleport_to_finish(self):
+        attacker = ship("Shofixti", position=(1000, 1000))
+        target = ship("Arilou", position=(1000, 1100))
+        for field in ("entry_frames_left", "teleport_frame"):
+            setattr(target, field, 1)
+            self.assertFalse(computer_action2_allowed(attacker, target))
+            setattr(target, field, 0)
+            self.assertTrue(computer_action2_allowed(attacker, target))
+
     def test_shofixti_blocks_dead_or_out_of_range_enemy(self):
         shofixti = ship("Shofixti", position=(1000, 1000))
         enemy = ship("Earthling", position=(1000, 1721))

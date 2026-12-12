@@ -302,6 +302,11 @@ class SpaceShip(PlayerObject):
             self.input_pressed_frames.pop(control_name, None)
             self.released_controls.add(control_name)
 
+    @property
+    def secondary_held(self):
+        """Effective held input for ship-specific modifiers and sustained abilities."""
+        return self.action2_active and not self.is_confused
+
     def process_controls(self, frame_id=None):
         new_objects = []
         self.update_timers()

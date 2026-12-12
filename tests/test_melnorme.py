@@ -229,6 +229,26 @@ class MelnormeTests(unittest.TestCase):
         target.update()
         self.assertFalse(target.is_confused)
 
+    def test_confusion_masks_held_secondary_for_ship_specific_controls(self):
+        for name in ("Orz", "Utwig", "Supox"):
+            target = create_ship(name, 2, resources=self.resources)
+            target.initialize_in_battle([800, 800], 0)
+            target.current_energy = target.max_energy
+            target.set_control_state("action2", True, frame_id=1)
+            if name == "Utwig":
+                target.process_controls(frame_id=1)
+                self.assertTrue(target.damage_shield_is_active())
+            target.apply_confused((), 20)
+            target.set_control_state("action1", True, frame_id=2)
+            target.set_control_state("thrust", True, frame_id=2)
+            spawned = target.process_controls(frame_id=2)
+            self.assertTrue(any(getattr(o, "name", "") == name + "A1" for o in spawned), name)
+            self.assertFalse(target.damage_shield_is_active())
+            target.update_physics()
+            self.assertLess(target.velocity[1], 0, name)
+            target.clear_confused()
+            self.assertTrue(target.secondary_held)
+
     def test_confusion_ends_when_its_melnormes_wreck_is_removed(self):
         melnorme = self.make_ship()
         target = create_ship("Earthling", 2, resources=self.resources)

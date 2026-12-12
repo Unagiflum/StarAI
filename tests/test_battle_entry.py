@@ -275,6 +275,25 @@ class BattleEntryAnimationTests(unittest.TestCase):
         self.assertTrue(first.trackable)
         self.assertTrue(second.trackable)
 
+    def test_entry_drops_taps_but_preserves_held_primary_and_survivor_controls(self):
+        from tests.test_baseline_strategy import _simulation
+
+        for held in (True, False):
+            sim = _simulation("Earthling", "Earthling")
+            ship, survivor = sim.player1, sim.player2
+            sim.world.objects[:] = [ship, survivor]
+            ship.current_energy = survivor.current_energy = ship.max_energy
+            sim.entry = start_entry((ship,), ship, survivor, sim.frame_id)
+            for frame in range(entry_duration_frames()):
+                sim.step(actions={1: {"action1": held or frame == 2}, 2: {"action1": frame == 2}})
+                if frame == 2:
+                    self.assertLess(survivor.current_energy, survivor.max_energy)
+            self.assertIsNone(sim.entry)
+            self.assertEqual(ship.entry_frames_left, 0)
+            self.assertEqual(ship.current_energy, ship.max_energy)
+            sim.step(actions={1: {"action1": held}})
+            self.assertEqual(ship.current_energy < ship.max_energy, held)
+
     def test_two_ship_entry_advances_all_non_entrant_objects(self):
         first = Ship([100, 200], 0)
         second = Ship([1000, 1000], 0)

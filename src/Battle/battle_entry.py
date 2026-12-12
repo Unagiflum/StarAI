@@ -113,6 +113,7 @@ def start_entry(
     }
     for ship in entering_ships:
         ship.trackable = False
+        ship.entry_frames_left = entry_duration_frames()
     camera_targets = tuple(
         FixedCameraTarget(arrival_targets[ship]) if ship in entering_set else ship
         for ship in (player1, player2)
@@ -130,6 +131,7 @@ def start_entry(
 def finish_entry(entry):
     for ship, trackable in entry.trackable_states.items():
         ship.trackable = trackable
+        ship.entry_frames_left = 0
 
 
 def entry_duration_frames():

@@ -470,6 +470,8 @@ def run_match(
         context = build_observation_context(ships[1], ships[2], simulation.world)
         actions = {}
         for player, ship in ships.items():
+            if not _alive(ship) or simulation.training_ship_absent(player):
+                continue
             enemy = ships[3 - player]
             observation = encode_observation(
                 ship,

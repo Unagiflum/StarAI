@@ -32,3 +32,9 @@ completed step and verification here. Leave packaging to its own schedule.
    single-loss guard at carrier death. The blast regression covers both
    carriers, both sides and units inside and outside the blast. All 82
    tests in harm_reward, event_reward_update and orz_abilities passed.
+
+2. Complete. Entry drops taps while the survivor can still fly. The
+   computer waits to detonate until the enemy finishes entry or teleport.
+   Confusion disables secondary modifiers and sustained shield control.
+   The battle entry, battle AI, computer control, Melnorme, Utwig, Orz,
+   arena and Pkunk rebirth suites passed (157 tests).

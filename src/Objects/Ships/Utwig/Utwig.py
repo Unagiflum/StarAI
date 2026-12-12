@@ -43,7 +43,7 @@ class Utwig(SpaceShip):
 
         shield = getattr(self, "_active_damage_shield", None)
         shield_active = self.damage_shield_is_active()
-        if not self.action2_active:
+        if not self.secondary_held:
             if shield_active:
                 shield.deactivate()
             self._shield_drain_timer = 0
@@ -117,7 +117,7 @@ class Utwig(SpaceShip):
     def can_action1(self):
         if self.damage_shield_is_active():
             return False
-        if self.action2_active and self.current_energy >= self.a2_cost:
+        if self.secondary_held and self.current_energy >= self.a2_cost:
             return False
         return super().can_action1()
 

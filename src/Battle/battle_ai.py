@@ -262,6 +262,11 @@ class BattleAIManager:
     def actions_for_frame(self, simulation) -> dict[int, dict[str, bool]]:
         actions = {}
         for player, controller in self._controllers.items():
+            ship, enemy = _ships_for_player(simulation, player)
+            if getattr(ship, "entry_frames_left", 0) or not getattr(ship, "currently_alive", True):
+                if getattr(controller, "reads_quiet_clock", False):
+                    PilotPressure.of(simulation).update(simulation, player)
+                continue
             try:
                 controls = controller.actions_for_frame(simulation)
             except Exception:
@@ -274,7 +279,6 @@ class BattleAIManager:
                         controls = self._controllers[player].actions_for_frame(simulation)
                     except Exception:
                         self._use_coded(player)
-            ship, enemy = _ships_for_player(simulation, player)
             actions[player] = guard_computer_controls(controls, ship, enemy)
         return actions
 

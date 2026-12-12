@@ -183,6 +183,9 @@ the first run):
   decisions are recorded too. They used not to be: with strong ships against
   a Pkunk, 12% of a fight's frames (3–6 re-entries of 35 frames) went
   unrecorded and their harm was credited to the decision before.
+- During entry only held human controls persist. The pilot makes no
+  decision for an entering ship. Discard transient presses and releases
+  so unrecorded entry actions cannot fire on the first active frame.
 - A fight cut off at its length is not terminal: a real battle has no time
   limit, and the pilot can't see the fight's clock. Its last decision
   bootstraps from the critic's value of the observation after the last
@@ -825,6 +828,10 @@ gravity and the hull's size, from situations that come up rarely.
   with and without them, and about 2.5% slower (measured on a busy machine).
 
 ### D14. Pilots see confusion and the Pkunk's heart
+
+The secondary input is ineffective throughout confusion, including Supox
+reverse thrust, Orz turret mode and maintaining a Utwig shield. A continuing
+physical hold takes effect again when confusion ends.
 
 Decided 2026-12-11.
 

@@ -12,10 +12,10 @@ class Supox(SpaceShip):
         return ActionPlan.invalid(2)
 
     def turn_input_enabled(self):
-        return not self.action2_active
+        return not self.secondary_held
 
     def get_active_thrust_angles(self, thrust_ready, turn_left_ready, turn_right_ready):
-        if not self.action2_active:
+        if not self.secondary_held:
             return super().get_active_thrust_angles(
                 thrust_ready, turn_left_ready, turn_right_ready
             )

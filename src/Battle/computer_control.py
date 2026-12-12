@@ -60,7 +60,11 @@ def guard_computer_controls(controls, ship, enemy):
 
 
 def _living_enemy_in_shofixti_range(ship, enemy) -> bool:
-    if not _is_living(enemy):
+    if (
+        not _is_living(enemy)
+        or getattr(enemy, "entry_frames_left", 0)
+        or getattr(enemy, "teleport_frame", 0)
+    ):
         return False
 
     # Cloak and trackability are intentionally irrelevant: a present ship is
