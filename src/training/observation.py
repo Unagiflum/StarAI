@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.toroidal import wrapped_delta
+from src.turn_credits import turn_readiness
 from src.training.contracts import (
     CONTEXT_OFFSET,
     OBJECT_SLOT_GROUPS,
@@ -20,6 +21,9 @@ from src.training.contracts import (
     PLANET_INPUTS_INDEX,
     HEADING_HOME_INDEX,
     QUIET_CLOCK_INDEX,
+    READINESS_INDEX,
+    READINESS_FIELDS,
+    OMITTED_ATTACK_INDEX,
     SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
@@ -624,6 +628,10 @@ def _object_slots(
     values: list[float],
 ) -> list[float]:
     groups = _classify_object_slots(self_ship, enemy_ship, context.observed_objects)
+    values[READINESS_INDEX:OMITTED_ATTACK_INDEX] = (
+        _readiness_inputs(self_ship, groups["friendly_a1"], groups["friendly_non_a1"])
+        + _readiness_inputs(enemy_ship, groups["enemy_a1"], groups["enemy_non_a1"])
+    )
     slots: list[float] = []
     self_position = _vector(self_ship, "position")
     self_velocity = _vector(self_ship, "velocity")
@@ -632,6 +640,11 @@ def _object_slots(
     shared = context.shared
     for group_name, count in OBJECT_SLOT_GROUPS:
         selected = _nearest_objects(self_position, groups[group_name], count)
+        if group_name in ("enemy_a1", "enemy_non_a1") and len(groups[group_name]) > count:
+            shown = {id(o) for o in selected}
+            for other in groups[group_name]:
+                if id(other) not in shown:
+                    _consider_omitted_attack(values, other, self_ship, self_position, self_velocity, self_rotation)
         for index, observed in enumerate(selected):
             if group_name == "enemy_non_a1":
                 values[UNIT_ATTACK_DELAY_INDEX + index] = _unit_attack_delay(observed, self_ship)
@@ -656,6 +669,80 @@ def _object_slots(
         if count > len(selected):
             slots.extend([0.0] * (OBJECT_SLOT_SIZE * (count - len(selected))))
     return slots
+
+
+def _readiness_inputs(ship, primary, other):
+    """Facts about both ships, using only objects visible to this viewer."""
+    if ship is None:
+        return [0.0] * len(READINESS_FIELDS)
+    charge = 0.0
+    if getattr(ship, "name", None) == "Melnorme":
+        for shot in primary:
+            obj = shot.obj
+            if shot.name == "MelnormeA1" and getattr(obj, "held", False):
+                # Include a nonzero indication on the first frame and cap
+                # the timer, which keeps ticking at maximum charge.
+                period = obj.gun_level_timer
+                ticks = obj.level * period + obj.level_timer
+                charge = min(1.0, (1 + ticks) / (1 + (obj.gun_levels - 1) * period))
+                break
+    active = returning = 0
+    for unit in other:
+        if unit.name not in ("OrzA3", "KzerZaA2"):
+            continue
+        mode = getattr(unit.obj, "mode", None)
+        if mode == "returning":
+            returning += 1
+        elif mode != "boarded":
+            active += 1
+    return [
+        *turn_readiness(ship),
+        charge,
+        _number(ship, "_pending_shield_energy") / 50.0,
+        _number(ship, "entry_frames_left") / const.FPS,
+        _number(ship, "teleport_frames_left") / const.FPS,
+        active / 8.0,
+        returning / 8.0,
+    ]
+
+
+def _consider_omitted_attack(values, observed, viewer, position, velocity, rotation):
+    """Keep the earliest off-slot laser or predicted coasting contact.
+
+    Shots and marines use circular bounds and the current wrapped path.
+    A fighter may fire remotely, so use its time to reach firing position.
+    """
+    obj = observed.obj
+    if getattr(obj, "mode", None) in ("returning", "boarded"):
+        return
+    dx, dy = wrapped_delta(position, observed.position)
+    if observed.name in ("KzerZaA2", "ChmmrSatellite"):
+        delay = _unit_attack_delay(observed, viewer)
+        if not delay:
+            return
+    else:
+        crew, battery = _expected_contact_effects(obj, self_ship=None, enemy_ship=None)
+        if crew >= 0 and battery >= 0 and observed.name not in ("OrzA3", "VuxA2", "MelnormeA2"):
+            return
+        vx = (observed.velocity[0] - velocity[0]) * const.SPEED_SCALE
+        vy = (observed.velocity[1] - velocity[1]) * const.SPEED_SCALE
+        reach = (max(_vector(viewer, "size")) + max(_vector(obj, "size"))) / 2
+        outside = dx * dx + dy * dy - reach * reach
+        frames = 0.0
+        if outside > 0:
+            closing = -(dx * vx + dy * vy)
+            speed_squared = vx * vx + vy * vy
+            discriminant = closing * closing - speed_squared * outside
+            if closing <= 0 or discriminant < 0:
+                return
+            frames = outside / (closing + math.sqrt(discriminant))
+        if _object_expires(obj) and frames > _number(obj, "expiration_timer"):
+            return
+        delay = (1 + frames) / const.FPS
+    previous = values[OMITTED_ATTACK_INDEX]
+    if not previous or delay < previous:
+        bearing = math.radians(_vector_angle(dx, dy) - rotation)
+        values[OMITTED_ATTACK_INDEX:] = [delay, math.sin(bearing), math.cos(bearing)]
 
 
 def _unit_attack_delay(observed, viewer):

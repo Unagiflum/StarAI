@@ -7,7 +7,7 @@ import src.const as const
 from src.Objects.Ships.registry import get_ability_class
 from src.training.baseline.observation_view import ObservationView
 from src.training.baseline.threats import threat_tracks
-from src.training.contracts import HEADING_HOME_INDEX, OBSERVATION_FIELD_NAMES
+from src.training.contracts import HEADING_HOME_INDEX, OBSERVATION_FIELD_NAMES, READINESS_INDEX
 from src.training.observation import encode_observation
 from tests.test_baseline_strategy import _simulation
 
@@ -41,7 +41,48 @@ class UnitsHeadingHomeTests(unittest.TestCase):
                 OBSERVATION_FIELD_NAMES[start:start + count],
                 tuple(f"context.{group}_{i}_heading_home" for i in range(count)),
             )
-        self.assertEqual(HEADING_HOME_INDEX["friendly_non_a1"] + 5, len(OBSERVATION_FIELD_NAMES))
+        self.assertEqual(HEADING_HOME_INDEX["friendly_non_a1"] + 5, READINESS_INDEX)
+
+    def test_counts_and_attack_outside_the_slots_respect_perception(self):
+        self.fight("Orz", "KzerZa")
+        self.ship.perception_delay_frames = 3
+        for _ in range(8):
+            self.add(self.enemy, "KzerZaA2", "returning")
+        for _ in range(6):
+            self.add(self.ship, "OrzA3", "returning")
+        self.world.frame_id += 3
+        fighter = self.add(self.enemy, "KzerZaA2", "attacking", position=(3500.0, 3000.0))
+        fighter.weapon_timer = 3
+
+        def fields():
+            values = encode_observation(self.ship, self.enemy, game_objects=self.world)
+            return dict(zip(OBSERVATION_FIELD_NAMES, values))
+
+        hidden = fields()
+        self.assertEqual(hidden["context.self_returning_units"], 6 / 8)
+        self.assertEqual(hidden["context.enemy_returning_units"], 1)
+        self.assertEqual(hidden["context.enemy_active_units"], 0)
+        self.assertEqual(hidden["context.omitted_attack_delay"], 0)
+        self.world.frame_id += 3
+        seen = fields()
+        self.assertEqual(seen["context.enemy_active_units"], 1 / 8)
+        self.assertAlmostEqual(seen["context.omitted_attack_delay"],
+                               (1 + fighter.frames_until_laser(self.ship)) / const.FPS)
+        self.assertGreater(seen["context.omitted_attack_delay"], 0)
+
+    def test_held_charge_is_only_visible_after_delay_and_until_release(self):
+        self.fight("Utwig", "Melnorme")
+        self.ship.perception_delay_frames = 2
+        shot = self.add(self.enemy, "MelnormeA1", "charging")
+        index = OBSERVATION_FIELD_NAMES.index("context.enemy_held_charge")
+        self.assertEqual(self.view().values[index], 0)
+        self.world.frame_id += 2
+        start = self.view().values[index]
+        self.assertGreater(start, 0)
+        shot.level_timer = shot.gun_level_timer - 1
+        self.assertGreater(self.view().values[index], start)
+        shot.release()
+        self.assertEqual(self.view().values[index], 0)
 
     def test_own_and_enemy_units_heading_home_are_marked(self):
         cases = (

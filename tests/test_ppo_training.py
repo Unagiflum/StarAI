@@ -643,12 +643,12 @@ class UserPilotTests(unittest.TestCase):
         self.assertEqual(progress.older_panels, 1)
         self.assertEqual(progress.playable_iteration, 20)
 
-    def test_a_prototype_pilot_installs_with_the_delay_input(self):
+    def test_install_widens_a_schema_13_pilot_with_zero_weights(self):
         from src.training.model_loader import load_inference_model
         from src.training.ppo import trainer
         from src.training.pilot_network import PilotWeights
 
-        old = random_pilot(input_size=OBSERVATION_INPUT_SIZE - 1, width=16)
+        old = random_pilot(input_size=655, width=16)
         self.old_network()
         with self.assertRaises(trainer.PilotInUseError):
             trainer.install_pilot("Yehat", old, repository=self.repository)
@@ -656,9 +656,13 @@ class UserPilotTests(unittest.TestCase):
 
         loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
         played = PilotWeights.from_network(loaded.model)
-        observation = np.random.default_rng(2).normal(0, 1, OBSERVATION_INPUT_SIZE - 1)
+        self.assertEqual(played.input_size, OBSERVATION_INPUT_SIZE)
+        np.testing.assert_array_equal(played.layers[0][0][:, :old.input_size], old.layers[0][0])
+        np.testing.assert_array_equal(played.layers[0][0][:, old.input_size:], 0)
+        observation = np.random.default_rng(2).normal(0, 1, OBSERVATION_INPUT_SIZE)
+        # Float32 summation order can change when adding columns.
         np.testing.assert_allclose(
-            played.logits(np.append(observation, 0.5)), old.logits(observation), rtol=1e-5, atol=1e-6
+            played.logits(observation), old.logits(observation[:old.input_size]), rtol=1e-5, atol=1e-5
         )
 
 

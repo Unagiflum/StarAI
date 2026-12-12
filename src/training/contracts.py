@@ -13,21 +13,23 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 # so no pilot saved before it can play. Schema 12 appended each ship's
 # confusion and rebirth chance. Schema 13 appended the viewer's crew lost
 # through its shield, when each enemy unit can next attack it, and which
-# units on either side are heading home (spec D15). A legacy model (one
+# units on either side are heading home (spec D15). Schema 14 adds readiness,
+# protection and visible threats outside the nearest slots (D16). A legacy model (one
 # lacking only inputs appended since) can still play, reading only its
 # schema's first OBSERVATION_INPUT_SIZES inputs, and its training state gains
 # the newer inputs with zero weights.
-OBSERVATION_SCHEMA_VERSION = 13
+OBSERVATION_SCHEMA_VERSION = 14
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11, 12)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11, 12, 13)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 655
+OBSERVATION_INPUT_SIZE = 680
 OBSERVATION_INPUT_SIZES = {
     11: 627,
     12: 633,
+    13: 655,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
@@ -133,6 +135,19 @@ OBJECT_SLOT_FIELDS = (
 # slots lack (spec D15): the crew the viewer has lost through its shield,
 # when each enemy unit slot can next attack it, and whether each enemy and
 # own unit slot is heading home to be recovered.
+READINESS_FIELDS = (
+    "turn_steps_next_frame",
+    "turn_wait_remaining",
+    "turn_credits",
+    "turn_credit_progress",
+    "turn_spend_progress",
+    "held_charge",
+    "pending_shield_energy",
+    "entry_time_left",
+    "teleport_time_left",
+    "active_units",
+    "returning_units",
+)
 CONTEXT_FIELDS = (
     "perception_delay",
     "quiet_clock",
@@ -150,6 +165,10 @@ CONTEXT_FIELDS = (
     *(f"enemy_non_a1_{i}_unit_attack_delay" for i in range(8)),
     *(f"enemy_non_a1_{i}_heading_home" for i in range(8)),
     *(f"friendly_non_a1_{i}_heading_home" for i in range(5)),
+    *(f"{side}_{field}" for side in ("self", "enemy") for field in READINESS_FIELDS),
+    "omitted_attack_delay",
+    "omitted_attack_bearing_sine",
+    "omitted_attack_bearing_cosine",
 )
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
 QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
@@ -164,6 +183,9 @@ HEADING_HOME_INDEX = {
     "enemy_non_a1": UNIT_ATTACK_DELAY_INDEX + 8,
     "friendly_non_a1": UNIT_ATTACK_DELAY_INDEX + 16,
 }
+
+READINESS_INDEX = HEADING_HOME_INDEX["friendly_non_a1"] + 5
+OMITTED_ATTACK_INDEX = READINESS_INDEX + 2 * len(READINESS_FIELDS)
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),

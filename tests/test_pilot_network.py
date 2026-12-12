@@ -142,7 +142,7 @@ class PilotNetworkTests(unittest.TestCase):
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
     def test_a_pilot_saved_with_a_legacy_schema_reads_the_first_inputs(self):
-        for schema, size in ((11, 627), (12, 633)):
+        for schema, size in ((11, 627), (12, 633), (13, 655)):
             with self.subTest(schema=schema):
                 self._check_legacy_pilot(schema, size)
 

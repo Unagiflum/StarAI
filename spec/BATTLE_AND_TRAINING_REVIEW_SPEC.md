@@ -38,3 +38,11 @@ completed step and verification here. Leave packaging to its own schedule.
    Confusion disables secondary modifiers and sustained shield control.
    The battle entry, battle AI, computer control, Melnorme, Utwig, Orz,
    arena and Pkunk rebirth suites passed (157 tests).
+
+3. Complete. D16 in PPO_TRAINING_SPEC.md defines schema 14 and its 680
+   inputs. The Chenjesu regression verifies identical legacy prefixes and
+   distinct next-turn predictions. Checks include delayed units, held
+   charge, protection and schema 11–13 loading. The install test now checks
+   exact zero padding and uses the same float32 tolerance as the widening
+   test. All 107 observation, units, network, perception, turn, model and
+   PPO training tests passed.

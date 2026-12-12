@@ -75,3 +75,35 @@ def spend_turn_credits(owner, requested):
     owner.turn_credits -= spent
     owner.turn_spend_progress -= spent * owner._turn_credit_cooldown
     return spent
+
+
+
+def turn_readiness(owner):
+    """Spendable steps after the next tick, wait in ticks, and bucket state.
+
+    Mirrors accrue_turn_credits without mutating the ship. The wait excludes
+    the next tick itself. A turn needs both a stored credit and a release
+    from the spend cadence. External restrictions such as confusion are
+    represented separately.
+    """
+    capacity = getattr(owner, "turn_credit_capacity", 0)
+    if not capacity:
+        return (0.0,) * 5
+    cooldown = const.cooldown_frames(owner.turn_wait)
+    credits = owner.turn_credits
+    if owner._turn_credit_cooldown == cooldown:
+        progress, spend = owner.turn_credit_progress, owner.turn_spend_progress
+    else:
+        progress, spend = 0, cooldown if credits else 0
+    next_credits = min(capacity, credits + (progress + capacity) // cooldown)
+    next_spend = spend + capacity if spend < cooldown else spend
+    needed = max(cooldown - spend, 0 if credits else cooldown - progress)
+    frames = max(1, owner.turn_timer, (needed + capacity - 1) // capacity)
+    steps = min(next_credits, next_spend // cooldown) if frames == 1 else 0
+    return (
+        steps / capacity,
+        (frames - 1) / const.FPS,
+        credits / capacity,
+        progress / cooldown,
+        spend / cooldown,
+    )

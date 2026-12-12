@@ -27,6 +27,12 @@ class Arilou(SpaceShip):
         super().initialize_in_battle(position, heading)
 
     @property
+    def teleport_frames_left(self):
+        if not self.teleport_frame:
+            return 0
+        return 5 - self.teleport_frame + int(self._teleport_just_started)
+
+    @property
     def ability_actions_paused(self):
         return self.teleport_frame > 0
 

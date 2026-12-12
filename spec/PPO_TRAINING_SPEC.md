@@ -98,9 +98,10 @@ Remove the Ship Directions setting. 64 becomes the only value.
   from before it (state version 1) is refused. Schema 12 (633 inputs,
   2026-12-11) appended each ship's confusion and rebirth chance (D14), and
   schema 13 (655 inputs, 2026-12-12) what shields stop and which marines and
-  fighters are heading home (D15). A model saved under a schema that lacks
+  fighters are heading home (D15). Schema 14 adds readiness, protection
+  and omitted threats (D16). A model saved under a schema that lacks
   only inputs appended since can still play, reading only its own schema's
-  first inputs (627 for schema 11, 633 for schema 12), and
+  first inputs (627 for schema 11, 633 for schema 12, 655 for schema 13), and
   training state made for fewer inputs is widened when it is read
   (`trainer.widen_state_inputs`), so training carries on; state for more
   inputs than the game gives is refused. A pilot whose metadata records
@@ -924,6 +925,29 @@ guessed which of its marines were heading home from how they flew.
   keeps out; whether to stop counting them, as the Orz does its marines, is
   for a screen to say.
 
+### D16. Readiness, protection and omitted threats (2026-12-12)
+
+Two Chenjesu could show identical inputs even though only one could turn on
+the next frame. Schema 14 appends 25 inputs (680 total) to address this and
+other information unavailable to a pilot observing a single frame.
+
+- Eleven per ship. Turn steps available after the next tick and stored
+  credits are shares of capacity. The additional wait is in seconds.
+  Credit and spend progress are in cooldowns. These describe the turn
+  mechanism before command restrictions and physical collisions.
+- The remaining six per ship give held Melnorme charge through maximum
+  (zero if absent), pending Utwig battery in fifties, entry and teleport
+  time left in seconds and active and returning marines or fighters in
+  eighths. Boarded marines already have their own count.
+- The last three describe the earliest attack outside the nearest enemy
+  object slots, (frames + 1) / FPS and relative bearing sine and cosine.
+  Zero means none predicted. Laser readiness uses the unit estimate.
+  Contact uses circular bounds and coasting motion, so steering, gravity
+  and subsequent course changes can change the outcome.
+- Apply perception delay before inspecting objects for any of these inputs.
+  Older models read exactly their original prefix. Training widens with
+  zero weights as in D2.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -958,7 +982,8 @@ retraining it, so settle them first:
 4. The reward (D10) and its quiet cost (D11)
 5. Any other observation or action change (the planet inputs are schema 10;
    the alphabetical ship order is schema 11; confusion and the Pkunk's heart
-   are schema 12; shields and units heading home are schema 13)
+   are schema 12; shields and units heading home are schema 13, and
+   readiness and omitted threats are schema 14)
 6. The opponent pool (D8) and iterations per turn (D7)
 
 Balance changes to ships or weapons have the same effect, for the ships

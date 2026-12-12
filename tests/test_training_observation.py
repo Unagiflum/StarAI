@@ -89,6 +89,40 @@ class TrainingObservationTests(unittest.TestCase):
         self.assertEqual(list(SHIP_TYPE_CATALOG_ORDER), sorted(SHIP_TYPE_CATALOG_ORDER, key=str.lower))
         self.assertEqual(SHIP_TYPE_CATALOG_ORDER.index("Melnorme") + 1, SHIP_TYPE_CATALOG_ORDER.index("Mmrnmrhm"))
 
+    def test_next_turn_distinguishes_identical_legacy_observations(self):
+        from tests.test_baseline_strategy import _simulation
+
+        snapshots = []
+        for early in (True, False):
+            sim = _simulation("Chenjesu", "Utwig")
+            me, them = sim.player1, sim.player2
+            sim.world.objects[:] = [me, them]
+            for i, ship in enumerate((me, them)):
+                ship.position = [3000.0, 3000.0 + 2000 * i]
+                ship.previous_position = ship.position.copy()
+                ship.planet = None
+                ship.velocity = [0.0, 0.0]
+                ship.input_repeat_delay_frames = 0
+                ship.rotation = ship.heading = 0
+            for left in (early, True):
+                sim.step(actions={1: {"turn_left": left}})
+            values = encode_observation(me, them, frame_id=sim.frame_id, game_objects=sim.world)
+            snapshots.append(values)
+            self.assertEqual(me.heading, 63)
+            sim.step(actions={1: {"turn_left": True}})
+            steps = values[_field("context", "self_turn_steps_next_frame")]
+            self.assertEqual(steps * const.DIRECTIONS_MULTIPLIER, 63 - me.heading)
+        self.assertEqual(snapshots[0][:655], snapshots[1][:655])
+        self.assertNotEqual(snapshots[0], snapshots[1])
+
+    def test_readiness_and_protection_use_ship_perspective(self):
+        me = _ship("Utwig", _pending_shield_energy=6, entry_frames_left=3)
+        enemy = _ship("Arilou", teleport_frames_left=2)
+        values = encode_observation(me, enemy)
+        self.assertEqual(values[_field("context", "self_pending_shield_energy")], 6 / 50)
+        self.assertEqual(values[_field("context", "self_entry_time_left")], 3 / const.FPS)
+        self.assertEqual(values[_field("context", "enemy_teleport_time_left")], 2 / const.FPS)
+
     def test_utwig_a2_timer_field_exposes_shield_drain_phase(self):
         utwig = _ship(
             "Utwig",
