@@ -2,8 +2,6 @@ import pygame
 import random
 
 from src.UI import menu_keys, survivor_panel, ui, ui_button, ui_box
-from src.UI import defeated_ship
-from src.UI.defeated_ship import DEFEATED_SHADE, X_COLOR, greyed_out
 from src.UI.match_dialog import confirm_end_match
 from src.UI.player_type import PlayerTypeButton
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -32,8 +30,6 @@ TITLE_FONT_SIZE = int(Const.SCREEN_HEIGHT * 0.08)
 LOCKED_COLOR = (120, 120, 120)
 BANNER_ALPHA = 175
 FLEET_ICON_SIZE = Const.FLEET_ICON_SIZE
-# A defeated ship is greyed out under a red X (src/UI/defeated_ship.py).
-X_THICKNESS = defeated_ship.x_thickness(FLEET_ICON_SIZE[0])
 # The match's outcome takes the place of Continue and Cancel once a fleet
 # has no ship left. Keys answer it only after this long, so a fire key still
 # held or hammered from the battle doesn't dismiss it unread.
@@ -82,11 +78,6 @@ def show_battle_countdown(
             elapsed_seconds += clock.tick()
 
     pygame.mouse.set_pos((0, screen.get_height() - 1))
-
-
-def draw_x(surface, rect):
-    """Draw a red X in a square box sized to the largest ship dimension."""
-    defeated_ship.draw_x(surface, rect.center, FLEET_ICON_SIZE[0], X_THICKNESS)
 
 
 def match_outcome(selection_state, player_ships):
@@ -328,14 +319,6 @@ def run(
     if not fleet_data or not ships_data or not original_sprites:
         return
 
-    # Create temporary fleet to get icon size
-    temp_fleet = ui_box.Fleet(0, 0, ui.SELECTION_WIDTH, ui.FLEET_HEIGHT, "", (0, 0))
-    fleet_size = temp_fleet.icon_size[0]
-
-    # Update globals that use fleet size
-    global X_THICKNESS
-    X_THICKNESS = defeated_ship.x_thickness(fleet_size)
-
     # The fleet screen's layout; imported here, as it imports this module.
     from src.Menus.pick_fleet import FLEET_TOP, player_control_rects
 
@@ -351,7 +334,7 @@ def run(
         FLEET_ICON_SIZE,
         fleet_factory=ui_box.ShipSelectionFleet,
     )
-    fleet_sprites = scale_ship_sprites(original_sprites, fleet_size, SHIP_DEFINITIONS)
+    fleet_sprites = scale_ship_sprites(original_sprites, panels[1].icon_size[0], SHIP_DEFINITIONS)
     player_ships = {1: player1_ships, 2: player2_ships}
     fleet_names = {
         player: tuple(ship.name for ship in player_ships[player])
@@ -364,7 +347,9 @@ def run(
             fleet_sprites,
             ships_data,
         )
-        panels[player].set_current_fleet(player_ships[player])
+        panels[player].set_current_fleet(
+            player_ships[player], fleet_slot_indices_for_ships(player_ships[player])
+        )
     selectable_panel_slots = {
         player: tuple(
             (slot_index, panels[player].ships[slot_index])
@@ -618,7 +603,6 @@ def run(
     # before the screen opened are let go.
     pygame.event.clear(pygame.KEYDOWN)
     key_map = menu_keys.menu_key_map()
-    defeated_sprites = {}
     input_mode = menu_keys.MOUSE
     focus = {
         player: "continue" if player in survivors else "random"
@@ -799,21 +783,6 @@ def run(
 
         for panel in panels.values():
             panel.draw(screen, font)
-
-        # Redraw ships so dead-ship overlays stay above the fleet grid: a
-        # defeated ship greyed out under a red X.
-        for player, panel in panels.items():
-            for index, (_, (sprite, name, _, rect)) in enumerate(
-                selectable_panel_slots[player]
-            ):
-                if player_ships[player][index].currently_alive:
-                    screen.blit(sprite, rect)
-                    continue
-                if name not in defeated_sprites:
-                    defeated_sprites[name] = greyed_out(sprite)
-                screen.fill(ui.BLACK, rect)
-                screen.blit(defeated_sprites[name], rect)
-                draw_x(screen, rect)
 
         if outcome is not None:
             # No badges or locks: nothing more is chosen.

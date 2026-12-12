@@ -1,5 +1,5 @@
 import pygame
-from . import ui
+from . import defeated_ship, ui
 import src.const as Const
 from src.menu_state import FleetModel
 
@@ -422,14 +422,26 @@ class ShipSelectionFleet(Fleet):
         super().__init__(*args, **kwargs)
         self.current_ship_count = 0
         self.current_cost = 0
+        self.defeated = {}
         # Off when something covers the header's end, as a survivor's panel.
         self.show_player_name = True
 
-    def set_current_fleet(self, ships):
-        """Set the live fleet totals displayed in the panel header."""
+    def set_current_fleet(self, ships, slot_indices=None):
+        """Set the live totals and prepare defeated sprites once per round."""
         current_ships = [ship for ship in ships if ship.currently_alive]
         self.current_ship_count = len(current_ships)
         self.current_cost = sum(ship.cost for ship in current_ships)
+        self.defeated.clear()
+        if slot_indices is None:
+            slot_indices = (index for index, _ in self.occupied_slots())
+        for ship, index in zip(ships, slot_indices):
+            if ship.currently_alive:
+                continue
+            sprite = self.ships[index][0]
+            room = self.icon_size[0] - 2
+            if max(sprite.get_size()) > room:
+                sprite = pygame.transform.scale_by(sprite, room / max(sprite.get_size()))
+            self.defeated[index] = defeated_ship.outlined(sprite)
 
     def summary_label(self):
         player_name = self.title.removesuffix(" Fleet")
@@ -443,10 +455,13 @@ class ShipSelectionFleet(Fleet):
         summary_text = font.render(self.summary_label(), True, ui.WHITE)
         screen.blit(summary_text, (self.rect.x + 10, self.rect.y + 10))
 
-        for ship in self.ships:
-            if ship is not None:
-                sprite, _, _, rect = ship
-                screen.blit(sprite, rect)
+        for index, (sprite, _, _, rect) in self.occupied_slots():
+            if index in self.defeated:
+                slot = self.slot_rect(index)
+                screen.fill(defeated_ship.BACKGROUND, slot)
+                sprite = self.defeated[index]
+                rect = sprite.get_rect(center=slot.center)
+            screen.blit(sprite, rect)
 
         pygame.draw.rect(screen, self.color, self.rect, FLEET_BORDER_WIDTH)
 

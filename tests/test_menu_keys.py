@@ -18,7 +18,7 @@ import src.const as const
 from src.configuration import GameSettingsRepository
 from src.Menus import pick_fleet, pick_ship
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-from src.UI import menu_keys, ui, ui_box
+from src.UI import defeated_ship, menu_keys, ui, ui_box
 from src.UI.match_dialog import EndMatchDialog, confirm_end_match
 from src.UI.menu_keys import (
     BACK,
@@ -941,18 +941,28 @@ class ShipScreenKeyboardTests(unittest.TestCase):
             outcome([ship(5, False)], [ship(7, False)]), (None, "The match ends in a tie!")
         )
 
-    def test_a_defeated_ship_is_greyed_out_under_a_stronger_red_x(self):
-        self.assertEqual(pick_ship.X_COLOR[3], 178)
-        sprite = pygame.Surface((4, 4), pygame.SRCALPHA)
-        sprite.fill((0, 200, 255, 255))
-        sprite.set_at((0, 0), (0, 0, 0, 0))
-        grey = pick_ship.greyed_out(sprite)
-        red, green, blue, alpha = grey.get_at((1, 1))
+    def test_a_defeated_ship_has_a_one_pixel_white_silhouette(self):
+        sprite = pygame.Surface((5, 5), pygame.SRCALPHA)
+        sprite.fill((0, 200, 255, 255), (0, 2, 5, 1))
+        grey = defeated_ship.outlined(sprite)
+        red, green, blue, alpha = grey.get_at((3, 3))
         self.assertEqual(red, green)
         self.assertEqual(green, blue)
         self.assertLess(red, 200)
         self.assertEqual(alpha, 255)
-        self.assertEqual(grey.get_at((0, 0))[3], 0)
+        for point in ((0, 3), (6, 3), (3, 2), (3, 4)):
+            self.assertEqual(grey.get_at(point), (255, 255, 255, 255))
+        self.assertEqual(grey.get_at((3, 1))[3], 0)
+
+    def test_only_the_defeated_ship_gets_a_full_grey_square(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        self._run(_presses(P1[UP]), spathi_alive=False, screen=screen)
+        panel = ui_box.ShipSelectionFleet(
+            pick_fleet.FLEET_COLUMNS[1], pick_fleet.FLEET_TOP, ui.SELECTION_WIDTH,
+            ui.FLEET_HEIGHT, "", pick_fleet.FLEET_ICON_SIZE,
+        )
+        self.assertEqual(screen.get_at(panel.slot_rect(0).topleft)[:3], ui.BLACK)
+        self.assertEqual(screen.get_at(panel.slot_rect(1).topleft)[:3], defeated_ship.BACKGROUND)
 
     def test_an_ai_players_keys_do_nothing(self):
         # Player 1's Pick Random would choose, were player 1 not an AI; the

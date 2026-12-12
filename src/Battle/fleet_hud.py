@@ -3,7 +3,7 @@
 The plate fills the sidebar under the captain's name, edge to edge and down
 to the screen's foot, and always holds the fleet screen's whole 7 by 7 grid, each ship in
 the slot it has there and empty slots dark, whatever the fleet's size. A
-ship that has died is greyed out under a red X, as on the ship screen, and
+ship that has died is outlined in white on grey, as on the ship screen, and
 the ship flying is ringed in the menus' yellow focus colour: the player's
 own colour would vanish against their plate. Over the grid, the fleet's tally: ships and
 points still alive, against what it started with. A battle that knows no
@@ -21,7 +21,7 @@ import pygame
 import src.const as const
 from src.resources import TINY_FONT, default_assets
 from src.UI import ui
-from src.UI.defeated_ship import draw_x, greyed_out
+from src.UI import defeated_ship
 from src.UI.menu_keys import FOCUS_EDGE_WIDTH, FOCUS_WIDTH, draw_focus
 
 CAPACITY = const.SHIP_COLS * const.SHIP_ROWS
@@ -165,7 +165,7 @@ def ship_sprite(name, size, defeated=False):
             tuple(max(1, round(side * scale)) for side in source.get_size()),
         )
         if defeated:
-            sprite = greyed_out(sprite)
+            sprite = defeated_ship.outlined(sprite)
     _sprites[key] = sprite
     return sprite
 
@@ -208,6 +208,8 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
         slot = slots[index]
         ship_room = slot.inflate(-2 * SHIP_INSET, -2 * SHIP_INSET)
         alive = _alive(ship)
+        if not alive:
+            surface.fill(defeated_ship.BACKGROUND, slot)
         sprite = ship_sprite(
             getattr(ship, "name", None),
             max(1, ship_room.width),
@@ -215,9 +217,7 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
         )
         if sprite is not None:
             surface.blit(sprite, sprite.get_rect(center=slot.center))
-        if not alive:
-            draw_x(surface, slot.center, ship_room.width)
-        elif ship is current:
+        if alive and ship is current:
             ring = ship_room
     if ring is not None:
         draw_focus(surface, ring)

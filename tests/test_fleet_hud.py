@@ -12,6 +12,7 @@ pygame.display.set_mode((1, 1))
 
 import src.const as const
 from src.Battle import fleet_hud
+from src.UI import defeated_ship
 from src.Battle.battle_draw import HUD_PANEL_BEVEL, hud_panel_rect, hud_panel_fill
 from src.UI.menu_keys import FOCUS_COLOR, FOCUS_EDGE_WIDTH
 
@@ -98,7 +99,7 @@ class FleetTallyTests(unittest.TestCase):
 
 
 class FleetPlateDrawingTests(unittest.TestCase):
-    def test_a_dead_ship_is_crossed_out_and_the_ship_flying_is_ringed(self):
+    def test_a_dead_ship_is_outlined_on_grey_and_the_ship_flying_is_ringed(self):
         flying = ship("Orz", slot=3)
         dead = ship("Spathi", slot=10, alive=False)
         surface, slots = draw([ship("Arilou", slot=0), flying, dead], flying)
@@ -106,9 +107,12 @@ class FleetPlateDrawingTests(unittest.TestCase):
         ring_colour = FOCUS_COLOR
         self.assertTrue(colour_in(surface, slots[3], ring_colour))
         self.assertFalse(colour_in(surface, slots[0], ring_colour))
-        red, green, _ = surface.get_at(slots[10].center)[:3]
-        self.assertGreater(red, 150)
-        self.assertGreater(red, green + 50)
+        self.assertEqual(surface.get_at(slots[10].topleft)[:3], defeated_ship.BACKGROUND)
+        self.assertTrue(colour_in(surface, slots[10], (255, 255, 255)))
+        for x in range(slots[10].left, slots[10].right):
+            for y in range(slots[10].top, slots[10].bottom):
+                red, green, blue = surface.get_at((x, y))[:3]
+                self.assertEqual((red, green), (green, blue))
         self.assertNotEqual(surface.get_at(slots[0].center)[:3], fleet_hud.SLOT_COLOR)
         # An empty slot stays dark.
         self.assertEqual(surface.get_at(slots[48].center)[:3], fleet_hud.SLOT_COLOR)

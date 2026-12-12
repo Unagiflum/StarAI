@@ -158,6 +158,15 @@ Blocked:
 - CPU AI packaged smoke has not yet been rerun after restoring `.venv-cpuai` to CPU torch and adding the canonical `buildcpu.cmd` command. `.venv-cpuai` now has PyInstaller available, so the next verification command is `.\buildcpu.cmd -SkipTests`.
 - Manual interactive verification for human-vs-AI, AI-vs-human, AI-vs-AI, pause/resume, exit/end-match, and next-round selection was not performed in this non-interactive run.
 
+## Battle and ship selection updates, 2026-12-12
+
+1. Defeated ships keep their fleet slots in both views. A grey square and
+   dark grayscale ship with a one-pixel white silhouette replace the red X
+   so the smallest ships remain recognizable. The outline is applied at
+   display size. Living ships and the yellow focus ring are unchanged.
+   All 114 fleet HUD, fleet picker, menu key and survivor panel tests passed.
+   Inspected a source render of both views with the dummy SDL driver.
+
 Notes:
 
 - No Phase 6 code changes were needed for the inference implementation.
