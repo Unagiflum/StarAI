@@ -167,6 +167,13 @@ Blocked:
    All 114 fleet HUD, fleet picker, menu key and survivor panel tests passed.
    Inspected a source render of both views with the dummy SDL driver.
 
+2. The battle's corner instructions are now clickable raised buttons.
+   Pause, Resume and Exit use fixed 190 by 50 pixel bounds. A left click
+   released on the same button takes the F1 or Esc path, including audio,
+   confirmation and countdown. The training cue stays below Exit.
+   All 90 match UI, training session, battle entry and battle AI tests
+   passed. Inspected source renders of the normal, paused and pressed states.
+
 Notes:
 
 - No Phase 6 code changes were needed for the inference implementation.

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from src.UI import ui
 from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
-from src.UI.training_cue import draw_training_cue
+from src.UI.battle_buttons import BattleButtons
 from src.Battle.status_bar import (
     draw_player_status,
     draw_boarded_marine_icons,
@@ -72,10 +72,6 @@ HUD_TOP_HEIGHT = HUD_HEADING_TOP + HUD_HEADING_HEIGHT
 HUD_HEADING_GAP = 10
 # Space kept above and below the name's letters.
 HUD_NAME_MARGIN = 6
-HUD_INSTRUCTION_SCALE = 1.25
-HUD_INSTRUCTION_MARGIN = 20
-# What trains in the background hangs this far under "Press Esc to Exit".
-HUD_INSTRUCTION_GAP = 8
 HUD_BADGE_SIZE = 35
 HUD_BADGE_GAP = 3
 HUD_BADGE_BORDER_WIDTH = 2
@@ -193,6 +189,7 @@ class BattleDrawOptions:
     # Each player's fleet, its ships in order, for the plates under the
     # captains; without it a plate shows the ship flying alone.
     fleets: Mapping[int, object] | None = None
+    buttons: BattleButtons | None = None
 
 
 def create_play_battle_layout(arena_rect):
@@ -1061,30 +1058,6 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
     screen.blit(rendered, rendered_rect)
 
 
-def _draw_battle_instructions(screen):
-    """How to pause and exit, in UQM's StarCon font in the upper corners;
-    under how to exit, what trains in the background, if anything."""
-    font = default_assets().bitmap_font(STARCON_FONT)
-    pause_text = font.render(
-        "Press F1 to Pause", ui.WHITE, HUD_INSTRUCTION_SCALE, HUD_TEXT_OUTLINE
-    )
-    exit_text = font.render(
-        "Press Esc to Exit", ui.WHITE, HUD_INSTRUCTION_SCALE, HUD_TEXT_OUTLINE
-    )
-    screen.blit(
-        pause_text,
-        pause_text.get_rect(topleft=(HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)),
-    )
-    exit_rect = exit_text.get_rect(
-        topright=(const.SCREEN_WIDTH - HUD_INSTRUCTION_MARGIN, HUD_INSTRUCTION_MARGIN)
-    )
-    screen.blit(exit_text, exit_rect)
-    # Under it, clear of the fleet plate in the lower right.
-    draw_training_cue(
-        screen, top=exit_rect.bottom + HUD_INSTRUCTION_GAP, with_notice=False
-    )
-
-
 def _draw_pause_overlay(screen):
     font = ui.uqm_font(72)
     text = font.render("PAUSED", True, ui.WHITE)
@@ -1227,7 +1200,8 @@ class BattleDrawController:
             )
 
         if options.draw_instructions:
-            _draw_battle_instructions(screen)
+            buttons = options.buttons or BattleButtons(screen.get_width())
+            buttons.draw(screen, options.is_paused)
 
         if options.is_paused:
             _draw_pause_overlay(screen)
@@ -1278,6 +1252,7 @@ def draw_battle(
     interp_t=0.0,
     hud_badges=None,
     fleets=None,
+    buttons=None,
 ):
     screen.fill(ui.BLACK)
     BattleDrawController().draw(
@@ -1296,6 +1271,7 @@ def draw_battle(
             interp_t=interp_t,
             hud_badges=hud_badges,
             fleets=fleets,
+            buttons=buttons,
         ),
     )
 

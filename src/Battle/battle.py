@@ -33,6 +33,7 @@ from src.audio import (
 from src.resources import use_asset_manager
 from src.frame_timing import PresentationClock
 from src.training.event_ledger import damage_source_owner
+from src.UI.battle_buttons import BattleButtons
 from src.UI.match_dialog import confirm_end_match
 from src.UI.training_cue import quit_game
 from src.UI.ui import MOVE_SOUND
@@ -1126,6 +1127,7 @@ def run(
     ai_manager.bind_round(simulation)
     reset_ai_player_inputs(simulation, ai_manager)
     star_field = DisplayStarField(resources=simulation.resources)
+    buttons = BattleButtons(screen.get_width())
 
     running = True
     is_paused = False
@@ -1142,6 +1144,7 @@ def run(
         elapsed_seconds = clock.tick()
 
         for event in pygame.event.get():
+            key = event.key if event.type == pygame.KEYDOWN else buttons.handle_event(event)
             if event.type == pygame.QUIT:
                 was_paused = is_paused
                 frozen_battle_frame = screen.copy()
@@ -1153,8 +1156,8 @@ def run(
                     resume_countdown_pending = True
                     resume_countdown_background = frozen_battle_frame
                 clock.reset()
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_F1:
+            elif key is not None:
+                if key == pygame.K_F1:
                     is_paused = not is_paused
                     fixed_step.reset()
                     _sync_interpolation_snapshots(simulation.world)
@@ -1165,7 +1168,7 @@ def run(
                     # After the pause, which would hold it too.
                     if menu_sound_manager:
                         menu_sound_manager.play_sound(MOVE_SOUND)
-                elif event.key == pygame.K_ESCAPE:
+                elif key == pygame.K_ESCAPE:
                     was_paused = is_paused
                     frozen_battle_frame = screen.copy()
                     if not was_paused:
@@ -1177,8 +1180,8 @@ def run(
                         resume_countdown_pending = True
                         resume_countdown_background = frozen_battle_frame
                     clock.reset()
-                elif event.key in simulation.key_states:
-                    accumulated_key_changes.append((event.key, True))
+                elif key in simulation.key_states:
+                    accumulated_key_changes.append((key, True))
             elif event.type == pygame.KEYUP:
                 if event.key in simulation.key_states:
                     accumulated_key_changes.append((event.key, False))
@@ -1285,6 +1288,7 @@ def run(
                 interp_t=interp_t,
                 hud_badges=_controller_hud_badges(ai_manager),
                 fleets=_battle_fleets(player1_ships, player2_ships),
+                buttons=buttons,
             )
 
         if resume_countdown_pending:

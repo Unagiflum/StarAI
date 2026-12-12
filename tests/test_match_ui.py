@@ -34,7 +34,54 @@ from src.Battle.battle_draw import (
     draw_battle_arena,
 )
 from src.Menus.pick_ship import show_battle_countdown
+from src.UI import battle_buttons
 from src.UI.match_dialog import EndMatchDialog
+
+
+def click(rect):
+    return [
+        pygame.event.Event(kind, button=1, pos=rect.center)
+        for kind in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)
+    ]
+
+
+class BattleButtonTests(unittest.TestCase):
+    def test_labels_and_interaction_never_resize_or_move_either_button(self):
+        buttons = battle_buttons.BattleButtons(const.SCREEN_WIDTH)
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT), pygame.SRCALPHA)
+        pause, exit_rect = buttons.rects.values()
+        original = (pause.copy(), exit_rect.copy())
+        self.assertEqual(pause.size, exit_rect.size)
+        self.assertEqual(pause.left, const.SCREEN_WIDTH - exit_rect.right)
+        self.assertLess(pause.right, const.SCREEN_LEFT)
+        font = battle_buttons.ui.uqm_font(36)
+        with (
+            mock.patch.object(battle_buttons.ui, "uqm_font", return_value=mock.Mock(wraps=font)) as get_font,
+            mock.patch("pygame.mouse.get_pos", return_value=pause.center),
+            mock.patch.object(battle_buttons, "draw_training_cue"),
+        ):
+            for paused, held, label in (
+                (False, False, "Pause (F1)"), (True, False, "Resume (F1)"), (True, True, "Resume (F1)")
+            ):
+                buttons.pressed = pygame.K_F1 if held else None
+                screen.fill((0, 0, 0, 0))
+                buttons.draw(screen, paused)
+                self.assertEqual(get_font.return_value.render.call_args_list[-2:], [
+                    mock.call(label, True, (0, 0, 0)), mock.call("Exit (Esc)", True, (255, 255, 255))
+                ])
+                self.assertEqual(pygame.mask.from_surface(screen).get_bounding_rects(), list(original))
+                self.assertGreater(screen.get_at((pause.left + 6, pause.top + 6)).g, battle_buttons.YELLOW[1])
+                self.assertEqual(screen.get_at(pause.topleft).r < 200, held)
+
+    def test_dragging_out_and_non_left_clicks_do_nothing(self):
+        buttons = battle_buttons.BattleButtons(const.SCREEN_WIDTH)
+        pause, exit_rect = buttons.rects.values()
+        self.assertIsNone(buttons.handle_event(click(pause)[0]))
+        self.assertIsNone(buttons.handle_event(click(exit_rect)[1]))
+        self.assertIsNone(buttons.handle_event(click(pause)[1]))
+        for event in click(exit_rect):
+            event.button = 3
+            self.assertIsNone(buttons.handle_event(event))
 
 
 class ResumeCountdownTests(unittest.TestCase):
@@ -370,7 +417,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(options.interp_t, 0.25)
         flip.assert_not_called()
 
-    def test_panels_hang_from_the_middle_and_control_hints_sit_in_the_top_corners(self):
+    def test_panels_hang_from_the_middle_and_buttons_sit_in_the_top_corners(self):
         from src.Battle.battle_draw import HUD_DIVIDER_WIDTH, hud_panel_rect
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
@@ -414,19 +461,22 @@ class BattleHudLayoutTests(unittest.TestCase):
                 for y in range(rect.top, rect.bottom)
             )
 
-        self.assertTrue(white_in(pygame.Rect(15, 15, 120, 30)))
-        self.assertTrue(white_in(pygame.Rect(const.SCREEN_WIDTH - 135, 15, 120, 30)))
+        pause, exit_rect = battle_buttons.button_rects(screen.get_width()).values()
+        self.assertEqual(screen.get_at((pause.left + 8, pause.top + 8))[:3], battle_buttons.YELLOW)
+        self.assertFalse(white_in(pause))
+        self.assertEqual(screen.get_at((exit_rect.left + 8, exit_rect.top + 8))[:3], battle_buttons.RED)
+        self.assertTrue(white_in(exit_rect))
         self.assertFalse(white_in(pygame.Rect(15, const.SCREEN_HEIGHT - 45, 200, 30)))
         rendered = [call.args[0] for call in render.call_args_list]
         self.assertEqual(rendered, ["Currently Training: Orz"])
-        # The cue hangs under "Press Esc to Exit", clear of the fleet plate.
+        # The cue hangs under Exit, clear of the fleet plate.
         cue_rows = [
             y
             for y in range(const.SCREEN_HEIGHT)
             if screen.get_at((const.SCREEN_WIDTH - 21, y))[:3] == self.CUE_COLOUR
         ]
         self.assertTrue(cue_rows)
-        self.assertGreater(min(cue_rows), 45)
+        self.assertGreater(min(cue_rows), exit_rect.bottom)
         self.assertLess(max(cue_rows), panel.top)
         self.assertNotEqual(screen.get_at((const.SCREEN_WIDTH - 20, cue_rows[0]))[:3], self.CUE_COLOUR)
 
@@ -996,6 +1046,28 @@ class BattleResumeFlowTests(unittest.TestCase):
                 mock.call.audio.pause(),
             ],
         )
+
+    def test_canceling_exit_while_paused_stays_paused_until_resume_is_clicked(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        simulation = mock.Mock(world=[], key_states={})
+        pause, exit_rect = battle_buttons.button_rects(screen.get_width()).values()
+        with (
+            mock.patch.object(battle, "BattleSimulation", return_value=simulation),
+            mock.patch.object(battle, "confirm_end_match", side_effect=(False, True)) as confirm,
+            mock.patch("pygame.event.get", side_effect=(
+                click(pause), click(exit_rect), click(pause), click(exit_rect),
+            )),
+            mock.patch.object(battle, "draw_battle") as draw,
+            mock.patch("src.Menus.pick_ship.show_battle_countdown") as countdown,
+        ):
+            battle.run(screen, mock.Mock(), mock.Mock())
+
+        self.assertEqual([c.kwargs["is_paused"] for c in draw.call_args_list], [True, True, False])
+        self.assertEqual(confirm.call_count, 2)
+        simulation.step.assert_not_called()
+        countdown.assert_called_once()
+        simulation.audio.unpause.assert_called_once()
+        simulation.audio.stop_music.assert_called_once()
 
     def test_canceling_escape_does_not_step_or_redraw_before_countdown(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))

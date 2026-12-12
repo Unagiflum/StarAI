@@ -372,7 +372,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   other screen shows a small cue in its lower right, in the screen's light
   blue: "Currently Training: Orz" (or "Exploiters", "Pausing Training...",
   and "Training Stopped" after an error until the screen is opened); in
-  battle it hangs under "Press Esc to Exit" in the upper right, clear of
+  battle it hangs under the Exit (Esc) button in the upper right, clear of
   player 2's fleet plate (`src/UI/training_cue.py`).
   - A battle loads its pilots as it begins, and keeps them to its end: the
     game flies the best checked pilot, which a save may change for the next

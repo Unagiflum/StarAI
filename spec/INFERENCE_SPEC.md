@@ -123,6 +123,10 @@ When a side is AI-controlled:
 - F1 pause must still work.
 - Escape/end-match must still work.
 - The battle can still be paused, resumed, and exited by the user.
+- The upper corners offer the same actions by mouse. Yellow Pause (F1)
+  becomes Resume (F1) when paused. Red Exit (Esc) opens the end-match
+  dialog even while paused. Both buttons keep identical fixed dimensions
+  and positions through label and interaction changes.
 - AI-controlled ship controls must be reset when AI ownership starts for a
   selected round.
 - Stale key-down state from human input must not leak into an AI ship.

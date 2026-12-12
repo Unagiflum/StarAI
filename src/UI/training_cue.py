@@ -2,7 +2,7 @@
 
 While training runs, every screen but the training screen shows a small
 cue in its lower right: "Currently Training: Orz"; battle hangs it under
-"Press Esc to Exit" instead, clear of the fleet plate. Leaving the training
+the Exit button instead, clear of the fleet plate. Leaving the training
 screen while it runs adds a notice above the cue for a few seconds, except
 in battle. Drawing the cue also reads the
 training's messages (``TrainingSession.poll``).
