@@ -921,6 +921,14 @@ guessed which of its marines were heading home from how they flew.
   - dodging (rule 1), the Druuge's recoil escape, the Thraddash's
     pursuers and the Shofixti's count of fighter lasers leave out units
     heading home.
+- Review follow-up (2026-12-12). The general dodge rule gives Melnorme
+  confusion a positive weight on all ships, since it can remove steering
+  for 400 frames. Both evasion and defensive actions exclude an Orz marine
+  already aboard and units heading home. The Utwig can keep a paid shield
+  up at zero energy and absorb a hit before its next renewal. Earthling
+  point defense checks laser eligibility, remaining pulses before impact
+  or expiry, and whether a surviving hit still weakens the target. A
+  returning enemy unit can still be worth destroying to deny recovery.
 - The coded Kzer-Za still counts fighters heading home toward the eight it
   keeps out; whether to stop counting them, as the Orz does its marines, is
   for a screen to say.

@@ -354,6 +354,8 @@ def _rule_context(
     view.enemy_ship_type = enemy_name
     view.enemy_objects = tuple(enemy_objects)
     view.shield_bypassing_crew_loss = 0.0
+    view.pending_shield_energy = 0.0
+    view.me.damage_shield_active = False
     view.enemy_block.battery = 10.0
     view.objects.side_effect = lambda group: tuple(
         item for item in enemy_objects if item.group == group

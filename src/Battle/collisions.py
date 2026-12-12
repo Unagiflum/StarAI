@@ -1250,7 +1250,7 @@ def _laser_targets(
             [explicit_target]
             if (
                 id(explicit_target) not in excluded_ids
-                and _laser_target_is_eligible(laser, explicit_target, explicit=True)
+                and laser_target_is_eligible(laser, explicit_target, explicit=True)
             )
             else []
         )
@@ -1269,7 +1269,7 @@ def _laser_targets(
             for blocker in blockers
             if (
                 blocker is not explicit_target
-                and _laser_target_is_eligible(laser, blocker)
+                and laser_target_is_eligible(laser, blocker)
             )
         )
         return targets
@@ -1288,7 +1288,7 @@ def _laser_targets(
         for target in target_pool
         if (
             id(target) not in excluded_ids
-            and _laser_target_is_eligible(laser, target)
+            and laser_target_is_eligible(laser, target)
         )
     ]
     return targets
@@ -1325,7 +1325,7 @@ def _ordered_laser_spatial_targets(
     return selected
 
 
-def _laser_target_is_eligible(laser, target, explicit=False):
+def laser_target_is_eligible(laser, target, explicit=False):
     target_filter = getattr(laser, "should_consider_laser_target", None)
     if target_filter is not None and not target_filter(target):
         return False

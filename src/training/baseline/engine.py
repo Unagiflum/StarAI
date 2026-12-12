@@ -36,6 +36,7 @@ from src.training.baseline.threats import (
     THREAT_SIZE,
     FlownPath,
     ThreatTrack,
+    inactive_unit,
     arrival_frames,
     fly_move,
     judge_move,
@@ -495,7 +496,7 @@ class BaselineContext:
     def threats(self) -> tuple[ObservedObject, ...]:
         """Enemy objects, plus the enemy hull when it is a blazer."""
 
-        threats = list(self.view.enemy_objects)
+        threats = [obj for obj in self.view.enemy_objects if not inactive_unit(obj, self.enemy_name)]
         enemy = self.enemy
         if enemy is not None and self.enemy_block.androsynth_blazer:
             threats.append(enemy)
@@ -506,6 +507,14 @@ class BaselineContext:
             if self.imminent(threat, seconds):
                 return threat
         return None
+
+    def utwig_can_shield(self) -> bool:
+        """The current paid cycle survives empty battery until renewal."""
+        return (
+            self.me.battery >= self.spec.a2_cost
+            or (self.me.damage_shield_active and self.me.timer_seconds("a2_timer") > 0)
+            or self.me.battery + self.view.pending_shield_energy >= self.spec.a2_cost
+        )
 
     def shield_needed(self, seconds: float, *, on_crew_loss: bool) -> bool:
         """Would the shield repel an incoming boarder or absorb a hit?"""
@@ -1170,7 +1179,7 @@ class BaselineContext:
         seen = list(self.view.enemy_objects)
         if self.behaviour.dodge_unseen:
             seen.extend(self.unseen_shots())
-        if self.ship_name == "Utwig" and self.me.battery >= self.spec.a2_cost:
+        if self.ship_name == "Utwig" and self.utwig_can_shield():
             # The evasion gate admits only the three shield-bypassing
             # secondaries here. Leave their primary shots to the shield.
             seen = [obj for obj in seen if obj.group == "enemy_non_a1"]
@@ -1181,7 +1190,6 @@ class BaselineContext:
                 (self.me.velocity_forward, self.me.velocity_right),
                 enemy_name=self.enemy_name,
                 enemy_form=self.enemy_form,
-                evade_confusion=self.ship_name in ("Utwig", "Yehat"),
             )
             if straight_line_danger(
                 track, EVADE_HORIZON_FRAMES, reach + THREAT_SIZE + EVADE_PATH_SLACK
@@ -2021,6 +2029,11 @@ class BaselineContext:
             if use.reserve > 0.0 and self.me.battery - cost < use.reserve:
                 return False
         elif use.kind == FIRE_DEFEND:
+            if action == 2 and self.ship_name == "Utwig" and self.me.battery < cost:
+                # Releasing at zero can permanently disarm the ship. Give
+                # the paid shield every remaining frame to absorb a hit.
+                if self.me.damage_shield_active and self.utwig_can_shield():
+                    return self.a2(True)
             if self.me.battery < cost + use.reserve:
                 return False
             if action == 2 and self.ship_name in ("Utwig", "Yehat"):

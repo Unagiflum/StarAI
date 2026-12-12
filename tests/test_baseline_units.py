@@ -112,6 +112,16 @@ class UnitsHeadingHomeTests(unittest.TestCase):
         self.assertFalse(any(unit.heading_home for unit in view.objects("enemy_non_a1")))
         self.assertFalse(fighter.can_recover_with_parent())
 
+    def test_dodging_counts_confusion_and_excludes_boarded_marines(self):
+        for ship, ability, mode, danger in (
+            ("Melnorme", "MelnormeA2", "active", True), ("Orz", "OrzA3", "boarded", False)
+        ):
+            self.fight("Spathi", ship)
+            self.add(self.enemy, ability, mode)
+            objects = self.view().objects("enemy_non_a1")
+            tracks = threat_tracks(objects, (0.0, 0.0), enemy_name=ship, enemy_form="")
+            self.assertEqual(bool(tracks), danger)
+
     def test_dodging_ignores_units_heading_home(self):
         for ship, ability, active in (("Orz", "OrzA3", "outbound"), ("KzerZa", "KzerZaA2", "attacking")):
             with self.subTest(ability=ability):

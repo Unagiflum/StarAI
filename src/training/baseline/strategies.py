@@ -12,7 +12,7 @@ import math
 from typing import Callable
 
 import src.const as const
-from src.training.baseline.threats import SHIELD_BYPASSING_PROJECTILES
+from src.training.baseline.threats import SHIELD_BYPASSING_PROJECTILES, enemy_weapon_for
 from src.training.baseline.engine import (
     APPROACH_ANGLE_OFFSET,
     AVOID_ANGLE_OFFSET,
@@ -553,6 +553,41 @@ def druuge(ctx: BaselineContext) -> None:
         ctx.a2(True)
 
 
+def _worth_intercepting(ctx: BaselineContext, obj: ObservedObject) -> bool:
+    """Can the laser help before contact, expiry or leaving its range?"""
+    if obj.group == "enemy_non_a1":
+        if ctx.enemy_name == "Orz" and math.isinf(obj.unit_attack_seconds) and not obj.heading_home:
+            return False  # Already aboard.
+        if ctx.enemy_name == "Chmmr":
+            return True  # Satellite damage counts even without a kill.
+    weapon = enemy_weapon_for(ctx.enemy_name, obj.group, ctx.enemy_form)
+    if weapon is not None:
+        definition = ABILITY_DEFINITIONS.get(weapon.ability_name)
+        if definition is not None and not definition.laser_vulnerable:
+            return False
+        if weapon.kind not in ("projectile", "special_object"):
+            return False
+        if weapon.ability_name == "MyconA1":
+            return True  # Every point of damage weakens the plasma.
+    elif ctx.enemy_name is not None:
+        return False
+
+    laser = ctx.weapon(2)
+    if obj.hit_points <= laser.damage:
+        return True
+    cooldown = const.cooldown_frames(SHIP_DEFINITIONS["Earthling"].a2_wait)
+    required = math.ceil(obj.hit_points / laser.damage) - 1
+    last = required * cooldown
+    if obj.expires and last >= obj.remaining_seconds * const.FPS:
+        return False
+    if obj.closing_speed > 0 and last * obj.closing_speed >= obj.distance - TYPICAL_HULL_RADIUS:
+        return False
+    return math.hypot(
+        obj.forward + obj.velocity_forward * last,
+        obj.right + obj.velocity_right * last,
+    ) <= laser.range
+
+
 def _earthling_point_defense(ctx: BaselineContext) -> None:
     """Fire point defense only at something it can reach and that matters.
 
@@ -560,15 +595,15 @@ def _earthling_point_defense(ctx: BaselineContext) -> None:
     next nuke needs, so leave alone objects already flying away.
     """
 
-    reach = ctx.weapon(2).range + TYPICAL_HULL_RADIUS
+    reach = ctx.weapon(2).range
     enemy = ctx.enemy
-    if enemy is not None and enemy.distance <= reach:
+    if enemy is not None and enemy.distance <= reach and not ctx.enemy_cloaked():
         ctx.a2(True)
         return
     for obj in ctx.view.enemy_objects:
         if obj.distance <= reach and (
             obj.closing_speed > 0.0 or obj.distance <= reach * EARTHLING_PD_CLOSE_FRACTION
-        ):
+        ) and _worth_intercepting(ctx, obj):
             ctx.a2(True)
             return
 
@@ -2006,7 +2041,7 @@ def _utwig_vs_chmmr(ctx: BaselineContext) -> None:
 def _utwig_may_evade(ctx: BaselineContext) -> bool:
     """Save shieldable shots for the battery and evade penetrating hazards."""
 
-    return ctx.me.battery < ctx.spec.a2_cost or (
+    return not ctx.utwig_can_shield() or (
         ctx.enemy_name in SHIELD_BYPASSING_PROJECTILES and bool(ctx.view.objects("enemy_non_a1"))
     )
 

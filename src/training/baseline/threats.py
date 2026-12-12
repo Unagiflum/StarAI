@@ -119,13 +119,20 @@ def enemy_weapon_for(enemy_name: str | None, group: str, enemy_form: str) -> Wea
     return None
 
 
+def inactive_unit(obj: ObservedObject, enemy_name: str | None) -> bool:
+    """A returning unit cannot attack, and a boarded marine moves with us."""
+    return obj.heading_home or (
+        enemy_name == "Orz" and obj.group == "enemy_non_a1" and math.isinf(obj.unit_attack_seconds)
+    )
+
+
 def threat_tracks(
     objects: Sequence[ObservedObject],
     own_velocity: tuple[float, float],
     *,
     enemy_name: str | None,
     enemy_form: str,
-    evade_confusion: bool = False,
+    evade_confusion: bool = True,
 ) -> list[ThreatTrack]:
     """Tracks for the enemy objects that cost something on contact."""
 
@@ -134,8 +141,7 @@ def threat_tracks(
     for obj in objects:
         if not math.isfinite(obj.distance):
             continue
-        if obj.heading_home:
-            # A marine or fighter flying home boards and fires at nothing.
+        if inactive_unit(obj, enemy_name):
             continue
         weapon = enemy_weapon_for(enemy_name, obj.group, enemy_form)
         name = weapon.ability_name if weapon is not None else ""

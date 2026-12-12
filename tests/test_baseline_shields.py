@@ -31,6 +31,69 @@ class CodedShieldTests(unittest.TestCase):
         values = encode_observation(self.ship, self.enemy, game_objects=self.world)
         return action_for_index(self.pilot.decide(values)).a2
 
+    def test_last_battery_absorbs_a_blast_and_earthling_saves_its_charge(self):
+        for name in ("Utwig", "Earthling"):
+            sim = _simulation(name, "KzerZa")
+            self.ship, self.enemy, self.world = sim.player1, sim.player2, sim.world
+            self.world.objects[:] = [self.ship, self.enemy]
+            for i, ship in enumerate((self.ship, self.enemy)):
+                ship.position = [3000.0, 3000.0 + 2000 * i]
+                ship.previous_position = ship.position.copy()
+                ship.planet = None
+                ship.velocity = [0.0, 0.0]
+                ship.perception_delay_frames = 0
+            self.ship.current_energy = 1 if name == "Utwig" else self.ship.max_energy
+            pilot = BaselineController(name)
+            shot = self.add("KzerZaA1")
+            shot.velocity = [0.0, -80.0]
+            shot.rotation = 0
+            shot.position = [3000.0, 3280.0]
+            shot.previous_position = shot.position.copy()
+            sim._update_tracking_lists()
+            for frame in range(5):
+                values = encode_observation(self.ship, self.enemy, game_objects=self.world)
+                action = action_for_index(pilot.decide(values))
+                if frame < 4:
+                    self.assertEqual(action.a2, name == "Utwig")
+                sim.step(actions={1: action})
+            if name == "Utwig":
+                self.assertEqual(self.ship.current_hp, self.ship.max_hp)
+                self.assertEqual(self.ship.current_energy, 6)
+            else:
+                self.assertEqual(self.ship.current_hp, self.ship.max_hp - 6)
+                self.assertEqual(self.ship.current_energy, self.ship.max_energy)
+
+    def test_earthling_fires_for_useful_partial_damage_and_mixed_targets(self):
+        self.fight("Earthling", "Mycon")
+        self.add("MyconA1")
+        self.assertTrue(self.shields())
+        self.fight("Earthling", "KzerZa")
+        self.add("KzerZaA1")
+        self.assertFalse(self.shields())
+        self.add("KzerZaA2").mode = "returning"
+        self.assertTrue(self.shields())
+
+    def test_earthling_cannot_target_boarded_or_immune_objects(self):
+        for enemy, ability in (("Orz", "OrzA3"), ("Melnorme", "MelnormeA2")):
+            self.fight("Earthling", enemy)
+            obj = self.add(ability)
+            if enemy == "Orz":
+                obj.mode = obj.BOARDED
+                obj.can_collide = False
+            self.ship.enemy_objects = [obj]
+            self.ship.friendly_objects = self.ship.asteroids = []
+            self.assertFalse(self.shields())
+            self.assertFalse(self.ship.plan_action2().valid)
+
+    def test_arilou_ignores_boarded_marines_and_returning_fighters(self):
+        for enemy, ability, mode in (("Orz", "OrzA3", "boarded"), ("KzerZa", "KzerZaA2", "returning")):
+            self.fight("Arilou", enemy)
+            self.add(ability).mode = mode
+            self.assertFalse(self.shields())
+        self.fight("Arilou", "Orz")
+        self.add("OrzA3").mode = "outbound"
+        self.assertTrue(self.shields())
+
     def test_ineffective_secondaries_and_simultaneous_primary(self):
         for defender in ("Utwig", "Yehat"):
             for opponent in ("Chenjesu", "Melnorme", "Vux", "Syreen", "Slylandro",

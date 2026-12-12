@@ -52,6 +52,14 @@ class EarthlingA2(Ability):
             if distance <= self.LASER_RANGE:
                 valid_targets.append(obj)
 
+        # Use the same explicit-target rules as the collision pass before
+        # committing battery, including boarded marines and immune pulses.
+        from src.Battle.collisions import laser_target_is_eligible
+
+        valid_targets = [
+            obj for obj in valid_targets
+            if laser_target_is_eligible(self, obj, explicit=True)
+        ]
         if not valid_targets:
             return None
 

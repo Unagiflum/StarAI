@@ -25,6 +25,8 @@ from src.training.contracts import (
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
     PERCEPTION_DELAY_INDEX,
+    READINESS_FIELDS,
+    READINESS_INDEX,
     SELF_SHIP_BLOCK_OFFSET,
     SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_FIELDS,
@@ -285,6 +287,11 @@ class ObservationView:
         self.me = ShipBlock(values, SELF_SHIP_BLOCK_OFFSET)
         self.enemy_block = ShipBlock(values, ENEMY_SHIP_BLOCK_OFFSET)
         self._groups: dict[str, tuple[ObservedObject, ...]] = {}
+
+    @property
+    def pending_shield_energy(self) -> float:
+        index = READINESS_INDEX + READINESS_FIELDS.index("pending_shield_energy")
+        return float(self.values[index]) * 50.0 if len(self.values) > index else 0.0
 
     @property
     def shield_bypassing_crew_loss(self) -> float:

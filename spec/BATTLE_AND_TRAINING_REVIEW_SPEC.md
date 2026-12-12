@@ -46,3 +46,9 @@ completed step and verification here. Leave packaging to its own schedule.
    exact zero padding and uses the same float32 tolerance as the widening
    test. All 107 observation, units, network, perception, turn, model and
    PPO training tests passed.
+
+4. Complete. The default coded pilots pass 382 tests across baseline
+   shields, strategies, specials, units, ship actions and perception.
+   Against one incoming Kzer-Za blast the Utwig finishes with 20 crew
+   and 6 battery, and the Earthling retains 18 battery. Boarded marines
+   and immune pulses no longer trigger a wasted laser volley.
