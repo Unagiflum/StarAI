@@ -80,7 +80,8 @@ DISARM_SHARES = {"Utwig": 0.5}
 # Changes whenever a formula changes what a fight's harm comes to, so
 # results scored under another version aren't compared with new ones.
 # 2: the Utwig disarm (2026-12-08).
-HARM_VERSION = 2
+# 3: settle launched crew once at carrier death (2026-12-12).
+HARM_VERSION = 3
 CHMMR_SATELLITE_NAME = "ChmmrSatellite"
 
 

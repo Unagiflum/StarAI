@@ -91,11 +91,11 @@ class KzerZaA2(Ability):
             return False
 
         if self.current_hp <= 0:
-            self._record_crew_loss()
+            self.record_crew_loss()
             self.currently_alive = False
             return False
         if self.expiration_timer <= 0:
-            self._record_crew_loss(
+            self.record_crew_loss(
                 loss_reason=event_ledger.LAUNCHED_CREW_LOSS_TIMER_EXPIRATION,
             )
             self.currently_alive = False
@@ -300,7 +300,7 @@ class KzerZaA2(Ability):
         return True
 
     def handle_ship_contact(self, ship, normal=None):
-        self._record_crew_loss(actor=ship, source=ship)
+        self.record_crew_loss(actor=ship, source=ship)
         self.set_hp(0)
         return True
 
@@ -340,9 +340,9 @@ class KzerZaA2(Ability):
         self.currently_alive = False
 
     def on_destroyed(self):
-        self._record_crew_loss()
+        self.record_crew_loss()
 
-    def _record_crew_loss(
+    def record_crew_loss(
         self,
         *,
         actor=None,

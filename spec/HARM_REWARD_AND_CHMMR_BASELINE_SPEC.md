@@ -640,6 +640,9 @@ Damage definitions:
   (Kzer-Za fighters, Orz marines).
   - Launching or recovering a unit doesn't change effective crew.
   - A unit lost for good is a 1-crew loss at that moment.
+  - Harm 3 (2026-12-12) settles each unit still away when the carrier
+    dies against the lethal source. Recovery is then impossible. A unit
+    destroyed by the same blast contributes one crew loss and no ship kill.
 - Pkunk: each life is tracked separately, from that life's starting crew. A
   rebirth's crew refill is not a gain. Damage counts afresh for each life, halved
   by p.

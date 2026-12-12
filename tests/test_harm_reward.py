@@ -488,6 +488,49 @@ class OpponentNewLowTests(unittest.TestCase):
         self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.5 * scale / 42)
 
 
+class CarrierDeathTests(unittest.TestCase):
+    def test_blast_and_parent_cleanup_settle_each_unit_once(self):
+        from src.training.baseline import arena, deployment
+
+        for name in ("KzerZa", "Orz"):
+            for side in (1, 2):
+                for outside in (True, False):
+                    with self.subTest(name=name, side=side, outside=outside):
+                        names = (name, "Shofixti") if side == 1 else ("Shofixti", name)
+                        sim, ledger = arena.new_arena_battle(arena.ArenaMatch(*names, seed=1))
+                        ships = [sim.player1, sim.player2]
+                        ship, foe = ships[side - 1], ships[2 - side]
+                        sim.world.objects[:] = ships
+                        for i, target in enumerate(ships):
+                            target.position = [3000.0 + i * 140, 3000.0]
+                            target.previous_position = target.position.copy()
+                            target.velocity = [0.0, 0.0]
+                            target.planet = None
+                        ship.current_hp = 5
+                        ship.current_energy = ship.max_energy
+                        foe.shofixti_arming_stage = foe.ARMED
+                        watch = deployment.PressureWatch()
+                        watch.snapshot(sim)
+                        plan = ship.plan_action2() if name == "KzerZa" else ship.plan_action3()
+                        units = ship.commit_action(plan).spawned_objects
+                        self.assertEqual(len(units), 2 if name == "KzerZa" else 1)
+                        for i, unit in enumerate(units):
+                            unit.position = [3050.0, (4000.0 if outside else 3100.0) + i * 60]
+                            unit.previous_position = unit.position.copy()
+                            sim.world.add(unit)
+                        sim.step(actions={3 - side: {"action2": True}})
+                        watch.observe(sim)
+                        deaths = [e for e in ledger.events
+                                  if e.target is ship and e.event_type == EVENT_SHIP_DIED]
+                        self.assertEqual(len(deaths), 1)
+                        profile = harm_profile_for_name(name)
+                        totals = watch.harm.totals
+                        kill = HARM_OWN_DEATH if side == 1 else HARM_KILL_ENEMY
+                        damage = HARM_DAMAGE_TAKEN if side == 1 else HARM_DAMAGE_ENEMY
+                        self.assertAlmostEqual(totals[kill], profile.ship_kill())
+                        self.assertAlmostEqual(totals[damage], profile.crew_damage(5))
+
+
 class TraineeCrewLevelTests(unittest.TestCase):
     def test_syreen_example_nets_to_the_real_crew_change(self):
         syreen = ship("Syreen", 12)

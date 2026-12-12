@@ -2,6 +2,10 @@
 
 ## Status And Authority
 
+The December 12 follow-up in BATTLE_AND_TRAINING_REVIEW_SPEC.md tracks
+corrections and the corresponding verification by step. The implementation
+notes under each decision below describe the current behavior.
+
 Decisions recorded 2026-12-04. The user asked on 2026-12-04 for the phases
 to be implemented in order; the Phases table shows how far that has got.
 

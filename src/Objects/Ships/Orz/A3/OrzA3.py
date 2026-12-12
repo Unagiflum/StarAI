@@ -597,7 +597,7 @@ class OrzA3(Ability):
         self._die()
 
     def on_destroyed(self):
-        self._record_crew_loss()
+        self.record_crew_loss()
         self._detach_from_ship()
         self._play_death_sound()
 
@@ -627,7 +627,7 @@ class OrzA3(Ability):
         if not self.currently_alive:
             return
         self._detach_from_ship()
-        self._record_crew_loss()
+        self.record_crew_loss()
         self.current_hp = 0
         self.currently_alive = False
         self._play_death_sound()
@@ -637,7 +637,7 @@ class OrzA3(Ability):
             self.die_sound.play()
         self._death_sound_played = True
 
-    def _record_crew_loss(self, *, actor=None, source=None):
+    def record_crew_loss(self, *, actor=None, source=None):
         if self._crew_loss_recorded or self._crew_recovered:
             return
         self._crew_loss_recorded = True

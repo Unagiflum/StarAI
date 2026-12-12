@@ -74,6 +74,8 @@ class BattleEventLedger:
         self.current_frame = 0
         self.events: list[TrainingBattleEvent] = []
         self._removed_object_ids: set[int] = set()
+        # Only crew still away. Units lost or recovered leave this collection.
+        self._deployed_crew: dict[int, Any] = {}
         self._crew_loss_totals: dict[int, float] = {}
         self._enemy_death_credited_crew_loss_totals: dict[int, float] = {}
         self.trainee_ship = None
@@ -404,7 +406,17 @@ class BattleEventLedger:
                 -float(delta),
                 _source_enemy_death_reward_factor(source),
             )
-        if delta < 0 and getattr(ship, "current_hp", 1) <= 0:
+        if (
+            delta < 0
+            and not event.metadata.get("launched_crew_loss")
+            and getattr(ship, "current_hp", 1) <= 0
+        ):
+            # A dead carrier cannot recover its crew. Settle the loss now,
+            # even if the fight ends before cleanup. Each unit's normal
+            # loss guard also covers a later hit in this same frame.
+            for unit in tuple(self._deployed_crew.values()):
+                if unit.parent is ship:
+                    unit.record_crew_loss(actor=actor, source=source)
             self.append(
                 EVENT_SHIP_DIED,
                 actor=actor,
@@ -686,6 +698,7 @@ def record_launched_crew_lost(
     ledger = ledger_for(unit) or ledger_for(parent)
     if ledger is None:
         return
+    ledger._deployed_crew.pop(id(unit), None)
     metadata = _launched_crew_metadata(unit)
     metadata.update(
         {
@@ -733,15 +746,17 @@ def record_launched_crew_lost(
 
 
 def record_launched_crew_deployed(unit, *, magnitude: float = 1.0) -> None:
-    """Debit trainee launched crew into causal reward escrow."""
+    """Track crew away from either ship and debit causal escrow if used."""
 
     parent = getattr(unit, "parent", None)
     if parent is None or _ability_name(unit) not in LAUNCHED_CREW_NAMES:
         return
     ledger = ledger_for(unit) or ledger_for(parent)
+    if ledger is None:
+        return
+    ledger._deployed_crew[id(unit)] = unit
     if (
-        ledger is None
-        or ledger.reward_mode != REWARD_MODE_CAUSAL
+        ledger.reward_mode != REWARD_MODE_CAUSAL
         or parent is not ledger.trainee_ship
         or not ledger.credit_is_open(reward_credit_for(unit))
         or getattr(unit, "_training_crew_escrow_debited", False)
@@ -769,15 +784,17 @@ def record_launched_crew_deployed(unit, *, magnitude: float = 1.0) -> None:
 
 
 def record_launched_crew_recovered(unit, *, magnitude: float = 1.0) -> None:
-    """Refund causal reward escrow when launched trainee crew returns safely."""
+    """Stop tracking a recovered unit and refund any causal escrow."""
 
     parent = getattr(unit, "parent", None)
     if parent is None:
         return
     ledger = ledger_for(unit) or ledger_for(parent)
+    if ledger is None:
+        return
+    ledger._deployed_crew.pop(id(unit), None)
     if (
-        ledger is None
-        or ledger.reward_mode != REWARD_MODE_CAUSAL
+        ledger.reward_mode != REWARD_MODE_CAUSAL
         or parent is not ledger.trainee_ship
         or not getattr(unit, "_training_crew_escrow_debited", False)
         or getattr(unit, "_training_crew_escrow_refunded", False)
