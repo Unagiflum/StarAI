@@ -537,8 +537,7 @@ def _player_fleet(fleet_panel: ui_box.Fleet, controller) -> PlayerFleet:
 def save_fleets(
     left_fleet: ui_box.Fleet, right_fleet: ui_box.Fleet, left_ai, right_ai
 ):
-    """Save the current fleets and each player's controller
-    (``configuration.CONTROLLERS``) to fleets.json."""
+    """Return the confirmed match and whether it was saved for next time."""
     fleets = Fleets(
         _player_fleet(left_fleet, left_ai),
         _player_fleet(right_fleet, right_ai),
@@ -548,6 +547,8 @@ def save_fleets(
         print("Fleets and AI settings saved to fleets.json")
     except (OSError, PersistenceValidationError) as e:
         print(f"Error saving fleets.json: {e}")
+        return fleets, False
+    return fleets, True
 
 
 def load_fleets(left_fleet, right_fleet, fleet_sprites, ships_data):
@@ -700,7 +701,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     # Create buttons
     def confirm_callback():
         if fleets_ready():
-            save_fleets(
+            confirmed, saved = save_fleets(
                 fleets[1],
                 fleets[2],
                 ai_toggles[1].value,
@@ -711,6 +712,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             try:
                 pick_ship.run(
                     screen=screen,
+                    confirmed_fleets=confirmed,
+                    save_failed=not saved,
                     menu_sound_manager=menu_sound_manager,
                     audio_service=audio_service,
                     # What flies: a saved choice no ship can fly is kept

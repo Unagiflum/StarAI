@@ -63,3 +63,8 @@ completed step and verification here. Leave packaging to its own schedule.
    links a bundled trainer to its matching checkout. PPO league, PPO
    training and release selection passed (96 tests). The manifest path
    was exercised with temporary pilot files in source tests only.
+
+7. Complete. The ship picker ignores manual input on computer players,
+   including during the random-choice delay. It uses the confirmed roster
+   directly and displays a warning on save failure. Menu keys, state,
+   focus, fleet picker, match UI and battle names passed (172 tests).

@@ -457,7 +457,7 @@ class FleetScreenKeyboardTests(unittest.TestCase):
             lambda ships: {name: frozenset() for name in ships},
         ), mock.patch.object(
             menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
-        ), mock.patch.object(pick_fleet, "save_fleets") as save, mock.patch.object(
+        ), mock.patch.object(pick_fleet, "save_fleets", wraps=pick_fleet.save_fleets) as save, mock.patch.object(
             pick_fleet.pick_ship, "run"
         ) as ship_screen, mock.patch(
             "pygame.event.get", get
@@ -467,6 +467,17 @@ class FleetScreenKeyboardTests(unittest.TestCase):
             except _ScreenLeft:
                 pass
         return save, ship_screen
+
+    def test_failed_save_starts_the_confirmed_fleets_without_reloading(self):
+        with mock.patch.object(pick_fleet.FleetsRepository, "save", side_effect=OSError("read-only")):
+            _, picker = self._run(self._events())
+        options = picker.call_args.kwargs
+        self.assertTrue(options["save_failed"])
+        with mock.patch.object(pick_ship.FleetsRepository, "load", side_effect=AssertionError):
+            _, first, second = pick_ship.load_fleet_data(fleets=options["confirmed_fleets"])
+        names = list(SHIP_DEFINITIONS)
+        self.assertEqual([ship.name for ship in first], [names[1]])
+        self.assertEqual([ship.name for ship in second], [names[0]])
 
     def test_both_players_build_fleets_and_confirm_without_a_mouse(self):
         names = list(SHIP_DEFINITIONS)
@@ -614,7 +625,7 @@ class FleetScreenHalvesTests(unittest.TestCase):
             lambda ships: {name: frozenset() for name in ships},
         ), mock.patch.object(
             menu_keys, "load_bindings", lambda: dict(const.DEFAULT_KEYS)
-        ), mock.patch.object(pick_fleet, "save_fleets") as save, mock.patch.object(
+        ), mock.patch.object(pick_fleet, "save_fleets", wraps=pick_fleet.save_fleets) as save, mock.patch.object(
             pick_fleet.pick_ship, "run"
         ) as ship_screen, mock.patch("pygame.event.get", get):
             try:
@@ -756,6 +767,20 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         heard = []
         self._run(_presses(*(code for code, _ in presses)), heard=heard, spathi_alive=False)
         self.assertEqual(heard, _expected_sounds(presses))
+
+    def test_mouse_cannot_choose_for_an_ai_during_its_delay(self):
+        panels = ui_box.create_player_fleet_panels(
+            pick_fleet.FLEET_COLUMNS, pick_fleet.FLEET_TOP, ui.SELECTION_WIDTH,
+            ui.FLEET_HEIGHT, pick_fleet.FLEET_ICON_SIZE, fleet_factory=ui_box.ShipSelectionFleet,
+        )
+        confirm = pygame.Rect(ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height)
+        clicks = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+                  for pos in (panels[2].slot_rect(0).center, panels[1].slot_rect(0).center, confirm.center)]
+        heard = []
+        with mock.patch.object(const, "AI_SHIP_SELECTION_DELAY_SECONDS", 60):
+            result, _, _ = self._run(clicks, player1_ai="coded", heard=heard)
+        self.assertIsNone(result)
+        self.assertEqual(heard, [(0, ui.SUCCESS_SOUND), (2, ui.FAILURE_SOUND)])
 
     def test_an_ai_players_keys_make_no_sound(self):
         heard = []

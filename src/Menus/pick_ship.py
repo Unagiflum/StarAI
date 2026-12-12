@@ -108,8 +108,9 @@ def match_outcome(selection_state, player_ships):
     return winner, f"Player {winner} Wins with {points} {unit} remaining!"
 
 
-def load_fleet_data(audio_service=None):
-    fleets = FleetsRepository(Const.FLEETS_JSON_PATH, SHIP_DEFINITIONS).load()
+def load_fleet_data(audio_service=None, *, fleets=None):
+    if fleets is None:
+        fleets = FleetsRepository(Const.FLEETS_JSON_PATH, SHIP_DEFINITIONS).load()
     ship_names = {
         name
         for name in fleets.player1.ships + fleets.player2.ships
@@ -298,6 +299,9 @@ def run(
     menu_sound_manager=None,
     player1_ai=None,
     player2_ai=None,
+    *,
+    confirmed_fleets=None,
+    save_failed=False,
 ):
     clock = PresentationClock(Const.FPS, Const.VIDEO_FPS_MULTIPLIER)
     # All the screen's text is in UQM's StarCon font but the training cue.
@@ -308,7 +312,7 @@ def run(
     )
 
     if player1_ships is None or player2_ships is None:
-        fleet_data, player1_ships, player2_ships = load_fleet_data(audio_service)
+        fleet_data, player1_ships, player2_ships = load_fleet_data(audio_service, fleets=confirmed_fleets)
         if player1_ai is None:
             player1_ai = controller_from_json(fleet_data.get("Player1", {}))
         if player2_ai is None:
@@ -384,7 +388,11 @@ def run(
     outcome = match_outcome(selection_state, player_ships)
 
     def selection_allowed(player):
-        return outcome is None and selection_state.selection_allowed(player)
+        return (
+            outcome is None
+            and not is_ai_controller(player_controllers[player])
+            and selection_state.selection_allowed(player)
+        )
 
     def draw_panel_badge(panel, text, color):
         text_surface = state_font.render(text, True, ui.WHITE)
@@ -758,11 +766,17 @@ def run(
             if " - " in title
             else TITLE_FONT_SIZE
         )
+        if save_failed:
+            title_size = int(Const.SCREEN_HEIGHT * 0.045)
+            warning = state_font.render(
+                "Playing these fleets. Could not save them for next time.", True, (255, 205, 80)
+            )
+            screen.blit(warning, warning.get_rect(center=(Const.SCREEN_WIDTH // 2, int(Const.SCREEN_HEIGHT * 0.065))))
         ui.draw_title(
             screen,
             title,
             title_size,
-            int(0.05 * Const.SCREEN_HEIGHT),
+            int((0.027 if save_failed else 0.05) * Const.SCREEN_HEIGHT),
             font=ui.uqm_font(title_size),
         )
 
