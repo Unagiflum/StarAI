@@ -166,6 +166,16 @@ class PilotNetworkTests(unittest.TestCase):
             atomic_write_json(metadata_path, metadata)
             loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
 
+        from src.Battle.battle_ai import TrainedModelController
+        from src.training.observation import QUIET_CLOCK_ATTRIBUTE
+        from tests.test_baseline_strategy import _simulation
+
+        controller = TrainedModelController(1, loaded.model)
+        sim = _simulation("Spathi", "Earthling")
+        controller.actions_for_frame(sim)
+        sim.step(actions={1: {}})
+        controller.actions_for_frame(sim)
+        self.assertEqual(getattr(sim.player1, QUIET_CLOCK_ATTRIBUTE), 1)
         observation = torch.randn(1, OBSERVATION_INPUT_SIZE)
         with torch.no_grad():
             np.testing.assert_allclose(

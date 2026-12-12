@@ -168,6 +168,8 @@ def attack_kind(obj) -> str | None:
     harm or a defence counts."""
 
     name = getattr(obj, "name", None)
+    if name == "MelnormeA1" and getattr(obj, "held", False):
+        return None
     if name == "OrzA3":
         return BOARDING
     if name == "KzerZaA2":
@@ -523,7 +525,10 @@ class PressureWatch:
                 self.pressure_until = 0
             self.ship = ship
         self._guard(enemy)
-        self._seen = tuple(simulation.world.objects)
+        # A Melnorme releases the same object it charged. Until release
+        # it moves with the ship and has no shot trajectory to judge.
+        held = getattr(ship, "held_a1", None)
+        self._seen = tuple(obj for obj in simulation.world.objects if obj is not held)
         self.defended = False
         self.event_offset = len(simulation.training_event_ledger.events)
         self.before = SimpleNamespace(

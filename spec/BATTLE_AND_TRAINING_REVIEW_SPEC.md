@@ -52,3 +52,8 @@ completed step and verification here. Leave packaging to its own schedule.
    Against one incoming Kzer-Za blast the Utwig finishes with 20 crew
    and 6 battery, and the Earthling retains 18 battery. Boarded marines
    and immune pulses no longer trigger a wasted laser volley.
+
+5. Complete. Charged Melnorme shots are judged once on release. Battle
+   checks for a quiet clock inside the actual pilot prefix. Deployment,
+   deployment_pilot, battle_ai and pilot_network passed (83 tests), including
+   live clock increments with saved schema 11, 12 and 13 models.

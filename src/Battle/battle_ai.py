@@ -131,12 +131,15 @@ class PilotPressure:
 
 
 def reads_quiet_clock(model) -> bool:
-    """Whether ``model`` reads the quiet clock: a pilot of the current
-    observation schema (older models read only their first inputs)."""
+    """The quiet clock is within every playable pilot's input prefix."""
 
+    from src.training.contracts import QUIET_CLOCK_INDEX
     from src.training.pilot_network import is_pilot_network
 
-    return is_pilot_network(model)
+    if is_pilot_network(model):
+        return model.input_mean.numel() > QUIET_CLOCK_INDEX
+    # model_loader wraps legacy pilots so only their original inputs reach them.
+    return is_pilot_network(getattr(model, "inner", None)) and model.size > QUIET_CLOCK_INDEX
 
 
 class TrainedModelController:

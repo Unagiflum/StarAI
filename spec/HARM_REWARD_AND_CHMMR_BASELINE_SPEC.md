@@ -1487,7 +1487,8 @@ the pilot's two matchups to every ship and opponent
 use it.
 
 **Credible attack, by weapon kind.** Decided with the user on
-2026-11-24. A launch is judged once, when it is fired, and the attempt
+2026-11-24. A launch is judged once, when it is fired. For a Melnorme this means
+release, since while charging the shot has the ship’s velocity. The attempt
 counts from launch until its predicted contact, whatever the opponent does
 afterwards. A shot the opponent dodges, outruns, shoots down or teleports
 away from still counts as an attempt. Afterwards only results count, so a

@@ -197,6 +197,27 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(observer.pace.pressure, 11)
         self.assertEqual(observer.pace.longest, 20 - 12)
 
+    def test_melnorme_pressure_begins_once_when_the_charge_is_released(self):
+        from src.training.baseline import arena
+
+        sim, _ = arena.new_arena_battle(arena.ArenaMatch("Melnorme", "Chenjesu", seed=1))
+        sim.world.objects[:] = [sim.player1, sim.player2]
+        for i, target in enumerate(sim.world.objects):
+            target.position = [3000.0, 3000.0 - 800 * i]
+            target.previous_position = target.position.copy()
+            target.velocity = [0.0, 0.0]
+            target.planet = None
+            target.heading = target.rotation = 0
+            target.current_energy = target.max_energy
+        watch = deployment.PressureWatch()
+        watch.on_step(sim)
+        for held in (True, True, False, False):
+            sim.step(actions={1: {"action1": held}})
+            watch.on_step(sim)
+            self.assertEqual(watch.attempts, 0 if held else 1)
+            self.assertEqual(watch.quiet_frame, held)
+        self.assertEqual(watch.pace.quiet, 0)
+
     def test_a_launch_while_the_opponent_is_away_earns_nothing(self):
         me, enemy = ship(), ship(position=(600.0, 100.0))
         sim = self.sim(me, enemy)

@@ -732,8 +732,9 @@ rule into training rather than rely on checks):
   `deployment.PressureWatch` keeps it on the ship, in training fights, checks
   and panels for every side a pilot flies, and in battles. In a battle, a ship
   flown by a pilot gets the training's event ledger and a watch
-  (`battle_ai.PilotPressure`); the watch drops the events it has read. Baseline
-  and older models don't read the clock, and get no watch.
+  (`battle_ai.PilotPressure`); the watch drops the events it has read. Every
+  playable schema includes this clock, including legacy pilots with an input
+  wrapper. Coded pilots get no watch.
 - **The checks stay.** Every check against the baseline (after the copy and
   every 10 iterations) compares pace: each fight's longest spell without
   pressure, against the limit the pilot trains under. With the rule off the
