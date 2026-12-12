@@ -237,13 +237,13 @@ class TrainingObservationTests(unittest.TestCase):
         )
         # Confused for half a Melnorme's confusion, turning left.
         trainee = _ship("Earthling", confused_timer=200, confused_turn_direction=-1)
-        enemy = _ship("Pkunk", current_rebirth_chance=0.21)
+        enemy = _ship("Pkunk", current_rebirth_chance=0.35)
 
         mine = encode_observation(trainee, enemy, frame_id=100)
         theirs = encode_observation(enemy, trainee, frame_id=100)
 
-        self.assertEqual(mine[STATUS_INPUTS_INDEX:], [0.5, -1.0, 0.0, 0.0, 0.0, 0.21])
-        self.assertEqual(theirs[STATUS_INPUTS_INDEX:], [0.0, 0.0, 0.21, 0.5, -1.0, 0.0])
+        self.assertEqual(mine[STATUS_INPUTS_INDEX:], [0.5, -1.0, 0.0, 0.0, 0.0, 0.35])
+        self.assertEqual(theirs[STATUS_INPUTS_INDEX:], [0.0, 0.0, 0.35, 0.5, -1.0, 0.0])
         # A turn direction left over without confusion means nothing.
         trainee.confused_timer = 0
         self.assertEqual(

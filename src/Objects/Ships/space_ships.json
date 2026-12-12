@@ -401,7 +401,7 @@
         "mass": 1,
         "inertia": true,
         "initial_rebirth_chance": 0.7,
-        "rebirth_chance_decay": 0.3,
+        "rebirth_chance_decay": 0.5,
         "reset_rebirth_chance": false,
         "circle_size": 35,
         "circle_gap": 3,

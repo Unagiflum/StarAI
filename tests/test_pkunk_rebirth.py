@@ -50,7 +50,7 @@ class PkunkRebirthTests(unittest.TestCase):
         self.assertEqual(ship.hud_indicator_fraction, 0.7)
 
         ship.rebirth_count = 2
-        self.assertAlmostEqual(ship.hud_indicator_fraction, 0.063)
+        self.assertAlmostEqual(ship.hud_indicator_fraction, 0.175)
 
     def test_both_pilots_see_the_rebirth_chance(self):
         from src.training.contracts import OBSERVATION_FIELD_NAMES
@@ -63,7 +63,7 @@ class PkunkRebirthTests(unittest.TestCase):
         own = OBSERVATION_FIELD_NAMES.index("context.self_rebirth_chance")
         theirs = OBSERVATION_FIELD_NAMES.index("context.enemy_rebirth_chance")
 
-        for rebirths, chance in ((0, 0.7), (1, 0.21)):
+        for rebirths, chance in ((0, 0.7), (1, 0.35)):
             pkunk.rebirth_count = rebirths
             self.assertAlmostEqual(encode_observation(pkunk, enemy, frame_id=1)[own], chance)
             self.assertAlmostEqual(encode_observation(enemy, pkunk, frame_id=1)[theirs], chance)
@@ -98,10 +98,10 @@ class PkunkRebirthTests(unittest.TestCase):
     def test_rebirth_chance_uses_configured_decay_after_each_success(self):
         ship = create_ship("Pkunk", 1)
         self.assertEqual(ship.initial_rebirth_chance, 0.7)
-        self.assertEqual(ship.rebirth_chance_decay, 0.3)
+        self.assertEqual(ship.rebirth_chance_decay, 0.5)
         ship.audio_service = RecordingAudioService()
         ship.rng = mock.Mock()
-        ship.rng.random.side_effect = [0.69, 0.20, 0.06]
+        ship.rng.random.side_effect = [0.69, 0.34, 0.17]
 
         chances = []
         for _ in range(3):
@@ -111,7 +111,7 @@ class PkunkRebirthTests(unittest.TestCase):
             self.assertEqual(ship.current_hp, 0)
             ship.complete_rebirth()
 
-        for actual, expected in zip(chances, [0.7, 0.21, 0.063]):
+        for actual, expected in zip(chances, [0.7, 0.35, 0.175]):
             self.assertAlmostEqual(actual, expected)
         self.assertEqual(ship.rebirth_count, 3)
         self.assertEqual(ship.current_hp, ship.max_hp)
@@ -316,7 +316,7 @@ class PkunkRebirthTests(unittest.TestCase):
         ship.on_round_started()
 
         self.assertEqual(ship.rebirth_count, 3)
-        self.assertAlmostEqual(ship.current_rebirth_chance, 0.0189)
+        self.assertAlmostEqual(ship.current_rebirth_chance, 0.0875)
 
     def test_preserved_winner_keeps_rebirth_chance_for_next_opponent(self):
         ship = create_ship("Pkunk", 1)
@@ -336,7 +336,7 @@ class PkunkRebirthTests(unittest.TestCase):
         self.assertIs(simulation.player1, ship)
         self.assertIs(ship.opponent, next_opponent)
         self.assertEqual(ship.rebirth_count, 2)
-        self.assertAlmostEqual(ship.current_rebirth_chance, 0.063)
+        self.assertAlmostEqual(ship.current_rebirth_chance, 0.175)
 
     def test_staggered_pending_rebirth_does_not_count_as_a_win(self):
         first = create_ship("Pkunk", 1)
