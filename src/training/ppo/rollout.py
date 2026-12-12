@@ -374,9 +374,13 @@ class EvaluationJob:
 def evaluate(job: EvaluationJob) -> Evaluation:
     """Measure one deployment of the pilot (or, without one, the baseline)."""
 
+    return evaluate_with_weights(job, load_pilot(job.pilot_path))
+
+
+def evaluate_with_weights(job: EvaluationJob, pilot: PilotWeights | None) -> Evaluation:
+    """Run the same check with a pilot already in memory."""
     match = with_evaluation_delays(job.match)
     controllers = {}
-    pilot = load_pilot(job.pilot_path)
     key = battle_key(match)
     if pilot is not None:
         controllers[1] = PilotController(pilot, seed=key, greedy=job.greedy)

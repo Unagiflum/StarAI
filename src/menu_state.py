@@ -152,7 +152,7 @@ class ShipSelectionState(Generic[ShipT]):
         self._selections: dict[int, ShipSelection[ShipT] | None] = {
             player: None for player in self.PLAYERS
         }
-        self._random_locked_players: set[int] = set()
+        self._hidden_locked_players: set[int] = set()
 
         preselected = preselected or {}
         self.survivor_locked_players = frozenset(
@@ -197,14 +197,22 @@ class ShipSelectionState(Generic[ShipT]):
     def selection_allowed(self, player: int) -> bool:
         if (
             player in self.survivor_locked_players
-            or player in self._random_locked_players
+            or player in self._hidden_locked_players
         ):
             return False
         return self.active_player is None or self.active_player == player
 
     @property
-    def random_locked_players(self) -> frozenset[int]:
-        return frozenset(self._random_locked_players)
+    def hidden_locked_players(self) -> frozenset[int]:
+        return frozenset(self._hidden_locked_players)
+
+    def public_lock(self, player: int) -> ShipSelection[ShipT] | None:
+        """Only survivors and visibly committed first picks can be countered."""
+        if player in self._hidden_locked_players:
+            return None
+        if player in self.survivor_locked_players or (self.first_locked and player == self.first_player):
+            return self._selections[player]
+        return None
 
     def alive_indices(self, player: int) -> tuple[int, ...]:
         return tuple(
@@ -227,11 +235,11 @@ class ShipSelectionState(Generic[ShipT]):
         self._advance_order(player)
         return True
 
-    def select_random_index(self, player: int, index: int) -> bool:
-        """Select and permanently lock a hidden random choice for this round."""
+    def select_hidden_index(self, player: int, index: int) -> bool:
+        """Lock a human's random pick or an AI pick for this round."""
         if not self.select_index(player, index):
             return False
-        self._random_locked_players.add(player)
+        self._hidden_locked_players.add(player)
         return True
 
     def deselect(self, player: int) -> bool:

@@ -82,7 +82,7 @@ def _battle_fleets(player1_ships, player2_ships):
     return fleets or None
 
 
-def _create_battle_ai_manager(ai_enabled, *, model_inference_available=None):
+def prepare_battle_ai(ai_enabled, *, model_inference_available=None):
     """Create interactive AI without importing the optional model stack eagerly."""
     global BattleAIManager, game_pilot_cache, PilotRepository
     if BattleAIManager is None:
@@ -1113,6 +1113,8 @@ def run(
     menu_sound_manager=None,
     player1_ai=False,
     player2_ai=False,
+    *,
+    ai_manager=None,
 ):
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     simulation = BattleSimulation(
@@ -1123,7 +1125,8 @@ def run(
         player2_ships,
         audio_service=audio_service,
     )
-    ai_manager = _create_battle_ai_manager({1: player1_ai, 2: player2_ai})
+    if ai_manager is None:
+        ai_manager = prepare_battle_ai({1: player1_ai, 2: player2_ai})
     ai_manager.bind_round(simulation)
     reset_ai_player_inputs(simulation, ai_manager)
     star_field = DisplayStarField(resources=simulation.resources)
@@ -1242,6 +1245,7 @@ def run(
                         menu_sound_manager=menu_sound_manager,
                         player1_ai=player1_ai,
                         player2_ai=player2_ai,
+                        ai_manager=ai_manager,
                     )
                     simulation.select_next_round(selected)
                     ai_manager.bind_round(simulation)

@@ -826,6 +826,22 @@ class PlayablePilotTests(TrainerTestCase):
         loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
         return PilotWeights.from_network(loaded.model)
 
+    def test_matchups_are_absolute_scores_from_the_playable_pilots_fresh_starts(self):
+        from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+
+        training = self.trained(iteration=0)
+        pilot = random_pilot(width=16, seed=1)
+        nets = []
+        for i in range(len(SHIP_TYPE_CATALOG_ORDER)):
+            nets.extend([i, -2, 99, 99, i + 1, -1, 99, 99])
+        self.assertTrue(training.consider_playable(check(0, nets), pilot))
+        self.assertFalse(training.consider_playable(check(10, [-2] * len(nets)), pilot))
+        training._save(pilot, note="test")
+        playable = self.repository.user_pilot("Yehat").metadata["training"]["playable"]
+        self.assertEqual(playable["matchups"], {
+            name: [i + 0.5, -1.5] for i, name in enumerate(SHIP_TYPE_CATALOG_ORDER)
+        })
+
     def test_the_users_pilot_is_the_best_checked_one(self):
         training = self.trained(iteration=0)
         copy, worse, better = (random_pilot(width=16, seed=seed) for seed in (1, 2, 3))
@@ -919,6 +935,7 @@ class PlayablePilotTests(TrainerTestCase):
         # Its margin shows blank until it flies again, on the screen too.
         metadata = self.repository.user_pilot("Yehat").metadata
         self.assertIsNone(metadata["training"]["playable"]["net_difference"])
+        self.assertIsNone(metadata["training"]["playable"]["matchups"])
         self.assertIsNone(read_progress("Yehat", self.repository.user_dir).net_difference)
 
         workers = FakeWorkers(net=0.25)

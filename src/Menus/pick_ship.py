@@ -20,6 +20,7 @@ from src.configuration import (
 from src.menu_state import ShipSelectionState
 
 from src.Battle import battle
+from src.Battle.fleet_selection import choose_ship
 from src.Battle.fleet_hud import fleet_slot_indices as fleet_slot_indices_for_ships
 from src.frame_timing import PresentationClock
 from src.Objects.Ships.captain_names import assign_captain_names
@@ -184,16 +185,15 @@ def selection_prompt(selection_state):
     return "Players: Select Your Ships", None
 
 
-
-
 class ShipSelectionAutomation:
     """Non-blocking AI selection timers for the ship-pick menu."""
 
-    def __init__(self, ai_enabled, *, rng=None, delay_seconds=None):
+    def __init__(self, ai_enabled, *, rng=None, delay_seconds=None, ai_manager=None):
         self.ai_enabled = {
             player: is_ai_controller(ai_enabled.get(player)) for player in (1, 2)
         }
         self.rng = rng or random
+        self.ai_manager = ai_manager
         self.delay_seconds = (
             Const.AI_SHIP_SELECTION_DELAY_SECONDS
             if delay_seconds is None
@@ -213,24 +213,23 @@ class ShipSelectionAutomation:
             self._fingerprint = fingerprint
 
         changed = False
+        # A forced first pick can unlock the second player during this loop.
+        # Their timer starts on the next tick, whichever player goes first.
+        allowed = {p for p in (1, 2) if selection_state.selection_allowed(p)}
         for player in (1, 2):
-            if not self.ai_enabled[player] or not selection_state.selection_allowed(player):
+            if not self.ai_enabled[player] or player not in allowed:
                 self._selection_elapsed[player] = 0.0
                 continue
 
-            alive_indices = selection_state.alive_indices(player)
-            if not alive_indices:
+            if not selection_state.alive_indices(player):
                 self._selection_elapsed[player] = 0.0
                 continue
 
             self._selection_elapsed[player] += elapsed_seconds
             if self._selection_elapsed[player] >= self.delay_seconds:
-                changed = bool(
-                    selection_state.select_random_index(
-                        player,
-                        self.rng.choice(alive_indices),
-                    )
-                ) or changed
+                index = choose_ship(selection_state, player, self.rng, self.ai_manager)
+                if selection_state.select_hidden_index(player, index):
+                    changed = True
                 self._selection_elapsed[player] = 0.0
 
         if changed:
@@ -268,7 +267,7 @@ class ShipSelectionAutomation:
                 selection_state.selection_allowed(player)
                 for player in (1, 2)
             ),
-            selection_state.random_locked_players,
+            selection_state.hidden_locked_players,
             selection_state.survivor_locked_players,
             selection_state.confirmation_ready,
         )
@@ -293,6 +292,7 @@ def run(
     *,
     confirmed_fleets=None,
     save_failed=False,
+    ai_manager=None,
 ):
     clock = PresentationClock(Const.FPS, Const.VIDEO_FPS_MULTIPLIER)
     # All the screen's text is in UQM's StarCon font but the training cue.
@@ -367,6 +367,7 @@ def run(
     automation = ShipSelectionAutomation(
         {1: player1_ai, 2: player2_ai},
         rng=random,
+        ai_manager=ai_manager,
     )
     # Once a fleet has no ship left the match is over: its outcome takes
     # Continue's and Cancel's place, and nothing else answers.
@@ -395,26 +396,23 @@ def run(
         screen.blit(badge_surface, badge_rect)
         screen.blit(text_surface, text_surface.get_rect(center=badge_rect.center))
 
-    def draw_locked_panel(panel):
+    def draw_locked_panel(panel, label="LOCKED", color=LOCKED_COLOR):
         overlay = pygame.Surface(panel.rect.size, pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 145))
-        screen.blit(overlay, panel.rect)
-        pygame.draw.rect(screen, LOCKED_COLOR, panel.rect, 4)
-        draw_panel_badge(panel, "LOCKED", LOCKED_COLOR)
-
-    def draw_random_locked_panel(panel, color):
-        overlay = pygame.Surface(panel.rect.size, pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 145))
+        # Leave the white silhouettes and grey slots readable after locking.
+        for index in panel.defeated:
+            slot = panel.slot_rect(index).move(-panel.rect.x, -panel.rect.y)
+            overlay.fill((0, 0, 0, 0), slot)
         screen.blit(overlay, panel.rect)
         pygame.draw.rect(screen, color, panel.rect, 4)
-        draw_panel_badge(panel, "RANDOM SELECTED", color)
+        draw_panel_badge(panel, label, color)
 
     def pick_random(player):
         """Pick one of the player's live ships at random: True if it did."""
         if not selection_allowed(player):
             return False
         alive_indices = selection_state.alive_indices(player)
-        return bool(alive_indices) and selection_state.select_random_index(
+        return bool(alive_indices) and selection_state.select_hidden_index(
             player, random.choice(alive_indices)
         )
 
@@ -479,8 +477,8 @@ def run(
         if selected is not None:
             left_selection = selection_state.selection(1)
             right_selection = selection_state.selection(2)
-            if selection_state.random_locked_players:
-                print("Ships selected; random selection remains hidden.")
+            if selection_state.hidden_locked_players:
+                print("Ships selected. Hidden picks remain private.")
             else:
                 print("Ships selected:", left_selection.name, "vs", right_selection.name)
             if start_battle:
@@ -494,6 +492,7 @@ def run(
                     menu_sound_manager=menu_sound_manager,
                     player1_ai=player1_ai,
                     player2_ai=player2_ai,
+                    ai_manager=ai_manager,
                 )
                 return None, None
 
@@ -741,7 +740,7 @@ def run(
         active_player = selection_state.active_player
         both_selected = selection_state.both_selected
         survivor_locked_players = selection_state.survivor_locked_players
-        random_locked_players = selection_state.random_locked_players
+        hidden_locked_players = selection_state.hidden_locked_players
         title, active_badge = selection_prompt(selection_state)
         if outcome is not None:
             title, active_badge = "Match Over", None
@@ -776,7 +775,7 @@ def run(
         selected_slots = {}
         for player in (1, 2):
             selection = selection_state.selection(player)
-            if selection is not None and player not in random_locked_players:
+            if selection is not None and player not in hidden_locked_players:
                 selected_slots[player] = selectable_panel_slots[player][
                     selection.index
                 ][0]
@@ -786,16 +785,17 @@ def run(
 
         if outcome is not None:
             # No badges or locks: nothing more is chosen.
-            survivor_locked_players = random_locked_players = frozenset()
+            survivor_locked_players = hidden_locked_players = frozenset()
         for player in survivor_locked_players:
             draw_locked_panel(panels[player])
-        for player in random_locked_players:
+        for player in hidden_locked_players:
             player_color = Const.P1_COLOR if player == 1 else Const.P2_COLOR
-            draw_random_locked_panel(panels[player], player_color)
+            badge = "AI SELECTED" if automation.ai_enabled[player] else "RANDOM SELECTED"
+            draw_locked_panel(panels[player], badge, player_color)
         if choose_second_player in (1, 2) and outcome is None:
             if (
                 selection_state.first_locked
-                and selection_state.first_player not in random_locked_players
+                and selection_state.first_player not in hidden_locked_players
             ):
                 draw_locked_panel(panels[selection_state.first_player])
             elif not selection_state.first_locked:

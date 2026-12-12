@@ -795,6 +795,30 @@ def without_rows(result: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {key: value for key, value in result.items() if key not in CHECK_ROW_KEYS}
 
 
+def fleet_matchups(ship, champion):
+    """Absolute net harm for a fresh pick against strong and weak opponents.
+
+    Reconstruct the checked fights in their original order. Each column
+    averages the same seeds. The latest check may belong to a losing
+    challenger, so only use the playable pilot's own rows.
+    """
+    matches = training_matches(ship, SHIP_TYPE_CATALOG_ORDER, EVALUATION_SEEDS)
+    nets = champion.get("nets", ())
+    if len(nets) != len(matches) or tuple(champion.get("seeds", ())) != EVALUATION_SEEDS:
+        return None
+    values = {
+        name: {condition: [] for condition in arena.CONDITIONS}
+        for name in SHIP_TYPE_CATALOG_ORDER
+    }
+    for match, net in zip(matches, nets):
+        if match.ship_condition == arena.STRONG:
+            values[match.opponent][match.opponent_condition].append(net)
+    return {
+        name: [round(sum(column) / len(column), 5) for column in columns.values()]
+        for name, columns in values.items()
+    }
+
+
 def current_harm(result: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """``result`` with its margins over the baseline blank if they were
     scored under another harm (``HARM_VERSION``)."""
@@ -1077,6 +1101,7 @@ class ShipTraining:
                 "fingerprint": champion.get("fingerprint"),
                 "net_difference": champion.get("net_difference") if scored else None,
                 "net_half_width": champion.get("net_half_width") if scored else None,
+                "matchups": fleet_matchups(self.ship, champion) if scored else None,
             }
             note = f"{note}; flies {pilot_name(champion['iteration'])}"
         metadata = metadata_from_state(

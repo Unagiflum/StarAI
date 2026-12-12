@@ -168,7 +168,7 @@ class ShipSelectionAutomationTests(unittest.TestCase):
             current_hp=10 if alive else 0,
         )
 
-    def test_ai_random_selects_alive_ship_after_delay(self):
+    def test_ai_random_fallback_selects_alive_ship_after_delay(self):
         dead = self.ship("Dead", alive=False)
         alive = self.ship("Alive")
         state = self.state([dead, alive], [self.ship("Opponent")])
@@ -186,7 +186,7 @@ class ShipSelectionAutomationTests(unittest.TestCase):
 
         self.assertEqual(rng.last_values, (1,))
         self.assertEqual(state.selection(1).ship, alive)
-        self.assertEqual(state.random_locked_players, frozenset({1}))
+        self.assertEqual(state.hidden_locked_players, frozenset({1}))
 
     def test_both_ai_auto_continue_waits_until_ready_then_delay(self):
         state = self.state([self.ship("P1")], [self.ship("P2")])
@@ -203,7 +203,7 @@ class ShipSelectionAutomationTests(unittest.TestCase):
 
     def test_one_human_match_does_not_auto_continue(self):
         state = self.state([self.ship("P1")], [self.ship("P2")])
-        state.select_random_index(1, 0)
+        state.select_hidden_index(1, 0)
         state.select_index(2, 0)
         automation = ShipSelectionAutomation(
             {1: True, 2: False},
@@ -215,7 +215,7 @@ class ShipSelectionAutomationTests(unittest.TestCase):
 
     def test_human_random_lock_allows_auto_continue_after_ai_selects(self):
         state = self.state([self.ship("Human")], [self.ship("AI")])
-        self.assertTrue(state.select_random_index(1, 0))
+        self.assertTrue(state.select_hidden_index(1, 0))
         automation = ShipSelectionAutomation(
             {1: False, 2: True},
             rng=ChoiceRng([0]),
@@ -267,8 +267,8 @@ class ShipSelectionAutomationTests(unittest.TestCase):
 
     def test_both_humans_random_locked_auto_continue(self):
         state = self.state([self.ship("P1")], [self.ship("P2")])
-        state.select_random_index(1, 0)
-        state.select_random_index(2, 0)
+        state.select_hidden_index(1, 0)
+        state.select_hidden_index(2, 0)
         automation = ShipSelectionAutomation(
             {1: False, 2: False},
             rng=ChoiceRng([]),

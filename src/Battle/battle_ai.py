@@ -22,8 +22,8 @@ from src.training.contracts import action_for_index
 from src.training.observation import encode_observation
 
 if TYPE_CHECKING:
-    from src.training.model_loader import InferenceModelCache
-    from src.training.model_registry import PilotRepository, StoredPilot
+    from src.training.model_loader import InferenceModelCache, LoadedInferenceModel
+    from src.training.model_registry import PilotRepository
 
 
 # What flies each AI player's ship this round, as its HUD badge shows it:
@@ -33,13 +33,6 @@ CONTROLLER_LABELS = {
     "user": "User-Trained",
     CONTROLLER_CODED: "Coded",
 }
-
-
-@dataclass(frozen=True)
-class BattleAIModel:
-    model: Any
-    pilot: StoredPilot
-    label: str
 
 
 @dataclass(frozen=True)
@@ -250,11 +243,7 @@ class BattleAIManager:
                 continue
             ship, _ = _ships_for_player(simulation, player)
             prepare_computer_controlled_ship(ship)
-            loaded, failures = None, []
-            if self.model_inference_available and self.controllers[player] in PILOT_CONTROLLERS:
-                loaded, failures = self._resolve_pilot(
-                    str(getattr(ship, "name", "")), self.controllers[player]
-                )
+            loaded, failures = self.resolve_pilot(player, str(getattr(ship, "name", "")))
             self.load_failures[player] = tuple(failures)
             if loaded is None:
                 self._use_coded(player)
@@ -303,12 +292,15 @@ class BattleAIManager:
             return BattleControllerStatus(CONTROLLER_HUMAN)
         return self._statuses.get(player, BattleControllerStatus(CONTROLLER_CODED))
 
-    def _resolve_pilot(self, ship_name: str, controller: str) -> tuple[BattleAIModel | None, list[str]]:
-        """The first pilot along ``controller``'s fallback chain that loaded,
-        and the pilots on the way that exist but failed to load. Reads only
-        the cache, refreshed as the battle began: rounds never wait on
-        loading, and pilots training saves mid-battle wait for the next."""
+    def resolve_pilot(self, player: int, ship_name: str) -> tuple[LoadedInferenceModel | None, list[str]]:
+        """The ship picker and the battle fly the same cached pilot."""
+        controller = self.controllers[player]
+        if not self.model_inference_available or controller not in PILOT_CONTROLLERS:
+            return None, []
+        return self._resolve_pilot(ship_name, controller)
 
+    def _resolve_pilot(self, ship_name, controller):
+        """The first loaded pilot along the fallback chain and any failures."""
         from src.training.model_registry import model_basename
 
         failures = []
@@ -321,11 +313,7 @@ class BattleAIManager:
                 if error:
                     failures.append(f"{CONTROLLER_LABELS[source]} {model_basename(ship_name)}: {error}")
                 continue
-            return BattleAIModel(
-                model=loaded.model,
-                pilot=loaded.pilot,
-                label=CONTROLLER_LABELS[source],
-            ), failures
+            return loaded, failures
         return None, failures
 
 

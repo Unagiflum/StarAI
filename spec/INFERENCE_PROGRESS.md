@@ -158,6 +158,12 @@ Blocked:
 - CPU AI packaged smoke has not yet been rerun after restoring `.venv-cpuai` to CPU torch and adding the canonical `buildcpu.cmd` command. `.venv-cpuai` now has PyInstaller available, so the next verification command is `.\buildcpu.cmd -SkipTests`.
 - Manual interactive verification for human-vs-AI, AI-vs-human, AI-vs-AI, pause/resume, exit/end-match, and next-round selection was not performed in this non-interactive run.
 
+Notes:
+
+- No Phase 6 code changes were needed for the inference implementation.
+- The lightweight build remains smoke-verified without bundling PyTorch.
+- The training build remains launch-smoke verified from the produced executable, but `.\buildgpu.cmd -SkipTests` should be rerun with a longer timeout if a complete wrapper transcript is required.
+
 ## Battle and ship selection updates, 2026-12-12
 
 1. Defeated ships keep their fleet slots in both views. A grey square and
@@ -174,8 +180,57 @@ Blocked:
    All 90 match UI, training session, battle entry and battle AI tests
    passed. Inspected source renders of the normal, paused and pressed states.
 
-Notes:
+3. AI picks use the same cached pilot as battle. Confirming the fleets
+   refreshes the cache before the first pick. Subsequent rounds keep it.
+   The hidden lock covers both AI picks and human random picks. A second
+   AI in forced order waits its full delay even when player 1 chooses first.
+   The lock overlay leaves defeated slots clear to preserve the white edge.
 
-- No Phase 6 code changes were needed for the inference implementation.
-- The lightweight build remains smoke-verified without bundling PyTorch.
-- The training build remains launch-smoke verified from the produced executable, but `.\buildgpu.cmd -SkipTests` should be rerun with a longer timeout if a complete wrapper transcript is required.
+### Matchup measurements
+
+The table in `src/Config/fleet_matchups.json` contains absolute mean net
+harm per deployment under harm 3. Each pair lists the scores against a
+strong and a weak coded opponent, in that order. The candidate always
+starts strong. Measurements used seeds 1000 and 1001, default arena
+settings, the 50-second limit and natural rebirths, as in pilot checks.
+The same ship type can re-enter against a survivor during a deployment.
+This score can exceed the harm of a single kill.
+
+- Ran 5,000 coded deployments across all 25 by 25 pairings. Kept the
+  2,500 with a fresh candidate. Ran 1,800 deployments for the 18 existing
+  Default pilots and 2,500 for the 25 User-Trained pilots. The Kzer-Za
+  pilot was identical in both sets, giving 42 distinct trained rows.
+- Verified the table against the loaded pilots and both controller chains.
+  Progress changed in a Pkunk checkpoint during measurement. Repeating
+  its 100 deployments reproduced every score. Legacy rows use the ship
+  name and a SHA-256 of the normalized network inputs and weights, so
+  saving progress with the same playable pilot preserves its scores.
+  Only scores and lookup keys are stored. No pilot files were changed
+  by the measurement. Future checks supply the playable pilot's matchup
+  row directly in its metadata.
+- To repeat the table measurements with the pilots then installed, run
+  `python -m work.ppo.fleet_matchups --source coded default user --output scores.json`.
+  The tool runs the fresh-candidate cells only. No fights run in the menu.
+
+With one of each coded ship per side, the picker ranked choices on one
+seed and was scored on the other. It drew 100 times per full-strength
+opponent with selection RNG seed 113. These are repeated choices over the
+same fights, not additional independent fights.
+
+| Ranking seed | Scoring seed | Visible opponent | Blind opening | Uniform mean |
+|---|---|---:|---:|---:|
+| 1000 | 1001 | 2.8607 | 1.9026 | 0.2643 |
+| 1001 | 1000 | 2.7459 | 2.0370 | 0.2426 |
+
+Only two seeds and coded opponents were measured. These checks do not
+estimate fleet win rates or how a human or trained opponent would fly.
+
+### Source verification
+
+All 1,751 tests passed with `.venv\Scripts\python.exe -B -m unittest discover -s tests`
+and dummy SDL video and audio. The lightweight selection check excluded
+NumPy and PyTorch. A separate run loaded the installed pilots, checked
+the matchup rows against them, and exercised the picker for each of the
+25 possible survivors on both sides. With one of each ship on both sides
+the median time for both opening picks over 100 runs was 3.25 ms on this
+machine, excluding the menu delay. No packaging checks were run.

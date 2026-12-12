@@ -962,7 +962,24 @@ class ShipScreenKeyboardTests(unittest.TestCase):
             ui.FLEET_HEIGHT, "", pick_fleet.FLEET_ICON_SIZE,
         )
         self.assertEqual(screen.get_at(panel.slot_rect(0).topleft)[:3], ui.BLACK)
-        self.assertEqual(screen.get_at(panel.slot_rect(1).topleft)[:3], defeated_ship.BACKGROUND)
+        slot = panel.slot_rect(1)
+        self.assertEqual(screen.get_at(slot.topleft)[:3], defeated_ship.BACKGROUND)
+        before = pygame.image.tobytes(screen.subsurface(slot), "RGB")
+        self.assertIn(bytes(ui.WHITE), before)
+        with mock.patch.object(const, "AI_SHIP_SELECTION_DELAY_SECONDS", 0):
+            self._run(_presses(P2[UP]), player1_ai="coded", spathi_alive=False, screen=screen)
+        self.assertEqual(pygame.image.tobytes(screen.subsurface(slot), "RGB"), before)
+
+    def test_computer_picks_and_human_random_picks_have_distinct_badges(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        font = ui.uqm_font(int(const.SCREEN_HEIGHT * 0.025))
+        with mock.patch.object(const, "AI_SHIP_SELECTION_DELAY_SECONDS", 0), mock.patch.object(
+            font, "render", wraps=font.render
+        ) as render:
+            self._run(_presses(P2[SELECT]), player1_ai="coded", screen=screen)
+        badges = [call.args[0] for call in render.call_args_list]
+        self.assertIn("AI SELECTED", badges)
+        self.assertIn("RANDOM SELECTED", badges)
 
     def test_an_ai_players_keys_do_nothing(self):
         # Player 1's Pick Random would choose, were player 1 not an AI; the

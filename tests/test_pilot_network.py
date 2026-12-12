@@ -50,6 +50,17 @@ def random_pilot(seed=0, input_size=OBSERVATION_INPUT_SIZE, width=16, count=2):
 
 
 class PilotWeightsTests(unittest.TestCase):
+    def test_matchup_identity_depends_on_ship_weights_and_normalization(self):
+        pilot = random_pilot(input_size=FEWER_INPUTS)
+        key = pilot.matchup_key("Orz")
+        self.assertEqual(key, pilot.with_input_size(OBSERVATION_INPUT_SIZE).matchup_key("Orz"))
+        self.assertNotEqual(key, pilot.matchup_key("Pkunk"))
+        pilot.mean[0] += 1.0
+        self.assertNotEqual(key, pilot.matchup_key("Orz"))
+        changed = pilot.matchup_key("Orz")
+        pilot.layers[0][0][0, 0] += 1.0
+        self.assertNotEqual(changed, pilot.matchup_key("Orz"))
+
     def test_inputs_are_rescaled_and_clipped(self):
         pilot = random_pilot()
         observation = pilot.mean + pilot.scale * 50.0
@@ -165,6 +176,7 @@ class PilotNetworkTests(unittest.TestCase):
             save_training_checkpoint(pth_path, network)
             atomic_write_json(metadata_path, metadata)
             loaded = load_inference_model(repository.default_pilot("Spathi"), device_choice="cpu")
+            self.assertEqual(loaded.matchup_key, pilot.matchup_key("Spathi"))
 
         from src.Battle.battle_ai import TrainedModelController
         from src.training.observation import QUIET_CLOCK_ATTRIBUTE

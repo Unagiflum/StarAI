@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,20 @@ class PilotWeights:
             hidden_layer_width=int(hidden[0][0].shape[0]) if hidden else 0,
             hidden_layer_count=len(hidden),
         )
+
+    def matchup_key(self, ship: str) -> str:
+        """Identify the pilot that flew a check, independent of save progress.
+
+        Older pilots fly with zeros for later inputs in evaluation. Use
+        the same representation here, including the input normalization.
+        """
+        pilot = self.with_input_size(OBSERVATION_INPUT_SIZE)
+        digest = hashlib.sha256()
+        for pair in ((pilot.mean, pilot.scale), *pilot.layers):
+            for array in pair:
+                digest.update(str(array.shape).encode("ascii"))
+                digest.update(array.tobytes())
+        return f"{ship}-{digest.hexdigest()}"
 
     # ----- conversion -------------------------------------------------
 

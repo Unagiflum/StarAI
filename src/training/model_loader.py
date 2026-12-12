@@ -19,8 +19,10 @@ from src.training.contracts import (
     SHIP_TYPE_CATALOG_ORDER,
 )
 from src.training.pilot_network import (
+    PilotWeights,
     build_pilot_network,
     is_pilot_architecture,
+    is_pilot_network,
     normalize_pilot_architecture,
 )
 from src.training.model_registry import (
@@ -50,6 +52,7 @@ class LoadedInferenceModel:
     completed_batches: int | None = None
     checkpoint_size: int | None = None
     checkpoint_mtime_ns: int | None = None
+    matchup_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,10 +213,17 @@ def load_inference_model(
     if not is_pilot_architecture(architecture):
         raise InferenceModelLoadError("not a pilot")
     architecture = normalize_pilot_architecture(architecture)
+    matchup_key = None
     try:
         device = torch_backend.training_device(device_choice)
         model = build_pilot_network(architecture, device=device)
         load_training_checkpoint(pilot.pth_path, model, map_location=device)
+        # Older pilots have offline matchup rows. Identify the actual
+        # weights once while loading, before wrapping legacy inputs.
+        training = metadata.get("training")
+        playable = training.get("playable") if isinstance(training, Mapping) else None
+        if is_pilot_network(model) and not (isinstance(playable, Mapping) and playable.get("matchups")):
+            matchup_key = PilotWeights.from_network(model).matchup_key(pilot.ship)
         input_size = int(architecture["input_size"])
         if input_size != OBSERVATION_INPUT_SIZE:
             model = _reading_first_inputs(model, input_size)
@@ -234,6 +244,7 @@ def load_inference_model(
         completed_batches=completed_batches_from_metadata(metadata),
         checkpoint_size=checkpoint_size(pilot.pth_path),
         checkpoint_mtime_ns=checkpoint_mtime_ns(pilot.pth_path),
+        matchup_key=matchup_key,
     )
 
 

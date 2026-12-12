@@ -95,18 +95,36 @@ Requirements:
 
 When a side is AI-controlled:
 
-- If that side needs to select a ship, wait 0.5 seconds (this timing should be settable in const.py), then randomly select
-  one alive ship from that side's available fleet.
-- AI random selection must use the same alive-ship rules as manual and existing
-  random selection.
-- The AI random choice should be hidden using the existing random-lock behavior.
+- Wait the configured 0.5 seconds and choose among alive ships. As of
+  2026-12-12, use measured net harm to counter a visible survivor or a
+  publicly locked first pick. Uniform random picks wasted known counters.
+- An opening, editable pick or hidden lock gives no information about the
+  opponent's choice. Use all their remaining slots, including duplicates.
+  Favor high average net harm, consistency and low cost. Randomize close
+  calls with a preference for cheaper ships. Fall back to a random living
+  ship when matchup data is unavailable.
+- Keep AI picks hidden and locked with the badge AI SELECTED. A human's
+  Pick Random keeps its own RANDOM SELECTED badge.
+- Use precomputed absolute net harm per deployment against each coded
+  opponent as the estimate for that ship type. Prefer scores for the
+  actual playable pilot in controller fallback order, then the coded
+  ship's scores. Pilot comparisons against a baseline are relative gains
+  and cannot rank different ships. Never run fights or load networks in
+  the picker.
+- Use the full-strength score for fresh opponents. For a survivor, blend
+  the strong and weak scores by crew lost between the two arena starts.
+  For Chmmr, give crew and satellite losses equal weight. On blind picks
+  score the mean across living enemy slots minus 0.25 times their population
+  standard deviation. Within 0.10 net harm of the best score, draw with
+  weights inversely proportional to cost. The spread penalty discourages
+  specialists on blind picks and the draw preserves more expensive counters.
 - If a side already has a surviving preselected ship, do not reselect it.
 - If forced selection order is active after a battle, only start the AI side's
   0.5 second timer when that side is currently allowed to select.
 - If both sides are AI-controlled and both selections are ready, wait 0.5
   seconds, then automatically activate Continue.
-- If only one side is AI-controlled, do not auto-Continue; the human still
-  controls match progression after both selections are ready.
+- Preserve the existing lock rules. A human who can still edit a choice
+  controls Continue. With all choices locked, auto-Continue after the delay.
 - Escape/cancel/end-match behavior must remain available during automation.
 
 Timing requirements:
@@ -181,7 +199,9 @@ Status label:
 
 Models must not be loaded per frame.
 
-Load or resolve the model:
+Refresh the pilot cache at fleet confirmation so the opening pick can use
+the same pilots as combat, including any training completed since startup.
+Resolve and bind the active pilots in battle:
 
 - After both active ships for a round are known.
 - Before the first actionable simulation step for that round.
@@ -356,7 +376,7 @@ player2_ai=False
 
 Behavior:
 
-- Use these flags to drive auto-random selection.
+- Use the controller settings to choose from the living fleet.
 - Use these flags to drive both-AI auto-Continue.
 - Pass the flags through when starting `battle.run()`.
 
@@ -398,10 +418,10 @@ Add focused tests for:
 - Battle input filtering ignores AI player's action keys but preserves human
   action keys.
 - AI manager rebinds after `select_next_round()`.
-- Ship selection auto-random selects only after 0.5 seconds.
+- Automatic selection waits 0.5 seconds and uses only public information.
 - Both-AI auto-Continue triggers only after both selections are ready and 0.5
   seconds have elapsed.
-- One-human/one-AI does not auto-Continue.
+- An editable human choice prevents auto-Continue.
 - HUD label selection returns expected strings.
 
 ### Integration/Smoke Tests
@@ -482,16 +502,16 @@ Deliverables:
 - Extend `pick_ship.run()` with AI flags.
 - Pass AI flags from `pick_fleet.run()` to `pick_ship.run()`.
 - Pass AI flags from `pick_ship.run()` to `battle.run()`.
-- Implement non-blocking 0.5 second AI random-selection timers.
+- Implement non-blocking 0.5 second AI selection timers.
 - Implement non-blocking 0.5 second both-AI auto-Continue timer.
 - Add tests for selection timing and forced-order cases.
 
 Acceptance criteria:
 
-- AI sides randomly select alive ships after 0.5 seconds.
-- AI random selections remain hidden.
+- AI sides rank alive ships after 0.5 seconds.
+- AI selections remain hidden.
 - Both-AI fights progress without user pressing Continue.
-- Human-involved fights still require Continue.
+- Editable human choices still require Continue.
 - End-match/cancel remains responsive.
 
 ### Phase 5: HUD Status Labels

@@ -7,11 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from src.Battle.battle import (
-    _create_battle_ai_manager,
-    filter_ai_key_changes,
-    reset_ai_player_inputs,
-)
+from src.Battle.battle import filter_ai_key_changes, reset_ai_player_inputs
 from src.Battle.battle_ai import (
     BaselineBattleController,
     BattleAIManager,
@@ -248,9 +244,12 @@ def import_without_training_dependencies(name, *args, **kwargs):
     return real_import(name, *args, **kwargs)
 
 builtins.__import__ = import_without_training_dependencies
-from src.Battle.battle import _create_battle_ai_manager
+from src.Battle.battle import prepare_battle_ai
+from src.Battle.fleet_selection import choose_ship
+from src.menu_state import ShipSelectionState
+import random
 
-manager = _create_battle_ai_manager(
+manager = prepare_battle_ai(
     {1: "human", 2: "user"},
     model_inference_available=False,
 )
@@ -272,6 +271,12 @@ simulation = SimpleNamespace(
         current_hp=10,
     ),
 )
+state = ShipSelectionState(
+    {1: [simulation.player1], 2: [simulation.player2]},
+    {1: ["Earthling"], 2: ["Spathi"]},
+    preselected={1: simulation.player1},
+)
+assert choose_ship(state, 2, random.Random(4), manager) == 0
 manager.bind_round(simulation)
 assert manager.status_for_player(2).kind == "coded"
 actions = manager.actions_for_frame(simulation)[2]

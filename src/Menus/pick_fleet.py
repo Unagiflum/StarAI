@@ -10,6 +10,7 @@ from src.UI.ship_sprites import (
     scale_ship_sprites,
 )
 import src.const as const
+from src.Battle import battle
 from src.frame_timing import PresentationClock
 from src.configuration import (
     CONTROLLER_CODED,
@@ -710,16 +711,20 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             print("Fleets confirmed.")
 
             try:
+                # Refresh once, before the opening pick. Every later round
+                # ranks and flies the same pilots, even during training.
+                controllers = {player: toggle.shown for player, toggle in ai_toggles.items()}
                 pick_ship.run(
                     screen=screen,
+                    ai_manager=battle.prepare_battle_ai(controllers),
                     confirmed_fleets=confirmed,
                     save_failed=not saved,
                     menu_sound_manager=menu_sound_manager,
                     audio_service=audio_service,
                     # What flies: a saved choice no ship can fly is kept
                     # in fleets.json, but the ship screen names its fallback.
-                    player1_ai=ai_toggles[1].shown,
-                    player2_ai=ai_toggles[2].shown,
+                    player1_ai=controllers[1],
+                    player2_ai=controllers[2],
                 )
             finally:
                 clock.reset()

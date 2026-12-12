@@ -810,6 +810,11 @@ Decided 2026-12-06.
   of its baseline, and the copy is the first champion (D6); a ship without a
   pilot of its own counts from 0 on the training screen. (Training used to
   start from a ship's Default pilot.)
+- **Battle ship selection** (2026-12-12). Save absolute net harm against
+  each coded ship in the playable pilot's metadata from its own current
+  check. Use the strong starting ship against strong and weak opponents
+  separately, since a new pick always enters fresh. This reuses existing
+  fights and does not change training rewards, promotion or release criteria.
 
 ### D13. Pilots see the planet coming
 
