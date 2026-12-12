@@ -974,6 +974,54 @@ other information unavailable to a pilot observing a single frame.
   Older models read exactly their original prefix. Training widens with
   zero weights as in D2.
 
+### D17. Faster fights with the same training samples (2026-12-12)
+
+S8 accepted after profiling. Over 250 logged iterations, flying the fights
+took 94.4% of the combined fight and learner time. Keep the 300 fights,
+their order, seeds, delay draws, opponent probabilities, reward, samples,
+checks, pause behavior and learner settings unchanged.
+
+- PPO workers keep one sprite per gameplay heading (64) and skip display
+  interpolation. Slylandro reads its hull size from animation masks.
+  Skipping interpolation changed its size on 30 of 32 phases. Keep the
+  standard worker layout for the whole fight if either ship is Slylandro.
+  The game and the calling process keep their display settings.
+- Workers reuse the compact assets across opponents and turns without
+  regrouping fights. The catalog's ship and ability surfaces and masks
+  took an estimated 346 MiB in this layout, down from 1,791 MiB at 120 Hz.
+  The separate full layout retains the six-type limit and is released
+  when a worker returns to compact fights.
+- Read each opponent's pool once per draw of the iteration's opponents.
+  Honor empty pools and make the same random draws in match order.
+- Encode occupied slots directly into the zeroed observation. Reuse the
+  viewer's wrapped offsets for sorting and encoding. Keep world order
+  for ties, including the earliest omitted attack.
+- A coded opponent can leave a safe held path alone, or keep a continuing
+  zero-cost dodge once it has checked the release margin. Collision queries
+  skip empty phases and simplify small grid spans and candidate lists.
+  Preserve wrap, ordering, repeated references and intangible contacts.
+
+**Paired check against `2f2508ec` (2026-12-12).** Ran 24 workers with
+saved pilots, the same opponent draws and seeds 101100–101102 over all
+four starting conditions. Each batch mixed coded opponents and pool
+pilots. Wall time for dispatching and returning the fights was
+
+| Batch | Before | After | Time saved |
+| --- | ---: | ---: | ---: |
+| Yehat, 300 fights | 42.084 s | 37.016 s | 12.0% |
+| Orz, 300 fights | 59.493 s | 50.896 s | 14.5% |
+| Both | 101.577 s | 87.912 s | 13.5% |
+
+The table shows one paired run per batch, excluding opponent selection,
+learner updates and evaluation. A second run with the changes took
+36.565 s for Yehat and 50.070 s for Orz, 86.635 s combined.
+
+Also flew each of the 25 pilots against each of the 25 coded opponents
+at seed 112345, rotating the starting condition across matchups. All
+1,225 fights (1,464,617 samples) matched the original SHA-256 hashes of
+observations, actions, rewards, episode ends, final observations and quiet
+costs. The repeated batches also matched. All 1,758 source tests passed.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
@@ -984,8 +1032,6 @@ way on 2026-12-05: a ship flies its best pilot (D6).
   0, 5 and 10 with its opponent's delay held at 5. If the differences are small,
   the slider needs another lever, such as sometimes choosing a less likely
   action.
-- **S8. Speed up the simulation before the 3-day run.** Profile it first.
-  Fights take about 95% of training time.
 - **S9. Play pilots without PyTorch.** The prototype already flies pilots with
   numpy alone. Adding numpy to the plain build would let it play them, and could
   make the separate CPU AI build unnecessary.

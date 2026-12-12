@@ -96,6 +96,16 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(only[0], (BASELINE, league.baseline_name("Spathi")))
         self.assertEqual(only[1][1], entry.name)
 
+    def test_one_pool_read_per_opponent_preserves_draws_even_for_empty_pools(self):
+        self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=1)
+        matches = arena.build_matches(["Yehat"], ["Vux", "Spathi"], [1, 2, 3])
+        rng = random.Random(10)
+        expected = [league.choose_opponents([m], self.pool, {}, rng)[0] for m in matches]
+        with mock.patch.object(self.pool, "entries", wraps=self.pool.entries) as entries:
+            actual = league.choose_opponents(matches, self.pool, {}, random.Random(10))
+        self.assertEqual(actual, expected)
+        self.assertEqual(entries.call_args_list, [mock.call("Vux"), mock.call("Spathi")])
+
     def test_scores_follow_recent_net_harm(self):
         scores = {}
         league.update_scores(scores, ["a", "a"], [fight([1.0], [0]), fight([-1.0], [0])])
@@ -312,13 +322,15 @@ class FightPoolTests(unittest.TestCase):
 
         self.assertEqual((pool.workers, made["max_workers"]), (3, 3))
         self.assertIs(made["initializer"], arena._worker_init)
-        self.assertEqual(made["initargs"], (arena.DEFAULT_PERCEPTION_DELAY, pool.abandon))
+        self.assertEqual(made["initargs"], (arena.DEFAULT_PERCEPTION_DELAY, pool.abandon, True))
 
         self.addCleanup(arena.abandon_fights_on, None)
         with mock.patch.object(arena, "request_current_process_below_normal_priority"), \
                 mock.patch.object(arena, "request_current_process_high_qos"), \
+                mock.patch.object(arena, "_COMPACT_RESOURCES", None), \
                 mock.patch.object(arena, "apply_arena_settings"):
             arena._worker_init(*made["initargs"])
+            self.assertIsNotNone(arena._COMPACT_RESOURCES)
         self.assertIs(arena._abandon, pool.abandon)
 
 

@@ -6,8 +6,10 @@ import random
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
+import src.const as const
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.training.baseline import arena
 from src.training.baseline.arena import (
@@ -290,6 +292,36 @@ class ArenaAssetCacheTests(unittest.TestCase):
         arena._CACHED_SHIP_TYPES = set()
 
         self.assertEqual(run_match(match, frames=120), cached)
+
+    def test_ppo_reuses_gameplay_masks_and_retains_slylandro_animation_sizes(self):
+        from src.resources import HeadlessAssetManager
+
+        self.addCleanup(const.apply_display_settings, SimpleNamespace(
+            video_frame_rate=const.VIDEO_FPS,
+            ship_crosshairs=const.SHIP_CROSSHAIRS,
+            show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+        ))
+        const.apply_display_settings(SimpleNamespace(**const.DEFAULT_DISPLAY))
+        normal = ArenaMatch("Yehat", "Orz", 3)
+        special = ArenaMatch("Yehat", "Slylandro", 4)
+        reference = run_match(special, frames=96)
+        full = arena._arena_resources().ship("Yehat")
+        with mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()):
+            compact = arena._match_resources(normal)
+            self.assertEqual(const.SHIP_DIRECTIONS, 64)
+            self.assertEqual(const.TOTAL_SPRITE_DIRECTIONS, 64)
+            ship = compact.ship("Yehat")
+            self.assertEqual(len(ship.masks), 64)
+            for mask, expected in zip(ship.masks, full.masks[::5]):
+                self.assertEqual(mask.get_size(), expected.get_size())
+                self.assertEqual(mask.count(), expected.count())
+                self.assertEqual(mask.overlap_area(expected, (0, 0)), mask.count())
+            self.assertEqual(run_match(special, frames=96), reference)
+            self.assertEqual(const.VIDEO_FPS, const.DEFAULT_DISPLAY["video_frame_rate"])
+            self.assertIs(arena._match_resources(ArenaMatch("Slylandro", "Orz", 5)), arena._RESOURCES)
+            self.assertIs(arena._match_resources(normal).ship("Yehat"), ship)
+            self.assertIsNone(arena._RESOURCES)
+            self.assertEqual(arena._CACHED_SHIP_TYPES, set())
 
 
 class ArenaScoreTests(unittest.TestCase):

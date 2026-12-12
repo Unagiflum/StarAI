@@ -215,9 +215,13 @@ def _match_rng(match: ArenaMatch) -> random.Random:
 
 
 _RESOURCES = None
-# Ship types whose assets the current cache may hold.
+# Only PPO worker processes opt into a second, gameplay-only sprite layout.
+# Keep the two asset managers separate: a mask index means something different
+# in each layout. The game and in-process arena callers keep their display.
+_COMPACT_RESOURCES = None
+# Ship types whose assets the full cache may hold.
 _CACHED_SHIP_TYPES: set[str] = set()
-# A ship type's rotated sprites and masks take about 30 MB at 64 directions
+# With display interpolation, a ship type's sprites and masks take about 30 MB
 # (with its weapons, up to about 120 MB), so a worker that met all 25 ships
 # held about 3 GB, and 24 workers ran a 61 GB machine out of memory. Past this
 # many types a worker starts a fresh cache; reloading a ship takes about
@@ -245,24 +249,29 @@ def _release_freed_memory() -> None:
             pass
 
 
+def _drop_full_assets() -> None:
+    global _RESOURCES, _CACHED_SHIP_TYPES
+    _RESOURCES = None
+    _CACHED_SHIP_TYPES = set()
+    _release_freed_memory()
+
+
 def _limit_cached_ship_types(ship_types) -> None:
     """Drop the asset cache before it would hold too many ship types."""
 
-    global _RESOURCES, _CACHED_SHIP_TYPES
+    global _CACHED_SHIP_TYPES
     needed = set(ship_types)
     if (
         _RESOURCES is not None
         and not needed <= _CACHED_SHIP_TYPES
         and len(_CACHED_SHIP_TYPES | needed) > ARENA_CACHED_SHIP_TYPES
     ):
-        _RESOURCES = None
-        _CACHED_SHIP_TYPES = set()
-        _release_freed_memory()
+        _drop_full_assets()
     _CACHED_SHIP_TYPES |= needed
 
 
 def _arena_resources():
-    """One headless asset cache per process, as training workers use.
+    """The standard headless asset cache.
 
     Without it ships fall back to placeholder sprites and collision masks,
     which changes every hull and weapon shape.
@@ -274,6 +283,31 @@ def _arena_resources():
 
         _RESOURCES = HeadlessAssetManager()
     return _RESOURCES
+
+
+def _match_resources(match: ArenaMatch):
+    """Select the worker's sprite layout before constructing either ship."""
+
+    ships = (match.ship, match.opponent)
+    if _COMPACT_RESOURCES is not None:
+        # Slylandro.update uses the interpolated animation masks to set the
+        # hull size. Preserve the original worker layout for its entire fight.
+        full = "Slylandro" in ships
+        rate = const.DEFAULT_DISPLAY["video_frame_rate"] if full else const.FPS
+        if const.VIDEO_FPS != rate:
+            const.apply_display_settings(SimpleNamespace(
+                video_frame_rate=rate,
+                ship_crosshairs=const.SHIP_CROSSHAIRS,
+                show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+            ))
+        if not full:
+            if _RESOURCES is not None:
+                _drop_full_assets()
+            # At one sprite per gameplay heading the entire catalog's
+            # ship and ability assets fit in about 346 MiB per worker.
+            return _COMPACT_RESOURCES
+    _limit_cached_ship_types(ships)
+    return _arena_resources()
 
 
 def _alive(ship) -> bool:
@@ -377,8 +411,7 @@ def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
     from src.training.event_ledger import BattleEventLedger
 
     audio = NullAudioService()
-    _limit_cached_ship_types((match.ship, match.opponent))
-    resources = _arena_resources()
+    resources = _match_resources(match)
     ledger = BattleEventLedger()
     simulation = _arena_simulation_class()(
         None,
@@ -563,7 +596,13 @@ def build_matches(
     return matches
 
 
-def _worker_init(perception_delay: int = DEFAULT_PERCEPTION_DELAY, abandon=None) -> None:
+def _worker_init(
+    perception_delay: int = DEFAULT_PERCEPTION_DELAY,
+    abandon=None,
+    compact_assets: bool = False,
+) -> None:
+    global _COMPACT_RESOURCES
+
     # Arena sweeps use every CPU for hours: run below normal, as training
     # workers do, so the desktop stays responsive, and opt out of Eco QoS so
     # Windows doesn't throttle the workers to efficiency cores. Neither
@@ -572,6 +611,10 @@ def _worker_init(perception_delay: int = DEFAULT_PERCEPTION_DELAY, abandon=None)
     request_current_process_high_qos()
     apply_arena_settings(perception_delay)
     abandon_fights_on(abandon)
+    if compact_assets:
+        from src.resources import HeadlessAssetManager
+
+        _COMPACT_RESOURCES = HeadlessAssetManager()
 
 
 def _run_one(arguments: tuple[ArenaMatch, int]) -> ArenaResult:

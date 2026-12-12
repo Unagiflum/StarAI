@@ -11,7 +11,6 @@ from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.toroidal import wrapped_delta
 from src.turn_credits import turn_readiness
 from src.training.contracts import (
-    CONTEXT_OFFSET,
     OBJECT_SLOT_GROUPS,
     OBJECT_SLOT_OFFSET,
     OBJECT_SLOT_SIZE,
@@ -297,12 +296,7 @@ def encode_observation(
             else [0.0] * SHIP_BLOCK_SIZE
         )
     )
-    values[OBJECT_SLOT_OFFSET:CONTEXT_OFFSET] = _object_slots(
-        self_ship,
-        observed_enemy,
-        context,
-        values,
-    )
+    _write_object_slots(self_ship, observed_enemy, context, values)
     values[PERCEPTION_DELAY_INDEX] = perception_delay_input(
         const.perception_delay_for(self_ship)
     )
@@ -621,54 +615,51 @@ def _optional_iterable(value) -> tuple:
         return (value,)
 
 
-def _object_slots(
+def _write_object_slots(
     self_ship,
     enemy_ship,
     context: ObservationFrameContext,
     values: list[float],
-) -> list[float]:
+) -> None:
+    """Fill the occupied slots in the already zeroed observation."""
     groups = _classify_object_slots(self_ship, enemy_ship, context.observed_objects)
     values[READINESS_INDEX:OMITTED_ATTACK_INDEX] = (
         _readiness_inputs(self_ship, groups["friendly_a1"], groups["friendly_non_a1"])
         + _readiness_inputs(enemy_ship, groups["enemy_a1"], groups["enemy_non_a1"])
     )
-    slots: list[float] = []
+    offset = OBJECT_SLOT_OFFSET
     self_position = _vector(self_ship, "position")
     self_velocity = _vector(self_ship, "velocity")
     self_rotation = _rotation_degrees(self_ship)
     axes = _ship_axes(math.radians(self_rotation))
+    velocity_scale = _velocity_scale()
     shared = context.shared
     for group_name, count in OBJECT_SLOT_GROUPS:
-        selected = _nearest_objects(self_position, groups[group_name], count)
-        if group_name in ("enemy_a1", "enemy_non_a1") and len(groups[group_name]) > count:
-            shown = {id(o) for o in selected}
-            for other in groups[group_name]:
+        start = offset
+        offset += OBJECT_SLOT_SIZE * count
+        group = groups[group_name]
+        if not group:
+            continue
+        selected = _nearest_objects(self_position, group, count)
+        if group_name in ("enemy_a1", "enemy_non_a1") and len(group) > count:
+            shown = {id(o) for o, _ in selected}
+            # Keep the original world order for ties between omitted attacks.
+            for other in group:
                 if id(other) not in shown:
                     _consider_omitted_attack(values, other, self_ship, self_position, self_velocity, self_rotation)
-        for index, observed in enumerate(selected):
+        home_index = HEADING_HOME_INDEX.get(group_name)
+        for index, (observed, delta) in enumerate(selected):
             if group_name == "enemy_non_a1":
                 values[UNIT_ATTACK_DELAY_INDEX + index] = _unit_attack_delay(observed, self_ship)
-            home_index = HEADING_HOME_INDEX.get(group_name)
             if home_index is not None:
                 values[home_index + index] = _heading_home(observed.obj)
             own = shared.get(id(observed.obj))
             if own is None:
                 own = shared[id(observed.obj)] = _object_slot_own(observed.obj)
-            slots.extend(
-                _encode_object_slot(
-                    self_ship,
-                    enemy_ship,
-                    observed,
-                    self_position=self_position,
-                    self_velocity=self_velocity,
-                    self_rotation=self_rotation,
-                    axes=axes,
-                    own=own,
-                )
+            values[start:start + OBJECT_SLOT_SIZE] = _encode_object_slot(
+                observed, delta, self_velocity, self_rotation, axes, velocity_scale, own
             )
-        if count > len(selected):
-            slots.extend([0.0] * (OBJECT_SLOT_SIZE * (count - len(selected))))
-    return slots
+            start += OBJECT_SLOT_SIZE
 
 
 def _readiness_inputs(ship, primary, other):
@@ -773,21 +764,15 @@ def _classify_object_slots(
     objects: tuple[_ObservedObject, ...],
 ) -> dict[str, list]:
     groups = {group_name: [] for group_name, _ in OBJECT_SLOT_GROUPS}
-    enemy_fact = next((item for item in objects if item.obj is enemy_ship), None)
-    if (
-        enemy_fact is not None
-        and enemy_fact.has_position
-        and enemy_fact.alive
-    ):
-        groups["enemy_ship"].append(enemy_fact)
-
     for observed in objects:
         obj = observed.obj
-        if obj is self_ship or obj is enemy_ship:
-            continue
         if not observed.has_position or not observed.alive:
             continue
-        if observed.is_planet:
+        if obj is enemy_ship:
+            groups["enemy_ship"].append(observed)
+        elif obj is self_ship:
+            continue
+        elif observed.is_planet:
             groups["planet"].append(observed)
         elif observed.is_asteroid:
             groups["asteroid"].append(observed)
@@ -804,43 +789,40 @@ def _classify_object_slots(
     return groups
 
 
+def _slot_order(item):
+    observed, (dx, dy) = item
+    return (
+        dx * dx + dy * dy,
+        observed.name or type(observed.obj).__name__,
+        observed.player_sort,
+        observed.position,
+    )
+
+
 def _nearest_objects(
     self_position: tuple[float, float],
     objects: list[_ObservedObject],
     count: int,
-) -> list[_ObservedObject]:
-    if len(objects) <= 1:
-        return list(objects[:count])
-    indexed = list(enumerate(objects))
-    indexed.sort(
-        key=lambda item: (
-            _distance_squared_positions(self_position, item[1].position),
-            item[1].name or type(item[1].obj).__name__,
-            item[1].player_sort,
-            item[1].position[0],
-            item[1].position[1],
-            item[0],
-        )
-    )
-    return [observed for _, observed in indexed[:count]]
+) -> list[tuple[_ObservedObject, list[float]]]:
+    # Sort stably so equal keys keep world order. The encoder needs the
+    # same wrapped displacement for bearings and relative speeds.
+    nearby = [(obj, wrapped_delta(self_position, obj.position)) for obj in objects]
+    if len(nearby) > 1:
+        nearby.sort(key=_slot_order)
+        del nearby[count:]
+    return nearby
 
 
 def _encode_object_slot(
-    self_ship,
-    enemy_ship,
     observed: _ObservedObject,
-    *,
-    self_position: tuple[float, float],
+    delta: list[float],
     self_velocity: tuple[float, float],
     self_rotation: float,
-    axes: tuple[tuple[float, float], tuple[float, float]] | None = None,
-    own: tuple[float, float, float, float, float] | None = None,
+    axes: tuple[tuple[float, float], tuple[float, float]],
+    velocity_scale: float,
+    own: tuple[float, float, float, float, float],
 ) -> list[float]:
-    """One object's slot. ``axes`` (the viewer's ``_ship_axes``) and ``own``
-    (``_object_slot_own``) may be given worked out already."""
-
-    obj = observed.obj
-    dx, dy = wrapped_delta(self_position, observed.position)
+    dx, dy = delta
     distance = math.hypot(dx, dy)
     relative_bearing = math.radians(
         (_vector_angle(dx, dy) - self_rotation) % 360.0
@@ -854,7 +836,7 @@ def _encode_object_slot(
     # forward and right relative to the observing ship. Line-of-sight components
     # make interception direct: closing is positive toward the ship and lateral
     # is positive in the direction of increasing clockwise bearing.
-    forward_unit, right_unit = axes or _ship_axes(math.radians(self_rotation))
+    forward_unit, right_unit = axes
     relative_forward_velocity = _dot(relative_velocity, forward_unit)
     relative_right_velocity = _dot(relative_velocity, right_unit)
     if distance > 0.0:
@@ -868,8 +850,7 @@ def _encode_object_slot(
     else:
         relative_closing_speed = 0.0
         relative_lateral_velocity = 0.0
-    velocity_scale = _velocity_scale()
-    expiry, timer, crew, battery, hit_points = own or _object_slot_own(obj)
+    expiry, timer, crew, battery, hit_points = own
     return [
         1.0,
         expiry,
@@ -990,14 +971,6 @@ def _same_player(obj, ship) -> bool:
 
 def _distance_squared(from_obj, to_obj) -> float:
     dx, dy = wrapped_delta(_vector(from_obj, "position"), _vector(to_obj, "position"))
-    return dx * dx + dy * dy
-
-
-def _distance_squared_positions(
-    from_position: tuple[float, float],
-    to_position: tuple[float, float],
-) -> float:
-    dx, dy = wrapped_delta(from_position, to_position)
     return dx * dx + dy * dy
 
 

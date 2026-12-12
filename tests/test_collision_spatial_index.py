@@ -34,6 +34,44 @@ def index_for(objects, *, category="objects", cell_size=128):
 
 
 class ToroidalSpatialIndexTests(unittest.TestCase):
+    def test_axis_cells_preserve_first_visit_order_on_small_and_wrapped_grids(self):
+        for count in (1, 2, 3, 8):
+            grid = ToroidalSpatialIndex(cell_size=10, arena_size=10 * count)
+            for first in range(-2, count + 1):
+                for span in range(count + 1):
+                    low, high = 10 * first + 1, 10 * (first + span) + 2
+                    # Just short of a full wrap may visit the first cell twice.
+                    if span == count:
+                        high -= 2
+                    expected = tuple(dict.fromkeys(i % count for i in range(first, first + span + 1)))
+                    self.assertEqual(grid._axis_cells(low, high), expected)
+                    self.assertEqual(grid._axis_cells(high, low), expected)
+            self.assertEqual(grid._axis_cells(7, 7 + 10 * count), tuple(range(count)))
+
+    def test_single_candidate_keeps_duplicate_positions_and_distant_intangibles(self):
+        first = body((100, 100))
+        other = body((110, 100))
+        far = body((900, 900))
+        index = ToroidalSpatialIndex(
+            [first, other, far],
+            categories={id(first): ("a",), id(other): ("b",), id(far): ("b",)},
+        )
+        group = [other, far, other]
+        positions = collisions._group_positions(group)
+
+        def candidates(start):
+            return collisions._ordered_spatial_candidates(
+                index, first, group, "b", start, positions, collisions._intangible_indices(group)
+            )
+
+        self.assertEqual(candidates(0), [(0, other), (2, other)])
+        self.assertEqual(candidates(1), [(2, other)])
+        far.physical_collision_capabilities = PhysicalCollisionCapabilities(is_intangible=True)
+        self.assertEqual(candidates(1), [(1, far), (2, other)])
+        other.position = other.previous_position = [700, 700]
+        index.update(other)
+        self.assertEqual(candidates(0), [(1, far)])
+
     def test_cross_category_candidate_cache_is_invalidated_by_updates(self):
         first = body((100, 100))
         category_a = body((110, 100))

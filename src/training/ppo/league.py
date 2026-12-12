@@ -191,7 +191,9 @@ def choose_opponents(
         if pool is None:
             chosen.append((BASELINE, baseline_name(ship)))
             continue
-        entries = entries_by_ship.setdefault(ship, pool.entries(ship))
+        if ship not in entries_by_ship:
+            entries_by_ship[ship] = pool.entries(ship)
+        entries = entries_by_ship[ship]
         if not entries or rng.random() < baseline_share:
             chosen.append((BASELINE, baseline_name(ship)))
             continue

@@ -76,6 +76,7 @@ from src.training.baseline.engine import (
 )
 from src.training.baseline.flight import ShipFlight
 from src.training.baseline.threats import (
+    MoveOutcome,
     fly_move,
     judge_move,
     threat_tracks,
@@ -849,6 +850,32 @@ class EvadeRuleTests(unittest.TestCase):
 
         self.assertFalse(context.evade_threats())
         self.assertIsNone(context.plan.turn)
+
+    def test_safe_held_thrust_needs_no_coasting_or_dodge_predictions(self):
+        context = _rule_context(
+            "Pkunk", held=("thrust",), enemy_objects=[_shot(90.0, 220.0, closing=40.0)]
+        )
+        with mock.patch("src.training.baseline.engine.judge_move", return_value=MoveOutcome(0, 1)) as judge:
+            self.assertFalse(context.evade_threats())
+        judge.assert_called_once()
+        self.assertIsNone(context.plan.turn)
+
+    def test_continuing_a_safe_dodge_wins_a_tie_but_still_releases_when_clear(self):
+        for clearance, keep in ((1.0, True), (100.0, False)):
+            with self.subTest(clearance=clearance):
+                context = _rule_context("Pkunk", enemy_objects=[_shot(90.0, 220.0, closing=40.0)])
+                context.memory.sides.update(evade=EVADE_HEADING, evade_heading=90)
+                with mock.patch("src.training.baseline.engine.judge_move",
+                                return_value=MoveOutcome(0, clearance)) as judge:
+                    self.assertEqual(context.evade_threats(), keep)
+                self.assertEqual(judge.call_count, 2 if keep else 1)
+                if keep:
+                    self.assertEqual(context.plan.bearing, 90.0)
+                    self.assertEqual(context.memory.sides["evade_heading"], 90)
+                    self.assertIn("evade", context.memory.touched_sides)
+                else:
+                    self.assertIsNone(context.plan.turn)
+                    self.assertNotIn("evade", context.memory.touched_sides)
 
     def test_thrusts_out_of_the_path_of_a_shot_from_the_side(self):
         context = _rule_context(

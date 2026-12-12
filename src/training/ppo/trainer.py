@@ -369,7 +369,7 @@ def open_pool(workers: int | None = None) -> FightPool:
         max_workers=count,
         mp_context=context,
         initializer=arena._worker_init,
-        initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon),
+        initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon, True),
     )
     return FightPool(executor, count, abandon)
 

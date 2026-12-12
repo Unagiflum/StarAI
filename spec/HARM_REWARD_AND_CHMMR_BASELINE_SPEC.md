@@ -2531,6 +2531,12 @@ taken is at most 3 times the extra harm dealt.
 - **Rule 1:** straight threats already reuse one predicted path across the
   moves rule 1 compares (`ThreatTrack.fixed_path`). Homing threats can't,
   because their path depends on the move.
+- **2026-12-12, PPO D17.** When no dodge is active, a held path with zero
+  damage cannot be improved. During a dodge, check the existing release
+  margin first. Try the previous movement first because it wins ties,
+  and keep it immediately if it costs zero. Keep the original order for
+  all other moves, and count the full cost when comparing shots. The
+  paired verification is recorded in `PPO_TRAINING_SPEC.md` under D17.
 - **Profiled 2026-11-21** (the Spathi against every opponent, one
   1,200-frame fight each, timed by part):
   - Nothing builds up over a fight: objects in the world stay at 10–33, and

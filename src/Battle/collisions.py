@@ -284,12 +284,24 @@ def _ordered_spatial_candidates(
             for index in range(start_index, len(second_objects))
         ]
 
-    nearby_indices = set()
-    for obj in spatial_index.candidates_for(
+    nearby = spatial_index.candidates_for(
         first,
         categories=(second_category,) if second_category else None,
         include_self=True,
-    ):
+    )
+    if not intangible_indices:
+        if not nearby:
+            return []
+        if len(nearby) == 1:
+            # A unique-pair query often finds only itself. Group positions
+            # are already ordered and may contain the same object twice.
+            return [
+                (i, second_objects[i])
+                for i in positions_by_id.get(id(nearby[0]), ())
+                if i >= start_index
+            ]
+    nearby_indices = set()
+    for obj in nearby:
         nearby_indices.update(
             index
             for index in positions_by_id.get(id(obj), ())
@@ -961,14 +973,18 @@ def _run_collision_phases(
         else {}
     )
     for phase in COLLISION_PHASES:
+        first_objects = groups[phase.first_group]
+        if phase.unique_pairs:
+            if len(first_objects) < 2:
+                continue
+        elif not first_objects or not groups[phase.second_group]:
+            continue
         phase_effects = effects if phase.collects_effects else []
         environment = (
             CollisionEnvironment(ships=tuple(groups["ships"]))
             if phase.includes_ship_environment
             else None
         )
-        first_objects = groups[phase.first_group]
-
         if metrics is not None:
             if phase.unique_pairs:
                 active = phase.first_is_active or _always_active

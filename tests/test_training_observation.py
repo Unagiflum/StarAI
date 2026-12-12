@@ -638,6 +638,18 @@ class TrainingObservationTests(unittest.TestCase):
             )
         )
 
+    def test_equal_slot_keys_keep_world_order_across_the_seam(self):
+        trainee = _ship(player=1, position=[const.ARENA_SIZE - 10, 0])
+        enemy = _ship("Mycon", player=2, position=[500, 500])
+        shots = [
+            _obj("MyconA1", parent=enemy, player=2, position=[30, 0], current_damage=damage)
+            for damage in (3, 1, 2)
+        ]
+        observation = encode_observation(trainee, enemy, game_objects=shots)
+        for index, damage in enumerate((3, 1, 2)):
+            self.assertEqual(observation[_object_field("enemy_a1", index, "expected_crew_effect")], -damage / 10)
+            self.assertEqual(observation[_object_field("enemy_a1", index, "inverse_distance")], 2.5)
+
     def test_special_object_classification_tracks_satellites_and_laser(self):
         trainee = _ship(
             "Earthling",

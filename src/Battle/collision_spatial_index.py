@@ -173,19 +173,19 @@ class ToroidalSpatialIndex:
             self._candidate_cache[id(obj)] = (self._generation, ordered)
         else:
             ordered = cached[1]
-        category_filter = frozenset(categories or ())
         excluded_identity = None if include_self else id(obj)
-        selected = [
-            candidate.obj
-            for candidate in ordered
-            if (
-                id(candidate.obj) != excluded_identity
-                and (
-                    not category_filter
-                    or not candidate.categories.isdisjoint(category_filter)
-                )
-            )
-        ]
+        if include_self and isinstance(categories, tuple) and len(categories) == 1:
+            # Physical phases request a single group and handle repeated
+            # references by position in that group.
+            category = categories[0]
+            selected = [item.obj for item in ordered if category in item.categories]
+        else:
+            category_filter = frozenset(categories or ())
+            selected = [
+                item.obj for item in ordered
+                if id(item.obj) != excluded_identity
+                and (not category_filter or not item.categories.isdisjoint(category_filter))
+            ]
         if self._metrics_enabled:
             self.metrics.returned_candidates += len(selected)
         return selected
@@ -284,15 +284,14 @@ class ToroidalSpatialIndex:
 
         first = math.floor(low / self.cell_size)
         last = math.floor(high / self.cell_size)
-        # A short seam-crossing interval can map both ends to wrapped cells.
-        # dict.fromkeys preserves traversal order while removing any duplicate
-        # caused by modulo reduction.
-        return tuple(
-            dict.fromkeys(
-                index % self.cells_per_axis
-                for index in range(first, last + 1)
-            )
-        )
+        count = self.cells_per_axis
+        if first == last or count == 1:
+            return (first % count,)
+        if last == first + 1:
+            return (first % count, last % count)
+        # Consecutive cells repeat after exactly one wrap. Keep the first
+        # visit to each cell in traversal order, including across the seam.
+        return tuple(i % count for i in range(first, min(last + 1, first + count)))
 
     def _segment_cells(self, start, end):
         """Yield all grid cells crossed by one unwrapped segment."""

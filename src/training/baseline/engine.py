@@ -1224,13 +1224,17 @@ class BaselineContext:
             return path, judge_move(tracks, path, reach, planet=planet_centre, **kwargs)
 
         held_path, held = judge(lambda flight: (None, held_thrust, False))
+        active = "evade" in self.memory.sides
+        # Starting a dodge requires a strict improvement. No damage or
+        # battery cost can beat zero, even if coasting would take a hit.
+        if not active and held.damage == 0.0:
+            return False
         # Without thrust held, the held path is the coasting one.
         coast_path, coast = (
             judge(lambda flight: (None, False, False)) if held_thrust else (held_path, held)
         )
-        active = "evade" in self.memory.sides
         if held.damage <= 0.0 and coast.damage <= 0.0:
-            if not active or min(held.clearance, coast.clearance) >= EVADE_RELEASE_MARGIN:
+            if min(held.clearance, coast.clearance) >= EVADE_RELEASE_MARGIN:
                 return False
         baseline_damage = held.damage
 
@@ -1243,9 +1247,29 @@ class BaselineContext:
         options.append((coast.damage, 0.0, 0.0, (EVADE_COAST, 0), self._evade_coast))
         previous_kind = self.memory.sides.get("evade")
         previous_heading = self.memory.sides.get("evade_heading")
+
+        def same_plan(plan):
+            kind, value = plan
+            if kind != previous_kind:
+                return False
+            if kind == EVADE_HEADING:
+                return abs(wrap_degrees(value - float(previous_heading or 0))) < 1.0
+            if kind in (EVADE_SLIDE, EVADE_HOP):
+                return value == previous_heading
+            return True
+
+        # A continuing plan wins every tie, even against a quicker turn.
+        # Try it first, keeping the original order among all other moves.
+        # Only the movement options have no extra cost to add to damage.
+        if previous_kind == EVADE_COAST and coast.damage == 0.0:
+            return self._apply_evade((EVADE_COAST, 0), self._evade_coast)
         moves = self._evade_moves(previous_kind, previous_heading, held_thrust, tracks)
+        if active:
+            moves.sort(key=lambda move: not same_plan(move[0]))
         for plan, controller, seconds, claim in moves:
             _, outcome = judge(controller)
+            if active and outcome.damage == 0.0 and same_plan(plan):
+                return self._apply_evade(plan, claim)
             options.append((outcome.damage, 0.0, seconds, plan, claim))
         options.extend(self._shoot_down_options(tracks, coast_path, judge))
 
@@ -1263,23 +1287,17 @@ class BaselineContext:
                     return False
         if active:
             for option in options:
-                kind, value = option[3]
-                if kind != previous_kind:
-                    same_plan = False
-                elif kind == EVADE_HEADING:
-                    same_plan = abs(wrap_degrees(value - float(previous_heading or 0))) < 1.0
-                elif kind in (EVADE_SLIDE, EVADE_HOP):
-                    same_plan = value == previous_heading
-                else:
-                    same_plan = True
-                if same_plan and option[0] + option[1] <= best_score:
+                if same_plan(option[3]) and option[0] + option[1] <= best_score:
                     best = option
                     break
-        kind, value = best[3]
+        return self._apply_evade(best[3], best[4])
+
+    def _apply_evade(self, plan, claim):
+        kind, value = plan
         self.memory.touched_sides.update(("evade", "evade_heading"))
         self.memory.sides["evade"] = kind
         self.memory.sides["evade_heading"] = value
-        return best[4]()
+        return claim()
 
     def unseen_shots(self) -> list[ObservedObject]:
         """Straight shots the opponent may have fired along its nose that
