@@ -36,7 +36,8 @@ The prototype is `work/ppo/ppo_prototype.py`. Its runs are in
 
 Stage 4 of [pilot effectiveness](PILOT_EFFECTIVENESS_SPEC.md) updates
 D5–D7 and D10–D12. Use paired **harm dealt** per deployment for playable
-selection, the vs Baseline display and its history, and release margins.
+selection and release margins. Show the trainee's mean and the coded
+pilot's reference score together in the Harm Dealt chart.
 Keep the newer pilot on a tie. Retain net exchange for the fleet picker,
 the pool panel and exploiters. Own losses reduce future opportunities
 and the full net penalty can favor an idle pilot over a productive one.
@@ -423,26 +424,21 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   The Yehat prototype is retrained this way, with the new reward (D10),
   rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
-  Run Iterations, Ship Iterations, vs Baseline, vs Pool, Pace, Time and
+  Run Iterations, Ship Iterations, Harm Dealt, Net vs. Pool, Pace, Time and
   Remaining. The headings are
   bright yellow on a dark band and explain themselves when hovered.
   - Colours (decided 2026-12-06): ticked rows are white; unticked rows are
-    grey throughout, their latest results kept. The row training now (a
+    grey except for clickable results, which keep their colours. The row training now (a
     ship's, or the exploiters') is white like the others, with a border in
     the headings' yellow inside its band (decided 2026-12-07: light blue text
-    stood out too little against white); no tooltip explains it. Green and red mean a result: vs Baseline (and the exploiters'
-    Found) clearly better or worse, and red a fleeing pace, on ticked rows
-    only, the row training now included; otherwise a result takes its row's
-    colour.
-  - Results are shaded by size (decided 2026-12-08). A clear vs Baseline (or
-    Found) result, and any vs Pool result other than zero (it has no margin),
-    goes from white towards the green or red by its size: fully at 2.0
-    harm per fight, on a square-root curve (0.25 a third of the way, 0.5
-    halfway, 1.0 seven tenths), so the usual results of 0.2–0.5 still show
-    against white. A result whose margin is wider than it stays white. vs
-    Baseline and vs Pool share the scale, though vs Pool is the pilot's own
-    net harm, not a difference from the baseline's: zero there means even
-    with the pool.
+    stood out too little against white).
+  - From 2026-12-13 the two ship scores and their chart dots use the
+    central value alone so that colour consistently shows magnitude and
+    direction. Shade from white at zero towards green for positive values
+    and red for negative ones on a square-root curve. Full colour starts at
+    magnitudes of 2.5 for Harm Dealt and 2.25 for
+    Net vs. Pool, allowing headroom above observed scores in each column.
+    Keep the exploiter's existing confidence rule and the red pace warning.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
@@ -455,17 +451,30 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     run's training, as the Time total is all the run's time.
   - **Ship Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
-    shows its iterations alone. Counts have no thousands commas; the slash
-    keeps its place, with room for 5 digits on each side, and both numbers
-    are right-aligned, so every row's digits line up, the totals' included.
-    Both counts start at their column's left, under the heading.
+    shows its iterations alone. Counts have no thousands commas. Align
+    each side to the right, including totals, and trim unused leading
+    positions across the column. Allow five digits on each side at the
+    normal size. Leave a space on either side of the slash when it fits.
   - An iteration counts in both columns, and in the totals, as soon as its
     update is made (decided 2026-12-11), rather than when it is saved: a
     turn's last iteration is saved only after its check, which showed it one
     short for the whole check. A pause during the check drops that iteration,
     and the counts fall back to the saved one when training stops.
-  - **vs Baseline** shows the difference in deployment harm dealt.
-    **vs Pool** shows net harm against the newer pool versions (D8).
+  - **Harm Dealt** shows the latest checked pilot's mean harm dealt per
+    deployment, the quantity used for selection. Show only the score here
+    to avoid attaching the selected iteration to a different pilot's score.
+    Hover for the latest, selected and coded scores. The chart highlights
+    the selected iteration and shows 95% margins on the mean. Draw the
+    latest coded mean as an orange dashed line behind the trajectory,
+    bars and points. Label its value with a matching dash in the legend.
+    This replaces the separate gain column because the same comparison
+    is visible on this chart. Keep the paired gain and margin for release
+    checks and diagnostics. Store absolute means and margins in
+    compact history from the existing fights, including saved earlier checks
+    where available. Omit unavailable margins.
+  - **Net vs. Pool** shows mean net harm against the newer half of the
+    recent pool versions (D8), without a margin or selection marker.
+    Click any score to see its history. Use two decimals throughout.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
     over it lists the opponents the pilot is quiet against longest, and those
     where it goes over the limit in more fights than the baseline.
@@ -492,7 +501,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   iteration under way, such as "Vux 5/30" (or the check under way). Otherwise State reads "Waiting (n)", n the ships' training
   iterations, all told, before the next exploiter phase begins; "Done" once a
   run has none left; "Paused" in a paused phase. In place of the ships' checks, on a
-  darker band across vs Baseline, vs Pool and Pace, with a tooltip of its
+  darker band across both scores and Pace, with a tooltip of its
   own saying what they mean there, it shows the newest finished exploiter's
   check (D8) as one line (decided 2026-12-07), such as "ZoqFotPik: +0.06
   ±0.14, best vs Earthling +1.42": the ship whose exploiter it was; its net
@@ -533,10 +542,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   shifted every second. Its size is the largest whose capitals are no taller
   than the screen's other text and whose columns fit each column's widest
   expected entry (such as "99.9s (99.9)"), the exploiters' check getting the
-  three columns it spans (vs Pool and Pace widened evenly if it needs more); the room to spare goes
+  three columns it spans. Give both score buttons equal widths and centre
+  their headings. The room to spare goes
   between the columns. Right-aligned text is placed by its glyphs' advances,
-  not its drawn width, which a last glyph's overhang changes. An entry wider
-  than its cell is drawn in a smaller size.
+  using the same font size and alignment of decimal places across each
+  numeric column. On overflow, tighten count spacing first, then shrink
+  the affected column's entries together to preserve alignment.
 - The controls sit in a slimmer strip along the bottom. On the left, the
   fight controls: Fight Length (50–200 s, D5) and the pacing (D11), Pace
   Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–1.00 harm
@@ -668,7 +679,7 @@ How these are built (`src/training/ppo/league.py`):
   of the newest versions compare like with like from turn to turn.
 - The panel is cut to scale (decided 2026-12-08). Flown after every turn, a
   1,200-fight panel was more than a quarter of a 10-iteration turn (3,000
-  training fights), and it decides nothing: it only feeds the screen's vs Pool
+  training fights), and it decides nothing: it only feeds the screen's Net vs. Pool
   column and the log. Now:
   - It meets only pool versions. The baselines are left to the check that
     ends every turn.
@@ -676,9 +687,9 @@ How these are built (`src/training/ppo/league.py`):
     (`PANEL_EVERY`), rounded up to whole turns so it lands on the multiples:
     30 for turns of 5, 10 or 15, 35 for turns of 7, 40 for turns of 20 (every
     turn ends on a multiple of the turn). A ship's first turn and its last
-    turn of a run always fly one, so vs Pool has a value from the start and
+    turn of a run always fly one, so Net vs. Pool has a value from the start and
     a run ends with a fresh reading. Otherwise the log says when the next is
-    due, and the screen keeps the latest; vs Pool's tooltip gives the
+    due, and the screen keeps the latest. Net vs. Pool's tooltip gives the
     interval. A ship resumed at an odd count (37, from an earlier run's
     last turn) flies its next on the turn that passes the next multiple.
   - The interval replaced a budget (decided 2026-12-08, the same day): a

@@ -18,13 +18,10 @@ progress survive closing the game. The training log is a file
 that opens the log when clicked.
 
 The row training now has a yellow border; checked rows are white and
-unchecked rows grey. A ship's vs Baseline and vs Pool results are buttons
-that chart its whole history of them (``HistoryChart``). Results (vs
-Baseline, vs Pool, the exploiters' check)
-shade from white towards green when better and red when worse, the more the
-bigger they are, unless their margin is wider than they are; a margin that
-clears zero starts the shade halfway (``result_color``);
-red marks a fleeing pace. Unchecked rows are grey throughout. A fight
+unchecked rows grey. Each ship's two result buttons open history charts.
+Text and dots shade from white towards green or red by the central value.
+Only the exploiter's check requires a clear margin for colour.
+Red marks a fleeing pace. A fight
 control's label is red when its setting may not train usefully: fights
 shorter than the checks', or a pace limit that never ends before the fight.
 """
@@ -118,33 +115,29 @@ ENDLESS_LABEL = "Endless"
 RUN_WHEEL_SECONDS = 0.5
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
-    ("harm", "vs Baseline"), ("panel", "vs Pool"), ("pace", "Pace"),
+    ("dealt", "Harm Dealt"), ("panel", "Net vs. Pool"), ("pace", "Pace"),
     ("time", "Time"), ("remaining", "Remaining"),
 )
 RIGHT_ALIGNED = ("time", "remaining")
 # The table is in a monospaced font, so numbers keep their places as they
 # change. These are the widest entries each column makes room for (the
 # headings and ship names besides); the font is the largest that fits them
-# and the rows, and an entry wider than its cell is drawn smaller.
+# and the rows. Numeric columns shrink as a unit on overflow.
 WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
-    "harm": ("-9.99 ±9.99",),
+    "dealt": ("9.99",),
     "panel": ("-9.99",),
     "pace": ("99.9s (99.9)",),
     "time": (WIDEST_TIME,),
     "remaining": (WIDEST_TIME,),
 }
-# The exploiters' check runs across vs Baseline, vs Pool and Pace, which they
-# leave empty.
+# The exploiter check spans both results and Pace.
 WIDEST_FOUND = "{ship}: -9.99 ±9.99, best vs {ship} -9.99"
 # Turn numbers are right-aligned, so the ships' names line up; unchecked ships,
 # without one, keep its room.
 TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
-# Iteration counts keep their slash in place, with room for 5 digits on
-# each side, both numbers right-aligned so their digits line up.
-ITERATION_DIGITS = 5
 # The columns of iteration counts: the run's, and the ships' all told.
 COUNT_COLUMNS = ("run", "iterations")
 # The least room between columns, in characters.
@@ -156,9 +149,9 @@ HEADER_TOOLTIPS = {
         "Checked ships train in turn, top to bottom. Click the heading to sort by name; "
         "drag a handle to reorder; X deletes a ship's trained pilot."
     ),
-    "harm": (
-        "Harm dealt per deployment compared with the coded pilot on the same starts. "
-        "± is the 95% margin. Click a ship's result to chart its history."
+    "dealt": (
+        "Mean harm dealt per deployment at the latest check. The pilot with the highest mean plays. "
+        "Click for its history, 95% margins, the selected iteration and the coded pilot's score."
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
@@ -209,30 +202,26 @@ RUN_LENGTH_TOOLTIP = (
     "Each ship's iterations this run, in whole turns. It can't end before the round after "
     "the one under way: {shortest} iterations."
 )
-# A result (net harm per fight) is shaded from white this far towards green
-# or red: fully at RESULT_FULL_COLOR, on a square-root curve so small but
-# clear results still show (0.25 a third of the way, 0.5 halfway).
+# Keep scales fixed across ships, above the observed peaks of 2.15 and 2.14.
+SCORE_SATURATION = {"dealt": 2.5, "panel": 2.25}
+# Exploiter checks retain their own scale and confidence threshold.
 RESULT_FULL_COLOR = 2.0
-# A result with a margin (vs Baseline, the exploiters' check) jumps this far
-# once its margin clears zero, the step that decides for a pilot, and that
-# curve shades the rest of the way. vs Pool has no margin and no jump.
 RESULT_CLEAR_SHARE = 0.5
 STATUS_TOOLTIP = "Click to open the training log."
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # A ship's results chart their history (``HistoryChart``): the columns, the
 # chart's title and its notes.
-CHARTED = ("harm", "panel")
-CHART_TITLES = {"harm": "{ship} vs Baseline", "panel": "{ship} vs Pool"}
-CHART_VALUE_LABEL = {"harm": "Harm dealt vs baseline", "panel": "Net harm per fight"}
+CHARTED = ("dealt", "panel")
+CHART_VALUE_LABEL = {"dealt": "Harm per deployment", "panel": "Net harm per fight"}
 CHART_NOTES = {
-    "harm": "Change in harm dealt per deployment against the same opponents. Bars show 95% margins.",
+    "dealt": "Mean harm dealt per deployment. Bars show 95% margins.",
     "panel": (
         "Net harm per fight against the newer half of the opponent pool, which grows stronger as "
         "training goes on: a level line can still be progress."
     ),
 }
 CHART_OLDER = {
-    "harm": "{count} earlier check{s} scored under an older harm not shown.",
+    "dealt": "{count} earlier check{s} scored under an older harm not shown.",
     "panel": "{count} earlier panel{s} scored under an older harm not shown.",
 }
 # A result with a history is a black button, so its coloured result reads
@@ -339,6 +328,16 @@ def _count_text(done, wanted) -> str:
     return f"{done}" if wanted is None else f"{done}/{wanted}"
 
 
+def _scores(progress):
+    """Each available table score as its central value and displayed text."""
+
+    if progress.dealt_mean is not None:
+        yield "dealt", progress.dealt_mean, f"{progress.dealt_mean:.2f}"
+    if progress.panel.get("pool_newer") is not None:
+        value = float(progress.panel["pool_newer"])
+        yield "panel", value, f"{value:+.2f}"
+
+
 def _advance(font, text) -> int:
     """How far ``text`` moves the pen: its glyphs' advances, without the
     last glyph's overhang, so right-aligned text never shifts as it changes."""
@@ -354,29 +353,37 @@ def counted_down(estimate: Estimate, since: float) -> float:
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
 
-def result_color(value, half=None) -> tuple | None:
-    """The colour of a result of ``value`` net harm per fight: None (the
-    row's colour) when it is zero, else white shaded towards green (better)
-    or red (worse) by its size (``RESULT_FULL_COLOR``). With a margin,
-    ``half``, also None while the margin reaches past zero; once it clears
-    zero the shade starts ``RESULT_CLEAR_SHARE`` of the way and grows by
-    size over the rest."""
+def result_color(value, half=None, *, full=RESULT_FULL_COLOR) -> tuple | None:
+    """Shade by magnitude up to ``full``. Only the exploiter passes a
+    margin to suppress inconclusive results and emphasise clear ones."""
 
     value = float(value)
     if value == 0 or (half is not None and abs(value) <= abs(float(half))):
         return None
     target = ui.BRIGHT_GREEN if value > 0 else ui.RED
-    share = math.sqrt(min(1.0, abs(value) / RESULT_FULL_COLOR))
+    share = math.sqrt(min(1.0, abs(value) / full))
     if half is not None:
         share = RESULT_CLEAR_SHARE + (1.0 - RESULT_CLEAR_SHARE) * share
     return tuple(round(white + (end - white) * share) for white, end in zip(ui.WHITE, target))
 
 
-def chart_color(point) -> tuple:
-    """A charted result's colour, (iteration, value[, margin]): as its text
-    on its button (``result_color``, else white)."""
+def score_color(column, value) -> tuple:
+    """The same central-value shading for a ship's number and its chart dot."""
 
-    return result_color(point[1], point[2] if len(point) > 2 else None) or ui.WHITE
+    return result_color(value, full=SCORE_SATURATION[column]) or ui.WHITE
+
+
+def dealt_details(progress) -> str:
+    lines = []
+    for name, iteration, value in (
+        ("Latest", progress.checked_iteration, progress.dealt_mean),
+        ("Selected", progress.playable_iteration, progress.playable_mean),
+        ("Coded", None, progress.coded_mean),
+    ):
+        if value is not None:
+            at = f" at iteration {iteration}" if iteration is not None else ""
+            lines.append(f"{name}{at}   {value:.2f}")
+    return "\n".join(lines)
 
 
 def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
@@ -549,9 +556,8 @@ class TrainingScreen:
         self._fit_run_slider()
 
     def _column_characters(self):
-        """Each column's width in characters: its heading and its widest
-        entries, with room across vs Baseline, vs Pool and Pace for the
-        exploiters' check, any more it needs shared by vs Pool and Pace."""
+        """Each column fits its heading and widest expected entries. The
+        exploiter check shares both result columns and Pace."""
 
         longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
         entries = {column: [text] for column, text in HEADERS}
@@ -560,12 +566,8 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
-        short = len(WIDEST_FOUND.format(ship=longest)) - (
-            chars["harm"] + chars["panel"] + chars["pace"] + 2 * COLUMN_GAP
-        )
-        if short > 0:
-            chars["panel"] += math.ceil(short / 2)
-            chars["pace"] += math.ceil(short - math.ceil(short / 2))
+        needed = len(WIDEST_FOUND.format(ship=longest)) - chars["pace"] - 2 * COLUMN_GAP
+        chars["dealt"] = chars["panel"] = max(chars["dealt"], chars["panel"], math.ceil(needed / 2))
         return chars
 
     def _lay_out_columns(self, left, right):
@@ -594,12 +596,7 @@ class TrainingScreen:
             self.columns[column] = int(round(x))
             self.right_edges[column] = int(round(x + chars[column] * advance))
             x += chars[column] * advance + gap
-        # Each count's slash, with room for its digits before it, and where
-        # the digits after it end: from the column's left, under its heading.
-        self.slashes = {column: self.columns[column] + ITERATION_DIGITS * advance for column in COUNT_COLUMNS}
-        self.count_ends = {
-            column: self.slashes[column] + (ITERATION_DIGITS + 1) * advance for column in COUNT_COLUMNS
-        }
+        self.number_layout = {}
 
     def _row_rect(self, index):
         """Row ``index``: -1 the headings, then the ships, the exploiters'
@@ -1040,16 +1037,15 @@ class TrainingScreen:
         progress = self.progress.get(ship)
         if progress is None:
             return ()
-        return progress.check_history if column == "harm" else progress.panel_history
+        return progress.dealt_history if column == "dealt" else progress.panel_history
 
     def _result_rect(self, index, column):
-        """Row ``index``'s result in ``column``, as a button: as wide as the
-        column's widest result, inside the row."""
+        """The clickable area covers the whole result, including wide scores."""
 
         row = self._row_rect(index)
         advance = _advance(self.table_font, "0")
         pad = max(2, advance // 2)
-        width = len(WIDEST_ENTRIES[column][0]) * advance
+        width = self.right_edges[column] - self.columns[column]
         return pygame.Rect(self.columns[column] - pad, row.y + 2, width + 2 * pad, row.height - 4)
 
     def _charted_at(self, position):
@@ -1063,8 +1059,9 @@ class TrainingScreen:
 
     def _open_chart(self, ship, column):
         self.chart = HistoryChart(
-            self.screen.get_rect(), CHART_TITLES[column].format(ship=ship), self.font, self.small,
-            value_label=CHART_VALUE_LABEL[column], color=chart_color,
+            self.screen.get_rect(), f"{ship} — {dict(HEADERS)[column]}", self.font, self.small,
+            value_label=CHART_VALUE_LABEL[column], color=lambda point: score_color(column, point[1]),
+            signed=column != "dealt",
         )
         self.charted = ship, column
         self._chart_data()
@@ -1076,13 +1073,15 @@ class TrainingScreen:
             return
         ship, column = self.charted
         progress = self.progress[ship]
-        older = progress.older_checks if column == "harm" else progress.older_panels
+        older = progress.older_panels if column == "panel" else progress.older_checks
+        reference = progress.coded_mean if column == "dealt" else None
         note = CHART_NOTES[column]
         if older:
             note += "\n" + CHART_OLDER[column].format(count=older, s="" if older == 1 else "s")
-        playable = progress.playable_iteration if column == "harm" else None
+        playable = None if column == "panel" else progress.playable_iteration
         self.chart.set_data(
             self._history(ship, column), note=note, playable=playable, iteration=progress.iteration,
+            reference=reference,
         )
 
     def _draw_result_button(self, index, ship, column, mouse):
@@ -1187,6 +1186,8 @@ class TrainingScreen:
         row = self._row_rect(-1)
         if column == "ship":
             left = self._sort_label_left()
+        elif column in CHARTED:
+            left = (self.columns[column] + self.right_edges[column] - width) // 2
         elif column in RIGHT_ALIGNED:
             left = self.right_edges[column] - width
         else:
@@ -1405,18 +1406,39 @@ class TrainingScreen:
             cached = self._baselines[id(font)] = font.get_ascent() - cap / 2
         return int(round(rect.centery - cached))
 
-    def _text(self, text, column, row, color=ui.WHITE, *, through=None):
-        """``text`` in ``column`` of ``row``, in the table's font: left-
-        aligned, or right-aligned in the clock columns; iteration counts
-        line up on their slash. Text wider than its cell is drawn smaller.
-        ``through`` is the last column the text may run over."""
+    def _fit_numbers(self, column, entries):
+        """Fit all rows including totals. Right-align each fixed-precision
+        number separately so decimal places and separators line up."""
 
-        if column in COUNT_COLUMNS:
-            self._count(text, column, row, color)
-            return
-        room = self.right_edges[through or column] - self.columns[column]
-        font = self._fitting(lambda font: _advance(font, text) <= room)
-        left = self.right_edges[column] - _advance(font, text) if column in RIGHT_ALIGNED else self.columns[column]
+        separator = "/" if column in COUNT_COLUMNS else ""
+        parts = {text: text.partition(separator) if separator else (text, "", "") for text in entries if text}
+        first = max((len(before) for before, _, _ in parts.values()), default=0)
+        second = max((len(after) for _, _, after in parts.values()), default=0)
+        room = self.right_edges[column] - self.columns[column]
+        join = separator if second else ""
+        if join == "/" and (first + second + 3) * _advance(self.table_font, "0") <= room:
+            join = " / "
+        characters = first + len(join) + second
+        font = self._fitting(lambda font: characters * _advance(font, "0") <= room)
+        width = characters * _advance(font, "0")
+        offset = (room - width) // 2 if column in CHARTED else 0
+        aligned = {
+            text: before.rjust(first) + (join + after.rjust(second) if after else "")
+            for text, (before, _, after) in parts.items()
+        }
+        self.number_layout[column] = font, offset, aligned
+
+    def _text(self, text, column, row, color=ui.WHITE, *, through=None):
+        left = self.columns[column]
+        if column in self.number_layout:
+            font, offset, aligned = self.number_layout[column]
+            left += offset
+            text = aligned.get(text, text)
+        else:
+            room = self.right_edges[through or column] - left
+            font = self._fitting(lambda font: _advance(font, text) <= room)
+        if column in RIGHT_ALIGNED:
+            left = self.right_edges[column] - _advance(font, text)
         self._blit(font, text, left, row, color)
 
     def _pieces(self, pieces, column, through, row):
@@ -1431,26 +1453,6 @@ class TrainingScreen:
             if text:
                 self._blit(font, text, left, row, color)
                 left += _advance(font, text)
-
-    def _count(self, text, column, row, color):
-        """An iteration count in ``column``, ``done/wanted`` or ``done``,
-        with its slash in the column's place, ``done`` right-aligned to it
-        and ``wanted`` to the count's end, so every row's digits line up:
-        smaller if its digits overflow their room."""
-
-        before, slash, after = text.partition("/")
-        slash_x, end = self.slashes[column], self.count_ends[column]
-        room_before = slash_x - self.columns[column]
-        room_after = end - slash_x
-
-        def fits(font):
-            return _advance(font, before) <= room_before and _advance(font, slash + after) <= room_after
-
-        font = self._fitting(fits)
-        self._blit(font, before, slash_x - _advance(font, before), row, color)
-        if slash:
-            self._blit(font, slash, slash_x, row, color)
-            self._blit(font, after, end - _advance(font, after), row, color)
 
     def _fitting(self, fits):
         """The table's font, or the largest smaller size that ``fits``."""
@@ -1520,6 +1522,32 @@ class TrainingScreen:
         shade.fill(color)
         self.screen.blit(shade, row.topleft)
 
+    def _table_numbers(self, plan, found, totals):
+        """Measure the same values we draw, including any unsaved iteration."""
+
+        rows = {}
+        columns = {key: [] for key in (*COUNT_COLUMNS, *CHARTED, *RIGHT_ALIGNED)}
+        for ship in self.order:
+            values = {"run": self._run_label(ship), "iterations": self._iterations_label(ship)}
+            spent = self.ship_time(ship)
+            if spent is not None:
+                values["time"] = format_clock(spent)
+            if ship in plan.ships:
+                left = self.ship_remaining(ship, found[ship]) if ship in found else 0.0
+                values["remaining"] = format_clock(left) if left > 0 else "-"
+            scores = list(_scores(self.progress[ship]))
+            rows[ship] = values, scores
+            for key, text in values.items():
+                columns[key].append(text)
+            for key, _value, text in scores:
+                columns[key].append(text)
+        columns["run"].append(self._exploiter_labels()[2])
+        for key, text in totals.items():
+            columns[key].append(text)
+        for key, entries in columns.items():
+            self._fit_numbers(key, entries)
+        return rows
+
     def draw(self):
         if self.background:
             self.screen.blit(self.background, (0, 0))
@@ -1531,6 +1559,8 @@ class TrainingScreen:
         self._update_enabled()
         plan = self._plan()
         found = self._estimates(plan)
+        totals = self._totals()
+        numbers = self._table_numbers(plan, found, totals)
         self._shade(self._row_rect(-1), HEADER_BAND)
         self._draw_sort_button(mouse, editable)
         for column, text in HEADERS:
@@ -1560,24 +1590,17 @@ class TrainingScreen:
             self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
-            run = self._run_label(ship)
-            if run is not None:
-                self._text(run, "run", row, color)
-            iterations = self._iterations_label(ship)
-            if iterations is not None:
-                self._text(iterations, "iterations", row, color)
+            values, scores = numbers[ship]
+            for column, text in values.items():
+                if text is not None:
+                    self._text(text, column, row, color)
             for column in CHARTED:
                 self._draw_result_button(index, ship, column, mouse)
-            if progress.dealt_difference is not None:
-                difference = float(progress.dealt_difference)
-                half = float(progress.dealt_half_width or 0.0)
-                clear = result_color(difference, half)
-                self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._result_ink(ship, "harm", clear, color, ticked))
-            pool_net = progress.panel.get("pool_newer") if progress.panel else None
-            if pool_net is not None:
-                pool_net = float(pool_net)
-                ink = self._result_ink(ship, "panel", result_color(pool_net), color, ticked)
-                self._text(f"{pool_net:+.2f}", "panel", row, ink)
+            for column, value, text in scores:
+                ink = self._result_ink(ship, column, score_color(column, value), color, ticked)
+                self._text(text, column, row, ink)
+            if progress.dealt_mean is not None and self._result_rect(index, "dealt").collidepoint(mouse):
+                tooltip = (dealt_details(progress), self._result_rect(index, "dealt"), 420)
             pace = self._pace_label(progress)
             if pace is not None:
                 pilot, baseline, fleeing = pace
@@ -1586,12 +1609,6 @@ class TrainingScreen:
                     details = pace_details(progress)
                     if details:
                         tooltip = (details, self._cell_rect(index, "pace"), 560)
-            spent = self.ship_time(ship)
-            if spent is not None:
-                self._text(format_clock(spent), "time", row, color)
-            if ticked:
-                left = self.ship_remaining(ship, found[ship]) if ship in found else 0.0
-                self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
             if self._live(MAIN, ship) is not None:
                 self._outline(row)
             if self.locked and self._check_rect(index).inflate(8, 4).collidepoint(mouse):
@@ -1600,7 +1617,7 @@ class TrainingScreen:
         totals_row = self._totals_rect()
         self._shade(totals_row, HEADER_BAND)
         self._text("Total", "ship", totals_row, HEADING_COLOR)
-        for column, text in self._totals().items():
+        for column, text in totals.items():
             self._text(text, column, totals_row, HEADING_COLOR)
         self._draw_status(mouse)
         for slider in self._sliders():
@@ -1656,7 +1673,7 @@ class TrainingScreen:
         if self.exploiter_check is not None:
             before, result, clear, after = exploiter_found(*self.exploiter_check)
             pieces = ((before, color), (result, self._valence(clear, color, ticked)), (after, color))
-            self._pieces(pieces, "harm", "pace", row)
+            self._pieces(pieces, "dealt", "pace", row)
         spent = self.exploiter_time()
         if spent is not None:
             self._text(format_clock(spent), "time", row, color)
@@ -1675,12 +1692,10 @@ class TrainingScreen:
         return None
 
     def _exploiter_stats_rect(self):
-        """The exploiters' row's cells under vs Baseline, vs Pool and Pace,
-        which hold its check instead: from the middle of the gap before vs
-        Baseline to the middle of the gap after Pace."""
+        """The exploiter's check spans both ship results and Pace."""
 
         row = self._exploiter_rect()
-        left = (self.right_edges["iterations"] + self.columns["harm"]) // 2
+        left = (self.right_edges["iterations"] + self.columns["dealt"]) // 2
         right = (self.right_edges["pace"] + self.columns["time"]) // 2
         return pygame.Rect(left, row.y, right - left, row.height)
 
@@ -1777,7 +1792,7 @@ class TrainingScreen:
         pygame.draw.rect(self.screen, ACTIVE_BORDER, row, ACTIVE_BORDER_WIDTH)
 
     def panel_tooltip(self):
-        """vs Pool's heading's tooltip, with the iterations between panels at
+        """Net vs. Pool's heading tooltip, with the iterations between panels at
         the turn length set (the run's, while one is under way)."""
 
         return HEADER_TOOLTIPS["panel"].format(every=panel_interval(int(self.turn_slider.value)))

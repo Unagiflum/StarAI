@@ -114,6 +114,46 @@ class HistoryChartTests(unittest.TestCase):
         self.chart.draw(self.surface, mouse=(0, 0))
         self.assertEqual(self.surface.get_at((self.chart.plot.x + 5, round(y_at(0.0))))[:3], (255, 0, 0))
 
+    def test_coded_reference_is_dashed_and_behind_the_trajectory(self):
+        chart = self.chart
+        chart.set_data([(20, 1.25), (40, 1.25)], reference=1.25, playable=20)
+        chart.draw(self.surface, mouse=(0, 0))
+        (_, _, x_at), (_, _, y_at) = chart._scales()
+        y = round(y_at(chart.reference))
+        dash = history_chart.REFERENCE_DASH
+        step = dash + history_chart.REFERENCE_GAP
+
+        def pixel(offset):
+            return self.surface.get_at((chart.plot.x + offset, y))[:3]
+
+        self.assertEqual(pixel(4), history_chart.REFERENCE_COLOR)
+        self.assertNotEqual(pixel(dash + 1), history_chart.REFERENCE_COLOR)
+        self.assertEqual(pixel(step + 4), history_chart.REFERENCE_COLOR)
+        # Sample a dash directly beneath a segment connecting two equal scores.
+        start = round((x_at(30) - chart.plot.x) / step) * step
+        self.assertTrue(near(pixel(start + 4), history_chart.LINE_COLOR))
+
+    def test_coded_legend_shows_the_mean_and_pattern_even_without_a_selected_pilot(self):
+        chart = self.chart
+        for playable, reference in ((None, 1.25), (10, 1.37), (10, None)):
+            chart.set_data([(10, 1.1)], playable=playable, reference=reference)
+            with mock.patch.object(chart, "_text", wraps=chart._text) as text:
+                chart.draw(self.surface, mouse=(0, 0))
+            labels = {call.args[2]: call.kwargs["midleft"] for call in text.call_args_list if "midleft" in call.kwargs}
+            self.assertEqual(history_chart.PLAYABLE_LABEL in labels, playable is not None)
+            if reference is None:
+                self.assertFalse(any(label.startswith("Coded Pilot") for label in labels))
+                continue
+            label = f"Coded Pilot ({reference:.2f})"
+            x, y = labels[label]
+            self.assertLess(x + chart.small.size(label)[0], chart.zoom_slider.rect.left)
+            end = x - 8
+            self.assertEqual(self.surface.get_at((end - 2, y))[:3], history_chart.REFERENCE_COLOR)
+            gap = end - history_chart.REFERENCE_DASH - 1
+            self.assertNotEqual(self.surface.get_at((gap, y))[:3], history_chart.REFERENCE_COLOR)
+            self.assertEqual(self.surface.get_at((gap - history_chart.REFERENCE_GAP, y))[:3],
+                             history_chart.REFERENCE_COLOR)
+
     # ----- marks ----------------------------------------------------------
 
     def test_sizes_follow_the_dots_with_their_least(self):

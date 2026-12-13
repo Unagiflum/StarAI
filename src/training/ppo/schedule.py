@@ -591,6 +591,10 @@ class ShipProgress:
     net_half_width: float | None = None
     dealt_difference: float | None = None
     dealt_half_width: float | None = None
+    dealt_mean: float | None = None
+    coded_mean: float | None = None
+    playable_mean: float | None = None
+    checked_iteration: int | None = None
     # From the same check: P90s of the longest quiet spells, in seconds.
     pace_p90: float | None = None
     baseline_pace_p90: float | None = None
@@ -602,8 +606,9 @@ class ShipProgress:
     pace_quieter: tuple = ()
     panel: Mapping[str, Any] = field(default_factory=dict)
     # Every check and panel under the current harm, for the screen's chart:
-    # (iteration, output difference, margin) and (iteration, net vs the pool);
+    # (iteration, output or difference, margin) and (iteration, net vs the pool);
     # and how many earlier ones were scored under another harm.
+    dealt_history: tuple = ()
     check_history: tuple = ()
     panel_history: tuple = ()
     older_checks: int = 0
@@ -650,7 +655,7 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     progress = metadata.get("progress", {}) if isinstance(metadata.get("progress"), Mapping) else {}
     training = metadata.get("training", {}) if isinstance(metadata.get("training"), Mapping) else {}
     latest = training.get("latest_evaluation") if isinstance(training.get("latest_evaluation"), Mapping) else {}
-    if training.get("harm") != HARM_VERSION:
+    if training.get("harm") != HARM_VERSION or latest.get("harm", HARM_VERSION) != HARM_VERSION:
         # Scored under another harm: blank until the ship's next check.
         latest = {}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
@@ -659,6 +664,27 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"))
     panels, older_panels = _history(history.get("panels"), ("pool_newer",))
     playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
+    checked = _optional_iteration(latest.get("iteration"))
+    selected = _optional_iteration(playable.get("iteration"))
+    mean = _dealt_mean(latest.get("pilot"))
+    if mean is None:
+        mean = _finite(latest.get("dealt_mean"))
+    coded = _dealt_mean(latest.get("baseline"))
+    selected_mean = None
+    if latest.get("fingerprint") and playable.get("fingerprint") == latest["fingerprint"]:
+        selected_mean = _finite(playable.get("dealt_mean"))
+        # Before absolute scores were saved, a matching paired difference
+        # and coded mean still give the selected pilot's exact mean.
+        difference = _finite(playable.get("dealt_difference"))
+        if selected_mean is None and coded is not None and difference is not None:
+            selected_mean = coded + difference
+    absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"))
+    # Older metadata has no absolute margins. Show known means without
+    # bars until the trainer saves the intervals from its per-fight rows.
+    points = {row[0]: row for row in absolute}
+    for at, score in ((checked, mean), (selected, selected_mean)):
+        if at is not None and score is not None:
+            points.setdefault(at, (at, score))
     return ShipProgress(
         ship=ship,
         stage=str(progress.get("stage", "ppo")),
@@ -667,21 +693,38 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         net_half_width=latest.get("net_half_width"),
         dealt_difference=latest.get("dealt_difference"),
         dealt_half_width=latest.get("dealt_half_width"),
+        dealt_mean=mean,
+        coded_mean=coded,
+        playable_mean=selected_mean,
+        checked_iteration=checked,
         pace_p90=pace.get("pilot_p90"),
         baseline_pace_p90=pace.get("baseline_p90"),
         pace_limit=pace.get("limit"),
         pace_longest=_rows(pace.get("longest")),
         pace_quieter=_rows(pace.get("quieter")),
         panel=panel,
+        dealt_history=tuple(sorted(points.values())),
         check_history=checks,
         panel_history=panels,
         older_checks=older_checks,
         older_panels=older_panels,
-        playable_iteration=_optional_iteration(playable.get("iteration")),
+        playable_iteration=selected,
         seconds=_seconds(progress.get("seconds")),
         copy_seconds=_seconds(progress.get("copy_seconds")),
         saved_at=saved_at,
     )
+
+
+def _finite(value) -> float | None:
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _dealt_mean(summary) -> float | None:
+    return _finite(summary.get("dealt")) if isinstance(summary, Mapping) else None
 
 
 def _history(entries, keys) -> tuple[tuple, int]:

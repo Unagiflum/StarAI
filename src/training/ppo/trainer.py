@@ -378,10 +378,15 @@ def open_pool(workers: int | None = None) -> FightPool:
 def paired_difference(base: Sequence[float], other: Sequence[float]) -> tuple[float, float]:
     """Mean of ``other - base`` over the same fights, and its 95% half-width."""
 
-    differences = np.asarray(other, float) - np.asarray(base, float)
-    if len(differences) < 2:
-        return float(differences.mean()) if len(differences) else 0.0, math.inf
-    return float(differences.mean()), float(1.96 * differences.std(ddof=1) / math.sqrt(len(differences)))
+    return _mean_interval(np.asarray(other, float) - np.asarray(base, float))
+
+
+def _mean_interval(values: np.ndarray) -> tuple[float, float]:
+    """Sample mean and 95% half-width for outputs or paired differences."""
+
+    if len(values) < 2:
+        return float(values.mean()) if len(values) else 0.0, math.inf
+    return float(values.mean()), float(1.96 * values.std(ddof=1) / math.sqrt(len(values)))
 
 
 def pace_summary(ship: str, base, rows, pace: PaceRule = DEFAULT_PACE) -> dict[str, Any]:
@@ -891,20 +896,38 @@ def current_harm(result: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     }
 
 
-def result_history(evaluations, panels) -> dict[str, list[dict[str, Any]]]:
+def _cache_dealt_mean(result) -> None:
+    """Compute the absolute interval once, including on resuming old checks."""
+
+    if "dealt_mean" not in result and result.get("outputs"):
+        mean, half = _mean_interval(np.asarray(result["outputs"], float))
+        result["dealt_mean"] = mean
+        result["dealt_mean_half_width"] = half if math.isfinite(half) else None
+
+
+def result_history(evaluations, panels, *, champion=None) -> dict[str, list[dict[str, Any]]]:
     """Every check's and panel's result, for the pilot's metadata and the
     training screen's chart: each with its iteration and the harm it was
     scored under (``HARM_VERSION``; None before checks recorded it). A
     panel from before panels recorded it takes its turn's check's: the
     latest check at or before its iteration."""
 
+    # A rechecked incumbent can still be selected. Use its matching check
+    # at that iteration in the history, leaving the training records intact.
+    if champion and champion.get("outputs"):
+        by_iteration = {int(result.get("iteration") or 0): result for result in evaluations}
+        by_iteration[champion["iteration"]] = dict(champion)
+        evaluations = [by_iteration[at] for at in sorted(by_iteration)]
     checks = []
     for result in evaluations:
         if result.get("dealt_difference") is None and result.get("net_difference") is None:
             continue
+        _cache_dealt_mean(result)
         checks.append({
             "iteration": int(result.get("iteration") or 0),
             "harm": result.get("harm"),
+            "dealt_mean": result.get("dealt_mean"),
+            "dealt_mean_half_width": result.get("dealt_mean_half_width"),
             "dealt_difference": result.get("dealt_difference"),
             "dealt_half_width": result.get("dealt_half_width"),
             "net_difference": result.get("net_difference"),
@@ -1147,6 +1170,7 @@ class ShipTraining:
             panel = {key: value for key, value in self.state["panels"][-1].items() if key != "results"}
         champion = self.state.get("champion")
         playable = None
+        scored = False
         if champion:
             # Scored under another harm, its margin shows blank until it is
             # checked again (``_recheck_playable``).
@@ -1157,6 +1181,7 @@ class ShipTraining:
             playable = {
                 "iteration": int(champion["iteration"]),
                 "fingerprint": champion.get("fingerprint"),
+                "dealt_mean": float(np.mean(champion["outputs"])) if scored and champion.get("outputs") else None,
                 "dealt_difference": champion.get("dealt_difference") if scored else None,
                 "dealt_half_width": champion.get("dealt_half_width") if scored else None,
                 "net_difference": champion.get("net_difference") if scored else None,
@@ -1177,7 +1202,9 @@ class ShipTraining:
                 "latest_evaluation": without_rows(latest),
                 "latest_panel": panel,
                 "playable": playable,
-                "history": result_history(self.state["evaluations"], self.state["panels"]),
+                "history": result_history(
+                    self.state["evaluations"], self.state["panels"], champion=champion if scored else None
+                ),
             },
             progress=progress,
         )

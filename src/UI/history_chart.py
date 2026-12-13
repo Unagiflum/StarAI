@@ -15,8 +15,8 @@ iterations, and the scroll bar under them (or the mouse wheel over the
 chart) moves along them; scrolled to the newest results, the view follows
 them as training adds more.
 
-Drawn in order, each over the last: the joining line, the error bars, the
-other dots, then the selected pilot's disc and its dot. Crowded dots shrink
+The dashed coded reference sits behind the joining line, error bars and
+dots. The selected pilot's disc and dot sit on top. Crowded dots shrink
 to fit their spacing (``dot_size``), no smaller than ``MIN_DOT_RADIUS``, and
 the bars with them; the line is left out until they are well apart
 (``lined``). Zooming in spreads them out again.
@@ -51,6 +51,10 @@ GUIDE_COLOR = (170, 170, 180)
 # The zero line, between doing better and worse, under the line and dots.
 ZERO_COLOR = (255, 0, 0)
 ZERO_WIDTH = 3
+REFERENCE_COLOR = (255, 175, 80)
+REFERENCE_DASH = 12
+REFERENCE_GAP = 7
+REFERENCE_WIDTH = 2
 BORDER_COLOR = (0, 0, 0)
 # The line joining the dots: straight pieces from centre to centre, this
 # share of a dot's width, edged in black; left out while the dots are
@@ -106,6 +110,14 @@ SCROLL_IDLE_COLOR = (75, 75, 82)
 MIN_THUMB = 24
 # A notch of the mouse wheel over the chart moves it this share of its view.
 WHEEL_SHARE = 0.1
+
+
+def _reference_line(surface, left, right, y):
+    """Use the same dash pattern on the plot and in the legend."""
+
+    for x in range(left, right, REFERENCE_DASH + REFERENCE_GAP):
+        end = min(x + REFERENCE_DASH, right) - 1
+        pygame.draw.line(surface, REFERENCE_COLOR, (x, y), (end, y), REFERENCE_WIDTH)
 
 
 def nice_step(span: float, count: int = TICKS, *, whole: bool = False) -> float:
@@ -367,10 +379,12 @@ class HistoryChart:
 
     def __init__(
         self, screen_rect: pygame.Rect, title: str, font, small, *, value_label: str,
-        color: Callable[[tuple], tuple] = lambda _point: DOT_COLOR,
+        color: Callable[[tuple], tuple] = lambda _point: DOT_COLOR, signed: bool = True,
     ):
         self.title = title
         self.color = color
+        self.signed = signed
+        self.reference: float | None = None
         self.font = font
         self.small = small
         self.title_font = pygame.font.SysFont(None, round(screen_rect.height * 0.036), bold=True)
@@ -431,6 +445,7 @@ class HistoryChart:
 
     def set_data(
         self, points: Sequence[tuple], *, note: str = "", playable: int | None = None, iteration: int | None = None,
+        reference: float | None = None,
     ) -> None:
         """The results, their notes, the selected pilot's iteration and the
         ship's current iteration, where the iterations end."""
@@ -439,6 +454,7 @@ class HistoryChart:
         self.note = note
         self.playable = playable
         self.iteration = iteration
+        self.reference = reference
         self._update_zoom_levels()
 
     def close(self) -> None:
@@ -573,10 +589,13 @@ class HistoryChart:
         def x_at(iteration):
             return left + iteration * scale
 
-        key = (self.points, plot.height, self.playable)
+        key = (self.points, plot.height, self.playable, self.reference)
         if self._values is None or self._values[0] != key:
             reach = lambda point: dot_reach(point[0] == self.playable)  # noqa: E731
-            self._values = key, fitted_value_range(self.points, plot.height, reach)
+            values = self.points
+            if self.reference is not None:
+                values += ((None, self.reference),)
+            self._values = key, fitted_value_range(values, plot.height, reach)
         y_low, y_high, self.value_step = self._values[1]
 
         def y_at(value):
@@ -602,18 +621,24 @@ class HistoryChart:
                 best, nearest = point, distance
         return best
 
+    def _value(self, value: float) -> str:
+        return f"{value:+.2f}" if self.signed else f"{value:.2f}"
+
     def summary(self) -> str:
         """The latest result, and the pilot the game flies."""
 
         if not self.points:
             return ""
         latest = self.points[-1]
-        text = f"Latest {latest[1]:+.2f}"
+        text = f"Latest {self._value(latest[1])}"
         if len(latest) > 2:
             text += f" ±{latest[2]:.2f}"
         text += f" at iteration {latest[0]}"
-        if self._selected() is not None:
+        selected = self._selected()
+        if selected is not None:
             text += f"   ·   {PLAYABLE_LABEL}: iteration {self.playable}"
+            if not self.signed:
+                text += f" ({self._value(selected[1])})"
         return text
 
     def _selected(self) -> tuple | None:
@@ -652,7 +677,7 @@ class HistoryChart:
         middle."""
 
         plot = self.plot
-        key = (tuple(plot), self.points, self.playable, self.zoom, self.start, self._end(), radius, border, line)
+        key = (tuple(plot), self.points, self.playable, self.reference, self.zoom, self.start, self._end(), radius, border, line)
         if self._marks is None or self._marks[0] != key:
             reach = X_PAD + 2
             left, right = -reach, plot.width + reach
@@ -719,7 +744,8 @@ class HistoryChart:
         for value in majors:
             y = round(y_at(value))
             pygame.draw.line(lines, MAJOR_COLOR, (0, y - plot.y), (plot.width, y - plot.y), 1)
-            self._text(surface, self.small, _format_value(value), ui.LIGHT_GREY, midright=(plot.x - 10, y))
+            label = _format_value(value) if self.signed else self._value(value)
+            self._text(surface, self.small, label, ui.LIGHT_GREY, midright=(plot.x - 10, y))
         surface.blit(lines, plot.topleft)
 
     def _draw_iterations(self, surface, x_low, x_high, x_at):
@@ -766,8 +792,11 @@ class HistoryChart:
         plot = self.plot
         pygame.draw.rect(surface, PLOT_COLOR, plot)
         self._draw_value_lines(surface, y_low, y_high, y_at)
-        zero = round(y_at(0.0))
-        pygame.draw.line(surface, ZERO_COLOR, (plot.x, zero), (plot.right - 1, zero), ZERO_WIDTH)
+        if self.reference is not None:
+            _reference_line(surface, plot.left, plot.right, round(y_at(self.reference)))
+        elif self.signed:
+            y = round(y_at(0.0))
+            pygame.draw.line(surface, ZERO_COLOR, (plot.x, y), (plot.right - 1, y), ZERO_WIDTH)
         self._draw_iterations(surface, x_low, x_high, x_at)
         label = pygame.transform.rotate(self.small.render(self.value_label, True, ui.LIGHT_GREY), 90)
         surface.blit(label, label.get_rect(midleft=(self.rect.x + PAD - 6, plot.centery)))
@@ -800,18 +829,24 @@ class HistoryChart:
             ui.draw_tooltip(surface, self.small, self.point_text(hovered), mouse, anchor)
 
     def _draw_key(self, surface):
-        """The selected pilot's disc and dot, named, at the bottom left."""
+        """Show each available legend entry independently of the other."""
 
-        if self._selected() is None:
-            return
         middle = self.close_button.rect.centery
-        disc = sum(selected_size(DOT_RADIUS, DOT_BORDER))
-        left = self.rect.x + PAD + disc
-        self._selected_dot(surface, (left, middle), DOT_RADIUS, DOT_BORDER, DOT_COLOR)
-        self._text(surface, self.small, PLAYABLE_LABEL, ui.LIGHT_GREY, midleft=(left + disc + 8, middle))
+        left = self.rect.x + PAD
+        if self._selected() is not None:
+            disc = sum(selected_size(DOT_RADIUS, DOT_BORDER))
+            self._selected_dot(surface, (left + disc, middle), DOT_RADIUS, DOT_BORDER, DOT_COLOR)
+            left += 2 * disc + 8
+            self._text(surface, self.small, PLAYABLE_LABEL, ui.LIGHT_GREY, midleft=(left, middle))
+            left += self.small.size(PLAYABLE_LABEL)[0] + PAD
+        if self.reference is not None:
+            end = left + 2 * REFERENCE_DASH + REFERENCE_GAP
+            _reference_line(surface, left, end, middle)
+            label = f"Coded Pilot ({self.reference:.2f})"
+            self._text(surface, self.small, label, ui.LIGHT_GREY, midleft=(end + 8, middle))
 
     def point_text(self, point) -> str:
-        text = f"Iteration {point[0]}: {point[1]:+.2f}"
+        text = f"Iteration {point[0]}: {self._value(point[1])}"
         if len(point) > 2:
             text += f" ±{point[2]:.2f}"
         if self.playable is not None and point[0] == self.playable:

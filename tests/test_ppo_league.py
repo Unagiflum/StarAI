@@ -757,8 +757,10 @@ class BaselineCheckStoreTests(unittest.TestCase):
                 self.assertEqual(self.check(FakeWorkers(), ship="Vux")[1], fights)
                 self.assertFalse((self.store / "Vux.json").exists())
 
-            # The packaged game can't change under a running process.
+            # This simulated bundle comes from the same "loaded" source,
+            # independent of any local release manifest.
             with mock.patch.object(trainer, "_game_files_stamp", return_value=("edited",)), \
+                    mock.patch.object(trainer, "_bundled_source_fingerprint", return_value="loaded"), \
                     mock.patch.object(trainer.sys, "frozen", True, create=True):
                 self.assertFalse(trainer.game_changed())
                 self.assertEqual(self.check(FakeWorkers())[1], 0)

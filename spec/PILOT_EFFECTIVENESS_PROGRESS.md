@@ -16,6 +16,32 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | [High-speed openings](#high-speed-openings) | Implemented | 20.11% of 10,000 eligible draws, forced openings checked across all 25 hulls |
 | [Warp-in gate](#warp-in-gate) | **Passed** | Reveal at 22, activation at 35 in all four modes |
 
+## 2026-12-13 training results
+
+Stage 4 now shows **Harm Dealt** and **Net vs. Pool** in equal-width
+columns. Review removed the separate gain column and chart since Harm
+Dealt already shows the coded reference. Its dashed orange line sits
+behind the trainee's history, 95% margins and selected pilot marker.
+The legend identifies the coded pilot and gives its mean, even when
+the selected marker is unavailable. The trainer retains paired gains
+and margins for diagnostics and release checks.
+
+The pool chart keeps the latest panel's net measure without a margin.
+Colour follows the central value in both columns. Local training logs
+showed peak magnitudes of 2.153 and 2.138. Full colour at 2.5 and 2.25 gives
+each measure room to grow. Table counts now use a shared font and field
+widths per column, including totals.
+
+Old compact histories can show the latest mean and a selected mean
+with a matching check. On the next save the trainer recovers earlier
+means and margins from recorded deployment outputs. The display adds
+no fights and leaves training, selection and release rules unchanged.
+
+The initial implementation passed the 1,871-test source suite. After
+review, all 174 focused tests passed, including dash spacing, drawing
+order, legend labels and column sizing. Verified the table and chart
+at 1536 × 960.
+
 ## 2026-12-12 implementation
 
 1. The shared harm tracker reverses attributable crew credit on recovery.

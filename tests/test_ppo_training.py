@@ -646,6 +646,67 @@ class UserPilotTests(unittest.TestCase):
         self.assertEqual(progress.older_panels, 1)
         self.assertEqual(progress.playable_iteration, 20)
 
+    def test_dealt_history_recovers_absolute_margins_from_prior_fights(self):
+        from src.persistence import read_json
+        from src.training.harm import HARM_VERSION
+        from src.training.ppo import trainer
+        from src.training.ppo.schedule import read_progress
+
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        pilot = random_pilot(width=8)
+        check = {
+            "iteration": 0, "harm": HARM_VERSION, "fingerprint": trainer.evaluation_fingerprint("Yehat"),
+            "outputs": [1.0, 3.0], "pilot": {"dealt": 2.0}, "baseline": {"dealt": 1.5},
+            "dealt_difference": 0.5, "dealt_half_width": 0.1,
+        }
+        latest = dict(check, iteration=10, outputs=[1.0, 2.0], pilot={"dealt": 1.5}, dealt_difference=0.0)
+        training.state.update(stage=trainer.STAGE_PPO, iteration=12, evaluations=[check, latest])
+        training.consider_playable(check, pilot)
+        training._save(pilot, note="test")
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertEqual((progress.checked_iteration, progress.playable_iteration), (10, 0))
+        self.assertEqual((progress.dealt_mean, progress.coded_mean, progress.playable_mean), (1.5, 1.5, 2.0))
+        self.assertEqual([point[:2] for point in progress.dealt_history], [(0, 2.0), (10, 1.5)])
+        self.assertAlmostEqual(progress.dealt_history[0][2], 1.96)
+        self.assertAlmostEqual(progress.dealt_history[1][2], 0.98)
+        self.assertEqual(progress.check_history, ((0, 0.5, 0.1), (10, 0.0, 0.1)))
+
+        # Legacy compact histories have only differences. Recover known
+        # means without pretending the paired margins apply to them.
+        metadata = read_json(training.metadata_path)
+        saved = metadata["training"]
+        for entry in [*saved["history"]["checks"], saved["latest_evaluation"], saved["playable"]]:
+            self.assertNotIn("outputs", entry)
+            entry.pop("dealt_mean", None)
+            entry.pop("dealt_mean_half_width", None)
+        atomic_write_json(training.metadata_path, metadata)
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertEqual(progress.dealt_history, ((0, 2.0), (10, 1.5)))
+        saved["playable"]["fingerprint"] = "different"
+        atomic_write_json(training.metadata_path, metadata)
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).dealt_history, ((10, 1.5),))
+        saved["latest_evaluation"]["harm"] = HARM_VERSION - 1
+        atomic_write_json(training.metadata_path, metadata)
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertIsNone(progress.dealt_mean)
+        self.assertIsNone(progress.coded_mean)
+        self.assertEqual(progress.dealt_history, ())
+
+    def test_rechecked_selected_pilot_uses_its_new_score_in_history(self):
+        from src.training.harm import HARM_VERSION
+        from src.training.ppo.trainer import result_history
+
+        old = dict(iteration=10, harm=HARM_VERSION, outputs=[1.0, 2.0], dealt_difference=0.5, dealt_half_width=0.1)
+        latest = dict(old, iteration=20, outputs=[1.0, 1.0], dealt_difference=0.0)
+        selected = dict(old, outputs=[1.5, 2.0], dealt_difference=0.75, dealt_half_width=0.2)
+        rows = result_history([old, latest], [], champion=selected)["checks"]
+        self.assertEqual([row["iteration"] for row in rows], [10, 20])
+        self.assertEqual(rows[0]["dealt_mean"], 1.75)
+        self.assertAlmostEqual(rows[0]["dealt_mean_half_width"], 0.49)
+        self.assertEqual((rows[0]["dealt_difference"], rows[0]["dealt_half_width"]), (0.75, 0.2))
+        self.assertEqual(old["outputs"], [1.0, 2.0])
+
     def test_install_widens_a_schema_13_pilot_with_zero_weights(self):
         from src.training.model_loader import load_inference_model
         from src.training.ppo import trainer
