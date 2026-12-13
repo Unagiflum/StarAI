@@ -64,7 +64,7 @@ def net_harm(totals) -> float:
 
 
 def with_training_delays(match: arena.ArenaMatch) -> arena.ArenaMatch:
-    """``match`` with each side's perception delay drawn from its seed."""
+    """Apply the training opening distribution and seeded perception delays."""
 
     rng = random.Random(f"delays|{arena._battle_key(match)}")
     low, high = DELAY_RANGE
@@ -72,6 +72,7 @@ def with_training_delays(match: arena.ArenaMatch) -> arena.ArenaMatch:
         match,
         ship_perception_delay=rng.randint(low, high),
         opponent_perception_delay=rng.randint(low, high),
+        speed_start="training",
     )
 
 
@@ -80,6 +81,7 @@ def with_evaluation_delays(match: arena.ArenaMatch) -> arena.ArenaMatch:
         match,
         ship_perception_delay=EVALUATION_DELAY,
         opponent_perception_delay=EVALUATION_DELAY,
+        speed_start="standard",
     )
 
 

@@ -78,7 +78,7 @@ class FixedCameraTarget:
 
 @dataclass
 class EntryState:
-    started_frame: int
+    started_frames: dict[object, int]
     entering_ships: tuple
     arrival_targets: dict
     camera_targets: tuple
@@ -88,6 +88,17 @@ class EntryState:
     silhouette_cache: dict = field(default_factory=dict, repr=False)
     scaled_silhouette_cache: dict = field(default_factory=dict, repr=False)
 
+    @property
+    def started_frame(self):
+        return min(self.started_frames.values())
+
+
+def _camera_targets(player1, player2, arrivals):
+    return tuple(
+        FixedCameraTarget(arrivals[ship]) if ship in arrivals else ship
+        for ship in (player1, player2)
+    )
+
 
 def start_entry(
     entering_ships,
@@ -96,12 +107,14 @@ def start_entry(
     frame_id,
     *,
     trail_styles=None,
+    previous=None,
 ):
     entering_ships = tuple(entering_ships)
     if not entering_ships:
-        return None
+        return previous
 
     entering_set = set(entering_ships)
+    started_frames = {ship: frame_id for ship in entering_ships}
     trail_styles = {
         ship: style
         for ship, style in (trail_styles or {}).items()
@@ -114,41 +127,71 @@ def start_entry(
     for ship in entering_ships:
         ship.trackable = False
         ship.entry_frames_left = entry_duration_frames()
-    camera_targets = tuple(
-        FixedCameraTarget(arrival_targets[ship]) if ship in entering_set else ship
-        for ship in (player1, player2)
-    )
+    if previous is not None:
+        # A survivor can die while its opponent is still materializing.
+        entering_ships = previous.entering_ships + entering_ships
+        started_frames.update(previous.started_frames)
+        arrival_targets.update(previous.arrival_targets)
+        trackable_states.update(previous.trackable_states)
+        trail_styles.update(previous.trail_styles)
     return EntryState(
-        started_frame=frame_id,
+        started_frames=started_frames,
         entering_ships=entering_ships,
         arrival_targets=arrival_targets,
-        camera_targets=camera_targets,
+        camera_targets=_camera_targets(player1, player2, arrival_targets),
         trackable_states=trackable_states,
         trail_styles=trail_styles,
     )
 
 
-def finish_entry(entry):
-    for ship, trackable in entry.trackable_states.items():
-        ship.trackable = trackable
+def finish_entry(entry, ships=None):
+    if ships is None:
+        ships = entry.entering_ships
+    for ship in ships:
+        ship.trackable = entry.trackable_states[ship]
         ship.entry_frames_left = 0
+
+
+def advance_entry(entry, frame_id, player1, player2):
+    """Return the remaining trails and the ships that just materialized."""
+    finished = []
+    for ship in entry.entering_ships:
+        elapsed = frame_id - entry.started_frames[ship]
+        ship.entry_frames_left = max(0, entry_duration_frames() - elapsed)
+        if not ship.entry_frames_left:
+            finished.append(ship)
+    if not finished:
+        return entry, finished
+    finish_entry(entry, finished)
+    if len(finished) == len(entry.entering_ships):
+        return None, finished
+    for ship in finished:
+        del entry.started_frames[ship]
+        del entry.arrival_targets[ship]
+        del entry.trackable_states[ship]
+        entry.trail_styles.pop(ship, None)
+    entry.entering_ships = tuple(entry.started_frames)
+    entry.camera_targets = _camera_targets(player1, player2, entry.arrival_targets)
+    return entry, finished
 
 
 def entry_duration_frames():
     return (
         (const.ENTRY_TRAIL_SILHOUETTES - 1) * const.ENTRY_TRAIL_STAGGER_FRAMES
-        + const.ENTRY_TRAIL_FADE_FRAMES
-        + 1
+        + const.ENTRY_REVEAL_FRAMES_LEFT
     )
 
 
 def entry_complete(entry, frame_id):
-    return frame_id - entry.started_frame >= entry_duration_frames()
+    return all(
+        frame_id - start >= entry_duration_frames()
+        for start in entry.started_frames.values()
+    )
 
 
 def visible_silhouettes(entry, ship, frame_id):
     visible = []
-    elapsed = frame_id - entry.started_frame
+    elapsed = frame_id - entry.started_frames[ship]
     style = entry.trail_styles.get(ship, STANDARD_ENTRY_TRAIL)
     lines = silhouette_lines(ship, style, entry.arrival_targets[ship])
     for index in range(const.ENTRY_TRAIL_SILHOUETTES):

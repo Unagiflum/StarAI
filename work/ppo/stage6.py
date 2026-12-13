@@ -86,15 +86,15 @@ def prepare(pool, directory, ship):
         training.close()
 
 
-def batches(ship, policies, pace):
-    """Share flights only if both the policy and the recorded cost agree."""
+def batches(ship, policies, pace, opponents):
+    """Share flights only when the policy, cost and entire opponent draw agree."""
     groups = defaultdict(list)
     for name, policy in policies.items():
-        groups[policy.matchup_key(ship), pace[name]].append(name)
+        groups[policy.matchup_key(ship), pace[name], opponents[name]].append(name)
     return list(groups.values())
 
 
-def train(pool, directory, ship, initial, device, *, run=None, parent=None):
+def train(pool, directory, ship, initial, device, *, run=None, parent=None, opponents_for=None):
     torch = torch_backend.require_torch()
     copy = trainer.pilot_from_arrays(initial["copy"])
     run = manifest(ship) if run is None else run
@@ -125,17 +125,26 @@ def train(pool, directory, ship, initial, device, *, run=None, parent=None):
         seed = rollout.stable_seed("stage6", ship, schedule[i])
         record = dict(iteration=i + 1, minibatch_seed=seed, batches=[], updates={})
         policies = {name: model.pilot() for name, model in models.items()}
-        for names in batches(ship, policies, pace):
+        opponents = {
+            name: tuple(opponents_for(name, matches)) if opponents_for else (rollout.BASELINE,) * len(matches)
+            for name in policies
+        }
+        for names in batches(ship, policies, pace, opponents):
             began = time.monotonic()
+            draw = opponents[names[0]]
             # Workers cache by filename. Never reuse a path for a different policy.
             with TemporaryDirectory(dir=directory) as work:
                 policy = Path(work) / "policy.npz"
                 policies[names[0]].save(policy)
-                jobs = [rollout.RolloutJob(m, str(policy), pace=pace[names[0]], record_taken=True)
-                        for m in matches]
+                jobs = [rollout.RolloutJob(m, str(policy), opponent=opp, pace=pace[names[0]],
+                                           record_taken=True)
+                        for m, opp in zip(matches, draw, strict=True)]
                 fights = list(pool.map(rollout.rollout, jobs))
             elapsed = time.monotonic() - began
-            record["batches"].append(dict(trials=names, seconds=elapsed, fights=len(fights)))
+            batch = dict(trials=names, seconds=elapsed, fights=len(fights))
+            if opponents_for:
+                batch["opponent_keys"] = [Path(o.pilot_path).stem if o.pilot_path else "coded" for o in draw]
+            record["batches"].append(batch)
             for name in names:
                 began = time.monotonic()
                 generator = torch.Generator(device=device).manual_seed(seed)

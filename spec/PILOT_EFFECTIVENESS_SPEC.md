@@ -6,9 +6,14 @@ supersedes the named earlier requirements as it lands. Entries marked as
 experiments require evidence before changing defaults. Do not delete saved
 pilots or start the fleet training run as part of these changes.
 
-**Current priority, 2026-12-13.** Keep the coded teachers at
-`0c9ab155` for stage 6. The [first neural trials](PILOT_EFFECTIVENESS_PROGRESS.md#decision-after-the-screen)
-support continued PPO experiments on selected ships.
+**Training gate passed, 2026-12-13.** The Umgah and Yehat
+[transfer experiment](#transfer-to-unseen-pilots) finished under the
+earlier entry rules. The [warp-in gate](#warp-in-gate) applies to both
+single-ship experiments and fleet training. See the
+[verification record](PILOT_EFFECTIVENESS_PROGRESS.md#warp-in-gate)
+before starting new runs.
+
+Keep the coded teachers at `0c9ab155` for the current experiment.
 The last three stage 5 changes gained 0.00112 mean harm across the
 fleet at 100 s, with a paired 95% interval of [−0.00010, +0.00234].
 The [remaining cases](PILOT_EFFECTIVENESS_PROGRESS.md#which-weaknesses-repeated)
@@ -125,8 +130,9 @@ opponent rosters before the first flight. Allow archived pilot folders,
 record each fallback to coded and refuse missing candidates. Pair the
 starting geometry, delays, impairments, initial opponent and order of
 successors. Vary geometry with the arena seed. Only an ordinary replacement
-advances the roster. Rotate through all types before repeating. Leave
-the standard fixed-opponent evaluation and training respawns unchanged.
+advances the roster. Rotate through all types before repeating. The
+challenge changes the successor order only. Apply the same
+[warp-in rules](#warp-in-gate) to fixed and rotating replacements.
 Report results by roster, starting profile and first opponent. Group
 repeated comparisons on the same starts when estimating uncertainty.
 
@@ -288,14 +294,86 @@ Keep all training settings fixed. This checks whether continued
 training closes the observed gap to older pilots at similar iteration
 counts. The training histories and opponent pools still differ.
 
+### Transfer to unseen pilots
+
+Umgah improved on both panels through 100, while Yehat's gains
+from 30 to 60 were clear only on fixed starts. Repeat PPO on both
+ships from their original iteration-zero copies and critics. Use a
+new training seed block. Give both branches the same starts, delays,
+minibatch seeds, budget and standard learning settings. Compare
+coded-only training with a fixed mix of half coded and half learned
+opponents. For each opposing ship, freeze three recent main pilots
+whose weights differ from all evaluation pilots. Sample their actions
+as in ordinary pool training. Keep the training mix balanced across
+opponents, independent of the evolving scores.
+
+Queue both ships through 60, then both through 100. Use fresh fixed
+and rotating panels at each checkpoint. Measure transfer primarily
+by paired lasting harm against the frozen User roster, which has a
+learned pilot for all 25 ships. Report coded and Default rotations
+separately since some Default slots fall back to coded pilots.
+Group repeated opening geometry for intervals. Compare with coded
+and installed pilots and check for fixed regressions and early empty
+losses. At 100 also fly the saved iteration-60 pilots on the new
+starts. The first check is informational. Keep release seeds and
+installed pilots intact.
+
+### High-speed openings
+
+Treat arena openings as samples of combat already in progress. To give
+pilots practice using and countering momentum, draw a fast start in 20%
+of eligible copy and PPO training fights. Choose one eligible side
+uniformly, giving each side 10% when both qualify. Exclude non-inertial
+ships and stationary Vux close starts. Use an independent seeded stream
+so ordinary placement, headings and the other ship's velocity stay paired.
+
+- Keep the random travel direction independent of facing. Draw speed
+  uniformly from 1.10 to 1.75 times normal max thrust, capped at the
+  gravity-whip limit of 72.
+- For Thraddash use the A2 thrust rating (72) and for Druuge use the A1
+  recoil rating (96), even above the gravity-whip limit. This changes
+  initial conditions only. Ordinary thrust and ability physics stay intact.
+- Keep the standard opening distribution for fixed and rotating benchmarks.
+  Allow separate challenge runs forcing either eligible side to start fast.
+- Fresh arrivals use their normal game entry velocity. Survivors retain
+  their momentum. This supersedes random velocity on arena replacements.
+
+### Warp-in gate
+
+Previously the surviving AI in Fight mode could read an untrackable
+entrant's arrival point as soon as entry began. Ordinary arena
+replacements skipped the trail. This gave the survivor different
+information and preparation time depending on the mode.
+
+Keep the following behavior covered before new training runs.
+
+- Use the same reveal and activation timing in Fight mode, training,
+  fixed evaluations and rotating evaluations. Apply it to ordinary
+  replacements and Pkunk rebirth, including headless simulations.
+  Keep an off-screen replacement hidden throughout any prior wait.
+- Until the trail first shows a silhouette at the final arrival point,
+  neither coded nor neural pilots may read that point directly or
+  infer it from privileged inputs such as enemy distance, bearing
+  or relative position. Use the same simulation frame for the reveal
+  without a display. Preserve the survivor's ability to maneuver and
+  fire, including anticipation from cues available to a human player.
+- Keep the entrant protected, untrackable and unable to act until
+  materialization. Preserve held human controls and discard entry taps.
+- Count from the start of each trail. Reveal at elapsed frame 22 and
+  activate at 35 with the current animation. A second entry must not
+  reset the first. Keep the arena's off-screen wait before the trail.
+
+Mark the gate as passed only after source regression tests pass and the
+[progress log](PILOT_EFFECTIVENESS_PROGRESS.md#warp-in-gate) records
+the evidence. Compare two otherwise identical starts with different
+hidden destinations. Check coded and neural inputs for leaks before the
+reveal, then verify the reveal frame, first actionable frame and first
+possible hit across modes. Cover both player slots, simultaneous entry,
+ordinary replacement and Pkunk rebirth. Keep results measured under
+the old entry rules separate from post-fix comparisons.
+
 ### Further experiments
 
-- Keep the PPO training recipe as control. Umgah improved on both
-  panels through 100, while Yehat's gains from 30 to 60 were clear
-  only on fixed starts. Repeat with independent training seeds.
-  Compare coded-only training against a mix of coded and frozen
-  learned opponents on matched starts. Reserve other pilots for
-  evaluation to test transfer.
 - The reduced quiet cost gave mixed results. Test zero quiet cost
   separately. Test whether discounting future gains after a long stall
   works better than a continuing penalty. Avoid paying

@@ -10,7 +10,6 @@ from src.Objects.Ships.ability import Ability
 from src.Objects.Space.space_obj import Asteroid, Planet
 from src.Objects.object import ThrustMarker
 from src.Battle.battle_init import (
-    apply_training_starting_velocities,
     apply_vux_starting_conditions,
     get_training_spawn_position,
     initialize_battle,
@@ -19,8 +18,7 @@ from src.Battle.collisions import CollisionMetrics, handle_collisions
 from src.Battle.battle_draw import DisplayStarField, HudBadge, draw_battle
 from src.Battle.battle_entry import (
     EntryState,
-    entry_complete,
-    finish_entry,
+    advance_entry,
     start_entry,
 )
 from src.Battle import battle_aftermath
@@ -319,6 +317,8 @@ class BattleSimulation:
         # training loops switch it on with enable_training_rebirth().
         self.training_rebirth_enabled = False
         self._training_pending_rebirths: dict = {}
+        self._entry_satellites = {}
+        self.training_spawn_initialized = False
         if getattr(self, "training_mode", False):
             self._prepare_training_spawn(self.player1)
             self._prepare_training_spawn(self.player2)
@@ -331,7 +331,6 @@ class BattleSimulation:
         self.frame_id = 0
         self.world.frame_id = self.frame_id
         self.aftermath: battle_aftermath.AftermathState | None = None
-        self.entry_animations_enabled = screen is not None
         self.entry: EntryState | None = (
             start_entry(
                 (self.player1, self.player2),
@@ -339,7 +338,7 @@ class BattleSimulation:
                 self.player2,
                 self.frame_id,
             )
-            if self.entry_animations_enabled
+            if screen is not None and not self.training_mode
             else None
         )
         self.needs_selection = False
@@ -471,10 +470,18 @@ class BattleSimulation:
                     if hasattr(ship, "newly_pressed_controls"):
                         ship.newly_pressed_controls.clear()
                         ship.released_controls.clear()
-                    ship.entry_frames_left = max(0, ship.entry_frames_left - 1)
-                if entry_complete(entry, self.frame_id):
-                    finish_entry(entry)
-                    self.entry = None
+            # Aftermath can start another trail on the same frame.
+            if getattr(self, "entry", None) is not None:
+                self.entry, finished = advance_entry(
+                    self.entry, self.frame_id, self.player1, self.player2
+                )
+                if getattr(self, "_entry_satellites", None):
+                    for ship in finished:
+                        satellites = self._entry_satellites.pop(ship, ())
+                        # The other side may also have been replaced since spawn.
+                        for satellite in satellites:
+                            satellite.opponent = ship.opponent
+                        self.world.add_all(satellites)
 
         return self.state()
 
@@ -574,6 +581,9 @@ class BattleSimulation:
         projectiles = frame_snapshot.tracked_projectiles
         asteroids = frame_snapshot.asteroids
         ships = frame_snapshot.ships
+        if getattr(self, "entry", None):
+            # A hidden hull must not block an asteroid's animation.
+            ships = [ship for ship in ships if ship not in self.entry.entering_ships]
         tracked_objects = frame_snapshot.tracked_objects
         players = {obj.player for obj in tracked_objects}
         projectiles_by_player = {
@@ -619,13 +629,15 @@ class BattleSimulation:
                 self._restore_training_opponent(completed=False)
             if permanent:
                 self._start_training_deaths(permanent)
-                self._respawn_training_ships(permanent)
+                replacements = self._respawn_training_ships(permanent)
                 if (
                     tuple(sorted(ship.player for ship in permanent)) == (2,)
                     and self.player1.currently_alive
                     and self.player1.current_hp > 0
                 ):
                     self._suspend_training_opponent()
+                else:
+                    self._begin_entry(replacements)
             else:
                 self._complete_training_post_death_if_ready()
             self._advance_training_rebirths()
@@ -688,7 +700,14 @@ class BattleSimulation:
         spawn_satellites = getattr(ship, "spawn_satellites", None)
         if spawn_satellites is not None:
             spawn_satellites(rng=self.rng, randomized_health=True)
-            self.world.add_all(ship.drain_spawned_objects())
+            self._add_training_satellites(ship, ship.drain_spawned_objects())
+
+    def _add_training_satellites(self, ship, satellites):
+        # Satellites would reveal the destination and fire during the trail.
+        if self.training_spawn_initialized:
+            self._entry_satellites[ship] = satellites
+        else:
+            self.world.add_all(satellites)
 
     def _start_training_deaths(self, dead_ships):
         for ship in dead_ships:
@@ -828,6 +847,7 @@ class BattleSimulation:
         self._training_suspended_opponent_objects = ()
         self._training_opponent_absent_until_frame = None
         self.training_post_death_completed = bool(completed)
+        self._begin_entry((opponent,))
 
     @staticmethod
     def _root_owner(obj):
@@ -904,18 +924,13 @@ class BattleSimulation:
         self.player1.opponent = self.player2
         self.player2.opponent = self.player1
 
-        close_start_vux = apply_vux_starting_conditions(
+        apply_vux_starting_conditions(
             self.player1,
             self.player2,
             preserved_ships=living_ships,
             rng=self.rng,
             arena_objects=[*ship_spawn_obstacles(self.world), *replacements],
             training_close_start_chance=const.TRAINING_VUX_CLOSE_START_CHANCE,
-        )
-        apply_training_starting_velocities(
-            replacements,
-            rng=self.rng,
-            stationary_ships=close_start_vux,
         )
 
         for ship in replacements:
@@ -926,6 +941,7 @@ class BattleSimulation:
         reset_key_states(self.key_states)
         self.training_episode_kills = tuple(sorted(credited_killers))
         self.training_episode_deaths = dead_players
+        return replacements
 
     @staticmethod
     def _attempt_rebirth(ship):
@@ -1001,24 +1017,17 @@ class BattleSimulation:
             reset_ship_controls(ship)
             self._release_player_keys(ship.player)
 
-        entering_ships = list(ships)
         trail_styles = {ship: ship.rebirth_entry_trail_style() for ship in ships}
-        if self.entry is not None:
-            entering_ships = [
-                *self.entry.entering_ships,
-                *entering_ships,
-            ]
-            trail_styles = {
-                **self.entry.trail_styles,
-                **trail_styles,
-            }
-            finish_entry(self.entry)
+        self._begin_entry(ships, trail_styles=trail_styles)
+
+    def _begin_entry(self, ships, *, trail_styles=None):
         self.entry = start_entry(
-            tuple(dict.fromkeys(entering_ships)),
+            ships,
             self.player1,
             self.player2,
             self.frame_id,
             trail_styles=trail_styles,
+            previous=self.entry,
         )
 
     def _release_player_keys(self, player):
@@ -1060,16 +1069,7 @@ class BattleSimulation:
         reset_ship_controls(self.player2)
         self.aftermath = None
         self.needs_selection = False
-        self.entry = (
-            start_entry(
-                entering_ships,
-                self.player1,
-                self.player2,
-                self.frame_id,
-            )
-            if self.entry_animations_enabled
-            else None
-        )
+        self._begin_entry(entering_ships)
         self.audio.start_battle_music()
         return entering_ships
 

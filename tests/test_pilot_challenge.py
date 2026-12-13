@@ -49,7 +49,7 @@ class ChallengeTests(unittest.TestCase):
                 seen.append((sim.player1, sim.player2.name, sim.player2.limpets_attached))
                 sim.player2.current_hp = 0
 
-        arena.run_match(match, frames=300, opponent_factory=factory, on_step=step,
+        arena.run_match(match, frames=350, opponent_factory=factory, on_step=step,
                         stop=lambda: len(opponents) >= 4)
         self.assertEqual(opponents, ["Vux", "Chmmr", "Druuge", "Vux"])
         self.assertTrue(all(p is seen[0][0] and n == 2 for p, _, n in seen))

@@ -47,6 +47,7 @@ class VuxA2(Ability):
             opponent is not None
             and getattr(opponent, "currently_alive", True)
             and getattr(opponent, "current_hp", 1) > 0
+            and not getattr(opponent, "entry_frames_left", 0)
             and not getattr(opponent, "cloaked", False)
         )
         if has_valid_target:

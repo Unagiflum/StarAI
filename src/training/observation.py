@@ -295,7 +295,10 @@ def encode_observation(
         game_objects,
     )
     context = _context_for_viewer(context, self_ship, enemy_ship, frame_id=frame_id)
-    observed_enemy = enemy_ship if _object_alive(enemy_ship) else None
+    # Hide the whole target until its first silhouette at the destination.
+    # This also masks our own bearing to it and the relative object slot.
+    hidden = getattr(enemy_ship, "entry_frames_left", 0) > const.ENTRY_REVEAL_FRAMES_LEFT
+    observed_enemy = enemy_ship if not hidden and _object_alive(enemy_ship) else None
     enemy_type_index = _SHIP_TYPE_INDEX.get(getattr(observed_enemy, "name", None))
     if enemy_type_index is not None:
         values[enemy_type_index] = 1.0

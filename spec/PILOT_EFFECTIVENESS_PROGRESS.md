@@ -12,7 +12,9 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | 5. Observable history and tactics | Broad tuning paused | Keep schema 15 and confirmed changes. Use the [fleet reassessment](#continuous-fleet-assessment) to diagnose failures after PPO |
 | 5a. Gravity assists for long-range ships | Evaluated | Keep current passes. Adopt the confirmed Mycon crossing against Yehat |
 | 5b. Defensive gravity assists | Evaluated | All 25 ships against fighters, limpets and DOGIs. Keep existing defences |
-| 6. Restart experiments | Initial screen complete, fleet paused | [Ten iterations](#ten-iteration-results), [30](#thirty-iteration-results), [60](#sixty-iteration-results) and [100](#umgah-at-100) |
+| 6. Restart experiments | [Opponent comparison complete](#transfer-results), fleet paused | [Ten iterations](#ten-iteration-results), [30](#thirty-iteration-results), [60](#sixty-iteration-results) and [100](#umgah-at-100) |
+| [High-speed openings](#high-speed-openings) | Implemented | 20.11% of 10,000 eligible draws, forced openings checked across all 25 hulls |
+| [Warp-in gate](#warp-in-gate) | **Passed** | Reveal at 22, activation at 35 in all four modes |
 
 ## 2026-12-12 implementation
 
@@ -1638,3 +1640,145 @@ coded and frozen learned opponents under the same training budget.
 Hold out a separate set of pilots and fresh starts to test whether
 that mix improves rotating performance, especially on Yehat. Check
 the fixed scores and early empty losses for regressions.
+
+### Transfer to unseen pilots
+
+Started 2026-12-13 at 07:03 Mountain time on CUDA with 18 workers.
+Reference `274fbe4b`. Run or resume with
+`.\.venv\Scripts\python.exe -B -u -m work.ppo.stage6_transfer --workers 18`.
+The queue lives in `work/measurements/ppo/stage6/transfer/`. The
+`queue.json` file lists both ships to 60, then both to 100, Umgah
+first each time. Each stage trains both branches and evaluates them
+before advancing. A single lock guards the queue. Place a `PAUSE`
+file in the queue directory to stop between iterations or panels.
+Remove it before resuming. Both branches share one atomic checkpoint
+per ship and stage. A restart rechecks and reuses completed results.
+
+Restore the original iteration-zero policy, teacher, critic and empty
+optimizers for each ship. Compare the standard coded-only control with
+a 50/50 mix from the first iteration. Match training starts and
+minibatch seeds across the two branches, using 320000–320002 through
+320990–320992 in steps of ten. Retain all other standard settings.
+Per ship and iteration the control flies 300 coded opponents. For
+each opposing ship and seed, the mixed branch randomly assigns two
+of the four strength combinations to learned opponents. Each of three
+frozen main pilots per opponent flies twice per iteration. The stored
+`history.json` records every draw in match order. The two branches
+fly separately even during critic warmup.
+
+The 75 training snapshots in `pool/` exclude all 42 distinct learned
+pilots in the original frozen Default and User rosters. Different
+snapshots may share earlier training history. The primary comparison
+uses only the 25 User opponents. All are learned pilots. Default has
+seven coded fallbacks. Compare both branches with coded and installed
+pilots on 400 fixed and 450 rotating starts per policy, including
+150 User starts grouped by 50 opening geometries. Use 81000–81003
+and 81100–81101 at 60, then 82000–82003 and 82100–82101 at 100.
+At 100 also evaluate both iteration-60 pilots. Each stage saves
+`report.json` and `rotation.json`. The queue records the paired
+mixed-minus-control results for User, all rotations and fixed starts.
+
+Verified the original copies and the first 60 scheduled draws for
+both ships before launch. Reloaded Umgah's first saved checkpoint
+and confirmed 300 coded fights for control, 150 coded and 150 learned
+for mixed, 360,000 samples per branch, unchanged teachers, distinct
+critics and 352 critic optimizer steps per branch. All 12 Stage 6
+source tests passed, including the final comparison with both parents.
+
+### Transfer results
+
+Finished all four stages at 11:26 Mountain time on 2026-12-13, after
+4 h 23 min. These results use the **pre-fix warp-in rules**. The
+120,000 training fights supplied 144 million samples. Training took
+14,483 s, 8,000 fixed deployments 576 s and 9,000 rotating deployments
+712 s. Verified the training draws, minibatch seeds, history continuity
+and evaluation pilot keys. Recomputed 32 fixed comparisons and the
+paired harm intervals for 32 rotating comparisons overall and by roster.
+
+The primary result is mean lasting harm per deployment against the
+held-out User roster. Each row uses 150 matched starts grouped by
+50 opening geometries. Each checkpoint has fresh evaluation seeds.
+
+| Ship | Iteration | Coded-only training | Mixed training | Mixed minus coded-only, paired 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| Umgah | 60 | 0.158 | 0.108 | −0.050 [−0.123, +0.023] |
+| Yehat | 60 | 1.092 | 1.160 | +0.068 [−0.130, +0.266] |
+| Umgah | 100 | 0.213 | 0.187 | −0.026 [−0.093, +0.041] |
+| Yehat | 100 | 1.085 | 1.374 | +0.289 [+0.030, +0.548] |
+
+At iteration 100, the fixed panel included 400 starts and the full
+rotation included 450, including the 150 User starts above.
+
+| Ship and panel | Coded pilot | Installed pilot | Coded-only training | Mixed training |
+| --- | ---: | ---: | ---: | ---: |
+| Umgah fixed | 0.198 | 1.180 | 1.290 | 1.106 |
+| Umgah rotating | 0.081 | 0.300 | 0.314 | 0.275 |
+| Yehat fixed | 3.551 | 4.443 | 4.719 | 4.529 |
+| Yehat rotating | 1.303 | 1.399 | 1.468 | 1.666 |
+
+Mixed Yehat gained 26.6% against the User roster and 0.198
+[0.044, 0.351] across all rotations over coded-only training.
+It also beat the installed pilot by 0.366 [0.151, 0.581] against
+User pilots. Fixed harm changed by −0.191 [−0.448, +0.067].
+Early losses without scoring rose from 7 to 21 of 400 fixed starts,
+up 3.5 percentage points [1.0, 6.0]. Five of those 21 were against
+Chenjesu. On User starts the counts fell from nine to five.
+
+Mixed Umgah lost 0.184 [0.025, 0.342] on fixed starts. It scored
+against Thraddash in four of 16 starts versus 13 for coded-only.
+The rotating difference was −0.039 [−0.101, +0.022]. Rechecking
+the coded-only 60 and 100 pilots on the same final starts confirmed
+the earlier late gain, +0.569 [0.430, 0.707] fixed and +0.131
+[0.070, 0.191] rotating.
+
+Keep both checkpoints for each ship. Favor coded-only training for
+Umgah and investigate mixed Yehat's early losses before promotion.
+One paired run per ship cannot settle a fleet-wide training mix.
+The intervals describe variation over starts within this run. No
+pilot was installed and no further training was queued.
+
+### High-speed openings
+
+Copy and PPO now share a seeded opening sampler. No training run was
+started. For 10,000 Earthling versus Spathi draws
+(both strong, seeds 0 through 9999), 1,032 selected the trainee, 979
+selected its opponent and 7,989 left both speeds unchanged. The tests
+check paired positions, hull headings, travel directions, the other
+ship's velocity and the battle random stream. A forced opening check
+covered all 25 hulls. Thraddash started at its A2 rating of 72 and
+Druuge at its A1 recoil rating of 96. Live thrust still applies the
+gravity-whip cap of 72 when computing the target velocity.
+
+Standard fixed and rotating openings keep their earlier distribution.
+For separate paired challenges, `python -m work.ppo.challenge` accepts
+`--high-speed ship` or `--high-speed opponent`. The report records
+the requested side and counts skipped pairs. Non-inertial ships and
+stationary Vux ambushes are ineligible. See `test_high_speed_openings.py`.
+
+### Warp-in gate
+
+**Passed on 2026-12-13.** All 46 focused tests passed, followed by
+all 1,868 tests in the full source suite (`python -B -m unittest discover -s tests`).
+The fix is based on `274fbe4b`, with game fingerprint
+`6622bcc717602d9aa947a407021ba55d576f9a096c92eb1cd375cdca7b9196fc`.
+Keep the completed transfer results above separate from new runs.
+The scoring, selection rules and installed pilots are unchanged.
+
+`test_warp_visibility.py` compares paired destinations in Fight mode,
+training, fixed evaluation and rotating evaluation for both slots,
+ordinary replacement and Pkunk rebirth. All 16 combinations use the
+same timeline, measured from each trail's start.
+
+| Elapsed frames | Verified behavior |
+| --- | --- |
+| 0–21 | Two different destinations give identical survivor observations. The coded and neural controllers receive the same masked inputs. |
+| 22–34 | The final silhouette first appears at 22. The survivor can now see the destination. The entrant remains untrackable, protected and unable to act. |
+| 35 | Materialization completes. The next decision can control the entrant. A projectile held at its position first hits on the step from 35 to 36. |
+
+An ordinary replacement for a defeated opponent still spends 72 frames
+off-screen before its trail when the trainee survives. A fresh ship
+uses its game entry velocity. The survivor retains momentum and can
+act throughout. Simultaneous and staggered arrivals keep independent
+clocks. Chmmr satellites wait for activation. Vux limpets cannot aim
+at the entrant, and asteroids ignore it until activation. The entry
+control tests cover held keys, discarded taps and survivor fire.

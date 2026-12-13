@@ -6,6 +6,12 @@ The [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) governs the
 staged scoring and evaluation changes. See [progress](PILOT_EFFECTIVENESS_PROGRESS.md)
 for the implemented stages and outstanding training trials.
 
+The [warp-in gate](PILOT_EFFECTIVENESS_SPEC.md#warp-in-gate) requires
+consistent arrival visibility and protection in Fight mode, training
+and evaluations. It [passed on 2026-12-13](PILOT_EFFECTIVENESS_PROGRESS.md#warp-in-gate).
+Keep results from the completed Umgah and Yehat
+transfer experiment separate from runs under the new entry rules.
+
 The December 12 follow-up in BATTLE_AND_TRAINING_REVIEW_SPEC.md tracks
 corrections and the corresponding verification by step. The implementation
 notes under each decision below describe the current behavior.
@@ -195,9 +201,12 @@ The prototype's values:
 How the fights become training samples (decided 2026-12-05, after a review of
 the first run):
 
-- A decision is recorded whenever the battle flies the pilot's ship: it is
-  alive and neither entering nor awaiting rebirth. While an opposing Pkunk
-  re-enters, the battle still takes the survivor's controls, so those
+- Copy and PPO sample [high-speed openings](PILOT_EFFECTIVENESS_SPEC.md#high-speed-openings)
+  for practice on both sides of a fast encounter. Standard evaluation
+  openings stay unchanged for comparison.
+- A decision is recorded whenever the battle flies the pilot's ship. It is
+  alive and neither entering nor awaiting rebirth. While an opponent
+  enters or returns, the battle still takes the survivor's controls, so those
   decisions are recorded too. They used not to be: with strong ships against
   a Pkunk, 12% of a fight's frames (3–6 re-entries of 35 frames) went
   unrecorded and their harm was credited to the decision before.
@@ -1047,7 +1056,10 @@ costs. The repeated batches also matched. All 1,758 source tests passed.
 With the same active battle state, random stream and controls, training
 and regular play must agree on combat regardless of display rate, visual
 effects or sound. Keep the arena's starting conditions, pilot sampling,
-input delays and training rules for death and replacement.
+input delays and training rules for death and replacement, subject
+to the [warp-in gate](PILOT_EFFECTIVENESS_SPEC.md#warp-in-gate) for
+entry timing and visibility. Arena replacements use game entry velocities
+and protection. Random velocity applies only to the opening pair.
 
 - D17 originally kept full assets in Slylandro fights because dropping
   interpolation changed the logical hull on 30 of 32 phases. Cache the
@@ -1131,6 +1143,9 @@ way on 2026-12-05: a ship flies its best pilot (D6).
   AI harder to beat with one trick, and more varied to play against.
 
 ## Before training all 25 ships
+
+Verify that the [warp-in gate](PILOT_EFFECTIVENESS_PROGRESS.md#warp-in-gate)
+has passed before the fleet restart.
 
 The [four-ship screen](PILOT_EFFECTIVENESS_SPEC.md#first-neural-screen)
 tested D5 and D10 one setting at a time. At [30 iterations](PILOT_EFFECTIVENESS_PROGRESS.md#thirty-iteration-results)

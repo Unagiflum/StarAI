@@ -30,7 +30,7 @@ PROFILES = {
 FRAMES = 100 * const.FPS
 
 
-def challenge_match(ship, opponent, seed, profile):
+def challenge_match(ship, opponent, seed, profile, *, speed_start="standard"):
     """Use a separate stream for the roster so it cannot change opening geometry."""
     mine, theirs, delay, other_delay = PROFILES[profile]
     successors = [name for name in SHIPS if name != opponent]
@@ -38,6 +38,7 @@ def challenge_match(ship, opponent, seed, profile):
     return arena.ArenaMatch(
         ship, opponent, seed, ship_perception_delay=delay, opponent_perception_delay=other_delay,
         challenge_starts=(mine, theirs), opponent_successors=tuple(successors),
+        speed_start=speed_start,
     )
 
 
@@ -99,6 +100,12 @@ def fly(match, directory, own, roster):
 
 def compare(job):
     match, directory, control, candidate, roster, profile, opponents = job
+    if match.speed_start != "standard":
+        # Eligibility can depend on placement (a stationary Vux ambush).
+        # Keep such starts out of both pilots' high-speed statistics.
+        simulation, _ = arena.new_arena_battle(match)
+        if simulation.high_speed_player is None:
+            return None
     return Pair(
         roster, profile,
         fly(match, directory, control, opponents),
@@ -174,6 +181,8 @@ def main():
     parser.add_argument("--user-dir", type=Path, default=const.MODELS_PATH,
                         help="Updated pilot directory for the user roster")
     parser.add_argument("--seeds", type=int, nargs="+", default=[50100, 50101])
+    parser.add_argument("--high-speed", choices=("ship", "opponent"), default="standard",
+                        help="Force this side to start fast and omit ineligible openings.")
     parser.add_argument("--workers", type=int, default=arena.DEFAULT_WORKERS)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -189,7 +198,7 @@ def main():
         root = Path(directory)
         keys = freeze(root, repository, args.ship, args.control, args.candidate, args.rosters)
         jobs = [
-            (challenge_match(args.ship, opponent, seed, profile), root,
+            (challenge_match(args.ship, opponent, seed, profile, speed_start=args.high_speed), root,
              keys[args.control][args.ship], keys[args.candidate][args.ship],
              roster, profile, keys[roster])
             for opponent in SHIPS for seed in args.seeds
@@ -198,10 +207,13 @@ def main():
         with ProcessPoolExecutor(
             args.workers, initializer=arena._worker_init, initargs=(arena.DEFAULT_PERCEPTION_DELAY, None, True)
         ) as pool:
-            pairs = list(pool.map(compare, jobs))
+            pairs = [pair for pair in pool.map(compare, jobs) if pair is not None]
+    if not pairs:
+        parser.error("No eligible openings for this high-speed challenge.")
     data = report(pairs)
     data.update(
         ship=args.ship, control=args.control, candidate=args.candidate, pilots=keys,
+        speed_start=args.high_speed, skipped_pairs=len(jobs) - len(pairs),
         profiles={key: [asdict(a), asdict(b), da, db] for key, (a, b, da, db) in PROFILES.items()},
         harm_version=HARM_VERSION, observation_schema=OBSERVATION_SCHEMA_VERSION,
         workers=args.workers, elapsed_seconds=time.monotonic() - started,

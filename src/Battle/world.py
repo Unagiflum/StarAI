@@ -348,7 +348,7 @@ class World:
                     avoid_bodies.append(obj)
                 continue
             if isinstance(obj, SpaceShip):
-                if obj.current_hp > 0:
+                if obj.current_hp > 0 and not getattr(obj, "entry_frames_left", 0):
                     avoid_bodies.append(obj)
                 continue
             if isinstance(obj, Ability):

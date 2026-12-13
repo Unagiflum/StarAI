@@ -15,6 +15,7 @@ if pygame.display.get_surface() is None:
 
 import src.const as const
 from src.Battle.battle import BattleSimulation
+from src.Battle.battle_entry import entry_duration_frames
 from src.Battle.effects import BattleEffect
 from src.Objects.Ships.registry import create_ship
 from src.Objects.Space.space_obj import Asteroid, Planet
@@ -246,6 +247,9 @@ class TrainingGameplayTests(unittest.TestCase):
         old_pkunk.attempt_rebirth.assert_called_once_with()
         self.assertEqual(state["training_episode_deaths"], (1,))
         self.assertIsNot(simulation.player1, old_pkunk)
+        for _ in range(entry_duration_frames()):
+            self.assertTrue(simulation.training_ship_absent(1))
+            simulation.step()
         self.assertFalse(simulation.training_ship_absent(1))
 
     def test_opponent_death_during_trainee_rebirth_keeps_the_trainee(self):

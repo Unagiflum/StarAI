@@ -58,6 +58,7 @@ from src.training.windows_qos import (
 
 DEFAULT_OPPONENTS = ("Spathi", "Earthling", "KzerZa")
 DEFAULT_FRAMES = 1200
+HIGH_SPEED_START_CHANCE = 0.20
 # The game's default, fixed here rather than read from the settings file so
 # runs repeat.
 DEFAULT_PERCEPTION_DELAY = const.DEFAULT_GAMEPLAY["perception_delay_frames"]
@@ -151,6 +152,8 @@ class ArenaMatch:
     opponent_perception_delay: int | None = None
     challenge_starts: tuple[ChallengeStart, ChallengeStart] | None = None
     opponent_successors: tuple[str, ...] = ()
+    # Standard benchmarks, mixed training, or a forced challenge side.
+    speed_start: str = "standard"
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +230,52 @@ def _battle_key(match: ArenaMatch) -> str:
 
 def _match_rng(match: ArenaMatch) -> random.Random:
     return random.Random(_battle_key(match))
+
+
+def _apply_high_speed_start(match: ArenaMatch, ship, opponent) -> int | None:
+    """Change at most one opening velocity, preserving all other random draws."""
+    if match.speed_start == "standard":
+        return None
+    rng = random.Random(f"speed|{_battle_key(match)}")
+    if match.speed_start == "training":
+        if rng.random() >= HIGH_SPEED_START_CHANCE:
+            return None
+        sides = (ship, opponent)
+    elif match.speed_start == "ship":
+        sides = (ship,)
+    elif match.speed_start == "opponent":
+        sides = (opponent,)
+    else:
+        raise ValueError(f"Unknown speed start: {match.speed_start}")
+
+    # A successful Vux ambush must stay stationary.
+    eligible = [
+        side for side in sides
+        if side.inertia and 0 < side.max_thrust < const.MAX_GRAV_WHIP
+        and (side.name != "Vux" or any(side.velocity))
+    ]
+    if not eligible:
+        return None
+    side = rng.choice(eligible)
+    from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+
+    if side.name == "Thraddash":
+        speed = ABILITY_DEFINITIONS["ThraddashA2"].reunk_thrust
+    elif side.name == "Druuge":
+        speed = ABILITY_DEFINITIONS["DruugeA1"].max_recoil
+    else:
+        speed = rng.uniform(
+            min(1.10 * side.max_thrust, const.MAX_GRAV_WHIP),
+            min(1.75 * side.max_thrust, const.MAX_GRAV_WHIP),
+        )
+    # Keep the independently randomized course paired with the ordinary start.
+    original = math.hypot(*side.velocity)
+    if original:
+        side.velocity = [component * speed / original for component in side.velocity]
+    else:
+        angle = rng.uniform(0.0, math.tau)
+        side.velocity = [math.sin(angle) * speed, -math.cos(angle) * speed]
+    return side.player
 
 
 _RESOURCES = None
@@ -394,7 +443,7 @@ def _arena_simulation_class():
                 satellites = list(ship.drain_spawned_objects())
                 if condition == WEAK:
                     satellites = satellites[:WEAK_SATELLITES]
-                self.world.add_all(satellites)
+                self._add_training_satellites(ship, satellites)
 
         def _attempt_rebirth(self, ship):
             """Roll a rebirth from its own stream, keyed by the battle, side,
@@ -452,6 +501,9 @@ def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
             1: match.ship_perception_delay,
             2: match.opponent_perception_delay,
         },
+    )
+    simulation.high_speed_player = _apply_high_speed_start(
+        match, simulation.player1, simulation.player2
     )
     # Explosions and the like are visual only.
     simulation.visual_effects_enabled = False
