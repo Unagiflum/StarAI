@@ -8,16 +8,13 @@ setting, then the other. A promoted challenger becomes that side's setting
 for the rest of the pairing. The pairing is settled once both sides keep
 their setting in a row.
 
-- **Mirrors** fly every setting on both sides, because the table gives a
-  ship one rule against its own kind. The best setting is screened again
-  from the new incumbent until it keeps.
+- **Mirrors** confirm a gain against both the original opponent and
+  the proposed replacement, holding each fixed in turn.
 - **Cycles and the cap.** A side gets at most ``MAX_ROUNDS`` screens. If a
   pair of settings recurs, or a side reaches the cap, every pair of
   settings in the cycle (or every one visited) is flown on the same fresh
-  seeds. Of the pairs in which each side meets its pace limit, the one
-  with the most harm dealt by both sides wins (user decision,
-  2026-11-27). If none meets it, the quickest pace wins (the slower
-  side's P90), then the most harm.
+  seeds. Choose the highest combined output, keeping the earliest
+  settings on a tie. The report retains both sides' pace.
 
 Nothing is written to the behaviour table: each pairing's report (``*_pair.json``)
 lists the settings it settled on, as fields that differ from the table,
@@ -35,14 +32,14 @@ from pathlib import Path
 import traceback
 from typing import Callable
 
-from src import const
 from src.training.baseline import deployment
 from src.training.baseline import deployment_screen as screen
 from src.training.baseline.behaviours import ShipBehaviour, ship_behaviour
+from src.training.harm import HARM_VERSION
 from src.training.windows_qos import request_current_process_below_normal_priority
 
 MAX_ROUNDS = 4
-# Screens of both sides, then one block for the cycle's pace check.
+# Screens of both sides, then one block for the cycle's comparison.
 BLOCKS_PER_PAIR = 2 * MAX_ROUNDS + 2
 
 SETTLED = "settled"
@@ -152,9 +149,7 @@ def settle(
 
 def _pick_profile(state: PairState, profiles: list[dict], block: int, out_dir: Path, workers: int,
                   profile_fn: Callable) -> None:
-    """Fly each pair of settings on the same seeds; keep the most harm dealt
-    by both sides among the pairs within both sides' pace limits, or if none
-    is, the quickest pace, then the most harm."""
+    """Choose the highest combined output among previously visited pairs."""
 
     ship, opponent = state.ship, state.opponent
     scored = []
@@ -169,14 +164,8 @@ def _pick_profile(state: PairState, profiles: list[dict], block: int, out_dir: P
                         opponent: entry_changes(opponent, ship, entries[opponent])},
             "ship": mine, "opponent": theirs,
         })
-        within = (mine["p90_gap_s"] * const.FPS <= deployment.pace_limit(ship)
-                  and theirs["p90_gap_s"] * const.FPS <= deployment.pace_limit(opponent))
-        scored.append((within, pace, harm, index))
-    within = [s for s in scored if s[0]]
-    if within:
-        best = max(within, key=lambda s: (s[2], -s[1]))[3]
-    else:
-        best = min(scored, key=lambda s: (s[1], -s[2]))[3]
+        scored.append(harm)
+    best = max(range(len(scored)), key=scored.__getitem__)
     state.entries = dict(profiles[best])
     state.profiles.append({"chosen": best})
 
@@ -185,6 +174,8 @@ def report_for(state: PairState) -> dict:
     sides = [state.ship] if state.mirror else [state.ship, state.opponent]
     return {
         "pair": [state.ship, state.opponent],
+        "harm_version": HARM_VERSION,
+        "confirmation_frames": deployment.CONFIRMATION_FRAMES,
         "status": state.status,
         "steps": state.steps,
         "profiles": state.profiles,
@@ -218,6 +209,10 @@ def main(argv=None):
     for index, (ship, opponent) in enumerate(pairs):
         path = pair_path(args.out, ship, opponent)
         if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if (saved.get("harm_version") != HARM_VERSION
+                    or saved.get("confirmation_frames") != deployment.CONFIRMATION_FRAMES):
+                parser.error(f"Stale pair report {path}. Choose a new output directory.")
             continue
         first = args.first_block + BLOCKS_PER_PAIR * index
         print(f"\n=== Pairing {ship} and {opponent}, blocks {first}+ ===", flush=True)

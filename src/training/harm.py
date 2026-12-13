@@ -20,7 +20,8 @@ for the Pkunk (else 1):
     Kill   = s * (ship_kills + sat_kills / satellite_count) / (1 + has_sats)
 
 where each Pkunk death counts 0.5 and the n-th limpet on a ship adds
-0.25 * 0.5 ** (n - 1) to L.
+0.25 * 0.5 ** (n - 1) to L. The hull kill pays its remaining share
+after subtracting the value of all attached limpets.
 
 A Utwig whose shield is lost for good (no battery, the shield down and no
 absorbed energy to come: it regenerates none) is disarmed: worth half its
@@ -35,15 +36,15 @@ one is worth what killing a Kohr-Ah of the same cost is, by any route.
 
 Crew is effective crew: crew aboard plus launched crew still away, so
 launching and recovering a unit changes nothing and a unit lost for good is a
-1-crew loss. Opponent crew damage counts only new lows the trainee causes;
-the trainee's damage follows its crew level, so gains count back.
+1-crew loss. Enemy recovery reverses the credit for the levels restored.
+The trainee's damage follows its crew level, so gains count back.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from src.training.event_ledger import (
@@ -81,7 +82,8 @@ DISARM_SHARES = {"Utwig": 0.5}
 # results scored under another version aren't compared with new ones.
 # 2: the Utwig disarm (2026-12-08).
 # 3: settle launched crew once at carrier death (2026-12-12).
-HARM_VERSION = 3
+# 4: reverse recovered crew credit and settle limpets on death.
+HARM_VERSION = 4
 CHMMR_SATELLITE_NAME = "ChmmrSatellite"
 
 
@@ -139,8 +141,12 @@ class HarmProfile:
             / self._damage_divisor
         )
 
-    def ship_kill(self) -> float:
-        return self.scale * self.life_factor * (1.0 - self.disarm_share) / self._kill_divisor
+    def ship_kill(self, limpets: int = 0) -> float:
+        """The hull's unpaid share, excluding any separate disarm payment."""
+
+        share = self.life_factor * (1.0 - self.disarm_share) / self._kill_divisor
+        advance = FIRST_LIMPET_WEIGHT * (1 - LIMPET_WEIGHT_RATIO ** limpets) / (1 - LIMPET_WEIGHT_RATIO)
+        return self.scale * max(0.0, share - advance)
 
     def disarm(self) -> float:
         """Worth of disarming the ship: its share of the kill."""
@@ -222,8 +228,12 @@ class _ShipHarm:
     ship: Any
     profile: HarmProfile
     crew: float
-    low: float
+    starting_crew: float
     limpets: int
+    # Missing crew levels in loss order, with the hull that earned the
+    # credit (None for an uncredited loss). A replacement starts its own
+    # reward trajectory even when the damaged opponent is still flying.
+    losses: list[tuple[float, Any]] = field(default_factory=list)
     # Set once a dead ship's surviving satellites have been credited; later
     # satellite events for it count for nothing.
     satellites_settled: bool = False
@@ -232,6 +242,32 @@ class _ShipHarm:
     disarmed: bool = False
     # The last event that lowered its battery, to place the disarm on.
     last_drain: TrainingBattleEvent | None = None
+
+    def enemy_crew_change(self, delta: float, trainee, credited: bool) -> float:
+        """Signed change in missing crew attributable to this deployment."""
+
+        before = self.crew
+        self.crew += delta
+        missing = max(0.0, self.starting_crew - max(0.0, self.crew))
+        previous = max(0.0, self.starting_crew - max(0.0, before))
+        if missing > previous:
+            lost = missing - previous
+            self.losses.append((lost, trainee if credited else None))
+            return lost if credited else 0.0
+
+        # Healing restores levels in reverse order. Uncredited losses
+        # occupy levels too, so healing one cannot cancel an earlier hit.
+        restored = previous - missing
+        refund = 0.0
+        while restored > 0 and self.losses:
+            amount, owner = self.losses.pop()
+            filled = min(amount, restored)
+            if owner is not None and owner is trainee:
+                refund += filled
+            if filled < amount:
+                self.losses.append((amount - filled, owner))
+            restored -= filled
+        return -refund
 
 
 def is_disarmed(ship) -> bool:
@@ -314,7 +350,7 @@ class HarmTracker:
             ship=ship,
             profile=harm_profile_for(ship),
             crew=float(crew),
-            low=float(crew),
+            starting_crew=float(crew),
             limpets=max(0, int(limpets)),
         )
         # A ship already disarmed when first seen was disarmed by no one here.
@@ -375,18 +411,15 @@ class HarmTracker:
                     continue
                 delta = float(event.magnitude)
                 if enemy_state is not None and event.target is enemy:
-                    after = enemy_state.crew + delta
-                    enemy_state.crew = after
-                    if delta < 0.0:
-                        new_low = max(0.0, enemy_state.low - after)
-                        if new_low > 0.0 and caused_by(event, trainee):
-                            emit(
-                                HARM_DAMAGE_ENEMY,
-                                enemy_state.profile.crew_damage(new_low),
-                                event,
-                                relocate=True,
-                            )
-                        enemy_state.low = min(enemy_state.low, after)
+                    change = enemy_state.enemy_crew_change(
+                        delta, trainee, delta < 0.0 and caused_by(event, trainee)
+                    )
+                    emit(
+                        HARM_DAMAGE_ENEMY,
+                        enemy_state.profile.crew_damage(change),
+                        event,
+                        relocate=change > 0.0,
+                    )
                 elif trainee_state is not None and event.target is trainee:
                     trainee_state.crew += delta
                     emit(
@@ -461,7 +494,7 @@ class HarmTracker:
                     if credited:
                         emit(
                             HARM_KILL_ENEMY,
-                            enemy_state.profile.ship_kill(),
+                            enemy_state.profile.ship_kill(enemy_state.limpets),
                             event,
                             relocate=True,
                         )
@@ -480,7 +513,7 @@ class HarmTracker:
                     relocate = caused_by(event, trainee)
                     emit(
                         HARM_OWN_DEATH,
-                        trainee_state.profile.ship_kill(),
+                        trainee_state.profile.ship_kill(trainee_state.limpets),
                         event,
                         relocate=relocate,
                     )

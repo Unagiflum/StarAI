@@ -26,6 +26,8 @@ from src.training.contracts import (
     OBJECT_SLOT_SIZE,
     PERCEPTION_DELAY_INDEX,
     QUIET_CLOCK_INDEX,
+    VISIBLE_PROGRESS_INDEX,
+    RECENT_PROGRESS_INDEX,
     READINESS_FIELDS,
     READINESS_INDEX,
     SELF_SHIP_BLOCK_OFFSET,
@@ -291,6 +293,22 @@ class ObservationView:
         self.me = ShipBlock(values, SELF_SHIP_BLOCK_OFFSET)
         self.enemy_block = ShipBlock(values, ENEMY_SHIP_BLOCK_OFFSET)
         self._groups: dict[str, tuple[ObservedObject, ...]] = {}
+
+    @property
+    def visible_progress_gap(self) -> int:
+        from src.training.visible_progress import GAP_FRAMES
+
+        if len(self.values) <= VISIBLE_PROGRESS_INDEX:
+            return 0
+        return round(float(self.values[VISIBLE_PROGRESS_INDEX]) * GAP_FRAMES)
+
+    @property
+    def recent_progress(self) -> int:
+        from src.training.visible_progress import RECENT_CAP
+
+        if len(self.values) <= RECENT_PROGRESS_INDEX:
+            return 0
+        return round(float(self.values[RECENT_PROGRESS_INDEX]) * RECENT_CAP)
 
     @property
     def quiet_frames(self) -> int:

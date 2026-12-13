@@ -86,7 +86,7 @@ class BaselineOpponentController:
     def direct_controls_for_frame(self, simulation) -> TrainingAction:
         from src.Battle.battle_ai import BaselineBattleController, PilotPressure
         from src.Battle.computer_control import guard_computer_controls
-        from src.training.observation import encode_observation
+        from src.training.observation import pilot_observation
 
         ship = simulation.player2
         if BaselineBattleController.needs_clock(ship, simulation.player1):
@@ -94,7 +94,7 @@ class BaselineOpponentController:
         ship_name = str(getattr(ship, "name", ""))
         if self._controller is None or self._controller.ship_name != ship_name:
             self._controller = BaselineController(ship_name)
-        observation = encode_observation(
+        observation = pilot_observation(
             ship,
             simulation.player1,
             frame_id=getattr(simulation, "frame_id", None),

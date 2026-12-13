@@ -1,6 +1,7 @@
 """Baseline strategy engine, opponents and battle mode."""
 
 import dataclasses
+from dataclasses import replace
 import math
 import random
 import unittest
@@ -366,6 +367,7 @@ def _rule_context(
     view.enemy_block.orz_turret_bearing = 0.0
     view.me.damage_shield_active = False
     view.enemy_block.battery = 10.0
+    view.enemy_block.held.return_value = False
     view.objects.side_effect = lambda group: tuple(
         item for item in enemy_objects if item.group == group
     )
@@ -3444,6 +3446,59 @@ class SyreenChmmrTests(unittest.TestCase):
     def test_sings_only_once_the_chmmr_is_close(self):
         self.assertTrue(self._syreen(_seen(0.0, SYREEN_CHMMR_SONG_DISTANCE - 20.0)).plan.a2)
         self.assertFalse(self._syreen(_seen(0.0, SYREEN_CHMMR_SONG_DISTANCE + 50.0)).plan.a2)
+
+
+class InterceptTests(unittest.TestCase):
+    def test_chmmr_leads_spathi_but_does_not_chase_pkunk_the_same_way(self):
+        ctx = _rule_context("Chmmr", enemy=_seen(0, 1900), enemy_name="Spathi")
+        ctx.view.enemy_block.held.side_effect = lambda key: key == "thrust"
+        ctx.view.enemy_block.speed = 0
+        ctx.view.enemy_block.max_thrust = 48
+        ctx.view.enemy_block.heading = 90
+        STRATEGIES["Chmmr"](ctx)
+        self.assertGreater(ctx.plan.bearing, 0)
+        self.assertTrue(ctx.plan.thrust)
+        self.assertIn("chmmr_tractor", ctx.behaviour.specials)
+        self.assertNotIn("chmmr_lead", ship_behaviour("Chmmr", "Pkunk").specials)
+
+    def test_melnorme_times_release_for_the_turn_and_respects_prior_actions(self):
+        def hold(steps, prior=None, battery=30):
+            ctx = _rule_context("Melnorme", enemy=_seen(6, 800), enemy_name="Arilou",
+                                held=("a1", "right"), battery=battery)
+            ctx.next_turn_steps = steps
+            if prior is not None:
+                ctx.a1(prior)
+            STRATEGIES["Melnorme"](ctx)
+            return ctx.plan.a1
+
+        self.assertTrue(hold(0))
+        self.assertFalse(hold(1))
+        self.assertTrue(hold(1, battery=19))
+        self.assertFalse(hold(1, battery=20))
+        self.assertTrue(hold(2))
+        self.assertTrue(hold(1, True))
+        self.assertFalse(hold(2, False))
+
+    def test_yehat_leads_mycon_from_the_opening_and_respects_a_dodge(self):
+        far = replace(_seen(0, 2500), velocity_right=20.0)
+        ctx = _rule_context("Yehat", enemy=far, enemy_name="Mycon")
+        STRATEGIES["Yehat"](ctx)
+        self.assertGreater(ctx.plan.bearing, 0)
+        self.assertTrue(ctx.plan.thrust)
+        self.assertTrue(ctx.coast_above_top_speed)
+        self.assertNotIn("yehat_range_intercept", ship_behaviour("Yehat", "Chmmr").specials)
+
+        dodging = _rule_context("Yehat", enemy=far, enemy_name="Mycon")
+        dodging.steer(-40, thrust=False)
+        STRATEGIES["Yehat"](dodging)
+        self.assertEqual(dodging.plan.bearing, -40)
+        self.assertFalse(dodging.plan.thrust)
+
+    def test_yehat_uses_the_gun_lead_at_close_range(self):
+        near = replace(_seen(0, 350), velocity_right=-10.0)
+        ctx = _rule_context("Yehat", enemy=near, enemy_name="Mycon")
+        STRATEGIES["Yehat"](ctx)
+        self.assertAlmostEqual(ctx.plan.bearing, ctx.aim_bearing(1))
 
 
 class YehatChmmrTests(unittest.TestCase):

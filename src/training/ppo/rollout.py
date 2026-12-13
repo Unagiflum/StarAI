@@ -143,7 +143,7 @@ def observe(simulation, player: int = 1) -> np.ndarray:
     """``player``'s observation of ``simulation`` as ``arena.run_match``
     builds it."""
 
-    from src.training.observation import build_observation_context, encode_observation
+    from src.training.observation import build_observation_context, pilot_observation
 
     ship, enemy = (
         (simulation.player1, simulation.player2)
@@ -152,7 +152,7 @@ def observe(simulation, player: int = 1) -> np.ndarray:
     )
     context = build_observation_context(simulation.player1, simulation.player2, simulation.world)
     return np.asarray(
-        encode_observation(
+        pilot_observation(
             ship,
             enemy,
             frame_id=simulation.frame_id,
@@ -357,6 +357,11 @@ class Evaluation:
     taken: float
     frames: int
     longest_gap: int
+    active_frames: int = 0
+    pressure_frames: int = 0
+    longest_without_progress: int = 0
+    survived_cap: bool = False
+    kills: int = 0
 
     @property
     def net(self) -> float:
@@ -369,6 +374,7 @@ class EvaluationJob:
     pilot_path: str | None
     greedy: bool = True
     opponent: Opponent = BASELINE
+    frame_limit: int | None = None
 
 
 def evaluate(job: EvaluationJob) -> Evaluation:
@@ -394,7 +400,7 @@ def evaluate_with_weights(job: EvaluationJob, pilot: PilotWeights | None) -> Eva
     stop = lambda: measured.lost  # noqa: E731
     arena.run_match(
         match,
-        frames=deployment.deployment_frames(match.ship),
+        frames=job.frame_limit if job.frame_limit is not None else deployment.deployment_frames(match.ship),
         on_step=on_step,
         rebirth=True,
         stop=stop,
@@ -409,6 +415,11 @@ def evaluate_with_weights(job: EvaluationJob, pilot: PilotWeights | None) -> Eva
         taken=sum(totals[name] for name in TAKEN),
         frames=measured.frames,
         longest_gap=measured.pace.longest,
+        active_frames=measured.pace.active,
+        pressure_frames=measured.pace.pressure,
+        longest_without_progress=measured.pace.longest_without_progress,
+        survived_cap=not measured.lost,
+        kills=measured.kills,
     )
 
 

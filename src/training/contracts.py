@@ -14,22 +14,24 @@ from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 # confusion and rebirth chance. Schema 13 appended the viewer's crew lost
 # through its shield, when each enemy unit can next attack it, and which
 # units on either side are heading home (spec D15). Schema 14 adds readiness,
-# protection and visible threats outside the nearest slots (D16). A legacy model (one
+# protection and visible threats outside the nearest slots (D16). Schema 15
+# appends visible progress history (D19). A legacy model (one
 # lacking only inputs appended since) can still play, reading only its
 # schema's first OBSERVATION_INPUT_SIZES inputs, and its training state gains
 # the newer inputs with zero weights.
-OBSERVATION_SCHEMA_VERSION = 14
+OBSERVATION_SCHEMA_VERSION = 15
 COMPATIBLE_OBSERVATION_SCHEMA_VERSIONS = (OBSERVATION_SCHEMA_VERSION,)
-LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11, 12, 13)
+LEGACY_OBSERVATION_SCHEMA_VERSIONS = (11, 12, 13, 14)
 PLAYABLE_OBSERVATION_SCHEMA_VERSIONS = (
     *LEGACY_OBSERVATION_SCHEMA_VERSIONS,
     OBSERVATION_SCHEMA_VERSION,
 )
-OBSERVATION_INPUT_SIZE = 680
+OBSERVATION_INPUT_SIZE = 682
 OBSERVATION_INPUT_SIZES = {
     11: 627,
     12: 633,
     13: 655,
+    14: 680,
     OBSERVATION_SCHEMA_VERSION: OBSERVATION_INPUT_SIZE,
 }
 PLAYABLE_OBSERVATION_INPUT_SIZES = tuple(sorted(set(OBSERVATION_INPUT_SIZES.values())))
@@ -169,6 +171,8 @@ CONTEXT_FIELDS = (
     "omitted_attack_delay",
     "omitted_attack_bearing_sine",
     "omitted_attack_bearing_cosine",
+    "visible_progress_gap",
+    "recent_visible_progress",
 )
 PERCEPTION_DELAY_INDEX = CONTEXT_OFFSET
 QUIET_CLOCK_INDEX = CONTEXT_OFFSET + 1
@@ -186,6 +190,8 @@ HEADING_HOME_INDEX = {
 
 READINESS_INDEX = HEADING_HOME_INDEX["friendly_non_a1"] + 5
 OMITTED_ATTACK_INDEX = READINESS_INDEX + 2 * len(READINESS_FIELDS)
+VISIBLE_PROGRESS_INDEX = OMITTED_ATTACK_INDEX + 3
+RECENT_PROGRESS_INDEX = VISIBLE_PROGRESS_INDEX + 1
 
 OBJECT_SLOT_GROUPS = (
     ("enemy_ship", 1),

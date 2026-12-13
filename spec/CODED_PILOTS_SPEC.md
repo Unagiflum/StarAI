@@ -1,5 +1,9 @@
 # Coded pilots, 2026-12-12
 
+The later [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) revises
+the scoring, screening and observation instructions below in stages. Historical results
+here use harm 3. See [progress](PILOT_EFFECTIVENESS_PROGRESS.md).
+
 This supplements the Harm and PPO specs. The user approved the baseline
 review and asked that a neural pilot be able to copy timed decisions.
 Keep the existing battle rules, action space, observations and scores.
@@ -63,6 +67,14 @@ predicted imminent hit if cooldown provides evidence of a launch.
 
 ### 3. Flight
 
+The [gravity assist experiment](PILOT_EFFECTIVENESS_SPEC.md#5a-gravity-assists-to-maintain-firing-distance)
+tests whether Mycon, Earthling and Chenjesu can preserve firing distance
+by gaining speed near the planet and aiming while coasting. Keep
+the existing planet rules as controls until measured.
+Also [test defensive planet passes](PILOT_EFFECTIVENESS_SPEC.md#5b-gravity-assists-to-escape-pursuing-units)
+across the fleet to escape fighters, incoming limpets and DOGIs, then
+regain a useful attacking position.
+
 Live projections use the same credit accounting as battle controls,
 including a fresh tap, a held key, the initial turn and thrust timers and
 the movement penalties from limpets. A shot interception has to fit the
@@ -79,6 +91,25 @@ battle supplies a watch for the selected side. A teacher label at the
 threshold must change with only that input changed in a controlled
 example. This tests whether the decision can be represented. How often a
 trained pilot reproduces it still depends on the training data and fit.
+
+Schema 15 also gives each viewer the time since visible progress and
+the frequency of recent advances (PPO D19). The scoring ledger stays
+private. Keep the quiet clock available separately. Evaluate Yehat
+against Mycon with an intercept at firing range, projecting Mycon's
+observed thrust and allowing for Yehat's drift. Keep normal evasion,
+planet avoidance and shield priority. Compare the change from the
+opening with waiting for an observed stall. Restrict the experiment
+to this matchup until there is evidence for its use elsewhere.
+
+Test the same short prediction of enemy thrust for Chmmr against
+Spathi with a 32-frame lead limit. Keep the existing tractor rule.
+For Melnorme against Arilou test releasing a held charge on the bearing
+after the current turn, preserving earlier defensive actions and the
+normal release when also firing confusion. Confirm each tactic on
+fresh seeds with the opponent fixed. Check the reciprocal deployment.
+Keep the usual release below the battery cost of confusion. Waiting for
+tighter alignment with too little energy to disrupt the next pass led
+to more early empty losses in the challenge panel.
 
 Use a direct approach for Chmmr after a quiet spell against Thraddash.
 Extend tractor range against a low-energy Torch. Holding the tractor

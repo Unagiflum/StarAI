@@ -19,7 +19,7 @@ from src.configuration import (
     normalize_controller,
 )
 from src.training.contracts import action_for_index
-from src.training.observation import encode_observation
+from src.training.observation import pilot_observation
 
 if TYPE_CHECKING:
     from src.training.model_loader import InferenceModelCache, LoadedInferenceModel
@@ -149,7 +149,7 @@ class TrainedModelController:
         if self.reads_quiet_clock:
             PilotPressure.of(simulation).update(simulation, self.player)
         self_ship, enemy_ship = _ships_for_player(simulation, self.player)
-        observation = encode_observation(
+        observation = pilot_observation(
             self_ship,
             enemy_ship,
             frame_id=getattr(simulation, "frame_id", None),
@@ -184,7 +184,7 @@ class BaselineBattleController:
         elif self._ship is not self_ship:
             self._controller.reset()
         self._ship = self_ship
-        observation = encode_observation(
+        observation = pilot_observation(
             self_ship,
             enemy_ship,
             frame_id=getattr(simulation, "frame_id", None),

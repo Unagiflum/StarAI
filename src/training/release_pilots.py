@@ -7,7 +7,7 @@ Training never reads them.
 
 Each ship's Default pilot is its User-Trained pilot (the one User-Trained
 flies, which a check chose) if that pilot's check clearly beat the baseline:
-its net harm difference, less its margin of error, is above zero, scored
+its harm dealt difference, less its margin of error, is above zero, scored
 under the current harm. Otherwise the ship has no Default pilot, and the
 game flies the Coded pilot for it. The folder is made afresh every time, so
 it holds no pilot the user's pilots don't.
@@ -26,6 +26,7 @@ import argparse
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 import hashlib
+import math
 from pathlib import Path
 import shutil
 import sys
@@ -55,8 +56,8 @@ class ReleasedPilot:
     ship: str
     iteration: int | None
     playable_iteration: int | None
-    net_difference: float
-    net_half_width: float
+    dealt_difference: float
+    dealt_half_width: float
     size: int
     sha256: str
 
@@ -87,18 +88,21 @@ def unreleasable(metadata: Any) -> str | None:
     if training["playable"].get("fingerprint") != evaluation_fingerprint(metadata.get("ship")):
         return "its check is missing or from a different game or evaluation panel"
     difference, half_width = _margin(training["playable"])
-    if difference is None:
+    if difference is None or half_width is None:
         return "its check has no result"
     if difference - half_width <= 0:
         return f"its check didn't clearly beat the baseline ({difference:+.3f} ±{half_width:.3f})"
     return None
 
 
-def _margin(playable: Mapping[str, Any]) -> tuple[float | None, float]:
-    """The playable pilot's net harm difference from the baseline, and its
-    half-width (0 if missing)."""
+def _margin(playable: Mapping[str, Any]) -> tuple[float | None, float | None]:
+    """Require a measured output difference and a valid 95% half-width."""
 
-    return _optional_float(playable.get("net_difference")), _optional_float(playable.get("net_half_width")) or 0.0
+    difference = _optional_float(playable.get("dealt_difference"))
+    half = _optional_float(playable.get("dealt_half_width"))
+    if difference is None or half is None or not math.isfinite(difference) or not math.isfinite(half) or half < 0:
+        return None, None
+    return difference, half
 
 
 def _file_state(path: Path) -> tuple[int, int]:
@@ -181,8 +185,8 @@ def _released(ship: str, pth_path: Path, metadata: Mapping[str, Any]) -> Release
         ship=ship,
         iteration=_optional_int(progress.get("completed_batches")),
         playable_iteration=_optional_int(playable.get("iteration")),
-        net_difference=float(difference),
-        net_half_width=half_width,
+        dealt_difference=float(difference),
+        dealt_half_width=float(half_width),
         size=pth_path.stat().st_size,
         sha256=_sha256(pth_path),
     )
@@ -256,7 +260,7 @@ def _replace_folder(new: Path, target: Path) -> None:
 def manifest_lines(release: Release) -> list[str]:
     lines = [f"{'Ship':<11} {'Iter':>5} {'Plays':>5} {'vs baseline':>15}  SHA-256"]
     for pilot in release.pilots:
-        margin = f"{pilot.net_difference:+.3f} ±{pilot.net_half_width:.3f}"
+        margin = f"{pilot.dealt_difference:+.3f} ±{pilot.dealt_half_width:.3f}"
         iteration = pilot.iteration if pilot.iteration is not None else "-"
         plays = pilot.playable_iteration if pilot.playable_iteration is not None else "-"
         lines.append(f"{pilot.ship:<11} {iteration:>5} {plays:>5} {margin:>15}  {pilot.sha256[:12]}")

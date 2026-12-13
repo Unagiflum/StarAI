@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from src.training import torch_backend
-from src.training.contracts import ACTION_OUTPUT_SIZE, OBSERVATION_INPUT_SIZE
+from src.training.contracts import ACTION_OUTPUT_SIZE, OBSERVATION_INPUT_SIZE, OBSERVATION_INPUT_SIZES
 
 
 PILOT_ARCHITECTURE_KIND = "pilot"
@@ -197,9 +197,19 @@ class PilotWeights:
         Older pilots fly with zeros for later inputs in evaluation. Use
         the same representation here, including the input normalization.
         """
-        pilot = self.with_input_size(OBSERVATION_INPUT_SIZE)
+        # The shipped table uses schema 14. Keep that representation for
+        # pilots that still ignore all later inputs, including widened saves.
+        size = OBSERVATION_INPUT_SIZES[14]
+        pilot = self.with_input_size(max(size, self.input_size))
+        first, bias = pilot.layers[0]
+        if first[:, size:].any():
+            size = pilot.input_size
         digest = hashlib.sha256()
-        for pair in ((pilot.mean, pilot.scale), *pilot.layers):
+        for pair in (
+            (pilot.mean[:size], pilot.scale[:size]),
+            (first[:, :size], bias),
+            *pilot.layers[1:],
+        ):
             for array in pair:
                 digest.update(str(array.shape).encode("ascii"))
                 digest.update(array.tobytes())

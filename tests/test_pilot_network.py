@@ -50,6 +50,13 @@ def random_pilot(seed=0, input_size=OBSERVATION_INPUT_SIZE, width=16, count=2):
 
 
 class PilotWeightsTests(unittest.TestCase):
+    def test_fleet_key_changes_when_visible_history_can_affect_play(self):
+        old = random_pilot(input_size=OBSERVATION_INPUT_SIZES[14])
+        wider = old.with_input_size(OBSERVATION_INPUT_SIZE)
+        self.assertEqual(old.matchup_key("Orz"), wider.matchup_key("Orz"))
+        wider.layers[0][0][0, -1] = 0.1
+        self.assertNotEqual(old.matchup_key("Orz"), wider.matchup_key("Orz"))
+
     def test_matchup_identity_depends_on_ship_weights_and_normalization(self):
         pilot = random_pilot(input_size=FEWER_INPUTS)
         key = pilot.matchup_key("Orz")
@@ -71,9 +78,15 @@ class PilotWeightsTests(unittest.TestCase):
 
     def test_greedy_choice_is_the_likeliest_action_and_sampling_varies(self):
         pilot = random_pilot()
+        # Keep sampling meaningful regardless of input width and the random
+        # hidden activations. Give one action twice each other's probability.
+        weight, bias = pilot.layers[-1]
+        weight.fill(0)
+        bias.fill(0)
+        bias[3] = np.log(2)
         observation = np.random.default_rng(1).normal(0, 1, OBSERVATION_INPUT_SIZE)
 
-        self.assertEqual(pilot.choose_action(observation), int(pilot.logits(observation).argmax()))
+        self.assertEqual(pilot.choose_action(observation), 3)
         rng = np.random.default_rng(2)
         drawn = {pilot.choose_action(observation, rng) for _ in range(200)}
         self.assertGreater(len(drawn), 1)
@@ -153,7 +166,7 @@ class PilotNetworkTests(unittest.TestCase):
         np.testing.assert_allclose(logits, pilot.logits(observation), rtol=1e-4, atol=1e-5)
 
     def test_a_pilot_saved_with_a_legacy_schema_reads_the_first_inputs(self):
-        for schema, size in ((11, 627), (12, 633), (13, 655)):
+        for schema, size in ((11, 627), (12, 633), (13, 655), (14, 680)):
             with self.subTest(schema=schema):
                 self._check_legacy_pilot(schema, size)
 

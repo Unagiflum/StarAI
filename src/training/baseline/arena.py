@@ -111,6 +111,19 @@ SCREEN_MAX_SEEDS = 100
 
 
 @dataclass(frozen=True, slots=True)
+class ChallengeStart:
+    """Fractions of usual starting resources for a challenge deployment."""
+
+    crew: float
+    battery: float
+    limpets: int = 0
+
+    def __post_init__(self):
+        if not (0 < self.crew <= 1 and 0 <= self.battery <= 1 and self.limpets >= 0):
+            raise ValueError("Invalid starting resources")
+
+
+@dataclass(frozen=True, slots=True)
 class ArenaMatch:
     """One fight to run: ``ship`` flying ``variant`` against ``opponent``.
 
@@ -136,6 +149,8 @@ class ArenaMatch:
     opponent_entry: ShipBehaviour | None = field(default=None, compare=False)
     ship_perception_delay: int | None = None
     opponent_perception_delay: int | None = None
+    challenge_starts: tuple[ChallengeStart, ChallengeStart] | None = None
+    opponent_successors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,7 +315,7 @@ def _match_resources(match: ArenaMatch):
         # One sprite per heading fits the whole catalog in about 346 MiB.
         # Slylandro caches its logical hull sizes independently.
         return _COMPACT_RESOURCES
-    _limit_cached_ship_types((match.ship, match.opponent))
+    _limit_cached_ship_types((match.ship, match.opponent, *match.opponent_successors))
     return _arena_resources()
 
 
@@ -337,6 +352,7 @@ def _arena_simulation_class():
             *args,
             conditions: Mapping[int, str],
             spawn_key: str,
+            match: ArenaMatch,
             perception_delays: Mapping[int, int | None] | None = None,
             **kwargs,
         ):
@@ -344,7 +360,14 @@ def _arena_simulation_class():
             self.arena_perception_delays = dict(perception_delays or {})
             self._arena_spawn_key = str(spawn_key)
             self._arena_lives = {1: 0, 2: 0}
+            self._starts = match.challenge_starts
+            self._lineup = (match.opponent, *match.opponent_successors)
             super().__init__(*args, **kwargs)
+
+        def _training_replacement_name(self, previous):
+            if previous.player == 2:
+                return self._lineup[self._arena_lives[2] % len(self._lineup)]
+            return previous.name
 
         def _prepare_training_spawn(self, ship):
             player = int(ship.player)
@@ -353,6 +376,12 @@ def _arena_simulation_class():
             condition = self.arena_conditions.get(player, STRONG)
             rng = random.Random(f"{self._arena_spawn_key}|{player}|{life}")
             ship.current_hp = spawn_crew(ship, condition)
+            if self._starts:
+                start = self._starts[player - 1]
+                ship.current_hp = max(1, math.ceil(ship.start_hp * start.crew))
+                ship.current_energy = round(ship.current_energy * start.battery)
+                for _ in range(start.limpets):
+                    ship.attach_limpet()
             ship.currently_alive = True
             # Every arena ship is computer-controlled.
             ship.input_repeat_delay_frames = const.AI_INPUT_REPEAT_DELAY_FRAMES
@@ -418,6 +447,7 @@ def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
         training_event_ledger=ledger,
         conditions={1: match.ship_condition, 2: match.opponent_condition},
         spawn_key=_battle_key(match),
+        match=match,
         perception_delays={
             1: match.ship_perception_delay,
             2: match.opponent_perception_delay,
@@ -438,6 +468,7 @@ def run_match(
     rebirth: bool = False,
     stop=None,
     controllers: Mapping[int, object] | None = None,
+    opponent_factory=None,
 ) -> ArenaResult:
     """Fly one fixed-length fight between two baseline-controlled ships.
 
@@ -448,7 +479,8 @@ def run_match(
     the fight ends there, and the result's ``frames`` counts the frames
     flown. ``controllers`` flies a side (1 or 2) with something other than
     its baseline: anything with ``decide(observation) -> action index`` and
-    ``reset()``, such as a PPO pilot.
+    ``reset()``, such as a PPO pilot. For a lineup, ``opponent_factory``
+    takes the name of the hull about to fly and returns its controller.
 
     While the process's abandon event is set (``abandon_fights_on``) the
     fight is given up within ``ABANDON_CHECK_FRAMES`` frames, raising
@@ -468,13 +500,19 @@ def run_match(
         HarmTracker,
     )
     from src.training.event_ledger import EVENT_CREW_CHANGED
-    from src.training.observation import QUIET_CLOCK_ATTRIBUTE, build_observation_context, encode_observation
+    from src.training.observation import QUIET_CLOCK_ATTRIBUTE, build_observation_context, pilot_observation
 
     simulation, ledger = new_arena_battle(match, rebirth=rebirth)
     given = dict(controllers or {})
+    if 2 in given and (match.opponent_successors or opponent_factory is not None):
+        raise ValueError("Use opponent_factory for a changing opponent.")
+    if opponent_factory is None:
+        def opponent_factory(name):
+            return BaselineController(name, entry=match.opponent_entry)
+
     controllers = {
         1: given.get(1) or BaselineController(match.ship, match.variant, entry=match.entry),
-        2: given.get(2) or BaselineController(match.opponent, entry=match.opponent_entry),
+        2: given.get(2) or opponent_factory(match.opponent),
     }
     flown = {1: simulation.player1, 2: simulation.player2}
     tracker = HarmTracker()
@@ -490,7 +528,7 @@ def run_match(
     watches = []
     for player, ship in flown.items():
         matchup = (ship.name, flown[3 - player].name)
-        if matchup in REENGAGE_AFTER and not hasattr(ship, QUIET_CLOCK_ATTRIBUTE):
+        if (match.opponent_successors or matchup in REENGAGE_AFTER) and not hasattr(ship, QUIET_CLOCK_ATTRIBUTE):
             from src.training.baseline.deployment import PressureWatch
 
             watch = PressureWatch(player)
@@ -500,18 +538,21 @@ def run_match(
         if abandon is not None and flown_frames % ABANDON_CHECK_FRAMES == 0 and abandon.is_set():
             raise FightAbandoned()
         ships = {1: simulation.player1, 2: simulation.player2}
-        for player, ship in ships.items():
-            if ship is not flown[player]:
-                # A respawned ship starts its rules afresh.
-                controllers[player].reset()
-                flown[player] = ship
         context = build_observation_context(ships[1], ships[2], simulation.world)
         actions = {}
         for player, ship in ships.items():
             if not _alive(ship) or simulation.training_ship_absent(player):
                 continue
+            if ship is not flown[player]:
+                # A replacement can wait off-screen for several seconds.
+                # Only count it when it actually makes its first decision.
+                if player == 2 and match.opponent_successors:
+                    controllers[player] = opponent_factory(ship.name)
+                else:
+                    controllers[player].reset()
+                flown[player] = ship
             enemy = ships[3 - player]
-            observation = encode_observation(
+            observation = pilot_observation(
                 ship,
                 enemy,
                 frame_id=simulation.frame_id,

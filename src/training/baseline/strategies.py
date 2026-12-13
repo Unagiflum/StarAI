@@ -2102,6 +2102,78 @@ def yehat(ctx: BaselineContext) -> None:
     _shield_rules(ctx)
 
 
+def _project_burn(ctx: BaselineContext, frames: float) -> tuple[float, float]:
+    """Estimate the enemy's velocity in our axes after a short visible burn."""
+    me, enemy, other = ctx.me, ctx.enemy, ctx.enemy_block
+    forward = enemy.velocity_forward + me.velocity_forward
+    right = enemy.velocity_right + me.velocity_right
+    if frames < 2 or not other.held("thrust") or other.speed >= 1.15 * other.max_thrust:
+        return forward, right
+    # Allow a partial turn and up to three thrust pulses. Recompute next frame.
+    turn = 9 * (other.held("right") - other.held("left"))
+    angle = math.radians(other.heading - me.heading + turn)
+    spec = ship_spec(ctx.enemy_name, ctx.enemy_form)
+    return thrusted_velocity(
+        forward, right, math.cos(angle), math.sin(angle),
+        spec.thrust_increment * min(3, frames / 2 / (1 + spec.thrust_wait)),
+        other.max_thrust, inside_well=False,
+    )
+
+
+def _chmmr_lead(ctx: BaselineContext) -> None:
+    """Pursue Spathi on a short lead, keeping the laser pointed on a pass."""
+    enemy, me = ctx.enemy, ctx.me
+    reach = ctx.weapon(1).range
+    if enemy.distance > 1.07 * reach:
+        frames = min(32, max(2, (enemy.distance - .6 * reach) / ctx.spec.max_thrust))
+        forward, right = _project_burn(ctx, frames)
+        drift = min(8, .7 * frames)
+        heading = bearing_of(
+            enemy.forward + forward * frames - me.velocity_forward * drift,
+            enemy.right + right * frames - me.velocity_right * drift,
+        )
+        thrust_limit = 85
+    else:
+        heading = ctx.aim_bearing(1)
+        thrust_limit = 64
+    ctx.movement_taken = ctx.steer(heading, thrust=abs(heading) <= thrust_limit)
+
+
+def _yehat_intercept(ctx: BaselineContext) -> None:
+    """Lead Mycon to gun range, then steer on the shot's own lead."""
+    if ctx.enemy_name != "Mycon" or ctx.enemy is None:
+        return
+    ctx.coast_above_top_speed = True
+    me, enemy = ctx.me, ctx.enemy
+    reach = ctx.weapon(1).range
+    if enemy.distance <= reach:
+        heading = ctx.aim_bearing(1)
+        thrust_limit = 55
+    else:
+        forward, right = _project_burn(ctx, 12)
+        # Solve |position + velocity*t| = speed*t + firing radius.
+        # Reserve part of the range for aiming. Limit the extrapolation
+        # when the predicted intercept is distant or impossible.
+        speed = max(ctx.spec.max_thrust, me.speed)
+        radius = .8 * reach
+        frames = _smallest_positive_root(
+            forward * forward + right * right - speed * speed,
+            2 * (enemy.forward * forward + enemy.right * right - speed * radius),
+            enemy.distance ** 2 - radius ** 2,
+        )
+        if frames is None or frames > 70:
+            frames = 30
+        drift = min(10, .65 * frames)
+        heading = bearing_of(
+            enemy.forward + forward * frames - me.velocity_forward * drift,
+            enemy.right + right * frames - me.velocity_right * drift,
+        )
+        thrust_limit = 85
+    if heading is None:
+        heading = enemy.bearing
+    ctx.movement_taken = ctx.steer(heading, thrust=abs(heading) <= thrust_limit)
+
+
 def _yehat_vs_chmmr(ctx: BaselineContext) -> None:
     """Keep the shield up wherever the Chmmr's lasers reach, firing between.
 
@@ -2753,6 +2825,28 @@ def _melnorme_aim(ctx: BaselineContext) -> None:
         ctx.point_weapon(1)
 
 
+def _melnorme_precise_release(ctx: BaselineContext) -> None:
+    """Against Arilou, line up the held charge after this frame's turn."""
+    # Holding a charge also blocks recharge. With too little battery for
+    # confusion, take the ordinary firing opportunity on this pass.
+    low_battery = ctx.me.battery < ctx.spec.a2_cost
+    if low_battery:
+        _melnorme_charge(ctx)
+    _melnorme_aim(ctx)
+    if ctx.in_range(2) and ctx.pointing(2):
+        ctx.a2(True)
+    if low_battery:
+        return
+    if not ctx.held("a1") or ctx.plan.a2:
+        _melnorme_charge(ctx)
+        return
+    turn = ctx.plan.turn or 0
+    steps = ctx.next_turn_steps if turn == ctx.timing.held else min(1, ctx.next_turn_steps)
+    offset = turn * const.TURN_ANGLE * steps
+    aligned = ctx.in_range(1) and abs(wrap_degrees(ctx.aim_bearing(1) - offset)) <= 3.5
+    ctx.a1(not aligned)
+
+
 def _mycon_regenerate(ctx: BaselineContext) -> None:
     """Special: regenerate crew whenever a full regeneration fits."""
 
@@ -3156,6 +3250,8 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "face_opponent": _face_opponent,
     "gravity_whip_when_slow": _gravity_whip_when_slow,
     "melnorme_aim": _melnorme_aim,
+    "melnorme_precise_release": _melnorme_precise_release,
+    "chmmr_lead": _chmmr_lead,
     "melnorme_charge": _melnorme_charge,
     "mmrnmrhm_attack": _mmrnmrhm_attack,
     "mycon_plasmoid": _mycon_plasmoid,
@@ -3344,6 +3440,7 @@ SPECIAL_RULES.update(
         "utwig_chmmr": lambda ctx: _utwig_vs_chmmr(ctx),
         "vux_rules": lambda ctx: vux(ctx),
         "yehat_chmmr": lambda ctx: _yehat_vs_chmmr(ctx) if ctx.enemy is not None else None,
+        "yehat_range_intercept": _yehat_intercept,
     }
 )
 

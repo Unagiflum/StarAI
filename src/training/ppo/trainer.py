@@ -124,7 +124,8 @@ LONGEST_SHOWN = 5
 # file per ship, under a fingerprint of the game (``game_fingerprint``): a
 # check then flies only the pilot.
 BASELINE_CHECKS_DIRECTORY = "baseline_checks"
-BASELINE_CHECKS_FORMAT = 1
+BASELINE_CHECKS_FORMAT = 2
+CHECK_OBJECTIVE = "deployment_harm"
 # Files are hashed in pieces of this many bytes.
 FINGERPRINT_CHUNK = 1 << 20
 
@@ -434,6 +435,20 @@ def summarize(rows) -> dict[str, float]:
         "taken": float(np.mean([row.taken for row in rows])),
         "net": float(np.mean([row.net for row in rows])),
         "life_seconds": float(np.mean([row.frames for row in rows]) / const.FPS),
+        "kills": float(np.mean([row.kills for row in rows])),
+        "survived_cap": float(np.mean([row.survived_cap for row in rows])),
+        "active_seconds": float(np.mean([row.active_frames for row in rows]) / const.FPS),
+        "pressure_frames": float(np.mean([row.pressure_frames for row in rows])),
+        "progress_p90": deployment.p90_gap(rows, lambda row: row.longest_without_progress) / const.FPS,
+        "over_progress": deployment.cell_share(rows, lambda row: row.longest_without_progress > deployment.PROGRESS_LIMIT),
+        "empty": deployment.cell_share(rows, lambda row: row.dealt <= deployment.HARM_EPSILON),
+        "empty_survivor": deployment.cell_share(
+            rows, lambda row: row.dealt <= deployment.HARM_EPSILON and row.survived_cap
+        ),
+        "early_empty_loss": deployment.cell_share(
+            rows, lambda row: row.dealt <= deployment.HARM_EPSILON and not row.survived_cap
+            and row.active_frames <= deployment.PACE_LIMIT
+        ),
     }
 
 
@@ -522,6 +537,12 @@ def _bundled_source_fingerprint() -> str:
     return game_fingerprint()
 
 
+def check_frames(ship, seeds):
+    """Keep routine comparisons short and let final-panel survivors continue."""
+
+    return deployment.CONFIRMATION_FRAMES if tuple(seeds) == FINAL_SEEDS else deployment.deployment_frames(ship)
+
+
 def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) -> str:
     """Identity of a check, including the game and the ordered fight panel.
 
@@ -530,9 +551,10 @@ def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) ->
     tree, whose local baseline cache has a different executable hash.
     """
     source = _bundled_source_fingerprint() if getattr(sys, "frozen", False) else game_fingerprint()
+    seeds = tuple(seeds)
     rules = (
-        source, HARM_VERSION, ship, tuple(seeds), bool(greedy), SHIP_TYPE_CATALOG_ORDER,
-        arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, arena.DEFAULT_FRAMES,
+        source, HARM_VERSION, CHECK_OBJECTIVE, ship, seeds, bool(greedy), SHIP_TYPE_CATALOG_ORDER,
+        arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, check_frames(ship, seeds),
     )
     return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
 
@@ -551,10 +573,6 @@ def game_changed() -> bool:
 
 def baseline_checks_directory(repository: PilotRepository) -> Path:
     return repository.user_dir / BASELINE_CHECKS_DIRECTORY
-
-
-def _seeds_key(seeds: Sequence[int]) -> str:
-    return ",".join(str(int(seed)) for seed in seeds)
 
 
 class PilotChecks:
@@ -582,8 +600,7 @@ class PilotChecks:
         self.status = status or (lambda text, done=None, total=None: None)
         self.store = Path(store) if store is not None else None
         self.work = Path(tempfile.mkdtemp(prefix=f"starai-ppo-{ship}-"))
-        # The baseline's results by seeds, once flown or read.
-        self._baseline_rows: dict[tuple[int, ...], list[Evaluation]] = {}
+        self._baseline_rows: dict[str, list[Evaluation]] = {}
         # Whether the log has heard that the game changed (``_game_changed``).
         self._told_changed = False
         # The player's pause: when it says so, fights stop part-way (``Paused``).
@@ -627,10 +644,11 @@ class PilotChecks:
         rows = self._known_baseline_rows(seeds, matches)
         if rows is None:
             rows = self.fly(
-                pool, evaluate, [EvaluationJob(m, None) for m in matches], label,
+                pool, evaluate, [EvaluationJob(m, None, frame_limit=check_frames(self.ship, seeds))
+                                 for m in matches], label,
                 total=total or 2 * len(matches),
             )
-            self._baseline_rows[seeds] = rows
+            self._baseline_rows[evaluation_fingerprint(self.ship, seeds)] = rows
             self._store_baseline_rows(seeds, rows)
         return rows
 
@@ -638,18 +656,24 @@ class PilotChecks:
         """The baseline's results on ``seeds`` from this process or the
         store, or None if they must be flown."""
 
-        if seeds in self._baseline_rows:
-            return self._baseline_rows[seeds]
-        stored = self._read_store().get(_seeds_key(seeds))
+        key = evaluation_fingerprint(self.ship, seeds)
+        if key in self._baseline_rows:
+            return self._baseline_rows[key]
+        stored = self._read_store().get(key)
         if not isinstance(stored, list) or len(stored) != len(matches):
             return None
         try:
             rows = [Evaluation(**row) for row in stored]
         except TypeError:
             return None
-        if any((row.opponent, row.seed) != (match.opponent, match.seed) for row, match in zip(rows, matches)):
+        if any(
+            (row.opponent, row.seed, row.cell) != (
+                match.opponent, match.seed, arena.CELL_CODES[match.ship_condition, match.opponent_condition]
+            )
+            for row, match in zip(rows, matches)
+        ):
             return None
-        self._baseline_rows[seeds] = rows
+        self._baseline_rows[key] = rows
         return rows
 
     def _store_path(self) -> Path | None:
@@ -698,7 +722,7 @@ class PilotChecks:
             # These were flown by code that is no longer on disk.
             return
         checks = self._read_store(check_disk=False)
-        checks[_seeds_key(seeds)] = [asdict(row) for row in rows]
+        checks[evaluation_fingerprint(self.ship, seeds)] = [asdict(row) for row in rows]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(path, {
@@ -712,17 +736,17 @@ class PilotChecks:
 
     def evaluate_pilot(self, pool, pilot_path: str, seeds=EVALUATION_SEEDS, *, greedy=True, iteration=None):
         """The pilot against every baseline on ``seeds``, paired with the
-        baseline flying the same fights (or its kept results). ``nets`` and
-        ``baseline_nets`` keep each fight's net harm, in the same order every
-        time, so two checks on the same seeds pair fight by fight."""
+        baseline flying the same fights. Keep ordered output rows for
+        selection and separate net rows for fleet picking."""
 
         seeds = tuple(int(seed) for seed in seeds)
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         fresh = self._known_baseline_rows(seeds, matches) is None
         total = len(matches) * (2 if fresh else 1)
         base = self.baseline_rows(pool, seeds, total=total)
+        limit = check_frames(self.ship, seeds)
         rows = self.fly(
-            pool, evaluate, [EvaluationJob(m, pilot_path, greedy) for m in matches], "Checking",
+            pool, evaluate, [EvaluationJob(m, pilot_path, greedy, frame_limit=limit) for m in matches], "Checking",
             done=total - len(matches), total=total,
         )
         difference, half_width = paired_difference(
@@ -732,13 +756,29 @@ class PilotChecks:
             [row.dealt for row in base], [row.dealt for row in rows]
         )
         by_opponent = {}
+        by_cell = {}
+        if len(base) != len(rows) or any(
+            (b.opponent, b.seed, b.cell) != (r.opponent, r.seed, r.cell) for b, r in zip(base, rows)
+        ):
+            raise ValueError("Pilot and baseline must fly the same ordered starts.")
         for opponent in SHIP_TYPE_CATALOG_ORDER:
-            mine = [row.net for row in rows if row.opponent == opponent]
-            theirs = [row.net for row in base if row.opponent == opponent]
-            by_opponent[opponent] = paired_difference(theirs, mine)
+            paired = [(b, r) for b, r in zip(base, rows) if r.opponent == opponent]
+            by_opponent[opponent] = paired_difference([b.dealt for b, _ in paired], [r.dealt for _, r in paired])
+            by_cell[opponent] = {}
+            for cell in deployment.CELL_ORDER:
+                starts = [(b, r) for b, r in paired if r.cell == cell]
+                if starts:
+                    mean, half = paired_difference([b.dealt for b, _ in starts], [r.dealt for _, r in starts])
+                    by_cell[opponent][cell] = {
+                        "difference": mean, "half_width": half if len(starts) > 1 else None,
+                        "empty": sum(r.dealt <= deployment.HARM_EPSILON for _, r in starts),
+                        "baseline_empty": sum(b.dealt <= deployment.HARM_EPSILON for b, _ in starts),
+                    }
         return {
             "iteration": iteration,
             "harm": HARM_VERSION,
+            "objective": CHECK_OBJECTIVE,
+            "frame_limit": limit,
             "fingerprint": evaluation_fingerprint(self.ship, seeds, greedy=greedy),
             "seeds": list(seeds),
             "pilot": summarize(rows),
@@ -748,7 +788,10 @@ class PilotChecks:
             "dealt_difference": dealt_difference,
             "dealt_half_width": dealt_half,
             "by_opponent": by_opponent,
+            "by_cell": by_cell,
             "pace": pace_summary(self.ship, base, rows, self.pace),
+            "outputs": [float(row.dealt) for row in rows],
+            "baseline_outputs": [float(row.dealt) for row in base],
             "nets": [float(row.net) for row in rows],
             "baseline_nets": [float(row.net) for row in base],
         }
@@ -756,11 +799,23 @@ class PilotChecks:
     def report(self, result: Mapping[str, Any], tag: str) -> None:
         pilot, base = result["pilot"], result["baseline"]
         self.log(
-            f"{self.ship} {tag}: net harm {pilot['net']:+.3f} (dealt {pilot['dealt']:.3f}, "
-            f"taken {pilot['taken']:.3f}) vs baseline {base['net']:+.3f} (dealt "
-            f"{base['dealt']:.3f}, taken {base['taken']:.3f}): "
-            f"{result['net_difference']:+.3f} ±{result['net_half_width']:.3f}"
+            f"{self.ship} {tag} over {result['frame_limit'] / const.FPS:g} s, "
+            f"harm dealt {pilot['dealt']:.3f} vs baseline {base['dealt']:.3f} "
+            f"({result['dealt_difference']:+.3f} ±{result['dealt_half_width']:.3f}), "
+            f"taken {pilot['taken']:.3f} vs {base['taken']:.3f}, "
+            f"net {pilot['net']:+.3f} vs {base['net']:+.3f}"
         )
+        self.log(
+            f"{self.ship} progress gap P90 {pilot['progress_p90']:.1f}s vs {base['progress_p90']:.1f}s, "
+            f"empty deployments {pilot['empty']:.0%} vs {base['empty']:.0%}, "
+            f"early empty losses {pilot['early_empty_loss']:.0%} vs {base['early_empty_loss']:.0%}"
+        )
+        losses = sorted(
+            (mean, name) for name, (mean, half) in result["by_opponent"].items() if mean + half < 0
+        )
+        if losses:
+            self.log(f"{self.ship} opponents with clear output losses ({len(losses)}), worst first, "
+                     + ", ".join(f"{name} {mean:+.3f}" for mean, name in losses[:5]))
         pace = result["pace"]
         line = (
             f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
@@ -781,10 +836,10 @@ class PilotChecks:
         self.log(line)
 
 
-# Net harm differences this small are ties.
+# Deployment harm differences this small are ties.
 TIE_TOLERANCE = 1e-9
 # Per-fight results kept in a check, left out of the pilot's metadata.
-CHECK_ROW_KEYS = ("nets", "baseline_nets")
+CHECK_ROW_KEYS = ("nets", "baseline_nets", "outputs", "baseline_outputs")
 
 
 def without_rows(result: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -832,6 +887,7 @@ def current_harm(result: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         "dealt_difference": None,
         "dealt_half_width": None,
         "by_opponent": {},
+        "by_cell": {},
     }
 
 
@@ -844,13 +900,15 @@ def result_history(evaluations, panels) -> dict[str, list[dict[str, Any]]]:
 
     checks = []
     for result in evaluations:
-        if result.get("net_difference") is None:
+        if result.get("dealt_difference") is None and result.get("net_difference") is None:
             continue
         checks.append({
             "iteration": int(result.get("iteration") or 0),
             "harm": result.get("harm"),
-            "net_difference": float(result["net_difference"]),
-            "net_half_width": float(result.get("net_half_width") or 0.0),
+            "dealt_difference": result.get("dealt_difference"),
+            "dealt_half_width": result.get("dealt_half_width"),
+            "net_difference": result.get("net_difference"),
+            "net_half_width": result.get("net_half_width"),
         })
     pools = []
     for panel in panels:
@@ -867,7 +925,7 @@ def result_history(evaluations, panels) -> dict[str, list[dict[str, Any]]]:
 
 
 def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[float, float] | None:
-    """The paired difference of ``result`` over the playable pilot's check,
+    """The paired output difference of ``result`` over the playable pilot's check,
     fight by fight, or None if they didn't fly the same fights."""
 
     if (
@@ -877,7 +935,7 @@ def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) 
         or list(champion.get("seeds", ())) != list(result.get("seeds", ()))
     ):
         return None
-    theirs, mine = champion.get("nets"), result.get("nets")
+    theirs, mine = champion.get("outputs"), result.get("outputs")
     if not theirs or not mine or len(theirs) != len(mine):
         return None
     return paired_difference(theirs, mine)
@@ -1099,6 +1157,8 @@ class ShipTraining:
             playable = {
                 "iteration": int(champion["iteration"]),
                 "fingerprint": champion.get("fingerprint"),
+                "dealt_difference": champion.get("dealt_difference") if scored else None,
+                "dealt_half_width": champion.get("dealt_half_width") if scored else None,
                 "net_difference": champion.get("net_difference") if scored else None,
                 "net_half_width": champion.get("net_half_width") if scored else None,
                 "matchups": fleet_matchups(self.ship, champion) if scored else None,
@@ -1196,6 +1256,9 @@ class ShipTraining:
             "fingerprint": result.get("fingerprint"),
             "pilot": pilot_arrays(pilot),
             "seeds": list(result.get("seeds", ())),
+            "outputs": list(result["outputs"]),
+            "dealt_difference": result["dealt_difference"],
+            "dealt_half_width": result["dealt_half_width"],
             "nets": list(result.get("nets", ())),
             "net_difference": result.get("net_difference"),
             "net_half_width": result.get("net_half_width"),
@@ -1215,6 +1278,7 @@ class ShipTraining:
             and champion.get("fingerprint") == evaluation_fingerprint(self.ship)
             and tuple(champion.get("seeds", ())) == EVALUATION_SEEDS
             and len(champion.get("nets", ())) == fights
+            and len(champion.get("outputs", ())) == fights
         ):
             return
         iteration = int(champion["iteration"])
@@ -1224,13 +1288,17 @@ class ShipTraining:
             harm=result["harm"],
             fingerprint=result["fingerprint"],
             seeds=list(result.get("seeds", ())),
+            outputs=list(result["outputs"]),
+            dealt_difference=result["dealt_difference"],
+            dealt_half_width=result["dealt_half_width"],
             nets=list(result.get("nets", ())),
             net_difference=result.get("net_difference"),
             net_half_width=result.get("net_half_width"),
         )
         self.log(
             f"{self.ship} {pilot_name(iteration)}, the playable pilot, checked again under "
-            f"the new {'evaluation rules' if same_harm else 'harm'}: {result['net_difference']:+.3f} ±{result['net_half_width']:.3f} vs baseline"
+            f"the new {'evaluation rules' if same_harm else 'harm'}, harm dealt "
+            f"{result['dealt_difference']:+.3f} ±{result['dealt_half_width']:.3f} vs baseline"
         )
 
     def _check_copy_for_play(self, pool) -> None:
@@ -1706,6 +1774,16 @@ def check_pilot(
             "iteration": progress.get("completed_batches"),
             "playable_iteration": playable.get("iteration"),
             "time": time.time(),
+            "harm": result["harm"],
+            "objective": result["objective"],
+            "frame_limit": result["frame_limit"],
+            "fingerprint": result["fingerprint"],
+            "dealt_difference": result["dealt_difference"],
+            "dealt_half_width": result["dealt_half_width"],
+            "by_opponent": result["by_opponent"],
+            "by_cell": result["by_cell"],
+            "pilot": result["pilot"],
+            "baseline": result["baseline"],
             "net_difference": result["net_difference"],
             "net_half_width": result["net_half_width"],
         })

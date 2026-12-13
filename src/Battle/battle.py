@@ -840,6 +840,10 @@ class BattleSimulation:
             parent = getattr(parent, "parent", None)
         return owner
 
+    def _training_replacement_name(self, previous):
+        """Training repeats a ship unless an evaluation supplies a lineup."""
+        return previous.name
+
     def _respawn_training_ships(self, dead_ships):
         dead_ships = tuple(dead_ships)
         dead_players = tuple(sorted(ship.player for ship in dead_ships))
@@ -873,7 +877,7 @@ class BattleSimulation:
         for player in dead_players:
             previous = dead_by_player[player]
             replacement = create_ship(
-                previous.name,
+                self._training_replacement_name(previous),
                 player,
                 resources=self.resources,
                 audio_service=self.audio,

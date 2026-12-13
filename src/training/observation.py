@@ -23,6 +23,7 @@ from src.training.contracts import (
     READINESS_INDEX,
     READINESS_FIELDS,
     OMITTED_ATTACK_INDEX,
+    VISIBLE_PROGRESS_INDEX,
     SHIELD_BYPASS_LOSS_INDEX,
     SHIP_BLOCK_SIZE,
     SHIP_TYPE_CATALOG_ORDER,
@@ -254,6 +255,22 @@ def _enemy_side(observed: _ObservedObject, self_ship, enemy_ship) -> bool:
         # An earlier life of either ship.
         return not _same_player(owner, self_ship)
     return observed.is_positional_ability and not _same_player(observed.obj, self_ship)
+
+def pilot_observation(self_ship, enemy_ship, *, frame_id, game_objects, context=None, validate=True):
+    """Take a decision sample, advancing only the viewer's observation history."""
+
+    from src.training.visible_progress import VisibleProgress
+
+    values = encode_observation(
+        self_ship, enemy_ship, frame_id=frame_id, game_objects=game_objects,
+        context=context, validate=validate,
+    )
+    history = getattr(self_ship, "_pilot_progress", None)
+    if history is None:
+        history = self_ship._pilot_progress = VisibleProgress()
+    values[VISIBLE_PROGRESS_INDEX:] = history.update(values, frame_id)
+    return values
+
 
 def encode_observation(
     self_ship,
@@ -733,7 +750,7 @@ def _consider_omitted_attack(values, observed, viewer, position, velocity, rotat
     previous = values[OMITTED_ATTACK_INDEX]
     if not previous or delay < previous:
         bearing = math.radians(_vector_angle(dx, dy) - rotation)
-        values[OMITTED_ATTACK_INDEX:] = [delay, math.sin(bearing), math.cos(bearing)]
+        values[OMITTED_ATTACK_INDEX:VISIBLE_PROGRESS_INDEX] = [delay, math.sin(bearing), math.cos(bearing)]
 
 
 def _unit_attack_delay(observed, viewer):

@@ -2,6 +2,10 @@
 
 ## Status And Authority
 
+The [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) governs the
+staged scoring and evaluation changes. See [progress](PILOT_EFFECTIVENESS_PROGRESS.md)
+for the implemented stages and outstanding training trials.
+
 The December 12 follow-up in BATTLE_AND_TRAINING_REVIEW_SPEC.md tracks
 corrections and the corresponding verification by step. The implementation
 notes under each decision below describe the current behavior.
@@ -24,12 +28,23 @@ The prototype is `work/ppo/ppo_prototype.py`. Its runs are in
 
 ## Terms
 
+Stage 4 of [pilot effectiveness](PILOT_EFFECTIVENESS_SPEC.md) updates
+D5–D7 and D10–D12. Use paired **harm dealt** per deployment for playable
+selection, the vs Baseline display and its history, and release margins.
+Keep the newer pilot on a tie. Retain net exchange for the fleet picker,
+the pool panel and exploiters. Own losses reduce future opportunities
+and the full net penalty can favor an idle pilot over a productive one.
+Keep the PPO reward and discount as experiment controls. Ordinary checks
+use 50 seconds and the independent final panel uses 100 seconds. Require
+matching objective, game, horizon, harm version and starts for comparisons.
+These rules take precedence over the earlier net selection instructions.
+
 - **Baseline:** a ship's scripted strategy (`src/training/baseline`).
 - **Copy:** a network trained to choose the baseline's actions.
 - **Pilot:** a copy improved with PPO.
-- **Harm:** the deployment score (`src/training/baseline/deployment.py`): harm
-  dealt before the ship is destroyed, capped at 50 s. (The Mycon had 100 s
-  until 2026-12-05; see D11.)
+- **Harm** measures output before permanent loss, capped at 50 s for a
+  routine check and 100 s for the final panel. See
+  `src/training/baseline/deployment.py`.
 - **Iteration:** one PPO round: 300 fights, then one update.
 
 ## Why PPO
@@ -99,9 +114,11 @@ Remove the Ship Directions setting. 64 becomes the only value.
   2026-12-11) appended each ship's confusion and rebirth chance (D14), and
   schema 13 (655 inputs, 2026-12-12) what shields stop and which marines and
   fighters are heading home (D15). Schema 14 adds readiness, protection
-  and omitted threats (D16). A model saved under a schema that lacks
+  and omitted threats (D16). Schema 15 adds visible progress (D19).
+  A model saved under a schema that lacks
   only inputs appended since can still play, reading only its own schema's
-  first inputs (627 for schema 11, 633 for schema 12, 655 for schema 13), and
+  first inputs (627 for schema 11, 633 for schema 12, 655 for schema 13,
+  680 for schema 14), and
   training state made for fewer inputs is widened when it is read
   (`trainer.widen_state_inputs`), so training carries on; state for more
   inputs than the game gives is refused. A pilot whose metadata records
@@ -238,7 +255,7 @@ ordinary game model. The old network is in
   flew whatever came last: the Earthling's iteration 10 scored −0.18 ± 0.13
   against its baseline where its copy had scored −0.05 ± 0.12. Now the copy
   plays first. Each check (at the end of every turn, on the same 200 fights) keeps
-  each fight's net harm, and a checked pilot replaces the playable one if it
+  each fight's harm dealt, and a checked pilot replaces the playable one if it
   does at least as well on those fights, fight by fight; a tie plays the
   newer. The newest pilot lives in the training state. The pilot's metadata
   names the playable iteration (`training.playable`), and its progress is
@@ -410,7 +427,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     colour.
   - Results are shaded by size (decided 2026-12-08). A clear vs Baseline (or
     Found) result, and any vs Pool result other than zero (it has no margin),
-    goes from white towards the green or red by its size: fully at 2.0 net
+    goes from white towards the green or red by its size: fully at 2.0
     harm per fight, on a square-root curve (0.25 a third of the way, 0.5
     halfway, 1.0 seven tenths), so the usual results of 0.2–0.5 still show
     against white. A result whose margin is wider than it stays white. vs
@@ -438,8 +455,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     turn's last iteration is saved only after its check, which showed it one
     short for the whole check. A pause during the check drops that iteration,
     and the counts fall back to the saved one when training stops.
-  - **vs Baseline** and **vs Pool**: net harm against the baseline (D10) and
-    against the newer pool versions (D8), side by side.
+  - **vs Baseline** shows the difference in deployment harm dealt.
+    **vs Pool** shows net harm against the newer pool versions (D8).
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
     over it lists the opponents the pilot is quiet against longest, and those
     where it goes over the limit in more fights than the baseline.
@@ -678,20 +695,20 @@ cost (staying slow for the rest of the battle, and dying sooner) went unseen.
 
 - Harm taken is measured the same way as harm dealt (`harm.py`), including
   limpets, which count because they're permanent.
-- Each fight becomes zero-sum, and the pilot has a reason to stay healthy for
-  its next fight in a fleet battle.
+- Net exchange gives the pilot a reason to stay healthy for its next fight.
+  Unattributed losses and own gains can make the two scores asymmetric.
 - The prototype's Yehat was trained without this. Its later training uses the
   new reward.
-- Crew a ship wins back counts. Its harm taken follows its crew, so Mycon
-  regeneration and Syreen pods it picks up give back harm taken. Damage to the
-  opponent counts only when it takes the opponent's crew to a new low, so crew
-  the opponent wins back must be taken again before it counts.
+- Harm 4 reverses enemy crew credit as the corresponding crew recover.
+  Own harm still follows the crew level. Limpet damage prepays part of
+  the hull kill on either side. This keeps repaired damage and previously
+  paid disabilities from inflating the final score.
 - A Utwig that can never raise its shield again (no battery left) is
   disarmed: half its kill, from any cause, on either side (harm spec D18).
   Since then a playable pilot scored under the older harm is checked again
   at its ship's next check before a new pilot is compared with it.
-- Staying quiet costs a little (D11). The cost is training only: every score
-  the screen shows is net harm without it.
+- Staying quiet costs a little (D11). The cost applies only during training.
+  Checks retain both dealt and net harm without it.
 
 ### D11. Pilots must keep pressing their opponent
 
@@ -714,7 +731,9 @@ rule into training rather than rely on checks):
   even when harm doesn't credit it again, an opponent Utwig's falling
   battery counts, and marines or fighters launched at a cloaked Ilwrath
   don't (harm spec D17).
-- **Every ship has a 15 s pace limit and a 50 s deployment, the Mycon too.**
+- **Every ship has a 15 s pressure warning and a 50 s routine check.**
+  Coded confirmation and independent final checks extend to 100 s.
+  The separate 30 s progress warning is diagnostic.
   Its regeneration counts as pressure, so it needs no longer window.
 - **The quiet cost.** Each frame a pilot spends in play past 15 s without
   pressure costs it `QUIET_COST_PER_SECOND` / 50 of reward
@@ -793,8 +812,8 @@ Decided 2026-12-06.
   for StarAI_CPUAI and StarAI_Train, which makes the folder afresh from this
   machine's User-Trained pilots. A ship's Default pilot is the pilot
   User-Trained flies (the one a check chose: `training.playable`) if that
-  check clearly beat the baseline: the net harm difference less its
-  half-width is above zero, scored under the current harm and evaluation
+  check clearly beat the baseline. The harm dealt difference less its
+  measured half-width must be positive under the current harm and evaluation
   fingerprint, and the game can fly it. The release manifest ships the
   source fingerprint so a pilot checked by that bundle can be released
   from the matching source. Without the stamp the executable's own hash
@@ -1065,6 +1084,30 @@ assets, effects and recorded audio calls. At each of 24, 48, 72, 96 and
 120 Hz, ran 25 scripted pairings covering every ship on both sides for
 up to 120 frames or the first death. All 125 comparisons matched.
 The source suite passed all 1,765 tests.
+
+### D19. Visible progress history (2026-12-12)
+
+Schema 15 appends two inputs (682 total) for the experiment in
+[Pilot effectiveness](PILOT_EFFECTIVENESS_SPEC.md). Keep the first 680
+inputs unchanged. Give the pilot elapsed active time since the last
+visible advance, divided by 30 seconds and capped at one, and the
+number of advancing frames in the last 15 active seconds, divided by
+eight and capped at one. Count each decision frame once. No initial
+bonus. Keep the clock through pauses and reset with a new viewer.
+
+Only the observed prefix can establish an advance. Track new enemy
+crew lows, new limpet highs, visible satellite losses and loss of the
+Utwig shield once all pending charge is gone. Repeated damage after
+repair cannot advance the same crew low. Changes of visible opponent
+and gaps for entry or rebirth establish fresh reference levels. A visible
+enemy followed by an empty enemy block and a new arrival indicates the
+end of a life. Count that transition once on arrival, keeping the timer
+paused in between. Cloaking and teleporting do not empty the block. Do not
+inspect hidden events, attribution, future opponents or match duration.
+The pilot can misattribute self-inflicted damage or a Pkunk rebirth
+and miss an instant replacement by the same type. Evaluate these inputs against the scoring
+clock before adopting a tactic. Retain existing fleet lookup keys for
+pilots whose new inputs have zero weight.
 
 ## Suggestions (not decided)
 

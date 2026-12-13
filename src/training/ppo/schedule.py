@@ -589,6 +589,8 @@ class ShipProgress:
     iteration: int = 0
     net_difference: float | None = None
     net_half_width: float | None = None
+    dealt_difference: float | None = None
+    dealt_half_width: float | None = None
     # From the same check: P90s of the longest quiet spells, in seconds.
     pace_p90: float | None = None
     baseline_pace_p90: float | None = None
@@ -600,7 +602,7 @@ class ShipProgress:
     pace_quieter: tuple = ()
     panel: Mapping[str, Any] = field(default_factory=dict)
     # Every check and panel under the current harm, for the screen's chart:
-    # (iteration, net difference, margin) and (iteration, net vs the pool);
+    # (iteration, output difference, margin) and (iteration, net vs the pool);
     # and how many earlier ones were scored under another harm.
     check_history: tuple = ()
     panel_history: tuple = ()
@@ -650,11 +652,11 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     latest = training.get("latest_evaluation") if isinstance(training.get("latest_evaluation"), Mapping) else {}
     if training.get("harm") != HARM_VERSION:
         # Scored under another harm: blank until the ship's next check.
-        latest = {key: value for key, value in latest.items() if key not in ("net_difference", "net_half_width")}
+        latest = {}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
     pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
     history = training.get("history") if isinstance(training.get("history"), Mapping) else {}
-    checks, older_checks = _history(history.get("checks"), ("net_difference", "net_half_width"))
+    checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"))
     panels, older_panels = _history(history.get("panels"), ("pool_newer",))
     playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
     return ShipProgress(
@@ -663,6 +665,8 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         iteration=int(progress.get("completed_batches", 0) or 0),
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),
+        dealt_difference=latest.get("dealt_difference"),
+        dealt_half_width=latest.get("dealt_half_width"),
         pace_p90=pace.get("pilot_p90"),
         baseline_pace_p90=pace.get("baseline_p90"),
         pace_limit=pace.get("limit"),
@@ -690,16 +694,16 @@ def _history(entries, keys) -> tuple[tuple, int]:
     for entry in entries if isinstance(entries, (list, tuple)) else ():
         if not isinstance(entry, Mapping):
             continue
+        if entry.get("harm") != HARM_VERSION:
+            older += 1
+            continue
         try:
             row = (int(entry["iteration"]), *(float(entry[key]) for key in keys))
         except (KeyError, TypeError, ValueError):
             continue
         if not all(math.isfinite(value) for value in row[1:]):
             continue
-        if entry.get("harm") == HARM_VERSION:
-            kept.append(row)
-        else:
-            older += 1
+        kept.append(row)
     return tuple(sorted(kept, key=lambda row: row[0])), older
 
 

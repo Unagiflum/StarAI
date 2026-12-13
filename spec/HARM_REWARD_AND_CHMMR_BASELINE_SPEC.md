@@ -2,6 +2,11 @@
 
 ## Status And Authority
 
+The [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) revises
+phase 5, D10 and D12 in stages. Harm 4 reverses recovered crew credit
+and settles limpets against the kill because repaired damage and double
+payment overstate lasting harm. See the [progress log](PILOT_EFFECTIVENESS_PROGRESS.md).
+
 The [December 12 coded pilot update](CODED_PILOTS_SPEC.md) supplements
 the controller rules and the progress record below. In particular, use
 fine turn credits for live flight predictions because a fresh tap does
@@ -654,7 +659,19 @@ Damage definitions:
   by p.
 - `hp_damage` is measured differently for the opponent and the trainee.
 
-#### Opponent `hp_damage`: new lows caused by the trainee
+#### Opponent crew and disability credit in harm 4
+
+Follow [stage 1](PILOT_EFFECTIVENESS_SPEC.md#1-lasting-harm-version-4).
+As enemy crew recover, reverse the outstanding credit for the levels
+they restore. For example, damaging 8 crew, restoring 6 and damaging 10
+pays +8, −6 and +10 crew equivalents. Losses from other causes occupy
+levels too. A newly deployed attacker never inherits an earlier
+attacker's recovery charges. At death, reduce the hull kill by the
+limpet series already attached to it. In the old three-limpet Chmmr
+example the kill component now pays 0.5625 alongside 0.9375 in damage.
+This supersedes the inconsistent worked examples and checks below.
+
+#### Opponent `hp_damage` through harm 3, superseded by harm 4
 
 The same rule applies to every opponent. For ships that can't gain crew it is
 the same as plain damage.
@@ -1484,6 +1501,11 @@ python -m work.measurements.return_screen Utwig Spathi --first 11000 --seeds 100
 ```
 
 #### Deployment measurement for every matchup (2026-11-24)
+
+Historical procedure. [Stages 2 and 3](PILOT_EFFECTIVENESS_SPEC.md)
+replace the pace-first decisions, pressure tie-breaks, cycle handling
+and confirmation window. Review measured losses across conditions.
+A reduction in unproductive time alone cannot establish stronger play.
 
 Most of the 25 ships' rules were chosen under the respawn score, and only
 Orz vs Chmmr and Spathi vs Utwig have been screened per deployment. Before

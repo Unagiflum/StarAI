@@ -182,7 +182,9 @@ class FakeWorkers:
         self.jobs.extend(jobs)
         if function is rollout.evaluate:
             return [
-                Evaluation(job.match.opponent, job.match.seed, "", dealt=self.net, taken=0.0, frames=60, longest_gap=0)
+                Evaluation(job.match.opponent, job.match.seed,
+                           arena.CELL_CODES[job.match.ship_condition, job.match.opponent_condition],
+                           dealt=self.net, taken=0.0, frames=60, longest_gap=0)
                 for job in jobs
             ]
         rng = np.random.default_rng(len(self.jobs))
@@ -196,7 +198,9 @@ class ExploiterWorkers(FakeWorkers):
         jobs = list(jobs)
         self.jobs.extend(jobs)
         return [
-            Evaluation(job.match.opponent, job.match.seed, "", dealt=0.5 if job.pilot_path else 0.1,
+            Evaluation(job.match.opponent, job.match.seed,
+                       arena.CELL_CODES[job.match.ship_condition, job.match.opponent_condition],
+                       dealt=0.5 if job.pilot_path else 0.1,
                        taken=0.0, frames=60, longest_gap=0)
             for job in jobs
         ]
@@ -823,6 +827,8 @@ def check(iteration, nets, seeds=(1000, 1001), harm=None):
     return {"iteration": iteration, "harm": HARM_VERSION if harm is None else harm,
             "fingerprint": evaluation_fingerprint("Yehat", seeds),
             "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
+            "outputs": list(nets), "baseline_outputs": [0.0] * len(nets),
+            "dealt_difference": float(np.mean(nets)), "dealt_half_width": 0.1,
             "net_difference": float(np.mean(nets)), "net_half_width": 0.1}
 
 
@@ -837,6 +843,39 @@ class PlayablePilotTests(TrainerTestCase):
 
         loaded = load_inference_model(self.repository.user_pilot("Yehat"), device_choice="cpu")
         return PilotWeights.from_network(loaded.model)
+
+    def test_playable_prefers_output_even_when_net_exchange_is_worse(self):
+        from src.training.ppo import trainer
+
+        training = self.trained(iteration=0)
+        pilot = random_pilot(width=16, seed=1)
+        self.assertTrue(training.consider_playable(check(0, [0.2, 0.3]), pilot))
+        better = check(10, [-0.4, -0.5])
+        better.update(outputs=[0.8, 0.7], dealt_difference=0.75)
+        self.assertTrue(training.consider_playable(better, pilot))
+        champion = training.state["champion"]
+        self.assertEqual(champion["nets"], [-0.4, -0.5])
+        self.assertEqual(champion["outputs"], [0.8, 0.7])
+        self.assertFalse(training.consider_playable(check(20, [0.3, 0.4]), pilot))
+        del champion["outputs"]
+        self.assertIsNone(trainer.playable_comparison(champion, better))
+
+    def test_final_panel_extends_both_sides_and_changes_the_cache_identity(self):
+        from src.training.ppo import trainer
+
+        checks = trainer.PilotChecks("Yehat", log=lambda _: None)
+        self.addCleanup(checks.close)
+        workers = FakeWorkers()
+        seeds = (31, 32)
+        first = checks.evaluate_pilot(workers, "pilot.npz", seeds)
+        self.assertTrue(all(job.frame_limit == 1200 for job in workers.jobs))
+        workers.jobs.clear()
+        with mock.patch.object(trainer, "FINAL_SEEDS", seeds):
+            second = checks.evaluate_pilot(workers, "pilot.npz", seeds)
+        self.assertTrue(any(job.pilot_path is None for job in workers.jobs))
+        self.assertTrue(all(job.frame_limit == 2400 for job in workers.jobs))
+        self.assertNotEqual(first["fingerprint"], second["fingerprint"])
+        self.assertIsNone(trainer.playable_comparison(first, second))
 
     def test_matchups_are_absolute_scores_from_the_playable_pilots_fresh_starts(self):
         from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
@@ -926,6 +965,10 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertGreater(len(latest["nets"]), 0)
         metadata = self.repository.user_pilot("Yehat").metadata
         self.assertNotIn("nets", metadata["training"]["latest_evaluation"])
+        self.assertNotIn("outputs", metadata["training"]["latest_evaluation"])
+        self.assertEqual(len(latest["outputs"]), len(latest["nets"]))
+        self.assertEqual(set(latest["by_cell"]), set(SHIP_TYPE_CATALOG_ORDER))
+        self.assertTrue(all(set(cells) == set(arena.CELL_CODES.values()) for cells in latest["by_cell"].values()))
         # Training state from before pilots were chosen had no playable
         # pilot: the copy was checked too, and the newest, as good, plays.
         copies = [job for job in workers.jobs if isinstance(job, rollout.EvaluationJob)
@@ -947,6 +990,7 @@ class PlayablePilotTests(TrainerTestCase):
         # Its margin shows blank until it flies again, on the screen too.
         metadata = self.repository.user_pilot("Yehat").metadata
         self.assertIsNone(metadata["training"]["playable"]["net_difference"])
+        self.assertIsNone(metadata["training"]["playable"]["dealt_difference"])
         self.assertIsNone(metadata["training"]["playable"]["matchups"])
         self.assertIsNone(read_progress("Yehat", self.repository.user_dir).net_difference)
 
@@ -964,6 +1008,7 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertEqual(training.state["champion"]["harm"], HARM_VERSION)
         metadata = self.repository.user_pilot("Yehat").metadata
         self.assertIsNotNone(metadata["training"]["playable"]["net_difference"])
+        self.assertIsNotNone(metadata["training"]["playable"]["dealt_difference"])
         self.assertIsNotNone(read_progress("Yehat", self.repository.user_dir).net_difference)
         workers.jobs.clear()
         training.iterate(workers, check=True)

@@ -269,7 +269,7 @@ class HarmFormulaTests(unittest.TestCase):
         self.assertAlmostEqual(totals["Chmmr"], 0.25)
         self.assertAlmostEqual(totals["KohrAh"], 0.25)
 
-    def test_vux_limpets_on_a_chmmr_match_the_specification_example(self):
+    def test_vux_limpets_prepay_the_chmmr_hull_without_reducing_satellites(self):
         vux = ship("Vux", 20)
         enemy = ship("Chmmr", 42)
         fight = Fight(vux, enemy)
@@ -282,7 +282,7 @@ class HarmFormulaTests(unittest.TestCase):
         fight.frame_of(crew_event(enemy, -42, shot), died(enemy, shot))
 
         self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 1.0 / 2 + 0.4375)
-        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0)
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1.0 - 0.4375)
 
     def test_limpet_series_continues_from_limpets_already_attached(self):
         vux = ship("Vux", 20)
@@ -291,6 +291,35 @@ class HarmFormulaTests(unittest.TestCase):
         fight.frame_of(limpet(enemy, weapon(vux)))
 
         self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.25 * 0.5**2)
+        fight.frame_of(died(enemy, weapon(vux)))
+        self.assertAlmostEqual(fight.total(HARM_KILL_ENEMY), 1 - 0.4375)
+
+    def test_limpet_advances_are_settled_on_both_sides_even_with_disarm_or_rebirth(self):
+        for name in ("Spathi", "Utwig", "Pkunk"):
+            with self.subTest(name=name):
+                vux = ship("Vux", 20)
+                profile = harm_profile_for_name(name)
+                enemy = FakeUtwig() if name == "Utwig" else ship(name, profile.normal_crew)
+                shot = weapon(vux)
+                for mine in (True, False):
+                    fight = Fight(enemy, vux) if mine else Fight(vux, enemy)
+                    damage = HARM_DAMAGE_TAKEN if mine else HARM_DAMAGE_ENEMY
+                    kill = HARM_OWN_DEATH if mine else HARM_KILL_ENEMY
+                    fight.frame_of(*(limpet(enemy, shot) for _ in range(6)))
+                    if name == "Utwig":
+                        fight.frame_of(drain(enemy, -enemy.current_energy))
+                    fight.frame_of(died(enemy, shot))
+                    self.assertGreaterEqual(fight.total(kill), 0)
+                    self.assertAlmostEqual(fight.total(damage) + fight.total(kill),
+                                           profile.scale * profile.life_factor)
+                    if name == "Pkunk":
+                        fight.frame_of(TrainingBattleEvent(
+                            frame_id=0, event_type=EVENT_REBIRTH_COMPLETED, owner=enemy, target=enemy
+                        ))
+                        fight.frame_of(died(enemy, shot))
+                        self.assertAlmostEqual(fight.total(damage) + fight.total(kill), profile.scale)
+                    if name == "Utwig":
+                        enemy = FakeUtwig()
 
     def test_pkunk_damage_and_deaths_are_halved_and_each_life_counts_afresh(self):
         trainee = ship("Earthling", 18)
@@ -415,8 +444,8 @@ class UtwigDisarmTests(unittest.TestCase):
         self.assertAlmostEqual(armed.total(HARM_OWN_DEATH), self.scale)
 
 
-class OpponentNewLowTests(unittest.TestCase):
-    def test_mycon_example_credits_only_new_lows_the_trainee_causes(self):
+class OpponentCrewTests(unittest.TestCase):
+    def test_mycon_healing_reverses_credit_and_later_hits_can_earn_it_again(self):
         trainee = ship("Earthling", 18)
         mycon = ship("Mycon", 20)
         scale = harm_profile_for_name("Mycon").scale
@@ -427,8 +456,8 @@ class OpponentNewLowTests(unittest.TestCase):
 
         steps = (
             (crew_event(mycon, -8, shot), 8),
-            (crew_event(mycon, 6, weapon(mycon, "MyconHeal")), 0),
-            (crew_event(mycon, -10, shot), 4),
+            (crew_event(mycon, 6, weapon(mycon, "MyconHeal")), -6),
+            (crew_event(mycon, -10, shot), 10),
             (crew_event(mycon, -3, planet), 0),
             (crew_event(mycon, -5, shot), 5),
         )
@@ -438,6 +467,42 @@ class OpponentNewLowTests(unittest.TestCase):
                 sum(item.amount for item in found), credited * per_crew
             )
         self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 17 * per_crew)
+
+    def test_healing_restores_latest_levels_and_never_transfers_credit_to_a_planet(self):
+        trainee, enemy = ship("Earthling", 18), ship("Mycon", 20)
+        fight = Fight(trainee, enemy)
+        shot, planet = weapon(trainee), SimpleNamespace(name="Planet")
+        one = harm_profile_for_name("Mycon").crew_damage(1)
+        fight.frame_of(crew_event(enemy, -4, shot), crew_event(enemy, -3, planet))
+        self.assertEqual(fight.frame_of(crew_event(enemy, 2)), [])
+        refund, = fight.frame_of(crew_event(enemy, 3))
+        self.assertFalse(refund.relocate)
+        self.assertAlmostEqual(refund.amount, -2 * one)
+        fight.frame_of(crew_event(enemy, 2), crew_event(enemy, -5, planet))
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0)
+        fight.frame_of(crew_event(enemy, -3, shot), crew_event(enemy, 2))
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), one)
+
+    def test_repeated_pod_pickups_and_losses_above_entry_do_not_pay(self):
+        trainee, enemy = ship("Earthling", 18), ship("Syreen", 3)
+        fight = Fight(trainee, enemy)
+        shot = weapon(trainee)
+        for _ in range(4):
+            fight.frame_of(crew_event(enemy, 4), crew_event(enemy, -6, shot))
+            self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY),
+                                   harm_profile_for_name("Syreen").crew_damage(2))
+            fight.frame_of(crew_event(enemy, 2))
+            self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY), 0.0)
+
+    def test_replacement_is_not_charged_for_a_previous_attackers_recovered_damage(self):
+        trainee, enemy = ship("Earthling", 18), ship("Mycon", 20)
+        fight = Fight(trainee, enemy)
+        fight.frame_of(crew_event(enemy, -6, weapon(trainee)))
+        fight.trainee = ship("Earthling", 18)
+        self.assertEqual(fight.frame_of(crew_event(enemy, 6)), [])
+        fight.frame_of(crew_event(enemy, -1, weapon(fight.trainee)))
+        self.assertAlmostEqual(fight.total(HARM_DAMAGE_ENEMY),
+                               harm_profile_for_name("Mycon").crew_damage(7))
 
     def test_ship_that_cannot_gain_crew_is_credited_its_plain_damage(self):
         trainee = ship("Earthling", 18)

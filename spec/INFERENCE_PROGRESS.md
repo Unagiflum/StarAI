@@ -194,6 +194,18 @@ reran the same 207 tests successfully.
 
 ### Matchup measurements
 
+The [pilot effectiveness update](PILOT_EFFECTIVENESS_PROGRESS.md)
+replaces the harm 3 table described below. Harm 4 retains both columns
+of absolute net exchange for live fleet selection. The separate
+within-ship comparison of trained pilots now uses deployment output.
+
+Schema 15 preserves all 42 installed lookup keys by hashing the
+schema 14 prefix when the two new weights are zero in every neuron.
+The live controller records visible progress through the same
+`pilot_observation` path as copying and PPO. After the three coded
+openings changed, remeasured six directed coded entries and five
+trained responses on the original fleet seeds.
+
 The table in `src/Config/fleet_matchups.json` contains absolute mean net
 harm per deployment under harm 3. Each pair lists the scores against a
 strong and a weak coded opponent, in that order. The candidate always

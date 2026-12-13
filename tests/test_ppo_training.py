@@ -623,8 +623,9 @@ class UserPilotTests(unittest.TestCase):
         training.state["evaluations"] = [
             {"iteration": 0, "net_difference": -0.1, "net_half_width": 0.2, "nets": [1.0]},
             {"iteration": 10, "net_difference": 0.0, "net_half_width": 0.2},
-            {"iteration": 20, "harm": HARM_VERSION, "net_difference": 0.3, "net_half_width": 0.25},
-            {"iteration": 30, "harm": HARM_VERSION, "net_difference": 0.4, "net_half_width": 0.2},
+            {"iteration": 20, "harm": HARM_VERSION, "dealt_difference": 0.3, "dealt_half_width": 0.25},
+            {"iteration": 30, "harm": HARM_VERSION, "dealt_difference": 0.4, "dealt_half_width": 0.2,
+             "net_difference": -0.3, "net_half_width": 0.1},
         ]
         training.state["panels"] = [
             {"iteration": 10, "pool_newer": 0.2, "results": {}},
@@ -638,6 +639,8 @@ class UserPilotTests(unittest.TestCase):
 
         progress = read_progress("Yehat", self.repository.user_dir)
         self.assertEqual(progress.check_history, ((20, 0.3, 0.25), (30, 0.4, 0.2)))
+        self.assertEqual(progress.dealt_difference, 0.4)
+        self.assertEqual(progress.net_difference, -0.3)
         self.assertEqual(progress.older_checks, 2)
         self.assertEqual(progress.panel_history, ((20, 0.15), (40, 0.1)))
         self.assertEqual(progress.older_panels, 1)

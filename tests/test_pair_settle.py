@@ -87,7 +87,7 @@ class PairSettleTests(unittest.TestCase):
         self.assertEqual(list(changes["Pkunk"]), ["harm_taken_weight"])
         self.assertEqual(changes["Spathi"], {})
 
-    def test_a_recurring_pair_of_settings_is_a_cycle_settled_on_pace(self):
+    def test_a_cycle_keeps_the_earliest_settings_when_only_pace_improves(self):
         # Up, then down again: the pairing is back where it started.
         profile = fake_profile([12.0, 8.0])
         state, fake = self.settle({"Pkunk": ["up", "down"], "Spathi": []}, profile)
@@ -96,31 +96,27 @@ class PairSettleTests(unittest.TestCase):
         # Both sides of both settings flown, on one block after the screens.
         self.assertEqual(sorted(profile.calls), [("Pkunk", "profile0", 53), ("Pkunk", "profile1", 53),
                                                  ("Spathi", "profile0", 53), ("Spathi", "profile1", 53)])
-        # Profile 1 (the Pkunk's "up" setting) had the quicker pace.
+        # Profile 1 was quicker but delivered no more harm.
         self.assertEqual(state.entries["Pkunk"].harm_taken_weight,
-                         pair_settle.table_entry("Pkunk", "Spathi").harm_taken_weight + 1)
-        self.assertEqual(state.profiles[-1], {"chosen": 1})
+                         pair_settle.table_entry("Pkunk", "Spathi").harm_taken_weight)
+        self.assertEqual(state.profiles[-1], {"chosen": 0})
 
     def test_the_cap_stops_a_side_that_keeps_promoting(self):
         profile = fake_profile([20.0, 19.0, 18.0, 30.0, 25.0])
         state, fake = self.settle({"Pkunk": ["up"] * 10, "Spathi": []}, profile)
         self.assertEqual(state.status, pair_settle.CAP)
         self.assertEqual([c["ship"] for c in fake.calls], ["Pkunk", "Spathi"] * pair_settle.MAX_ROUNDS)
-        # Five settings visited, all over the pace limit; the third (two
-        # promotions) is quickest.
-        self.assertEqual(state.profiles[-1], {"chosen": 2})
+        self.assertEqual(state.profiles[-1], {"chosen": 0})
         self.assertLessEqual(max(block for _, _, block in profile.calls), 50 + pair_settle.BLOCKS_PER_PAIR - 1)
 
-    def test_the_most_harm_within_the_pace_limit_wins(self):
-        # Profile 3 deals the most but misses the limit; of the rest,
-        # profile 1 deals the most, though profile 0 is quicker.
+    def test_the_most_harm_wins_even_when_the_profile_misses_the_pace_limit(self):
         profile = fake_profile([4.0, 9.0, 5.0, 20.0, 6.0], harms=[1.0, 3.0, 2.0, 9.0, 1.5])
         state, _ = self.settle({"Pkunk": ["up"] * 10, "Spathi": []}, profile)
         self.assertEqual(state.status, pair_settle.CAP)
-        self.assertEqual(state.profiles[-1], {"chosen": 1})
+        self.assertEqual(state.profiles[-1], {"chosen": 3})
 
     @mock.patch.dict(deployment.PACE_LIMITS, {"Mycon": 30 * const.FPS})
-    def test_each_side_is_held_to_its_own_pace_limit(self):
+    def test_pace_is_diagnostic_for_both_sides(self):
         # A Mycon given 30 s: profile 1's 20 s is within its limit.
         paces, harms = [4.0, 20.0, 5.0, 6.0, 7.0], [1.0, 3.0, 2.0, 1.0, 1.0]
         profile = fake_profile(paces, harms, slow="Mycon")
@@ -129,9 +125,9 @@ class PairSettleTests(unittest.TestCase):
         # The Spathi's own limit stays 15 s.
         profile = fake_profile(paces, harms, slow="Spathi")
         state, _ = self.settle({"Spathi": ["up"] * 10, "Mycon": []}, profile, ship="Spathi", opponent="Mycon")
-        self.assertEqual(state.profiles[-1], {"chosen": 2})
+        self.assertEqual(state.profiles[-1], {"chosen": 1})
 
-    def test_a_mirror_flies_each_setting_on_both_sides_until_it_keeps(self):
+    def test_a_mirror_uses_the_confirmed_setting_as_its_next_incumbent(self):
         state, fake = self.settle({"Arilou": ["up"]}, ship="Arilou", opponent="Arilou")
         self.assertEqual(state.status, pair_settle.SETTLED)
         self.assertEqual(len(fake.calls), 2)

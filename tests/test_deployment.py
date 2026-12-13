@@ -5,7 +5,7 @@ import math
 import random
 import tempfile
 import unittest
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -283,14 +283,22 @@ class ObserverTests(unittest.TestCase):
         observer.on_step(sim)  # A new low: harm.
         ledger.record_crew_changed(enemy, 4, actor=enemy, source=enemy)
         enemy.current_hp += 4
-        observer.on_step(sim)  # Its regeneration: nothing for me.
+        observer.on_step(sim)  # Its regeneration reverses the credit without pressure.
+        self.assertEqual(observer.pace.without_progress, 1)
         ledger.record_crew_changed(enemy, -2, actor=me, source=obj("SpathiA1", parent=me))
         enemy.current_hp -= 2
-        observer.on_step(sim)  # No harm, but still pressure.
+        observer.on_step(sim)  # Credited again but below the previous peak.
+        self.assertEqual(observer.pace.without_progress, 2)
         ledger.record_crew_changed(enemy, -2, actor=enemy, source=obj("Planet"))
         enemy.current_hp -= 2
         observer.on_step(sim)  # A loss I didn't cause is not.
         self.assertEqual(observer.pace.pressure, 2)
+        self.assertEqual(observer.pace.without_progress, 3)
+        ledger.record_crew_changed(enemy, -3, actor=me, source=obj("SpathiA1", parent=me))
+        enemy.current_hp -= 3
+        observer.on_step(sim)
+        self.assertEqual(observer.pace.without_progress, 0)
+        self.assertEqual(observer.pace.longest_without_progress, 3)
 
     def test_a_falling_utwig_battery_is_pressure(self):
         from src.training.event_ledger import BattleEventLedger
@@ -333,6 +341,7 @@ class ObserverTests(unittest.TestCase):
         self.assertFalse(watch.quiet_frame)
         self.assertEqual(getattr(enemy, QUIET_CLOCK_ATTRIBUTE), 0)
         watch.on_step(sim)
+        self.assertEqual(watch.pace.without_progress, 7)
         # A new ship starts its clock afresh; the battle's gap between ships
         # is nothing to watch.
         sim.player2 = None
@@ -341,6 +350,7 @@ class ObserverTests(unittest.TestCase):
         watch.on_step(sim)
         watch.on_step(sim)
         self.assertEqual(getattr(replacement, QUIET_CLOCK_ATTRIBUTE), 1)
+        self.assertEqual(watch.pace.without_progress, 1)
 
     def test_quiet_clock_pauses_while_a_side_is_out_of_play(self):
         me, enemy = ship(), ship(position=(5000.0, 5000.0))
@@ -355,6 +365,7 @@ class ObserverTests(unittest.TestCase):
         for _ in range(4):
             observer.on_step(sim)
         self.assertEqual((observer.pace.active, observer.pace.longest), (3, 3))
+        self.assertEqual(observer.pace.without_progress, 3)
 
 
 class RebirthArenaTests(unittest.TestCase):
@@ -414,88 +425,66 @@ class StatisticsTests(unittest.TestCase):
         rows = [row("SS", s, harm=1.0) for s in range(5)] + [row("SW", s, harm=0.0) for s in range(40)]
         self.assertAlmostEqual(deployment.mean_harm(rows), 0.5)
 
-    def test_near_zero_cells_are_decided_by_pressure(self):
-        incumbent = [row("SS", s, harm=0.01, pressure=200 + s, gap=400) for s in range(10)]
-        quick_death = [row("SS", s, harm=0.012, pressure=20 + s, gap=60, frames=80) for s in range(10)]
-        verdict = deployment.compare(incumbent, quick_death)
-        self.assertTrue(verdict.cells[0].near_zero)
-        self.assertEqual(verdict.outcome, "worse")
-        # The incumbent misses the pace limit, but dying fast cannot replace it.
-        self.assertEqual(deployment.decide(incumbent, quick_death), "keep")
-        attacker = [row("SS", s, harm=0.012, pressure=400 + s, gap=60) for s in range(10)]
-        self.assertEqual(deployment.decide(incumbent, attacker), "promote")
+    def test_neither_pace_nor_pressure_alone_can_win(self):
+        incumbent = [row("SS", s, harm=0.01, pressure=200 + s, gap=600) for s in range(10)]
+        for harm in (0, 0.01):
+            for pressure in (20, 400):
+                quicker = [row("SS", s, harm=harm, pressure=pressure, gap=10) for s in range(10)]
+                self.assertTrue(deployment.compare(incumbent, quicker).cells[0].near_zero)
+                self.assertEqual(deployment.decide(incumbent, quicker), "keep")
 
-    def test_each_cell_counts_and_mixed_results_go_to_the_higher_pooled_harm(self):
+    def test_a_gain_that_costs_a_starting_cell_needs_review(self):
         def block(easy, hard):
             return ([row("SW", s, harm=easy + 0.01 * (s % 3), gap=100) for s in range(10)]
                     + [row("SS", s, harm=hard + 0.01 * (s % 2), gap=100) for s in range(10)])
 
         incumbent = block(1.0, 0.3)
-        self.assertEqual(deployment.compare(incumbent, block(2.0, 0.3)).outcome, "better")
         self.assertEqual(deployment.decide(incumbent, block(2.0, 0.3)), "promote")
-        # Far more pooled harm, but clearly behind in the hard cell.
         mixed = block(2.0, 0.1)
-        self.assertGreater(deployment.mean_harm(mixed), deployment.mean_harm(incumbent))
-        self.assertEqual(deployment.compare(incumbent, mixed).outcome, "mixed")
         self.assertGreater(deployment.compare(incumbent, mixed).pooled.low, 0.0)
-        self.assertEqual(deployment.decide(incumbent, mixed), "promote")
-        # Ahead in the easy cell by less than it falls behind in the hard one.
-        behind = block(1.1, 0.1)
-        self.assertEqual(deployment.compare(incumbent, behind).outcome, "mixed")
-        self.assertLess(deployment.compare(incumbent, behind).pooled.high, 0.0)
-        self.assertEqual(deployment.decide(incumbent, behind), "keep")
-        slow = [replace_gap(r, 400) for r in block(2.0, 0.3)]
-        self.assertEqual(deployment.decide(incumbent, slow), "keep")
+        self.assertEqual(deployment.compare(incumbent, mixed).outcome, "mixed")
+        self.assertEqual(deployment.decide(incumbent, mixed), "review")
+        self.assertEqual(deployment.decide(incumbent, block(1.1, 0.1)), "keep")
+        slower = [replace_gap(r, 800) for r in block(2.0, 0.3)]
+        self.assertEqual(deployment.decide(incumbent, slower), "promote")
 
-    def test_against_a_slow_incumbent_a_slow_challenger_must_be_no_slower(self):
-        limit, allowance = deployment.PACE_LIMIT, deployment.NO_SLOWER_ALLOWANCE
-        incumbent = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=limit + 100) for s in range(10)]
+    def test_a_harm_gain_with_many_more_early_empty_losses_needs_review(self):
+        base = [row(seed=s, harm=0.5) for s in range(40)]
+        candidate = [row(seed=s, frames=30) if s % 2 else row(seed=s, harm=4.0) for s in range(40)]
+        self.assertGreater(deployment.pooled_difference(base, candidate).low, 0)
+        self.assertEqual(deployment.decide(base, candidate), "review")
 
-        def challenger(harm, gap):
-            return [row("SS", s, harm=harm + 0.01 * (s % 3), gap=gap) for s in range(10)]
+    def test_an_uncertain_gain_or_one_start_does_not_promote(self):
+        base = [row(seed=s, harm=1.0, gap=800) for s in range(8)]
+        candidate = [row(seed=s, harm=1.01 + (-1) ** s, gap=10) for s in range(8)]
+        self.assertEqual(deployment.decide(base, candidate), "keep")
+        self.assertEqual(deployment.decide(base[:1], candidate[:1]), "review")
 
-        # Better, and slower only within the allowance.
-        self.assertEqual(deployment.decide(incumbent, challenger(2.0, limit + 100 + allowance)), "promote")
-        self.assertEqual(deployment.decide(incumbent, challenger(2.0, limit + 101 + allowance)), "keep")
-        # Tied promotes only a challenger that meets the limit.
-        self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit + 50)), "keep")
-        self.assertEqual(deployment.decide(incumbent, challenger(1.0, limit)), "promote")
+    def test_only_matching_starts_horizons_and_scores_can_be_compared(self):
+        original = row()
+        for altered in (replace(original, harm_version=original.harm_version - 1),
+                        replace(original, frame_limit=2 * original.frame_limit),
+                        replace(original, opponent="Mycon"), replace(original, seed=7)):
+            with self.assertRaises(ValueError):
+                deployment.compare([original], [altered])
+        with self.assertRaises(ValueError):
+            deployment.compare([original, original], [original, original])
 
-    def test_a_meaningful_pace_gain_wins_unless_clearly_behind_on_harm(self):
-        limit = deployment.PACE_LIMIT
-        gain = round(deployment.PACE_GAIN_SHARE * limit)
-        slow = limit + 200
+    def test_progress_and_competence_diagnostics_use_equal_cell_weights(self):
+        limit = deployment.PROGRESS_LIMIT
+        rows = [replace(row("SS", s, frames=360), longest_without_progress=360) for s in range(8)]
+        rows += [replace(row("WS", 0), longest_without_progress=limit + 1),
+                 replace(row("WS", 1, harm=1), longest_without_progress=limit, harm_taken=2.0)]
+        summary = deployment.summarise(rows)
+        self.assertEqual(summary.empty, 0.75)
+        self.assertEqual(summary.early_empty_loss, 0.5)
+        self.assertEqual(summary.empty_survivor, 0.25)
+        self.assertEqual(summary.over_progress, 0.25)
+        self.assertEqual(summary.p90_progress_gap_seconds, (limit + 1) / const.FPS)
+        self.assertEqual(summary.harm_taken, 0.5)
+        self.assertIn("progress", survey.flags_for(summary))
+        self.assertEqual(screen.describe(summary)["early_empty_loss"], 0.5)
 
-        def block(easy, hard, gap, noise=0.0):
-            return ([row("SW", s, harm=easy + 0.01 * (s % 3) + noise * (-1) ** s, gap=gap) for s in range(10)]
-                    + [row("SS", s, harm=hard + 0.01 * (s % 2), gap=gap) for s in range(10)])
-
-        incumbent = block(1.0, 0.3, slow)
-        # Clearly behind in one cell, but not clearly behind pooled: the gain
-        # wins, whether or not the challenger meets the limit itself.
-        dips = block(1.0, 0.25, slow - gain, noise=0.4)
-        self.assertEqual(deployment.compare(incumbent, dips).outcome, "worse")
-        self.assertGreaterEqual(deployment.compare(incumbent, dips).pooled.high, 0.0)
-        self.assertGreater(slow - gain, limit)
-        self.assertEqual(deployment.decide(incumbent, dips), "promote")
-        # A smaller gain is not enough.
-        self.assertEqual(deployment.decide(incumbent, block(1.0, 0.25, slow - gain + 1, noise=0.4)), "keep")
-        # Clearly behind on pooled harm: kept, however quick.
-        far_behind = block(0.5, 0.1, 100)
-        self.assertLess(deployment.compare(incumbent, far_behind).pooled.high, 0.0)
-        self.assertEqual(deployment.decide(incumbent, far_behind), "keep")
-        # Against an incumbent that meets the limit, pace gains do not count.
-        quick = block(1.0, 0.3, limit)
-        self.assertEqual(deployment.decide(quick, block(1.0, 0.25, 10, noise=0.4)), "keep")
-        # The gain is a share of the ship's own limit: a third of a 30 s one.
-        with mock.patch.dict(deployment.PACE_LIMITS, {"Mycon": 30 * const.FPS}):
-            mycon_limit = deployment.pace_limit("Mycon")
-            mycon = [row("SS", s, harm=1.0 + 0.01 * (s % 3), gap=mycon_limit + 400, ship_name="Mycon")
-                     for s in range(10)]
-            self.assertEqual(deployment.decide(mycon, [replace_gap(r, r.longest_gap - gain) for r in mycon]), "keep")
-            enough = [replace_gap(r, r.longest_gap - round(deployment.PACE_GAIN_SHARE * mycon_limit)) for r in mycon]
-            self.assertGreater(enough[0].longest_gap, mycon_limit)
-            self.assertEqual(deployment.decide(mycon, enough), "promote")
 
     def test_every_ship_has_the_same_window(self):
         # The Mycon's longer one ended on 2026-12-05.
@@ -510,10 +499,10 @@ class StatisticsTests(unittest.TestCase):
         self.assertGreater(deployment.pace_limit("Mycon"), deployment.PACE_LIMIT)
         self.assertEqual(deployment.deployment_frames("Spathi"), arena.DEFAULT_FRAMES)
         self.assertGreater(deployment.deployment_frames("Mycon"), arena.DEFAULT_FRAMES)
-        # A gap over the usual limit but within the Mycon's still meets it.
+        # A longer pressure gap is diagnostic for either ship.
         gap = deployment.PACE_LIMIT + 100
         self.assertLess(gap, deployment.pace_limit("Mycon"))
-        for name, expected in (("Mycon", "promote"), ("Spathi", "keep")):
+        for name, expected in (("Mycon", "promote"), ("Spathi", "promote")):
             incumbent = [row("SS", s, harm=1.0 + 0.01 * (s % 3), ship_name=name) for s in range(10)]
             challenger = [row("SS", s, harm=2.0 + 0.01 * (s % 3), gap=gap, ship_name=name) for s in range(10)]
             self.assertEqual(deployment.decide(incumbent, challenger), expected, name)
@@ -574,6 +563,34 @@ class SurveyTests(unittest.TestCase):
         self.assertTrue(math.isnan(back[1].legacy_harm))
         self.assertFalse(back[1].full_fight)
 
+    def test_resume_rejects_legacy_and_stale_rows_and_separates_horizons(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "rows.csv"
+            path.write_text("ship,opponent\nSpathi,Utwig\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "new file"):
+                survey.read_rows(path)
+            r = row(variant=survey.CURRENT)
+            with path.open("w", newline="", encoding="utf-8") as out:
+                writer = csv.DictWriter(out, fieldnames=list(asdict(r)))
+                writer.writeheader()
+                writer.writerow(asdict(replace(r, harm_version=r.harm_version - 1)))
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                survey.read_rows(path)
+            job = (arena.ArenaMatch(r.ship, r.opponent, r.seed), False)
+            self.assertEqual(survey.row_key(r), survey.job_key(job))
+            self.assertNotEqual(survey.row_key(r), survey.job_key(job, deployment.CONFIRMATION_FRAMES))
+
+    def test_a_longer_measurement_keeps_the_same_start_and_harm_components(self):
+        match = arena.ArenaMatch("Androsynth", "Androsynth", 40800)
+        short = deployment.measure(match, full=False, frames=24)
+        long = deployment.measure(match, full=False, frames=48)
+        self.assertEqual((short.frames, long.frames), (24, 48))
+        self.assertEqual((short.frame_limit, long.frame_limit), (24, 48))
+        self.assertGreaterEqual(long.longest_without_progress, short.longest_without_progress)
+        reference = arena.run_match(match, frames=48, rebirth=True)
+        self.assertAlmostEqual(long.harm_taken, reference.harm_taken)
+        self.assertAlmostEqual(long.deployment_harm, reference.harm_dealt)
+
     def test_flags(self):
         rows = ([row("SS", s, harm=0.0, gap=deployment.PACE_LIMIT + 60, frames=100) for s in range(5)]
                 + [row("WS", s, harm=0.0, gap=deployment.PACE_LIMIT + 60) for s in range(5)]
@@ -617,20 +634,37 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(group["chase_inside"][0].band.inside, "chase")
         self.assertNotIn("back_off", group)
 
-    def test_a_mirror_flies_each_setting_on_both_sides(self):
+    def test_a_mirror_requires_a_gain_against_each_fixed_opponent(self):
         from dataclasses import replace
 
         from src.training.baseline.behaviours import ship_behaviour
 
         current = replace(ship_behaviour("Arilou", "Arilou"), opponents={})
-        other = replace(current, band=None)
+        other = replace(current, evade=not current.evade)
         group = {screen.INCUMBENT: (current, None), "no_band": (other, {"band": None})}
-        jobs = screen._jobs("Arilou", "Arilou", group, list(group), 0, 1, mirror=True)
+        jobs = screen._jobs("Arilou", "Arilou", group, list(group), 0, 1, opponent_entry=current)
         self.assertTrue(jobs)
         for match, _ in jobs:
-            self.assertIs(match.opponent_entry, match.entry)
-        held = screen._jobs("Spathi", "Mycon", group, list(group), 0, 1, opponent_entry=current)
-        self.assertTrue(all(match.opponent_entry is current for match, _ in held))
+            self.assertIs(match.opponent_entry, current)
+
+        calls = []
+
+        def fly(ship, opponent, settings, names, first, seeds, path, workers, done,
+                opponent_entry=None, *, frames=None):
+            calls.append((opponent_entry, frames, first, path))
+            return {name: [row(cell, s, harm=1.0 + (name != screen.INCUMBENT and opponent_entry is current))
+                           for cell in deployment.CELL_ORDER for s in range(5)] for name in names}
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(screen, "fly_phase", fly), \
+                mock.patch.object(screen, "candidates", return_value=group), mock.patch.object(screen, "_print"):
+            report = screen.screen("Arilou", "Arilou", 3, Path(folder), current=current)
+        self.assertEqual([c[0] for c in calls], [current, current, other])
+        self.assertEqual([c[1] for c in calls], [None, 2400, 2400])
+        self.assertEqual(calls[1][2], calls[2][2])
+        self.assertNotEqual(calls[1][3], calls[2][3])
+        self.assertEqual(report["confirmation"]["no_band"]["decision"], "promote")
+        self.assertEqual(report["mirror_reply"]["no_band"]["decision"], "keep")
+        self.assertEqual(report["result"], "review")
 
     def test_blocks_and_phases_never_share_seeds(self):
         spans = []
@@ -644,7 +678,8 @@ class ScreenTests(unittest.TestCase):
     def test_confirm_only_flies_the_confirmation_seeds_and_promotes_nothing(self):
         calls = []
 
-        def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done):
+        def fly_phase(ship, opponent, group, names, first, seeds, path, workers, done, *, frames):
+            self.assertEqual(frames, 100 * const.FPS)
             calls.append((names, first, seeds))
             return {name: [row(cell, s, harm=1.0 + (name != "default")) for cell in deployment.CELL_ORDER
                            for s in range(5)] for name in names}
@@ -660,7 +695,8 @@ class ScreenTests(unittest.TestCase):
     def test_a_phase_adds_the_short_cells_seeds_for_every_setting(self):
         flown = []
 
-        def fly(jobs, path, workers, done):
+        def fly(jobs, path, workers, done, *, frames):
+            self.assertEqual(frames, arena.DEFAULT_FRAMES)
             for match, full in jobs:
                 cell = arena.CELL_CODES[(match.ship_condition, match.opponent_condition)]
                 flown.append(row(cell, match.seed, frames=150 if cell == "SS" else 1200,

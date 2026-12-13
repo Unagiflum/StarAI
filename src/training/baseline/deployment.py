@@ -36,9 +36,8 @@ evaluated ship's starting hull:
     opponent earns nothing: marines and fighters can't steer for it;
 - **ramming**: the Androsynth blazer is on course to touch the opponent or
   a live satellite within ``PRESSURE_LOOKAHEAD`` frames;
-- **wounding**: it cost the opponent crew at any level. Harm counts only
-  new lows, so crew a Mycon regenerated or a Syreen picked back up earns
-  no harm when taken again, but taking it is still pressure;
+- **wounding**: it cost the opponent crew at any level, even above the
+  starting crew where no harm is credited;
 - **regenerating**: the crew of a ship in ``REGENERATING_SHIPS`` (the
   Mycon) rose;
 - **crew pickup**: the evaluated ship picked up crew from a Syreen pod
@@ -63,9 +62,8 @@ Decisions, by cell (``compare``, ``decide``):
 
 - each starting cell is compared separately; the pooled mean weighs the
   four cells equally whatever their seed counts;
-- in a cell where both settings deal near-zero harm (``NEAR_ZERO_HARM``),
-  pressure frames per deployment decide it, so dying fast cannot beat a
-  ship that survives and attacks;
+- a clear pooled gain in output is required. A clear loss in one cell
+  calls for review. Pressure and progress are reported separately;
 - cells whose deployments are short fly more seeds (``seeds_for_cell``),
   stopped at the deployment's end.
 """
@@ -86,7 +84,10 @@ from src.training.baseline import arena
 from src.training.event_ledger import EVENT_BATTERY_CHANGED, EVENT_CREW_CHANGED
 from src.training.harm import (
     HARM_DAMAGE_ENEMY,
+    HARM_DAMAGE_TAKEN,
     HARM_KILL_ENEMY,
+    HARM_OWN_DEATH,
+    HARM_VERSION,
     HarmTracker,
     caused_by,
     is_escrow_event,
@@ -110,13 +111,10 @@ CREW_PICKUP_OBJECTS = frozenset({"SyreenCrew"})
 # none; it refills only by absorbing hits, and with none left its shield is
 # gone for good (user decision, 2026-12-08).
 BATTERY_PRESSURE_SHIPS = frozenset({"Utwig"})
-# How much slower than an incumbent that misses the pace limit a
-# challenger that misses it too may be and still count as no slower.
-NO_SLOWER_ALLOWANCE = 1 * const.FPS
-# Against an incumbent that misses the pace limit, a challenger whose P90
-# is quicker by at least this share of the limit (5 s of 15 s) is promoted
-# unless it is clearly behind on pooled harm (user decision, 2026-11-28).
-PACE_GAIN_SHARE = 1 / 3
+# Pilot effectiveness, stages 2 and 3. Neither warning ends a deployment.
+PROGRESS_LIMIT = 30 * const.FPS
+CONFIRMATION_FRAMES = 100 * const.FPS
+HARM_EPSILON = 1e-9
 PACE_QUANTILE = 0.9
 
 
@@ -135,9 +133,7 @@ LAUNCH_CREDIT_SECONDS = 3
 LAUNCH_CREDIT_FRAMES = LAUNCH_CREDIT_SECONDS * const.FPS
 # The longest flight a launch is judged over.
 MAX_PREDICTION_FRAMES = 400
-# Harm per deployment below which a cell counts as near zero for both
-# settings; there, pressure frames per deployment decide the cell. About 8%
-# of a full kill of the cheapest ship.
+# Flag near-zero cells for diagnosis, about 8% of a full cheap kill.
 NEAR_ZERO_HARM = 0.05
 # Cells whose opponent starts strong.
 HARD_CELLS = ("SS", "WS")
@@ -332,10 +328,14 @@ class Pace:
     pressure: int = 0
     quiet: int = 0
     longest: int = 0
+    without_progress: int = 0
+    longest_without_progress: int = 0
 
-    def step(self, can_fight, under_pressure):
+    def step(self, can_fight, under_pressure, advanced=False):
         if can_fight:
             self.active += 1
+            self.without_progress = 0 if advanced else self.without_progress + 1
+            self.longest_without_progress = max(self.longest_without_progress, self.without_progress)
             if under_pressure:
                 self.pressure += 1
                 self.quiet = 0
@@ -422,6 +422,8 @@ class PressureWatch:
         self.attempts = 0
         # The last step an attempt in flight covers.
         self.pressure_until = 0
+        # Scoring only. The ledger can contain information hidden from a pilot.
+        self._peak_harm = 0.0
         # The frame last judged: whether it was in play without pressure,
         # and the harm it dealt and took (``HarmTracker.contributions``).
         self.quiet_frame = False
@@ -488,7 +490,10 @@ class PressureWatch:
         step = self.frames + 1
         events = ledger.events[self.event_offset:]
         effects = self.harm.contributions(self.before, SimpleNamespace(events=events))
-        dealt = any(effect.component in (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY) for effect in effects)
+        dealt = any(
+            effect.amount > 0 and effect.component in (HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY)
+            for effect in effects
+        )
         if self.can_fight:
             self._judge_launches(simulation, step)
         attempting = step <= self.pressure_until
@@ -504,7 +509,15 @@ class PressureWatch:
             dealt or self.defended or self.ram or attempting or regenerated or picked_up
             or wounded(events, ship, enemy) or battery_drained(events, enemy)
         )
-        self.pace.step(self.can_fight, pressed)
+        advanced = False
+        if dealt:
+            # Repeatedly taking crew the target repairs is pressure, but
+            # does not advance the best lasting output of this deployment.
+            total = self.harm.totals[HARM_DAMAGE_ENEMY] + self.harm.totals[HARM_KILL_ENEMY]
+            if total > self._peak_harm + HARM_EPSILON:
+                self._peak_harm = total
+                advanced = True
+        self.pace.step(self.can_fight, pressed, advanced)
         self.quiet_frame = self.can_fight and not pressed
         self.effects = effects
         self.frames = step
@@ -522,6 +535,8 @@ class PressureWatch:
         if ship is not self.ship:
             if self.ship is not None:
                 self.pace.quiet = 0
+                self.pace.without_progress = 0
+                self._peak_harm = self.harm.totals[HARM_DAMAGE_ENEMY] + self.harm.totals[HARM_KILL_ENEMY]
                 self.pressure_until = 0
             self.ship = ship
         self._guard(enemy)
@@ -626,13 +641,28 @@ class DeploymentResult:
     lingering: int = 0
     # Launches judged credible.
     attempts: int = 0
+    harm_version: int = HARM_VERSION
+    frame_limit: int = arena.DEFAULT_FRAMES
+    harm_taken: float = 0.0
+    longest_without_progress: int = 0
+
+    @property
+    def empty(self) -> bool:
+        return self.deployment_harm <= HARM_EPSILON
+
+    @property
+    def early_empty_loss(self) -> bool:
+        return self.empty and not self.survived_cap and self.active_frames <= PACE_LIMIT
 
 
-def measure(match, full=True, *, controllers=None, on_step=None):
+def measure(match, full=True, *, controllers=None, on_step=None, frames=None, opponent_factory=None):
     """Fly one fight with rebirth on; with ``full`` False, stop when the
     deployment ends. ``controllers`` is passed to ``arena.run_match``;
     ``on_step``, if given, follows the fight after the deployment does."""
 
+    limit = deployment_frames(match.ship) if frames is None else int(frames)
+    if limit <= 0:
+        raise ValueError("A deployment requires a positive frame limit.")
     deployment = Deployment()
     stop = None if full else (lambda: deployment.lost)
 
@@ -643,11 +673,12 @@ def measure(match, full=True, *, controllers=None, on_step=None):
 
     legacy = arena.run_match(
         match,
-        frames=deployment_frames(match.ship),
+        frames=limit,
         on_step=step,
         rebirth=True,
         stop=stop,
         controllers=controllers,
+        opponent_factory=opponent_factory,
     )
     totals = deployment.harm.totals
     full_fight = full or not deployment.lost
@@ -662,14 +693,17 @@ def measure(match, full=True, *, controllers=None, on_step=None):
         longest_gap=deployment.pace.longest, survived_cap=not deployment.lost,
         full_fight=full_fight, rebirths=deployment.rebirths, lingering=deployment.lingering,
         attempts=deployment.attempts,
+        frame_limit=limit,
+        harm_taken=totals[HARM_DAMAGE_TAKEN] + totals[HARM_OWN_DEATH],
+        longest_without_progress=deployment.pace.longest_without_progress,
     )
 
 
-def measure_job(job):
+def measure_job(job, *, frames=None):
     """``measure`` for ``ProcessPoolExecutor.map``: ``(match, full)``."""
 
     match, full = job
-    return measure(match, full)
+    return measure(match, full, frames=frames)
 
 
 # ----- statistics --------------------------------------------------------
@@ -689,7 +723,7 @@ def _cell_weights(rows):
     return {cell: 1.0 / count for cell, count in counts.items()}
 
 
-def p90_gap(rows) -> float:
+def p90_gap(rows, value=lambda row: row.longest_gap) -> float:
     """The nearest-rank 90th percentile of the longest quiet spells, each
     cell weighing the same whatever its seed count."""
 
@@ -697,14 +731,14 @@ def p90_gap(rows) -> float:
     if not rows:
         return 0
     weights = _cell_weights(rows)
-    ordered = sorted(rows, key=lambda r: r.longest_gap)
+    ordered = sorted(rows, key=value)
     total = sum(weights[r.cell] for r in ordered)
     cumulative = 0.0
     for row in ordered:
         cumulative += weights[row.cell]
         if cumulative >= PACE_QUANTILE * total - 1e-9:
-            return row.longest_gap
-    return ordered[-1].longest_gap
+            return value(row)
+    return value(ordered[-1])
 
 
 def cell_share(rows, test) -> float:
@@ -732,8 +766,11 @@ def mean_harm(rows) -> float:
 
 
 def _paired(base, other, value):
-    if [r.seed for r in base] != [r.seed for r in other]:
-        raise ValueError("A paired comparison requires the same ordered seeds in each cell.")
+    def keys(rows):
+        return [(r.ship, r.opponent, r.seed, r.cell) for r in rows]
+
+    if keys(base) != keys(other) or len(set(keys(base))) != len(base):
+        raise ValueError("A paired comparison requires matching, unique starts in each cell.")
     return arena.paired_difference([value(r) for r in base], [value(r) for r in other])
 
 
@@ -742,7 +779,7 @@ class CellVerdict:
     cell: str
     harm: arena.PairedDifference
     pressure: arena.PairedDifference
-    # Both settings below NEAR_ZERO_HARM: pressure frames decided.
+    # Both settings below NEAR_ZERO_HARM.
     near_zero: bool
     # +1: the other setting is clearly ahead in this cell; -1: behind.
     lead: int
@@ -774,17 +811,23 @@ class Verdict:
         return "tied"
 
 
-def pooled_difference(base, other) -> arena.PairedDifference:
-    """The equal-cell-weight mean harm difference with its 95% interval."""
+def _check_measurements(rows):
+    if any(r.harm_version != HARM_VERSION for r in rows) or len({r.frame_limit for r in rows}) > 1:
+        raise ValueError("Use the current harm version and a single frame limit per comparison.")
 
+
+def pooled_difference(base, other, *, value=lambda r: r.deployment_harm) -> arena.PairedDifference:
+    """An equal-cell-weight paired mean difference with its 95% interval."""
+
+    _check_measurements([*base, *other])
     base_cells, other_cells = by_cell(base), by_cell(other)
-    if set(base_cells) != set(other_cells):
-        raise ValueError("Both settings must fly the same cells.")
+    if not base_cells or set(base_cells) != set(other_cells):
+        raise ValueError("Both settings must fly the same nonempty set of cells.")
     means, variance, base_mean, other_mean, count = [], 0.0, [], [], 0
     for cell, b in base_cells.items():
         o = other_cells[cell]
-        delta = _paired(b, o, lambda r: r.deployment_harm)
-        diffs = [y.deployment_harm - x.deployment_harm for x, y in zip(b, o)]
+        delta = _paired(b, o, value)
+        diffs = [value(y) - value(x) for x, y in zip(b, o)]
         means.append(delta.mean)
         base_mean.append(delta.base_mean)
         other_mean.append(delta.other_mean)
@@ -812,52 +855,22 @@ def compare(base, other) -> Verdict:
         harm = _paired(b, o, lambda r: r.deployment_harm)
         pressure = _paired(b, o, lambda r: r.pressure_frames)
         near_zero = max(harm.base_mean, harm.other_mean) < NEAR_ZERO_HARM
-        lead = pressure.lead if near_zero else harm.lead
-        verdicts.append(CellVerdict(cell, harm, pressure, near_zero, lead))
+        verdicts.append(CellVerdict(cell, harm, pressure, near_zero, harm.lead))
     return Verdict(tuple(verdicts), pooled_difference(base, other))
 
 
 def decide(incumbent, challenger) -> str:
-    """``promote``, ``keep`` or ``review`` for a challenger on one seed block.
-
-    Pace first, against the ship's ``pace_limit``. Against an incumbent
-    that meets it, the
-    challenger must meet it too. Against one that misses it, a challenger
-    that also misses it must be no slower (within ``NO_SLOWER_ALLOWANCE``).
-    Then harm: the challenger must be clearly ahead in a cell and behind in
-    none. A challenger that meets the limit an incumbent misses needs only
-    to be behind in no cell. Ahead in one cell and behind in another
-    (mixed) goes to the higher pooled harm (user decision, 2026-11-27): the
-    challenger is promoted when the pooled difference's 95% interval lies
-    above zero.
-
-    A meaningful pace gain on an incumbent that misses the limit (user
-    decision, 2026-11-28): a challenger quicker by ``PACE_GAIN_SHARE`` of the
-    limit or more is promoted unless clearly behind: its pooled harm
-    interval wholly below zero, or behind on pressure in a near-zero cell.
-    It need not meet the limit itself.
-    """
+    """Require a paired output gain and review tradeoffs in competence."""
 
     verdict = compare(incumbent, challenger)
-    incumbent_gap, challenger_gap = p90_gap(incumbent), p90_gap(challenger)
-    limit = pace_limit(next(iter(challenger)).ship) if challenger else PACE_LIMIT
-    incumbent_meets = incumbent_gap <= limit
-    challenger_meets = challenger_gap <= limit
-    if not challenger_meets and (incumbent_meets or challenger_gap > incumbent_gap + NO_SLOWER_ALLOWANCE):
+    if verdict.pooled.low <= HARM_EPSILON:
         return "keep"
-    if verdict.outcome == "mixed" and verdict.pooled.low > 0.0:
-        return "promote"
-    if verdict.outcome == "better":
-        return "promote"
-    if verdict.outcome == "tied" and not incumbent_meets and challenger_meets:
-        return "promote"
-    if not incumbent_meets and challenger_gap <= incumbent_gap - PACE_GAIN_SHARE * limit:
-        # Behind on pressure in a near-zero cell counts as clearly behind:
-        # a setting that dies fast is quick but cannot replace one that
-        # survives and attacks.
-        behind_on_pressure = any(c.near_zero and c.lead < 0 for c in verdict.cells)
-        return "keep" if verdict.pooled.high < 0.0 or behind_on_pressure else "promote"
-    return "keep"
+    # A single observation has no estimate of the paired variance.
+    if verdict.behind or any(cell.harm.count < 2 for cell in verdict.cells):
+        return "review"
+    # A few excellent starts can mask many more empty early deaths.
+    failures = pooled_difference(incumbent, challenger, value=lambda r: float(r.early_empty_loss))
+    return "review" if failures.low > 0 else "promote"
 
 
 def seeds_for_cell(mean_frames: float, base_seeds: int, frames: int = arena.DEFAULT_FRAMES) -> int:
@@ -869,7 +882,7 @@ def seeds_for_cell(mean_frames: float, base_seeds: int, frames: int = arena.DEFA
     return int(base_seeds) * max(1, min(MAX_SEED_FACTOR, factor))
 
 
-def cell_seed_counts(rows: Iterable, base_seeds: int) -> dict[str, int]:
+def cell_seed_counts(rows: Iterable, base_seeds: int, *, frame_limit=None) -> dict[str, int]:
     """Seeds per cell from the base rows of every setting flown in one
     pairing, so all settings fly the same extra seeds."""
 
@@ -877,18 +890,27 @@ def cell_seed_counts(rows: Iterable, base_seeds: int) -> dict[str, int]:
     cap = arena.DEFAULT_FRAMES
     for row in rows:
         frames[row.cell].append(row.frames)
-        cap = deployment_frames(row.ship)
+        cap = deployment_frames(row.ship) if frame_limit is None else frame_limit
     return {cell: seeds_for_cell(statistics.fmean(values), base_seeds, cap) for cell, values in frames.items()}
 
 
 @dataclass(frozen=True)
 class Summary:
     deployments: int
+    frame_limit: int
     harm: float
     cell_harm: Mapping[str, float]
     cell_pressure: Mapping[str, float]
     cell_seconds: Mapping[str, float]
     p90_gap_seconds: float
+    p90_progress_gap_seconds: float
+    over_progress: float
+    empty: float
+    early_empty_loss: float
+    empty_survivor: float
+    harm_taken: float
+    pressure_frames: float
+    active_seconds: float
     over_limit: float
     no_threat: float
     alive_at_cap: float
@@ -901,15 +923,25 @@ class Summary:
 
 
 def summarise(rows: Sequence) -> Summary:
+    _check_measurements(rows)
     cells = by_cell(rows)
     full = [r for r in rows if r.full_fight and not math.isnan(r.legacy_harm)]
     return Summary(
         deployments=len(rows),
+        frame_limit=rows[0].frame_limit if rows else 0,
         harm=mean_harm(rows),
         cell_harm={c: statistics.fmean(r.deployment_harm for r in g) for c, g in cells.items()},
         cell_pressure={c: statistics.fmean(r.pressure_frames for r in g) for c, g in cells.items()},
         cell_seconds={c: statistics.fmean(r.frames for r in g) / const.FPS for c, g in cells.items()},
         p90_gap_seconds=p90_gap(rows) / const.FPS,
+        p90_progress_gap_seconds=p90_gap(rows, lambda r: r.longest_without_progress) / const.FPS,
+        over_progress=cell_share(rows, lambda r: r.longest_without_progress > PROGRESS_LIMIT),
+        empty=cell_share(rows, lambda r: r.empty),
+        early_empty_loss=cell_share(rows, lambda r: r.early_empty_loss),
+        empty_survivor=cell_share(rows, lambda r: r.empty and r.survived_cap),
+        harm_taken=cell_mean(rows, lambda r: r.harm_taken),
+        pressure_frames=cell_mean(rows, lambda r: r.pressure_frames),
+        active_seconds=cell_mean(rows, lambda r: r.active_frames) / const.FPS,
         over_limit=cell_share(rows, lambda r: r.longest_gap > pace_limit(r.ship)),
         no_threat=cell_share(rows, lambda r: r.pressure_frames == 0),
         alive_at_cap=cell_share(rows, lambda r: r.survived_cap),

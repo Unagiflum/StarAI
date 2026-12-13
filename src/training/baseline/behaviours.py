@@ -380,6 +380,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         band=Band(0.0, 600.0, approach_speed=math.inf, inside=BAND_INSIDE_FACE, back_off=True),
         weapons=(WeaponUse(FIRE_AIMED, tolerance=45.0), None),
         opponents={
+            "Spathi": {"specials": ("chmmr_lead", "chmmr_tractor")},
             # Pass 2: farther, predictive or off. Tolerance check: against
             # the Yehat the laser keeps half a turn step (22.5 degrees),
             # against the Mmrnmrhm it fires within 30.
@@ -533,7 +534,12 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         opponents={
             # Pass 2: off or farther.
             # The Umgah's dropped after the user notes (it caps its runs).
-            **dict.fromkeys(("Arilou", "Chmmr", "Pkunk", "Slylandro", "Utwig"), {"band": None}),
+            **dict.fromkeys(("Chmmr", "Pkunk", "Slylandro", "Utwig"), {"band": None}),
+            # Decide both actions after choosing the turn for this frame.
+            "Arilou": {
+                "band": None, "specials": (), "weapons": (),
+                "late_specials": ("melnorme_precise_release",),
+            },
             # The mirror keeps the base band: it cycled through no band (pass
             # 2) and a band at the gun's reach (pass 3) and back; flown
             # together, the base band ranks best.
@@ -1653,6 +1659,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "band": Band(130.0, 910.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Mycon": {
+            "specials": ("yehat_range_intercept",),
             "band": Band(
                 100.0, 700.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
             ),

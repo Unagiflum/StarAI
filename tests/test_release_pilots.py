@@ -17,7 +17,7 @@ def write_pilot(
 ):
     """A pilot pair as training leaves it; ``checked`` gives it the playable
     record a check writes, scored under ``harm`` (default: the current one)
-    with a net harm ``difference`` from the baseline ± ``half_width``."""
+    with a harm dealt ``difference`` from the baseline ± ``half_width``."""
 
     from src.persistence import atomic_write_json
     from src.training.checkpoint import save_training_checkpoint
@@ -36,7 +36,9 @@ def write_pilot(
         training["playable"] = {
             "fingerprint": evaluation_fingerprint(ship),
             "iteration": iteration,
-            "net_difference": difference,
+            "dealt_difference": difference,
+            "dealt_half_width": half_width,
+            "net_difference": -difference,
             "net_half_width": half_width,
         }
     atomic_write_json(
@@ -73,6 +75,22 @@ class ReleasePilotsTests(unittest.TestCase):
     def released_names(self):
         return sorted(path.name for path in self.release_dir.iterdir())
 
+    def test_net_only_or_invalid_output_margins_cannot_qualify_a_pilot(self):
+        from src.training.release_pilots import unreleasable
+
+        _, path = write_pilot(self.user_dir, "Yehat")
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        playable = metadata["training"]["playable"]
+        playable["net_difference"] = 2.0
+        del playable["dealt_half_width"]
+        self.assertIsNotNone(unreleasable(metadata))
+        for width in (-1, float("nan"), float("inf")):
+            playable["dealt_half_width"] = width
+            self.assertIsNotNone(unreleasable(metadata))
+        playable["dealt_half_width"] = 0.0
+        del playable["dealt_difference"]
+        self.assertIsNotNone(unreleasable(metadata))
+
     def manifest(self):
         return json.loads((self.release_dir / "manifest.json").read_text(encoding="utf-8"))
 
@@ -86,7 +104,7 @@ class ReleasePilotsTests(unittest.TestCase):
         self.assertEqual([pilot.ship for pilot in release.pilots], ["Yehat"])
         pilot = release.pilots[0]
         self.assertEqual((pilot.iteration, pilot.playable_iteration), (42, 42))
-        self.assertEqual((pilot.net_difference, pilot.net_half_width), (0.25, 0.05))
+        self.assertEqual((pilot.dealt_difference, pilot.dealt_half_width), (0.25, 0.05))
         self.assertEqual(
             self.released_names(), ["Yehat-01.json", "Yehat-01.pth", "manifest.json"]
         )
@@ -95,6 +113,7 @@ class ReleasePilotsTests(unittest.TestCase):
         )
         manifest = self.manifest()
         self.assertEqual(manifest["pilots"][0]["ship"], "Yehat")
+        self.assertEqual(manifest["pilots"][0]["dealt_difference"], 0.25)
         self.assertEqual(manifest["pilots"][0]["sha256"], pilot.sha256)
         self.assertEqual(len(pilot.sha256), 64)
         # Every other ship flies Coded.

@@ -59,18 +59,22 @@ SPECIALS = {
 # Further specials, each flown by a ship (with its own mode switch)
 # against an opponent that exercises it: ship, opponent and specials.
 GENERIC_SPECIALS = (
+    ("Chmmr", "Spathi", ("chmmr_lead", "chmmr_tractor")),
+    ("Yehat", "Mycon", ("yehat_range_intercept",)),
     ("Spathi", "Syreen", ("collect_crew_pods", "collect_near_crew_pods")),
     ("Androsynth", "KzerZa", ("androsynth_escort_blaze",)),
     ("Androsynth", "KzerZa", ("androsynth_escort_sweep",)),
     ("Druuge", "Orz", ("druuge_recoil_escape_any", "druuge_recoil_escape_close")),
     ("Umgah", "Spathi", ("umgah_hop_from_shots", "umgah_hop_off_hull", "umgah_rules")),
 )
+LATE_SPECIALS = (("Melnorme", "Arilou", ("melnorme_precise_release",)),)
 
 
 class SpecialRuleTests(unittest.TestCase):
     def test_every_special_and_mode_switch_is_covered(self):
         specials = {name for _, early, late, _ in SPECIALS.values() for name in early + late}
         specials |= {name for *_, early in GENERIC_SPECIALS for name in early}
+        specials |= {name for *_, late in LATE_SPECIALS for name in late}
         switches = {switch for *_, switch in SPECIALS.values() if switch}
         self.assertEqual(specials, set(strategies.SPECIAL_RULES))
         self.assertEqual(switches, set(strategies.FORM_SWITCHES))
@@ -79,6 +83,9 @@ class SpecialRuleTests(unittest.TestCase):
         flights = [(ship, *rules) for ship, rules in SPECIALS.items()]
         flights += [
             (ship, opponent, early, (), SPECIALS[ship][3]) for ship, opponent, early in GENERIC_SPECIALS
+        ]
+        flights += [
+            (ship, opponent, (), late, SPECIALS[ship][3]) for ship, opponent, late in LATE_SPECIALS
         ]
         for ship, opponent, early, late, switch in flights:
             with self.subTest(ship=ship, specials=early):

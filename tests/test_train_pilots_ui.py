@@ -947,12 +947,12 @@ class TrainingScreenTests(unittest.TestCase):
         screen = train_pilots.TrainingScreen(self.surface)
         fleeing = {"pace_p90": 18.4, "baseline_pace_p90": 11.0, "pace_limit": 15.0}
         screen.progress["Yehat"] = ShipProgress(
-            "Yehat", "ppo", 10, net_difference=0.5, net_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
+            "Yehat", "ppo", 10, dealt_difference=0.5, dealt_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
         )
-        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, net_difference=0.05, net_half_width=0.1)
-        screen.progress["Arilou"] = ShipProgress("Arilou", "ppo", 10, net_difference=-0.5, net_half_width=0.1)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, dealt_difference=0.05, dealt_half_width=0.1)
+        screen.progress["Arilou"] = ShipProgress("Arilou", "ppo", 10, dealt_difference=-0.5, dealt_half_width=0.1)
         screen.progress["Spathi"] = ShipProgress(
-            "Spathi", "ppo", 30, net_difference=-0.5, net_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
+            "Spathi", "ppo", 30, dealt_difference=-0.5, dealt_half_width=0.1, panel={"pool_newer": 0.3}, **fleeing
         )
         process = screen.session.process = FakeProcess()
         process.messages = [{"kind": "turn", "ship": "Yehat", "role": "main", "seconds": 0.0}]
@@ -1211,13 +1211,13 @@ class TrainingScreenTests(unittest.TestCase):
 
         screen = train_pilots.TrainingScreen(self.surface)
         screen.progress["Yehat"] = ShipProgress(
-            "Yehat", "ppo", 30, net_difference=0.4, net_half_width=0.2,
+            "Yehat", "ppo", 30, dealt_difference=0.4, dealt_half_width=0.2,
             panel={"pool_newer": 0.1},
             check_history=((10, 0.1, 0.2), (20, 0.3, 0.2), (30, 0.4, 0.2)),
             panel_history=((10, 0.2), (30, 0.1)),
             older_checks=2, playable_iteration=20,
         )
-        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, net_difference=0.1, net_half_width=0.2)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, dealt_difference=0.1, dealt_half_width=0.2)
         yehat, vux = screen.order.index("Yehat"), screen.order.index("Vux")
         # On an unchecked row a result on its button keeps its colour; one
         # without a history greys with its row.

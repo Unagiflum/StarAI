@@ -157,8 +157,8 @@ HEADER_TOOLTIPS = {
         "drag a handle to reorder; X deletes a ship's trained pilot."
     ),
     "harm": (
-        "Net harm per fight (dealt minus taken), minus the baseline script's in the same "
-        "fights. ± is the 95% margin. Click a ship's result to chart its history."
+        "Harm dealt per deployment compared with the coded pilot on the same starts. "
+        "± is the 95% margin. Click a ship's result to chart its history."
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
@@ -223,9 +223,9 @@ STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # chart's title and its notes.
 CHARTED = ("harm", "panel")
 CHART_TITLES = {"harm": "{ship} vs Baseline", "panel": "{ship} vs Pool"}
-CHART_VALUE_LABEL = "Net harm per fight"
+CHART_VALUE_LABEL = {"harm": "Harm dealt vs baseline", "panel": "Net harm per fight"}
 CHART_NOTES = {
-    "harm": "Net harm per fight minus the baseline script's in the same fights; bars are 95% margins.",
+    "harm": "Change in harm dealt per deployment against the same opponents. Bars show 95% margins.",
     "panel": (
         "Net harm per fight against the newer half of the opponent pool, which grows stronger as "
         "training goes on: a level line can still be progress."
@@ -1064,7 +1064,7 @@ class TrainingScreen:
     def _open_chart(self, ship, column):
         self.chart = HistoryChart(
             self.screen.get_rect(), CHART_TITLES[column].format(ship=ship), self.font, self.small,
-            value_label=CHART_VALUE_LABEL, color=chart_color,
+            value_label=CHART_VALUE_LABEL[column], color=chart_color,
         )
         self.charted = ship, column
         self._chart_data()
@@ -1568,9 +1568,9 @@ class TrainingScreen:
                 self._text(iterations, "iterations", row, color)
             for column in CHARTED:
                 self._draw_result_button(index, ship, column, mouse)
-            if progress.net_difference is not None:
-                difference = float(progress.net_difference)
-                half = float(progress.net_half_width or 0.0)
+            if progress.dealt_difference is not None:
+                difference = float(progress.dealt_difference)
+                half = float(progress.dealt_half_width or 0.0)
                 clear = result_color(difference, half)
                 self._text(f"{difference:+.2f} ±{half:.2f}", "harm", row, self._result_ink(ship, "harm", clear, color, ticked))
             pool_net = progress.panel.get("pool_newer") if progress.panel else None

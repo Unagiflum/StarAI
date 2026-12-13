@@ -21,6 +21,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import csv
 from dataclasses import asdict, fields, replace
+from functools import partial
 import math
 from pathlib import Path
 import time
@@ -29,6 +30,7 @@ import src.const as const
 from src.training.baseline import arena, deployment
 from src.training.baseline.behaviours import ship_behaviour
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import HARM_VERSION
 from src.training.windows_qos import request_current_process_below_normal_priority
 
 # Flown without an entry, the current rule must use the default variant name.
@@ -84,18 +86,15 @@ def extra_jobs(rows, pairs, first_seed, seeds):
     return jobs
 
 
-def _key(ship, opponent, variant, seed, cell):
-    return (ship, opponent, variant, int(seed), cell)
-
-
-def job_key(job):
+def job_key(job, frames=None):
     match, _ = job
-    return _key(match.ship, match.opponent, match.variant, match.seed,
-                arena.CELL_CODES[(match.ship_condition, match.opponent_condition)])
+    limit = deployment.deployment_frames(match.ship) if frames is None else frames
+    return (match.ship, match.opponent, match.variant, match.seed,
+            arena.CELL_CODES[(match.ship_condition, match.opponent_condition)], limit)
 
 
 def row_key(row):
-    return _key(row.ship, row.opponent, row.variant, row.seed, row.cell)
+    return (row.ship, row.opponent, row.variant, row.seed, row.cell, row.frame_limit)
 
 
 _CONVERT = {"int": int, "float": float, "bool": lambda text: text == "True", "str": str}
@@ -107,14 +106,20 @@ def read_rows(path: Path) -> list[deployment.DeploymentResult]:
     types = {f.name: _CONVERT[f.type if isinstance(f.type, str) else f.type.__name__]
              for f in fields(deployment.DeploymentResult)}
     with path.open(newline="", encoding="utf-8") as handle:
-        return [
+        reader = csv.DictReader(handle)
+        if reader.fieldnames != list(types):
+            raise ValueError(f"Incompatible deployment CSV {path}. Use a new file for harm {HARM_VERSION}.")
+        rows = [
             deployment.DeploymentResult(**{name: types[name](value) for name, value in row.items()})
-            for row in csv.DictReader(handle)
+            for row in reader
         ]
+    if any(row.harm_version != HARM_VERSION for row in rows):
+        raise ValueError(f"Stale deployment CSV {path}. Use a new file for harm {HARM_VERSION}.")
+    return rows
 
 
-def fly(jobs, path: Path, workers: int, done: set):
-    todo = [job for job in jobs if job_key(job) not in done]
+def fly(jobs, path: Path, workers: int, done: set, *, frames=None):
+    todo = [job for job in jobs if job_key(job, frames) not in done]
     if not todo:
         return []
     new_file = not path.exists()
@@ -127,7 +132,8 @@ def fly(jobs, path: Path, workers: int, done: set):
         writer = csv.DictWriter(out, fieldnames=[f.name for f in fields(deployment.DeploymentResult)])
         if new_file:
             writer.writeheader()
-        for n, row in enumerate(pool.map(deployment.measure_job, todo, chunksize=1), 1):
+        measure = partial(deployment.measure_job, frames=frames)
+        for n, row in enumerate(pool.map(measure, todo, chunksize=1), 1):
             rows.append(row)
             done.add(row_key(row))
             writer.writerow(asdict(row))
@@ -143,6 +149,8 @@ def fly(jobs, path: Path, workers: int, done: set):
 
 SUMMARY_FIELDS = (
     "ship", "opponent", "override", "harm", "SS", "SW", "WS", "WW",
+    "harm_version", "frame_limit", "harm_taken", "active_s", "pressure_frames",
+    "p90_progress_gap_s", "over_progress", "empty", "early_empty_loss", "empty_survivor",
     "p90_gap_s", "over_pace", "no_threat", "alive_at_cap", "seconds", "kills",
     "legacy_harm", "replacement_share", "deployments", "rebirths", "lingering",
     "defaults_harm", "defaults_p90_gap_s", "defaults_outcome", "defaults_cells",
@@ -154,6 +162,8 @@ def flags_for(summary: deployment.Summary, verdict=None, legacy_lead=0) -> list[
     flags = []
     if summary.p90_gap_seconds * const.FPS > deployment.PACE_LIMIT:
         flags.append("pace")
+    if summary.p90_progress_gap_seconds * const.FPS > deployment.PROGRESS_LIMIT:
+        flags.append("progress")
     hard = [summary.cell_harm.get(c, 0.0) for c in deployment.HARD_CELLS]
     if all(h < deployment.NEAR_ZERO_HARM for h in hard):
         flags.append("hard_zero")
@@ -197,6 +207,23 @@ def _legacy_lead(current, defaults):
     return delta.lead
 
 
+def diagnostics(summary: deployment.Summary) -> dict:
+    """Shared columns for paired rule screens and fleet surveys."""
+
+    return {
+        "harm_version": HARM_VERSION,
+        "frame_limit": summary.frame_limit,
+        "harm_taken": round(summary.harm_taken, 4),
+        "active_s": round(summary.active_seconds, 2),
+        "pressure_frames": round(summary.pressure_frames, 2),
+        "p90_progress_gap_s": round(summary.p90_progress_gap_seconds, 2),
+        "over_progress": round(summary.over_progress, 3),
+        "empty": round(summary.empty, 3),
+        "early_empty_loss": round(summary.early_empty_loss, 3),
+        "empty_survivor": round(summary.empty_survivor, 3),
+    }
+
+
 def summary_rows(rows):
     grouped = {}
     for row in rows:
@@ -208,6 +235,7 @@ def summary_rows(rows):
             continue
         summary = deployment.summarise(current)
         record = {
+            **diagnostics(summary),
             "ship": ship, "opponent": opponent, "override": DEFAULTS in variants,
             "harm": round(summary.harm, 4),
             **{c: round(summary.cell_harm.get(c, math.nan), 4) for c in deployment.CELL_ORDER},
@@ -309,7 +337,8 @@ def main(argv=None):
         print(f"Short cells: {len(extra)} extra fights, stopped at the deployment's end", flush=True)
         rows += fly(extra, args.csv, args.workers, done)
     wanted = set(pairs)
-    records = summary_rows([r for r in rows if (r.ship, r.opponent) in wanted])
+    records = summary_rows([r for r in rows if (r.ship, r.opponent) in wanted
+                            and r.frame_limit == deployment.deployment_frames(r.ship)])
     print_summary(records)
     if args.report:
         write_summary(records, args.report)
