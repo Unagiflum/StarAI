@@ -380,6 +380,7 @@ def _rule_context(
     view.me.velocity_right = 0.0
     view.me.speed = speed
     view.enemy_block.androsynth_blazer = False
+    view.enemy_block.chmmr_satellites = 0
     view.enemy_block.mmrnmrhm_ywing = False
     view.enemy_block.opponent_bearing = None
     return BaselineContext(
@@ -3356,6 +3357,24 @@ class SpathiChmmrTests(unittest.TestCase):
 
 
 class SpathiBandTests(unittest.TestCase):
+    def test_escort_count_changes_standoff_and_reserves_gun_energy(self):
+        for visible in range(4):
+            ctx = self._context(_seen(180, 800), enemy_name="Chmmr")
+            ctx.view.enemy_block.chmmr_satellites = visible
+            STRATEGIES["Spathi"](ctx)
+            self.assertEqual(ctx.current_band().near, 1150 if visible >= 2 else 950)
+            self.assertEqual(ctx.plan.a2, visible < 2)
+
+    def test_escort_shot_reaches_beyond_hull_range_without_overriding_retreat(self):
+        enemy = _seen(0, 1236, closing=35)
+        ctx = _rule_context("Spathi", enemy_name="Chmmr", enemy=enemy,
+                            enemy_objects=(_satellite(enemy, 140),))
+        ctx.view.enemy_block.chmmr_satellites = 3
+        STRATEGIES["Spathi"](ctx)
+        self.assertFalse(ctx.in_range(1))
+        self.assertTrue(ctx.plan.a1)
+        self.assertEqual(abs(ctx.plan.bearing), 180)
+
     def _context(self, enemy, *, enemy_name="Mycon", battery=10.0):
         return _rule_context(
             "Spathi",
@@ -3734,6 +3753,26 @@ class AndrosynthBlazerSteeringTests(unittest.TestCase):
         mirror = opening("Androsynth", 24)
         self.assertTrue(mirror.a1)
         self.assertFalse(mirror.a2)
+
+    def test_return_ram_waits_for_the_first_comet_to_end_then_uses_range_and_wrap(self):
+        memory = BaselineMemory()
+
+        def fly(battery, distance, blazer=False):
+            ctx = _rule_context("Androsynth", enemy=_seen(0, distance), enemy_name="Mmrnmrhm",
+                                battery=battery, battery_fraction=battery / 24, max_battery=24,
+                                memory=memory)
+            ctx.view.me.androsynth_blazer = blazer
+            with mock.patch.object(ctx, "intercept_heading", return_value=110):
+                STRATEGIES["Androsynth"](ctx)
+            return ctx.plan
+
+        self.assertFalse(fly(12, 1440).a2)
+        self.assertEqual(fly(12, 1440, blazer=True).bearing, 0)
+        self.assertFalse(fly(12, 1500).a2)
+        self.assertTrue(fly(12, 1440).a2)
+        self.assertEqual(fly(11, 1440, blazer=True).bearing, 110)
+        memory.reset_episode()
+        self.assertFalse(fly(12, 1440).a2)
 
 
 class OrzTurretTests(unittest.TestCase):

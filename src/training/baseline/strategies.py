@@ -35,7 +35,9 @@ from src.training.baseline.engine import (
     _smallest_positive_root,
     fire_gate_open,
 )
-from src.training.baseline.behaviours import ARILOU_TELEPORT_SECONDS, REENGAGE_AFTER, SHIP_BEHAVIOURS
+from src.training.baseline.behaviours import (
+    ARILOU_TELEPORT_SECONDS, REENGAGE_AFTER, SHIP_BEHAVIOURS, WeaponUse,
+)
 from src.training.baseline.flight import thrusted_velocity
 from src.training.baseline.observation_view import ObservedObject, bearing_of, wrap_degrees
 from src.training.baseline.ship_specs import (
@@ -316,6 +318,7 @@ SLYLANDRO_CHMMR_FIRE = 1000.0
 # hold this band, shooting satellites within the gun's reach of it.
 SPATHI_CHMMR_NEAR = 1000.0
 SPATHI_CHMMR_FAR = 1300.0
+SPATHI_ESCORT_GUN = WeaponUse(satellites=True)
 # Yehat against a Chmmr: keep the shield up (refreshed as it ends) within
 # the Chmmr laser's reach, firing there only with this much battery left
 # after the shot.
@@ -1181,6 +1184,16 @@ def _spathi_approach(ctx: BaselineContext) -> None:
         ctx.approach_weapon_range(1)
     else:
         ctx.avoid_opponent()
+
+
+def _spathi_escort_fire(ctx: BaselineContext) -> None:
+    """After turning out of the pull, spend the battery on rapid forward shots."""
+    if ctx.enemy_block.chmmr_satellites <= ctx.behaviour.satellite_band_above:
+        return
+    ctx.a2(False)
+    # A near-side satellite can be in reach well before the hull.
+    if ctx.distance < 1510:
+        ctx.fire_weapon(1, SPATHI_ESCORT_GUN)
 
 
 def _spathi_return_to_gun_range(ctx: BaselineContext) -> None:
@@ -2504,6 +2517,22 @@ def _androsynth_chmmr(ctx: BaselineContext) -> None:
         _androsynth_saved_ram(ctx, blaze_range=ANDROSYNTH_CHMMR_BLAZE_RANGE)
 
 
+def _androsynth_return(ctx: BaselineContext) -> None:
+    """After the first comet ends, consider a shorter run across the wrap."""
+    phase = ctx.memory.values.get("androsynth_pass")
+    if ctx.me.androsynth_blazer:
+        if phase == "return":
+            ctx.steer(ctx.intercept_heading())
+        else:
+            ctx.memory.values["androsynth_pass"] = "opening"
+    elif phase is not None:
+        ctx.memory.values["androsynth_pass"] = "return"
+        # Allow six battery units for turning and repeated contacts.
+        # The saved ram still commits from any range at 90% charge.
+        if ctx.me.battery >= 6 + ctx.distance / 240:
+            ctx.a2(True)
+
+
 def _androsynth_saved_ram(
     ctx: BaselineContext,
     *,
@@ -2913,17 +2942,32 @@ def _mycon_follow_up(ctx: BaselineContext) -> None:
     if (
         not ctx.memory.values.get("mycon_reserve") or ctx.me.limpets
         or ctx.enemy_block.max_thrust <= ctx.spec.max_thrust
-        or ctx.me.battery < cost - 4
     ):
+        return
+    # Against an untouched Yehat, wait for alignment. Do the same
+    # when we can afford to line up a finish against a weak target.
+    take_wide_shot = (
+        ctx.view.perception_delay > 0
+        and ctx.enemy_block.crew < ctx.enemy_block.max_crew
+        and (ctx.me.crew <= 9 or ctx.enemy_block.crew > 5)
+    )
+    # A weak opening can spend the reserve on repair. Look for our
+    # primary cooldown as evidence of an earlier shot.
+    if take_wide_shot and not ctx.me.a1_ready:
+        ctx.memory.values["mycon_fired"] = True
+    if ctx.me.battery < cost - 4:
         return
     if ctx.me.crew >= 12 and ctx.distance > 1300:
         # With room to recover, save the shot and leave separation to the band.
         ctx.a1(False)
         return
-    _mycon_crossing_shot(ctx, 525)
+    # On subsequent crossings the homing shot can turn back onto a
+    # passing target before the slow hull finishes turning.
+    tolerance = 90 if take_wide_shot and ctx.memory.values.get("mycon_fired") else 35
+    _mycon_crossing_shot(ctx, 525, tolerance=tolerance)
 
 
-def _mycon_crossing_shot(ctx: BaselineContext, reach: float) -> None:
+def _mycon_crossing_shot(ctx: BaselineContext, reach: float, *, tolerance: float = 35) -> None:
     enemy = ctx.enemy
     # The plasmoid inherits none of our drift. Aim five frames ahead
     # on the opponent's course and leave room for the shot to clear.
@@ -2933,7 +2977,7 @@ def _mycon_crossing_shot(ctx: BaselineContext, reach: float) -> None:
     )
     ctx.a1(
         ctx.me.battery >= ctx.spec.a1_cost and enemy.distance < reach
-        and abs(bearing) < 35 and ctx.me.velocity_forward <= ctx.spec.max_thrust
+        and abs(bearing) < tolerance and ctx.me.velocity_forward <= ctx.spec.max_thrust
     )
     ctx.a2(False)
     ctx.steer(bearing, thrust=abs(bearing) < 45 and not ctx.overspeed())
@@ -3317,6 +3361,7 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "androsynth_chmmr": _androsynth_chmmr,
     "androsynth_escort_blaze": _androsynth_escort_blaze,
     "androsynth_escort_sweep": _androsynth_escort_sweep,
+    "androsynth_return": _androsynth_return,
     "androsynth_saved_ram": _androsynth_saved_ram,
     "arilou_chmmr": _arilou_chmmr,
     "chenjesu_crystal": _chenjesu_crystal,
@@ -3381,6 +3426,7 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "shofixti_glory": _shofixti_glory,
     "slylandro_harvest": _slylandro_harvest,
     "slylandro_low_harvest": _slylandro_low_harvest,
+    "spathi_escort_fire": _spathi_escort_fire,
     "spathi_return_to_gun_range": _spathi_return_to_gun_range,
     "supox_slides": _supox_slides,
     "shield_glory": _shield_glory,

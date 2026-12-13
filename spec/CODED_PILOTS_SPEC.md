@@ -99,6 +99,14 @@ the straight ram in the Harm spec's earlier step 2.8a. Starting earlier
 helped even with straight steering, but the lead produced more lasting
 harm across both fixed opponents. The mirror keeps its old policy.
 
+After seeing comet form end against Mmrnmrhm, allow a return attack
+at six battery units plus one per 240 units of distance, keeping the
+90% switch at any range. On subsequent comets, take the earliest
+intercept including wrapped paths. Keep the original lead throughout
+the first comet and retain the usual recharge and band state across
+opponent changes. Reset the pass history on replacement. The shorter
+recharge and wrap intercept improved later rams at a cost in survival.
+
 Against Melnorme, Arilou can use the same emergency teleport as against
 Orz and Thraddash. Require visible evidence of a launch in the primary
 cooldown and a projected hit within two frames. This covers a close
@@ -120,11 +128,29 @@ protects partial and impaired openings where starting the turn early
 increased empty losses. It changes the earlier return to range control
 because the old rule could spend the next shot facing away.
 
+For the 525-unit follow-up, widen the release angle from 35° to 90°
+only after observing Mycon's own primary cooldown with the reserve
+history above. Both when observing the cooldown and when shooting,
+require a nonzero delay on Mycon and visible crew damage on Yehat.
+Also require at most nine Mycon crew or more than five Yehat crew.
+Wide shots against untouched targets cost early empty losses under
+unequal delays. A healthy Mycon spending a shot at a wide angle
+against a weak Yehat lost harm with rotating successors.
+
+Keep the five-frame lead, clearance check, 45° thrust limit and
+35° opening. Regeneration alone never widens the angle. The wider
+shot lets the plasmoid home in on a passing Yehat before the hull
+finishes turning. Reset launch history with the pilot.
+
 Against Chmmr, Spathi starts its retreat at a projected range of 950,
 approaches from beyond 1,150 and limits closing speed to 35 on entry.
 The extra room helps it turn out of the tractor pull. Keep the usual
-gun and rear missile control. Measured gains mainly came against a
-weak Chmmr with one satellite.
+gun and rear missile control with at most one visible satellite.
+With two or three, use 1,150 and 1,400 at the same entry speed.
+Reserve energy for the forward gun. Within 1,510 units, try the
+orbit-predicted satellite shot after steering, keeping normal fire
+against the hull when aligned. Salvos damaged more escorts and the
+wider turns reduced exposure. See the [paired results](PILOT_EFFECTIVENESS_STAGE5C.csv).
 
 Against Thraddash, keep Kohr-Ah's usual defence with more than 95%
 or at most 30% crew. In between, advance on the saw lead at 1,400

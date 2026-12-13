@@ -712,6 +712,51 @@ class ScreenTests(unittest.TestCase):
             self.assertEqual({len(cells[c]) for c in ("SW", "WS", "WW")}, {4})
 
 
+class CheckpointTests(unittest.TestCase):
+    def test_both_horizons_share_a_flight_and_match_independent_caps(self):
+        from work.ppo.deployment_checkpoints import measure_both
+
+        match = arena.ArenaMatch("Mycon", "Yehat", 65100, ship_condition=arena.WEAK)
+        for short, long in ((75, 160), (180, 200)):
+            with mock.patch.object(arena, "DEFAULT_FRAMES", short), mock.patch.object(
+                deployment, "CONFIRMATION_FRAMES", long
+            ), mock.patch.object(arena, "run_match", wraps=arena.run_match) as run:
+                pair = measure_both(match)
+                self.assertEqual(run.call_count, 1)
+            for cap, actual in zip((short, long), pair):
+                expected = deployment.measure(match, full=False, frames=cap)
+                for field in fields(actual):
+                    if field.name not in ("full_fight", "legacy_score", "legacy_harm"):
+                        self.assertEqual(getattr(actual, field.name), getattr(expected, field.name), field.name)
+
+    def test_report_pairs_seeds_and_rejects_incomplete_samples(self):
+        from work.ppo.deployment_report import comparison
+
+        old = [row(seed=1, harm=2), row(seed=2, harm=3)]
+        trial = [row(seed=2, harm=4), row(seed=1, harm=3)]
+        result = comparison(old, trial)
+        self.assertEqual((result["dealt_low"], result["dealt_high"]), (1, 1))
+        self.assertEqual(result["old_dealt"], 2.5)
+        for a, b in ((old[:1], trial[1:]), (old, trial[:1]), (old, trial[:1] * 2)):
+            with self.assertRaises(ValueError):
+                comparison(a, b)
+
+    def test_continuation_counts_late_output_and_excludes_early_losses(self):
+        from work.ppo.deployment_report import continuation
+
+        short = [row(seed=i) for i in range(3)] + [row(seed=3, frames=99)]
+        long = [
+            row(seed=0, harm=1, frames=2400),
+            row(seed=1, frames=2400),
+            replace(row(seed=2, frames=1400), survived_cap=False),
+            short[-1],
+        ]
+        self.assertEqual(
+            continuation(short, long),
+            dict(empty_then_scored=1, no_further_gain=2, stayed_empty=1),
+        )
+
+
 class ChaseProbeTests(unittest.TestCase):
     def sim(self, me, enemy):
         return SimpleNamespace(player1=me, player2=enemy,

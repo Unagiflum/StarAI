@@ -29,6 +29,9 @@ class CrossingTests(unittest.TestCase):
         ctx.view.me.crew = crew
         ctx.view.me.max_crew = 20
         ctx.view.enemy_block.max_thrust = speed
+        ctx.view.enemy_block.max_crew = 20
+        ctx.view.enemy_block.crew = 16
+        ctx.view.perception_delay = 5
         return ctx
 
     def test_holds_until_the_crossing_and_leads_without_inheriting_own_drift(self):
@@ -114,6 +117,68 @@ class CrossingTests(unittest.TestCase):
             follow(ctx)
             self.assertFalse(ctx.plan.steering_claimed)
             self.assertIsNone(ctx.plan.a1)
+
+    def test_wide_follow_up_requires_a_prior_launch_and_still_clears_the_ship(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        for cooldown, angle, speed, fires in (
+            (False, 60, 0, False), (True, 60, 0, True),
+            (True, 95, 0, False), (True, 60, 36, False),
+        ):
+            with self.subTest(cooldown=cooldown, angle=angle, speed=speed):
+                ctx = self.after_reserve(battery=5, crew=9)
+                ctx.view.me.a1_ready = not cooldown
+                follow(ctx)
+                self.assertFalse(ctx.plan.steering_claimed)
+                ctx.view.me.a1_ready = True
+                ctx.view.me.battery = 20
+                ctx.view.me.velocity_forward = speed
+                ctx.view.enemy = _seen(angle, 450)
+                follow(ctx)
+                self.assertIs(ctx.plan.a1, fires)
+                ctx.memory.reset_episode()
+                self.assertNotIn("mycon_fired", ctx.memory.values)
+
+    def test_preserves_the_aligned_finish_while_healthy(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        for crew, target, angle, fires in (
+            (10, 5, 60, False), (10, 5, 20, True), (9, 5, 60, True), (10, 6, 60, True),
+            (9, 20, 60, False), (10, 20, 20, True),
+        ):
+            ctx = self.after_reserve(battery=5, crew=crew)
+            ctx.view.me.a1_ready = False
+            follow(ctx)
+            ctx.view.enemy_block.crew = target
+            ctx.view.me.battery = 20
+            ctx.view.me.a1_ready = True
+            ctx.view.enemy = _seen(angle, 450)
+            follow(ctx)
+            self.assertIs(ctx.plan.a1, fires)
+
+    def test_cooldown_against_an_untouched_target_does_not_enable_a_wide_shot(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        ctx = self.after_reserve(battery=5, crew=9)
+        ctx.view.me.a1_ready = False
+        ctx.view.enemy_block.crew = ctx.view.enemy_block.max_crew
+        follow(ctx)
+        ctx.view.me.a1_ready = True
+        ctx.view.me.battery = 20
+        ctx.view.enemy_block.crew = 16
+        ctx.view.enemy = _seen(60, 450)
+        follow(ctx)
+        self.assertFalse(ctx.plan.a1)
+
+    def test_immediate_perception_keeps_the_original_follow_up_angle(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        for angle in (20, 60):
+            ctx = self.after_reserve(battery=5)
+            ctx.view.perception_delay = 0
+            ctx.view.me.a1_ready = False
+            follow(ctx)
+            ctx.view.me.battery = 20
+            ctx.view.me.a1_ready = True
+            ctx.view.enemy = _seen(angle, 450)
+            follow(ctx)
+            self.assertIs(ctx.plan.a1, angle == 20)
 
 
 class SaveToRegenerateTests(unittest.TestCase):

@@ -67,10 +67,14 @@ GENERIC_SPECIALS = (
     ("Spathi", "Syreen", ("collect_crew_pods", "collect_near_crew_pods")),
     ("Androsynth", "KzerZa", ("androsynth_escort_blaze",)),
     ("Androsynth", "KzerZa", ("androsynth_escort_sweep",)),
+    ("Androsynth", "Mmrnmrhm", ("androsynth_return", "androsynth_saved_ram")),
     ("Druuge", "Orz", ("druuge_recoil_escape_any", "druuge_recoil_escape_close")),
     ("Umgah", "Spathi", ("umgah_hop_from_shots", "umgah_hop_off_hull", "umgah_rules")),
 )
-LATE_SPECIALS = (("Melnorme", "Arilou", ("melnorme_precise_release",)),)
+LATE_SPECIALS = (
+    ("Melnorme", "Arilou", ("melnorme_precise_release",)),
+    ("Spathi", "Chmmr", ("spathi_escort_fire",)),
+)
 
 
 class SpecialRuleTests(unittest.TestCase):

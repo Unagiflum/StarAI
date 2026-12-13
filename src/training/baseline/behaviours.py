@@ -303,7 +303,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 {"specials": ("androsynth_saved_ram",), "band": None},
             ),
             # Keep the normal band state for the next opponent after a ram.
-            "Mmrnmrhm": {"specials": ("androsynth_saved_ram",)},
+            "Mmrnmrhm": {"specials": ("androsynth_return", "androsynth_saved_ram")},
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
             "Yehat": {"band": Band(1000.0, None, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -1519,7 +1519,12 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
     },
     "Spathi": {
         # Allow room to turn out of the tractor pull before the laser pass.
-        "Chmmr": {"band": Band(950.0, 1150.0, approach_speed=35.0)},
+        "Chmmr": {
+            "band": Band(950.0, 1150.0, approach_speed=35.0),
+            "satellite_band": Band(1150.0, 1400.0, approach_speed=35.0),
+            "satellite_band_above": 1,
+            "late_specials": ("spathi_escort_fire",),
+        },
         # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
         "Druuge": {
             "band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),

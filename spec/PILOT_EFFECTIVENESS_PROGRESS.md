@@ -9,7 +9,7 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | 2. Progress and competence | Implemented for scoring | Two clocks, deployment summaries and empty-loss diagnostics |
 | 3. Coded selection | Implemented | Paired output, 100 s confirmation, controlled mirrors and cycle checks |
 | 4. Neural selection | Implemented | Selection, release margins, chart, final panel and rotating challenge |
-| 5. Observable history and tactics | Follow-up evaluated | Schema 15, paired counterplay, transfer, reciprocal and empty-loss checks |
+| 5. Observable history and tactics | In progress | Schema 15, seven earlier changes and [three confirmed follow-ups](#stage-5-continued-from-05990e6c). [Fleet reassessment](#continuous-fleet-assessment) complete |
 | 5a. Gravity assists for long-range ships | Evaluated | Keep current passes. Adopt the confirmed Mycon crossing against Yehat |
 | 5b. Defensive gravity assists | Evaluated | All 25 ships against fighters, limpets and DOGIs. Keep existing defences |
 | 6. Restart experiments | Planned | Compare controls on held-out seeds before choosing defaults |
@@ -842,14 +842,418 @@ rerun with dummy SDL audio and video using
 CSV rows for paired totals and interval consistency. No packaging,
 full builds, pilot replacements or stage 6 experiments ran.
 
-## Next steps
+## Stage 5 continued from `05990e6c`
 
-1. Improve lasting output against a fully escorted Chmmr, pursue
-   safer follow-up passes for weak Mycon and reduce Androsynth's long
-   gaps after the first ram. Preserve the mirror.
-2. Find a safer Kohr-Ah response from weak starts and recheck
-   transfer beyond the installed User roster. Reciprocal
-   losses measure the changed opponent and do not establish a fleet
-   gain from retuning both sides.
-3. Leave stage 6 and fleet training pending. Keep the present
-   optimization settings as controls for those later experiments.
+The checkout was clean at this revision. Keep the seven changes in
+[the previous panel](PILOT_EFFECTIVENESS_STAGE5.csv) as the control,
+including the current gravity policies. The new
+[tactic comparisons](PILOT_EFFECTIVENESS_STAGE5C.csv) include the
+50 s screens and independent 100 s blocks. Each row gives its rule,
+seed range, cell, horizon and roster. Read reciprocal rows from the
+unchanged pilot's perspective. A challenger changes only its own rule.
+We did not train the opponents or use future roster identities.
+
+The trials used harm 4, schema 15, compact headless assets and the normal
+five-frame delay on both sides except for the profiles below. Standard panels
+included all four strength cells, natural rebirth and the original ship
+through successive kills, stopping at permanent loss. Rotations use
+the challenge shuffle with the same opening geometry, roster and
+starting strength on both sides of each comparison. In each cell
+the first letter describes the measured pilot and the second describes
+the opponent. S means normal strength, W means quarter crew and
+one satellite for Chmmr. User denotes frozen greedy User-Trained
+controllers. Treat rosters and profiles separately even on shared seeds.
+
+The two paired CSVs report both policies' means for dealt and taken harm,
+kills, pressure frames and active seconds. Survival, zero output, early
+empty permanent losses (within 15 active seconds) and empty survivors
+are counts. The tactic panel also counts starts reaching a successor.
+Gaps are nearest-rank P90 seconds of the longest active gaps,
+including opening and trailing gaps. Over 15 s
+without pressure and over 30 s without progress are fractions. Intervals
+for paired changes in dealt, taken and early empty rate use the arena
+t estimate within each cell and the deployment screen's equal-cell mean
+± 1.96 standard errors overall. No multiplicity correction. A zero-width
+interval reflects only the observed differences. Rare events and very
+small panels need further sampling.
+
+### Spathi against Chmmr
+
+Adopt `burst1150`. On 64100–64105, earlier missiles and combined
+launches (`double`, `gunrun`, `salvo`, `tight`) lost ground or
+failed to help. Aiming at escorts before range control (`sweep`)
+exposed the hull. Aiming after the turn (`escort`) worked better.
+On 64200–64205, keeping the battery for gun bursts while turning out
+at 1,150 gained 0.014 vs coded and 0.013 vs User. Turning out at
+1,250 hurt the coded result relative to 1,150. Waiting for a large
+recharge before shooting (`pulse`) also lagged.
+
+At 100 s on 64300–64317, mean output across 72 starts per roster
+gained 0.021 [0.014, 0.029] and 0.032 [0.022, 0.041]. Against full
+escorts alone, dealt rose 0.008 → 0.051 and 0.011 → 0.074, gains
+of 0.043 [0.027, 0.058] and 0.063 [0.044, 0.082]. Taken
+fell 0.619 → 0.331 and 0.816 → 0.259. Of 36 per roster, 26 and 28
+survived, up from 15 and 8. Quiet P90 rose 10.8 → 28.6 and
+10.6 → 21.1 s while progress P90 fell 95.5 → 53.0 and
+77.1 → 44.8 s.
+
+On those fully escorted starts, forward shots on frames when the
+opponent used its tractor rose 97 → 448 and 85 → 550. Shots one
+frame after another gun shot rose 118 → 627 and 151 → 747.
+Satellite HP removed rose 14 → 193 and 26 → 267. Only one and two
+satellites were destroyed, previously zero. Neither policy killed a
+full Chmmr. This is still gradual damage. Keep the original retreat
+and both weapons with at most one visible satellite. All 72 weakened
+Chmmr pairs matched on every recorded deployment field.
+
+Rotation on 64400–64408 gained 0.024 [0.010, 0.037] and 0.033
+[0.022, 0.044]. No full Chmmr fell to allow a different successor.
+Chmmr lost 0.369 [0.166, 0.573] and an uncertain 0.217 in reverse.
+
+The fleet screen found an extra Spathi WS early empty loss on
+70000 and two extra empty Chmmr survivors in reverse. A retest
+on 70200–70215 used 64 coded starts per direction. Spathi gained
+0.024 [0.019, 0.030], with four early empty losses falling to
+three and WS unchanged at one. Its empty survivors went from five
+to zero. In reverse Chmmr lost 0.269 [0.069, 0.469] and its
+empty survivors rose from three to 15. Fighting the improved
+Spathi is a real weakness in the previous Chmmr pursuit.
+
+### Mycon against Yehat
+
+On 65000–65011 and 65100–65127, coasting, turning away or aiming
+early after firing gave mixed results. Closing the follow-up to 410
+while coasting (`glide`) lost 0.047 against coded. On 65200–65227,
+a broader follow-up angle improved the chance of catching a passing
+Yehat. A turn away at 155° below 16 battery (`veer155`) looked useful
+on 65300–65319, but on 65500–65555 gained only against User. Adding
+that turn to the broader shot (`slant`, 65600–65619 and 65700–65763)
+did not confirm. Keep the existing movement and repair.
+
+For `pass90`, wait for evidence of a launch from Mycon's own primary
+cooldown after observing the full reserve. Widen the 525-unit shot
+from 35° to 90°, keeping the first shot, steering and clearance.
+At 100 s on 65400–65459, 65700–65763 and 66500–66563, 752 paired
+starts per roster gained 0.018 [0.009, 0.028] and 0.035 [0.010, 0.061].
+Weak starts firing twice rose 47 → 48 and 119 → 145 of 376.
+Harm from six frames after the first shot, including zeros on starts
+that never got there, was unchanged on weak coded starts and gained
+0.026 [0.009, 0.043] on weak User starts. This window can include
+the first plasmoid. No Mycon survived the cap.
+
+On 65900–65917, reciprocal coded Yehat lost 0.140 [0.018, 0.263]
+and User lost an uncertain 0.088. Rotation with 66600–66639 added
+gained 0.033 [0.007, 0.060] against coded but raised a concern in
+User SW. On 66700–66771 that cell lost an uncertain 0.032. Across
+all 130 User rotation seeds, SW lost 0.079 [0.005, 0.153]. Spending
+the second shot can leave too little for a different successor.
+On 66617 the incumbent killed four ships while the trial killed none.
+
+On 66800–66817, test keeping the tight angle when Yehat has five
+crew or less (`finish`), except after seeing a full battery with
+low crew (`repair`) or when Mycon currently has nine crew or less
+(`hurt`). Prefer the current crew check. It requires no further
+history. Require this same condition to remember an earlier launch
+and to use the wider angle. Normal pilot reset clears the flag.
+The observation schema is unchanged. A single snapshot cannot always
+distinguish a first crossing from a later one.
+
+For `hurt` on 66900–66947 and 68000–68107 at 100 s, 624 pairs per
+roster gained 0.0093 [0.0021, 0.0165] and 0.0120 [−0.0004, 0.0245].
+The larger second block alone was uncertain. The two weak cells
+together gained 0.017 [0.003, 0.031] against User and were flat
+against coded. Second shots on weak starts rose 35 → 36 of 312
+and 102 → 121 of 312. In both rosters the harm changes from six
+frames after launch match the overall changes. Early empty losses
+fell 258 → 250 and 255 → 251. The guarded rule reproduced the
+incumbent on every deployment field for all 40 User SW rotation
+pairs on 66600–66639. This is a regression replay, not new evidence.
+
+Fresh rotations on 68200–68217 gave +0.016 [−0.011, 0.044] against
+coded and +0.065 [−0.003, 0.133] against User, including +0.029
+in User SW. In reverse, Yehat lost an uncertain 0.092 and 0.243.
+Keep testing the guarded shot for the coded gain and improved weak User
+starts. Evidence for a general improvement against User is limited.
+
+Use the three standard challenge profiles (partial, impaired and
+advantage) plus quarter crew against full, with a full battery at
+0/0 and 24/5 delay (zero, lag), two attached limpets (limpet) or
+75% battery (low). The latter two use 5/5. At 65800–65819 test
+`pass90` and `slant`. At 68300–68311 test `hurt`, adding full crew
+and battery on both sides at 0/0 (instant) and 24/5 (slow). These
+custom starts use the challenge geometry and rotation. Partial and
+impaired starts showed no change in dealt harm or early empty losses
+under `hurt`. Full User instant and slow lost an uncertain 0.020
+and 0.040 with one and two additional early empty losses.
+
+On 68400–68447, full starts at 0/0 delay lost 0.020 [0.001, 0.040]
+against User. Both rosters had five extra early empty losses. At 24/5,
+coded gained 0.034 [0.015, 0.053] and User an uncertain 0.018.
+On 68500–68523, symmetric 1, 3 and 8 frame delays gave mixed coded
+results and positive User estimates. At 5/0, both full, coded lost an
+uncertain 0.018. With the wider shot disabled at zero own delay
+(`guard`), 60 fresh 0/0 pairs on 68600–68629 matched exactly.
+At 5/0 (`asym`), estimates remained negative on both rosters.
+On 68700–68795 with 5/0, coded lost 0.010 [0.002, 0.018] with
+73 → 77 early empty losses. User gained an uncertain 0.012 but
+had four more early empty losses. Reject `guard`. Opponent delay
+is unavailable to the pilot.
+
+On 68800–68817, wait for visible damage on Yehat (`worn`). Also
+test exceptions at low battery (`dry`), within 350 (`inside`) or
+after seeing the full reserve while below 12 crew (`rescue`).
+The first two exceptions each cost two extra early empty losses
+in coded 5/0. Waiting for visible damage matched `rescue` in
+dealt harm without needing more memory.
+
+Adopt `worn`. Require a nonzero own delay and a Yehat below full
+crew in addition to the `hurt` conditions, both when observing
+the cooldown and when taking the shot. At 100 s on 68900–69003
+gains were 0.019 [0.006, 0.031] vs coded and 0.007 [−0.004, 0.017]
+vs User. On 69300–69415 both gained, 0.011 [0.002, 0.020] and
+0.026 [0.009, 0.042]. The low-crew exception in `rescue` added
+only 0.001 to the latter estimate. Keep the simpler check.
+
+Across both blocks, 880 starts per roster gained 0.015
+[0.007, 0.022] and 0.017 [0.007, 0.027]. The gains from six
+frames after the first shot were the same. Early empty losses
+fell 334 → 326 and 371 → 369. Taken was unchanged and no Mycon
+survived 100 s. Most of the gains came in SW. Of 440 weak starts
+per roster, second shots rose 56 → 58 and 117 → 127. Weak harm
+gained 0.002 [−0.002, 0.006] and 0.005 [−0.001, 0.011].
+Weak openings still need work.
+
+On 69100–69131, 128 rotations per roster gained an uncertain
+0.034 and 0.001. User SW was flat. Reverse changes were −0.131
+[−0.274, 0.012] and −0.084 [−0.205, 0.038]. At 5/0 on
+68900–69003, harm changed by less than 0.001 vs coded and
+−0.002 [−0.005, 0.001] vs User with no extra early losses.
+On 69200–69215 the 12 other challenge profiles matched on every
+field against coded. User differed in nine of 192 starts at
+1/1, 3/3, 8/8 and 24/5 with full ships. Partial batteries and
+attached limpets matched. The 24/5 change was −0.103 [−0.310,
+0.104]. Recheck on 69500–69579 gave less than 0.001 vs coded
+and −0.001 [−0.005, 0.003] vs User. Both rosters had unchanged
+early empty losses. User had one extra zero.
+
+### Androsynth against Mmrnmrhm
+
+Adopt `wrap6`. On 66000–66005, `fast12` raised the number of comet
+attacks against coded from 64 to 112 but lost an uncertain 0.331 harm.
+Direct pursuit and intercepting in normal form gave conflicting results
+across rosters. On 66100–66106, keep the usual aim while charging.
+Allow an earlier switch after the first comet, at six battery units
+plus distance / 240. Keep the usual 90% launch at any distance.
+In the later comets take the earliest intercept across the arena wrap.
+That combination gained 0.686 and 0.804 at 50 s. The separate
+`near` control used the existing range intercept beyond 689 units
+and lost 0.469 against User.
+
+At 100 s on 66200–66213, wrap steering alone (`edge`) gained 0.457
+and 1.267, compared with 0.654 and 1.259 for the combination. Retest
+the latter given the higher damage taken. On 66400–66413 gains repeated
+at 0.582 [0.199, 0.964] and 0.977 [0.522, 1.432]. Weak against
+strong on that block was slightly negative on both rosters (−0.026
+and −0.004), with neither clear. Both pooled WS changes are positive.
+
+Across the two fixed blocks, 112 starts per roster gained 0.618
+[0.338, 0.898] and 1.118 [0.799, 1.437]. The number reaching a second
+comet rose 95 → 102 and 100 → 105. Harm from the second transformation
+onward, counting zero for starts that never got there, rose 1.019 → 1.637
+and 1.253 → 2.371. Quiet P90 fell 77.1 → 48.8 and 63.0 → 38.5 s.
+Progress P90 fell 77.1 → 60.5 and 70.2 → 46.0 s. Both remain long.
+Empty survivors fell from four and five to zero. Early empty losses
+stayed at two and zero. Taken rose 0.630 → 0.668 and 0.538 → 0.643.
+Survival fell 41 → 36 and 50 → 36. Kills rose 1.76 → 2.38 and
+1.89 → 3.03. These gains depend on facing the same type repeatedly.
+On 66300–66309 rotation gained an uncertain 0.060 and 0.083. Reverse
+changes were −0.006 and +0.014, both uncertain. Preserve the mirror.
+
+### Kohr-Ah against Thraddash
+
+Test changes below or at 30% crew, including ships that reached
+that threshold mid-fight. Keep the prior 30–95% pursuit. The separate
+`lead` control tested the existing general range intercept at all
+crew levels. On 67000–67004, travelling across the bearing at 90°
+while holding a saw (`drift`) gained 0.505 [0.111, 0.899] vs coded
+and 0.184 [−0.088, 0.456] vs User. Pursuing at limited closing
+speed (`flow`) and waiting for 20 battery before pursuing (`ready`)
+gained more against coded and less against User. Saving gas outside
+its reach gave uncertain results. On 67100–67105 the 60° and 115°
+variations and cutting defensive spending while crossing did not
+improve both rosters reliably.
+
+On 67200–67215, `drift` gained an uncertain 0.108 vs coded and
+lost an uncertain 0.025 vs User. User WS lost 0.444 and WW gained
+0.415. Among weak starts the saw count fell 1,157 → 631 and
+1,821 → 1,246. Gas activations rose 57 → 155 and 103 → 259.
+Both took more harm. On 67300–67309, rotation gained 0.380
+[−0.083, 0.842] and 0.045 [−0.636, 0.726]. Both coded blocks
+had one extra early empty loss. Reverse changes were −0.033 and
+−0.001, both uncertain.
+
+On 67400–67405, `lead` gained 0.634 [0.126, 1.143] vs coded
+at 50 s but looked worse vs User. At 100 s on 67500–67511 it
+lost 1.219 [0.778, 1.660] vs User. Reject it. The narrower
+`burn` aims at a 12-frame projection of the opponent's acceleration
+while no saw is held and only allows the normal release within
+11.25°. It gained an uncertain 0.039 and 0.304 at 50 s. At
+100 s on 67500–67511 it gained an uncertain 0.104 and 0.326.
+On the same starts `drift` gained 0.708 [0.366, 1.051]
+vs coded and lost an uncertain 0.011 vs User.
+
+On 67600–67625, `drift` again traded output vs User (−0.331)
+for damage vs coded (+0.283). Combine the three independent
+100 s blocks, 216 starts per roster. Coded gained 0.326
+[0.123, 0.529] but took 0.082 more and survival fell 102 → 86.
+User lost 0.169 [−0.032, 0.371]. On weak starts alone the
+changes were +0.673 [0.291, 1.055] and −0.336 [−0.739, 0.067].
+Weak User survival fell 70 → 64 and quiet P90 rose 11.0 → 15.4 s.
+Reject this trade despite the clear coded gain.
+
+`burn` on 67600–67625 gained an uncertain 0.207 and lost an
+uncertain 0.046. Combining both 100 s blocks gives +0.174
+[−0.077, 0.426] and +0.071 [−0.164, 0.306] on 152 starts
+per roster. On weak starts vs User, survival improved 49 → 57
+of 76 and taken fell 0.445 → 0.336, but there was one more
+early empty loss. Output gained 0.142 [−0.329, 0.613].
+On 67700–67709 rotation gained 0.459 [0.007, 0.910] vs coded
+and lost an uncertain 0.158 vs User. Reverse changes were −0.115
+and +0.025, both uncertain. Keep Kohr-Ah unchanged. No alternative
+reliably improved weak starts against both opponent sets.
+
+### Continuous fleet assessment
+
+[Paired fleet results](PILOT_EFFECTIVENESS_FLEET.csv) cover every
+ordered coded matchup, including the 25 mirrors, using 70000–70001
+in each of SS, SW, WS and WW. Two seeds per cell give 5,000 flights
+per policy. This is a screen. The larger independent blocks above
+provide the evidence for the decisions. At frame 1,200 sample the
+current deployment ledger and continue to frame 2,400. A permanent
+loss ends the flight and carries its final values to both later caps.
+The second checkpoint counts first output after 50 s, no further
+net gain among 50 s survivors (including later deaths), and survivors
+still empty at both caps. Later recovery can undo earlier damage.
+
+Run `python -B -m work.ppo.deployment_checkpoints raw.csv --first 70000 --seeds 2`
+with each policy and separate output paths. Supply the same tools
+to the baseline checkout. Compare the two raw files with
+`python -B -m work.ppo.deployment_report control.csv trial.csv paired.csv`.
+The survey reader requires every ordered pair and horizon, all
+four cells, unique starts and a common contiguous seed block.
+
+The control ran at `05990e6c`. A second full pass ran during tactic
+testing. Both passes matched exactly on deployment fields for all
+4,952 starts outside the six affected directions. The final panel
+replaced the 48 affected flights with fresh runs in both directions
+using all three integrated tactics.
+The control used 2,871,673 frames to reach the first cap and 4,040,255
+through the second. The integrated survey used 2,872,633 and 4,041,962
+respectively, 40.7% more frames to extend surviving deployments.
+
+| Metric per 5,000 starts | Control 50 s | Integrated 50 s | Control 100 s | Integrated 100 s |
+|---|---:|---:|---:|---:|
+| Mean dealt | 1.13952 | 1.14034 | 1.63683 | 1.63795 |
+| Mean taken | 0.72116 | 0.72092 | 0.83457 | 0.83468 |
+| Mean kills | 1.3090 | 1.3098 | 1.9478 | 1.9488 |
+| Survived | 1,313 | 1,315 | 754 | 754 |
+| Mean pressure frames | 93.52 | 93.44 | 131.15 | 131.02 |
+| Mean active seconds | 19.77 | 19.78 | 27.50 | 27.51 |
+| Quiet P90 seconds | 15.50 | 15.63 | 18.04 | 18.04 |
+| Progress P90 seconds | 23.38 | 23.38 | 27.04 | 27.00 |
+| Zero output | 1,221 | 1,222 | 1,185 | 1,187 |
+| Empty survivors | 115 | 116 | 46 | 48 |
+| Early empty losses | 956 | 957 | 956 | 957 |
+
+Mean differences across all 2,500 matchup and strength combinations
+use the equal-weight paired estimate, summing within-combination
+sampling variances. Dealt changed by +0.00082 [−0.00048, 0.00211]
+at 50 s and +0.00112 [−0.00010, 0.00234] at 100 s. Taken changed
+by −0.00024 [−0.00095, 0.00048] and +0.00010 [−0.00097, 0.00117].
+The early empty rate changed by +0.00020 [−0.00019, 0.00059].
+There is no clear fleet-wide gain. The largest 100 s changes were
+Androsynth vs Mmrnmrhm (+1.045) and Chmmr vs Spathi (−0.361).
+Mycon and Yehat were unchanged on these few seeds in both orders.
+At 100 s, 65 directions averaged below 0.05 and 21 were zero.
+Weak starts accounted for 714 of 957 early empty losses. Each pilot
+had 200 starts. Umgah lost 112 early without output, Zoq-Fot-Pik 86,
+Shofixti 79 and Ilwrath 73.
+
+Of the integrated 116 empty survivors at 50 s, 36 later scored,
+47 survived empty and 33 died empty. One initially productive
+survivor ended empty. Of 241 survivors with no further net gain,
+the 30 s progress warning at 50 s found 134, and the 15 s pressure
+warning found 130. They also flagged 116 and 185 respectively that
+later improved. At baseline 37 of 115 later scored. The warnings
+found 132 and 129 of 240 with no further gain and flagged 117 and
+183 that improved. Keep both clocks diagnostic.
+
+### Which weaknesses repeated
+
+Select all 21 directions with zero output on the eight baseline starts
+and all directions with at least three empty survivors at 100 s.
+The [recheck of 29 matchups](PILOT_EFFECTIVENESS_RECHECK.csv) used
+70100–70105, six fresh seeds per cell and 696 continuous flights.
+None of these directions changed. The file gives absolute results
+at both horizons. This is a selected sample. For example, Shofixti
+against Kzer-Za went from zero on every screen start to 0.255
+mean harm and 11 early empty losses in 24. It drops in priority.
+
+1. Start with early losses where there is no pressure. Against
+   Shofixti, Arilou, Pkunk and Umgah each had 24 early empty losses
+   and zero pressure frames on all 24 recheck starts. Inspect the
+   first contact and self-destruction timing. Test earlier turns
+   and firing before committing to close range. Check Shofixti in
+   reverse, especially its 22 early empty losses against Spathi.
+2. Test approach and escape against Thraddash. Zoq-Fot-Pik lost
+   all 24 early without output. Umgah went empty 24 times including
+   13 early losses. Against Kohr-Ah, Umgah lost 23 early and never
+   scored. Test the existing VUX and Yehat interception logic where
+   there is a viable crossing, and Umgah's defensive hop where
+   closing straight in is unsafe. These are transfer hypotheses.
+3. Tackle evasive targets. Against Arilou, Spathi survived empty
+   16 times and Thraddash 10. Both had a 100 s progress P90.
+   Try timing the second volley around visible evidence of escape.
+   Androsynth against Arilou went empty on all 24 and lost every
+   ship. It needs an opening test before changing the return ram.
+   Revisit Chmmr's pursuit of the revised Spathi on the independent
+   reverse evidence above. Keep Spathi fixed during the test.
+4. Separate pressure from progress. Mycon against Thraddash averaged
+   231 pressure frames but had 14 empty survivors. The reverse had
+   seven. Both progress P90s reached the cap. Test changes to shot
+   timing after repeated misses. The Androsynth mirror averaged
+   2,193 pressure frames yet all 24 survived empty for the entire
+   100 s. Keep the mirror policy as requested and track separately.
+
+### Verification against `05990e6c`
+
+The 47 tactic blocks used 35,292 flights and 16,782,421 simulation
+frames with 5–14 workers per block, excluding diagnostic traces,
+integrated replays, picker measurements and fleet surveys. All
+trained panels used one set of 25 User pilot keys with no fallback.
+Transfer to other saved pilots is untested. Experimental scripts
+and raw flights remain local under `work/measurements/ppo/`.
+The three CSVs retain all screens, confirmations and fleet results.
+Checked the 1,425 tactic, 6,250 fleet and 290 recheck rows for
+coverage, counts and equal-cell means, and both paired reports
+for interval consistency.
+
+Replayed the adopted trials from s503–s505, m525–m529 and
+a503–a505 with the integrated controllers, including reverse
+and challenge starts. All 3,824 flights matched on every recorded
+deployment field and sequence of opponents across 2,149,873 frames.
+No standard fixed or rotating confirmation cell showed a clear
+loss in dealt harm for the changed pilot.
+
+Refreshed 11 fleet-picker entries with `work.ppo.fleet_matchups.measure`
+using compact assets, 50 s net exchanges in SS and SW, seeds
+1000–1001. Five of six coded entries and three of five trained
+entries changed. The table retains all 25 coded rows and 42
+distinct pilot keys. No pilot weights changed.
+
+All 1,843 tests passed again after refreshing the final picker table
+with dummy SDL audio and video using
+`python -B -m unittest discover -s tests` (104.9 s). The new tests cover
+the three policies, history and reset behaviour, continuous
+checkpoints, paired starts and interpretation of late output.
+Keep stage 6 and fleet training pending. No packaging or builds ran.
