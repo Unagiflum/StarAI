@@ -424,9 +424,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   The Yehat prototype is retrained this way, with the new reward (D10),
   rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
-  Run Iterations, Ship Iterations, Harm Dealt, Net vs. Pool, Pace, Time and
-  Remaining. The headings are
-  bright yellow on a dark band and explain themselves when hovered.
+  Run Iterations, Ship Iterations, Harm | vs. Coded, Net vs. Pool, Pace,
+  Time and Remaining. The headings are bright yellow on a dark band.
+  Keep tooltips brief. Explain units, paired values, timing and restrictions
+  where relevant. Buttons and highlights already signal clickability.
   - Colours (decided 2026-12-06): ticked rows are white; unticked rows are
     grey except for clickable results, which keep their colours. The row training now (a
     ship's, or the exploiters') is white like the others, with a border in
@@ -436,7 +437,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     central value alone so that colour consistently shows magnitude and
     direction. Shade from white at zero towards green for positive values
     and red for negative ones on a square-root curve. Full colour starts at
-    magnitudes of 2.5 for Harm Dealt and 2.25 for
+    magnitudes of 2.5 for mean harm, 0.5 for the difference from coded and 2.25 for
     Net vs. Pool, allowing headroom above observed scores in each column.
     Keep the exploiter's existing confidence rule and the red pace warning.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
@@ -460,15 +461,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     turn's last iteration is saved only after its check, which showed it one
     short for the whole check. A pause during the check drops that iteration,
     and the counts fall back to the saved one when training stops.
-  - **Harm Dealt** shows the latest checked pilot's mean harm dealt per
-    deployment, the quantity used for selection. Show only the score here
-    to avoid attaching the selected iteration to a different pilot's score.
-    Hover for the latest, selected and coded scores. The chart highlights
+  - **Harm | vs. Coded** shows the latest checked pilot's mean harm dealt per
+    deployment and its signed difference from the coded pilot on the same
+    starts, for example `0.95 | -0.56`. This makes the comparison visible
+    without a separate column. Align each number independently around a
+    neutral separator and shade each by its own value. Omit a missing
+    comparison. Selection still uses the mean. Hover for the latest,
+    selected and coded scores. The single Harm Dealt chart highlights
     the selected iteration and shows 95% margins on the mean. Draw the
     latest coded mean as an orange dashed line behind the trajectory,
     bars and points. Label its value with a matching dash in the legend.
-    This replaces the separate gain column because the same comparison
-    is visible on this chart. Keep the paired gain and margin for release
+    Keep the paired gain and margin for release
     checks and diagnostics. Store absolute means and margins in
     compact history from the existing fights, including saved earlier checks
     where available. Omit unavailable margins.

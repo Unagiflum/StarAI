@@ -115,10 +115,11 @@ ENDLESS_LABEL = "Endless"
 RUN_WHEEL_SECONDS = 0.5
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
-    ("dealt", "Harm Dealt"), ("panel", "Net vs. Pool"), ("pace", "Pace"),
+    ("dealt", "Harm | vs. Coded"), ("panel", "Net vs. Pool"), ("pace", "Pace"),
     ("time", "Time"), ("remaining", "Remaining"),
 )
 RIGHT_ALIGNED = ("time", "remaining")
+HARM_SEPARATOR = " | "
 # The table is in a monospaced font, so numbers keep their places as they
 # change. These are the widest entries each column makes room for (the
 # headings and ship names besides); the font is the largest that fits them
@@ -127,7 +128,7 @@ WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
-    "dealt": ("9.99",),
+    "dealt": ("99.99 | -99.99",),
     "panel": ("-9.99",),
     "pace": ("99.9s (99.9)",),
     "time": (WIDEST_TIME,),
@@ -145,69 +146,53 @@ COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
 # Headings that need explaining; the rest speak for themselves.
 HEADER_TOOLTIPS = {
-    "ship": (
-        "Checked ships train in turn, top to bottom. Click the heading to sort by name; "
-        "drag a handle to reorder; X deletes a ship's trained pilot."
-    ),
+    "ship": "Checked ships train top to bottom. Sort by name or drag to reorder. X deletes a pilot.",
+    "run": "Iterations completed / planned this run. The total includes exploiters.",
+    "iterations": "Lifetime iterations / target at the end of this run.",
     "dealt": (
-        "Mean harm dealt per deployment at the latest check. The pilot with the highest mean plays. "
-        "Click for its history, 95% margins, the selected iteration and the coded pilot's score."
+        "Mean harm dealt per deployment | trainee minus coded.\n"
+        "Selection uses the highest mean on identical starts."
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
-        "Net harm per fight against the newer half of the opponent pool. Measured on a "
-        "ship's first turn, every {every} iterations, and its last turn of a run. Click a "
-        "ship's result to chart its history."
+        "Average harm dealt minus harm taken per fight against the newer half of the pool. "
+        "Measured on the first turn, every {every} iterations and the last turn of a run."
     ),
-    "pace": (
-        "90th percentile of the pilot's longest spell without pressuring, in seconds; the "
-        "baseline's in parentheses. Red: over the pace limit it trained under, and quieter "
-        "than the baseline. Hover a ship's pace to see which opponents it is quiet against."
-    ),
+    "pace": "90th percentile of each fight's longest gap in pressure, in seconds. Coded pilot in parentheses.",
 }
 # The fight controls, left of the run's: the fight length, the pace limit
 # with its Off box, and the quiet cost.
-FIGHT_LENGTH_TOOLTIP = (
-    "Length of each training fight. Longer fights reach late-fight states but take "
-    "longer. Checks and panels stay at {default} s."
-).format(default=DEFAULT_FIGHT_SECONDS)
-PACE_LIMIT_TOOLTIP = "Seconds a pilot may go without pressuring before the quiet cost starts. Off: no limit."
-# Each shown under its control's tooltip, whose label is then red.
-FIGHT_SHORT_WARNING = (
-    "Shorter than the checks' {default} s fights: very short fights may not give useful results."
-).format(default=DEFAULT_FIGHT_SECONDS)
-PACE_PAST_FIGHT_WARNING = "At or past the fight length: the quiet cost never applies."
+FIGHT_LENGTH_TOOLTIP = f"Training fight limit. Checks and panels stay at {DEFAULT_FIGHT_SECONDS} s."
+PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off disables the cost."
+FIGHT_SHORT_WARNING = "Shorter than checks. Late tactics may go untrained."
+PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 QUIET_COST_TOOLTIP = (
-    "Harm per 10 s past the pace limit. At {cost:.2f}: {low:.0%} ({low_ship}) to "
-    "{high:.0%} ({high_ship}) of a full crew."
+    "{cost:.2f} harm per 10 s past the pace limit.\n"
+    "Equal to {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew."
 )
+TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
+RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
 PACE_OFF_LABEL = "Off"
 
 # While a run is under way the turn order can't be sorted, dragged or deleted from.
-SHIP_LOCKED_TOOLTIP = (
-    "Checked ships train in turn, top to bottom. To change them, pause the run, then "
-    "Clear Schedule."
-)
+SHIP_LOCKED_TOOLTIP = "Checked ships train top to bottom. Pause and clear the schedule to change the order."
 EXPLOITER_TOOLTIP = (
-    "Each checked ship's exploiter trains {length} iterations against every ship's newest "
-    "pilot, then joins the opponent pool. First at {first} run iterations, then every {every}."
+    "{length} iterations against current pilots before joining the pool. "
+    "First phase at {first} iterations per ship, then every {every}. "
+    "Waiting counts all ships' iterations until then."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
 FOUND_TOOLTIP = (
-    "The newest exploiter against every ship's newest pilot: net harm per fight minus its "
-    "baseline's (± 95% margin), and the ship it gained most against."
+    "Latest exploiter's gain over coded in net harm per fight (± 95% margin). "
+    "Best shows the opponent with the largest gain."
 )
-LOCKED_TOOLTIP = "Fixed while a run is under way. To change, pause the run, then Clear Schedule."
+LOCKED_TOOLTIP = "Pause and clear the schedule to edit."
 # The run's length can change while it is under way.
-RUN_LENGTH_TOOLTIP = (
-    "Each ship's iterations this run, in whole turns. It can't end before the round after "
-    "the one under way: {shortest} iterations."
-)
-# Keep scales fixed across ships, above the observed peaks of 2.15 and 2.14.
-SCORE_SATURATION = {"dealt": 2.5, "panel": 2.25}
+RUN_LENGTH_TOOLTIP = "Run length in whole turns. Current minimum is {shortest} iterations per ship."
+# Fixed scales above the observed peaks of 2.15, 0.30 and 2.14.
+SCORE_SATURATION = {"dealt": 2.5, "difference": 0.5, "panel": 2.25}
 # Exploiter checks retain their own scale and confidence threshold.
 RESULT_FULL_COLOR = 2.0
 RESULT_CLEAR_SHARE = 0.5
-STATUS_TOOLTIP = "Click to open the training log."
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # A ship's results chart their history (``HistoryChart``): the columns, the
 # chart's title and its notes.
@@ -215,10 +200,7 @@ CHARTED = ("dealt", "panel")
 CHART_VALUE_LABEL = {"dealt": "Harm per deployment", "panel": "Net harm per fight"}
 CHART_NOTES = {
     "dealt": "Mean harm dealt per deployment. Bars show 95% margins.",
-    "panel": (
-        "Net harm per fight against the newer half of the opponent pool, which grows stronger as "
-        "training goes on: a level line can still be progress."
-    ),
+    "panel": "Mean net harm per fight against the newer half of the pool. Opponents change as training progresses.",
 }
 CHART_OLDER = {
     "dealt": "{count} earlier check{s} scored under an older harm not shown.",
@@ -276,7 +258,7 @@ def pace_details(progress) -> str:
 
     lines = []
     if progress.pace_longest:
-        lines.append("Longest quiet spells, mean per fight, pilot (baseline):")
+        lines.append("Mean longest quiet spell per fight, pilot (coded)")
         for row in progress.pace_longest:
             name, mine = row[0], float(row[1])
             theirs = row[2] if len(row) > 2 else None
@@ -285,10 +267,10 @@ def pace_details(progress) -> str:
     limit = progress.pace_limit
     if limit is None:
         if lines:
-            lines.append("Checked with the pace limit off.")
+            lines.append("Pace limit off")
         return "\n".join(lines)
     if progress.pace_quieter:
-        lines.append(f"Over the {float(limit):.0f} s limit more often than the baseline, fights (baseline):")
+        lines.append(f"Fights over {float(limit):.0f} s without pressure, pilot (coded)")
         for row in progress.pace_quieter:
             name, mine, theirs, count = row[0], row[1], row[2], row[3]
             lines.append(f"  {name} {mine}/{count} ({theirs})")
@@ -329,10 +311,13 @@ def _count_text(done, wanted) -> str:
 
 
 def _scores(progress):
-    """Each available table score as its central value and displayed text."""
+    """The latest check and panel, with the paired gain beside the mean."""
 
     if progress.dealt_mean is not None:
-        yield "dealt", progress.dealt_mean, f"{progress.dealt_mean:.2f}"
+        text = f"{progress.dealt_mean:.2f}"
+        if progress.dealt_difference is not None:
+            text += f"{HARM_SEPARATOR}{progress.dealt_difference:+.2f}"
+        yield "dealt", progress.dealt_mean, text
     if progress.panel.get("pool_newer") is not None:
         value = float(progress.panel["pool_newer"])
         yield "panel", value, f"{value:+.2f}"
@@ -374,15 +359,21 @@ def score_color(column, value) -> tuple:
 
 
 def dealt_details(progress) -> str:
+    def at(iteration):
+        return f" (iteration {iteration})" if iteration is not None else ""
+
+    selected = progress.checked_iteration is not None and progress.checked_iteration == progress.playable_iteration
     lines = []
-    for name, iteration, value in (
-        ("Latest", progress.checked_iteration, progress.dealt_mean),
-        ("Selected", progress.playable_iteration, progress.playable_mean),
-        ("Coded", None, progress.coded_mean),
-    ):
-        if value is not None:
-            at = f" at iteration {iteration}" if iteration is not None else ""
-            lines.append(f"{name}{at}   {value:.2f}")
+    if progress.dealt_mean is not None:
+        label = "Latest and selected" if selected else "Latest"
+        latest = f"{label} {progress.dealt_mean:.2f}{at(progress.checked_iteration)}"
+        if progress.dealt_difference is not None:
+            latest += f"  |  {progress.dealt_difference:+.2f} vs. coded"
+        lines.append(latest)
+    if progress.coded_mean is not None:
+        lines.append(f"Coded {progress.coded_mean:.2f}")
+    if not selected and progress.playable_mean is not None:
+        lines.append(f"Selected {progress.playable_mean:.2f}{at(progress.playable_iteration)}")
     return "\n".join(lines)
 
 
@@ -1411,6 +1402,8 @@ class TrainingScreen:
         number separately so decimal places and separators line up."""
 
         separator = "/" if column in COUNT_COLUMNS else ""
+        if column == "dealt":
+            separator = HARM_SEPARATOR
         parts = {text: text.partition(separator) if separator else (text, "", "") for text in entries if text}
         first = max((len(before) for before, _, _ in parts.values()), default=0)
         second = max((len(after) for _, _, after in parts.values()), default=0)
@@ -1445,10 +1438,14 @@ class TrainingScreen:
         """One line of ``(text, colour)`` pieces from ``column`` to the right
         edge of ``through``, drawn smaller if it is wider."""
 
-        line = "".join(text for text, _color in pieces)
-        room = self.right_edges[through] - self.columns[column]
-        font = self._fitting(lambda font: _advance(font, line) <= room)
         left = self.columns[column]
+        if column == through and column in self.number_layout:
+            font, offset, _aligned = self.number_layout[column]
+            left += offset
+        else:
+            line = "".join(text for text, _color in pieces)
+            room = self.right_edges[through] - left
+            font = self._fitting(lambda font: _advance(font, line) <= room)
         for text, color in pieces:
             if text:
                 self._blit(font, text, left, row, color)
@@ -1598,7 +1595,15 @@ class TrainingScreen:
                 self._draw_result_button(index, ship, column, mouse)
             for column, value, text in scores:
                 ink = self._result_ink(ship, column, score_color(column, value), color, ticked)
-                self._text(text, column, row, ink)
+                if column == "dealt" and progress.dealt_difference is not None:
+                    _, _, aligned = self.number_layout[column]
+                    mean, divider, gain = aligned[text].partition(HARM_SEPARATOR)
+                    neutral = self._result_ink(ship, column, None, color, ticked)
+                    shade = score_color("difference", progress.dealt_difference)
+                    gain_ink = self._result_ink(ship, column, shade, color, ticked)
+                    self._pieces(((mean, ink), (divider, neutral), (gain, gain_ink)), column, column, row)
+                else:
+                    self._text(text, column, row, ink)
             if progress.dealt_mean is not None and self._result_rect(index, "dealt").collidepoint(mouse):
                 tooltip = (dealt_details(progress), self._result_rect(index, "dealt"), 420)
             pace = self._pace_label(progress)
@@ -1712,38 +1717,36 @@ class TrainingScreen:
         self.screen.blit(label, label.get_rect(midleft=(self.pace_off_box.right + 5, self.pace_off_box.centery + 1)))
 
     def _strip_tooltip(self, mouse):
-        """The tooltip for the strip's control under ``mouse``, if any:
-        while a run is under way, that its settings are fixed."""
+        """Keep each setting's meaning visible even when it is locked."""
+
+        slider = next((s for s in self._sliders() if s.rect.collidepoint(mouse)), None)
+        if slider is None:
+            return None
+        if slider is self.run_slider and self.schedule.in_run:
+            return RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run), slider.rect, 420
 
         short, past = self._fight_warnings()
-        warnings = {
-            self.fight_slider: FIGHT_SHORT_WARNING if short else None,
-            self.pace_slider: PACE_PAST_FIGHT_WARNING if past else None,
-        }
-
-        def warned(text, slider):
-            warning = warnings.get(slider)
-            return text if warning is None else f"{text}\n{warning}"
-
-        if self.locked:
-            if self.schedule.in_run and self.run_slider.rect.collidepoint(mouse):
-                text = RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run)
-                return text, self.run_slider.rect, 420
-            for slider in self._sliders():
-                if slider.rect.collidepoint(mouse):
-                    return warned(LOCKED_TOOLTIP, slider), slider.rect, 420
-            return None
-        if self.fight_slider.rect.collidepoint(mouse):
-            return warned(FIGHT_LENGTH_TOOLTIP, self.fight_slider), self.fight_slider.rect, 360
-        if self.pace_slider.rect.collidepoint(mouse):
-            return warned(PACE_LIMIT_TOOLTIP, self.pace_slider), self.pace_slider.rect, 360
-        if self.cost_slider.rect.collidepoint(mouse):
-            (low, low_ship), (high, high_ship) = crew_shares(float(self.cost_slider.value))
+        if slider is self.fight_slider:
+            text = FIGHT_LENGTH_TOOLTIP
+            if short:
+                text += "\n" + FIGHT_SHORT_WARNING
+        elif slider is self.pace_slider:
+            text = PACE_LIMIT_TOOLTIP
+            if past:
+                text += "\n" + PACE_PAST_FIGHT_WARNING
+        elif slider is self.cost_slider:
+            cost = float(slider.value)
+            (low, low_ship), (high, high_ship) = crew_shares(cost)
             text = QUIET_COST_TOOLTIP.format(
-                cost=float(self.cost_slider.value), low=low, low_ship=low_ship, high=high, high_ship=high_ship
+                cost=cost, low=low, low_ship=low_ship, high=high, high_ship=high_ship
             )
-            return text, self.cost_slider.rect, 360
-        return None
+            if self.pace_off:
+                text += "\nPace limit off. No penalty applies."
+        else:
+            text = TURN_TOOLTIP if slider is self.turn_slider else RUN_TOOLTIP
+        if self.locked:
+            text += "\n" + LOCKED_TOOLTIP
+        return text, slider.rect, 420
 
     def step_fraction(self) -> float | None:
         """How far the step under way is, 0 to 1: an iteration's or a
@@ -1823,12 +1826,13 @@ class TrainingScreen:
         return fit_text(self._status_line(), width, lambda value: _advance(self.table_font, value)), pad
 
     def status_tooltip(self):
-        """The log box's tooltip: the whole line, when the box cuts it."""
+        """Show the log path and any text that did not fit in the box."""
 
         line = self._status_line()
+        path = str(log_path(schedule_path()))
         if self._status_text()[0] == line:
-            return STATUS_TOOLTIP
-        return f"{line}\n\n{STATUS_TOOLTIP}"
+            return path
+        return f"{line}\n\n{path}"
 
     def _draw_status(self, mouse):
         """The log's latest line in a box like a button, which opens the log

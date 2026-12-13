@@ -683,6 +683,12 @@ class UserPilotTests(unittest.TestCase):
         atomic_write_json(training.metadata_path, metadata)
         progress = read_progress("Yehat", self.repository.user_dir)
         self.assertEqual(progress.dealt_history, ((0, 2.0), (10, 1.5)))
+        # A missing difference can be recovered from the same check's
+        # full-precision means, independently of the selected pilot.
+        saved["latest_evaluation"].pop("dealt_difference")
+        saved["latest_evaluation"]["baseline"]["dealt"] = 2.057
+        atomic_write_json(training.metadata_path, metadata)
+        self.assertAlmostEqual(read_progress("Yehat", self.repository.user_dir).dealt_difference, -0.557)
         saved["playable"]["fingerprint"] = "different"
         atomic_write_json(training.metadata_path, metadata)
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).dealt_history, ((10, 1.5),))
@@ -690,6 +696,7 @@ class UserPilotTests(unittest.TestCase):
         atomic_write_json(training.metadata_path, metadata)
         progress = read_progress("Yehat", self.repository.user_dir)
         self.assertIsNone(progress.dealt_mean)
+        self.assertIsNone(progress.dealt_difference)
         self.assertIsNone(progress.coded_mean)
         self.assertEqual(progress.dealt_history, ())
 

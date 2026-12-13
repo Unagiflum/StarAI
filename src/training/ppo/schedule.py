@@ -670,6 +670,10 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     if mean is None:
         mean = _finite(latest.get("dealt_mean"))
     coded = _dealt_mean(latest.get("baseline"))
+    gain = _finite(latest.get("dealt_difference"))
+    if gain is None and mean is not None and coded is not None:
+        # Both means come from the same check. Subtract before rounding.
+        gain = mean - coded
     selected_mean = None
     if latest.get("fingerprint") and playable.get("fingerprint") == latest["fingerprint"]:
         selected_mean = _finite(playable.get("dealt_mean"))
@@ -691,7 +695,7 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         iteration=int(progress.get("completed_batches", 0) or 0),
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),
-        dealt_difference=latest.get("dealt_difference"),
+        dealt_difference=gain,
         dealt_half_width=latest.get("dealt_half_width"),
         dealt_mean=mean,
         coded_mean=coded,

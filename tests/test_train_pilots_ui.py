@@ -642,7 +642,9 @@ class TrainingScreenTests(unittest.TestCase):
         with mock.patch("pygame.mouse.get_pos", return_value=screen.cost_slider.rect.center), \
                 mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
             screen.draw()
-        self.assertEqual([call.args[2] for call in draw.call_args_list], [train_pilots.LOCKED_TOOLTIP])
+        [text] = [call.args[2] for call in draw.call_args_list]
+        self.assertIn("0.40 harm", text)
+        self.assertIn(train_pilots.LOCKED_TOOLTIP, text)
 
     def test_the_quiet_costs_tooltip_says_what_it_is_worth_in_crew(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -653,7 +655,7 @@ class TrainingScreenTests(unittest.TestCase):
         (text,) = [call.args[2] for call in draw.call_args_list]
         # 0.25 is half a full crew's worth to the dearest ships, whose crew
         # alone is worth 0.5; the Shofixti's whole crew is worth less.
-        self.assertIn("At 0.25", text)
+        self.assertIn("0.25 harm", text)
         self.assertIn("50% (KohrAh)", text)
         self.assertIn("(Shofixti)", text)
 
@@ -797,6 +799,8 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertLess(drawn[0][0].get_height(), screen.table_font.get_height())
             self.assertEqual(render(column, ["1", "22"]), [" 1", "22"])
         self.assertEqual(render("dealt", ["0.21", "12.00"]), [" 0.21", "12.00"])
+        self.assertEqual(render("dealt", ["0.95 | -0.56", "12.00 | +11.22", "0.50"]),
+                         [" 0.95 |  -0.56", "12.00 | +11.22", " 0.50"])
         self.assertEqual(render("panel", ["+0.21", "-12.00"]), [" +0.21", "-12.00"])
 
     def test_waiting_exploiters_count_the_iterations_before_their_phase(self):
@@ -836,7 +840,7 @@ class TrainingScreenTests(unittest.TestCase):
     def test_ship_scores_have_independent_saturation_and_no_confidence_threshold(self):
         from src.UI import ui
 
-        for name, full in (("dealt", 2.5), ("panel", 2.25)):
+        for name, full in (("dealt", 2.5), ("difference", 0.5), ("panel", 2.25)):
             self.assertEqual(train_pilots.score_color(name, 0), ui.WHITE)
             self.assertEqual(train_pilots.score_color(name, full / 4), (202, 255, 178))
             self.assertEqual(train_pilots.score_color(name, full), ui.BRIGHT_GREEN)
@@ -1058,9 +1062,9 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertGreater(left, box.left)
         self.assertLessEqual(left + train_pilots._advance(font, text), box.right)
         # Its tooltip gives the whole line only when the box cuts it.
-        self.assertEqual(screen.status_tooltip(), f"{screen._status_line()}\n\n{train_pilots.STATUS_TOOLTIP}")
+        self.assertEqual(screen.status_tooltip(), f"{screen._status_line()}\n\n{log_path(schedule_path())}")
         with mock.patch.object(screen, "_status_line", return_value="Schedule cleared."):
-            self.assertEqual(screen.status_tooltip(), train_pilots.STATUS_TOOLTIP)
+            self.assertEqual(screen.status_tooltip(), str(log_path(schedule_path())))
         with mock.patch.object(screen, "_open_log") as opened:
             self.click(screen, box.center)
         opened.assert_called_once()
@@ -1153,7 +1157,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen.pace_slider._label_color(), (177, 50, 50))
         self.assertEqual(
             tooltip(screen, screen.pace_slider),
-            f"{train_pilots.LOCKED_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
+            f"{train_pilots.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}\n{train_pilots.LOCKED_TOOLTIP}",
         )
 
     def test_run_iterations_move_in_whole_turns_and_keep_the_length_asked_for(self):
@@ -1189,8 +1193,17 @@ class TrainingScreenTests(unittest.TestCase):
             return [call.args[2] for call in draw.call_args_list]
 
         screen = train_pilots.TrainingScreen(self.surface)
-        for column in ("state", "iterations", "time", "remaining"):
+        for column in ("state", "time", "remaining"):
             self.assertEqual(shown(screen, column), [], column)
+        self.assertIn("this run", shown(screen, "run")[0])
+        self.assertIn("Lifetime", shown(screen, "iterations")[0])
+        self.assertIn("trainee minus coded", shown(screen, "dealt")[0])
+        self.assertIn("harm dealt minus harm taken", shown(screen, "panel")[0])
+        self.assertIn("90th percentile", shown(screen, "pace")[0])
+        self.assertIn("per ship", screen._strip_tooltip(screen.turn_slider.rect.center)[0])
+        self.assertIn("Endless", screen._strip_tooltip(screen.run_slider.rect.center)[0])
+        for tooltip in train_pilots.HEADER_TOOLTIPS.values():
+            self.assertNotRegex(tooltip.lower(), r"\b(click|hover|red|green)\b")
         self.assertEqual(shown(screen, "ship"), [train_pilots.HEADER_TOOLTIPS["ship"]])
         save_schedule(Schedule(ships=("Vux",)).start_run({"Vux": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -1215,13 +1228,44 @@ class TrainingScreenTests(unittest.TestCase):
         screen.turn_slider.value = 25
         self.assertIn("every 50 iterations", shown(screen)[0])
 
-    def test_harm_dealt_button_has_only_the_latest_mean_and_opens_the_absolute_chart(self):
+    def test_harm_cell_aligns_both_numbers_and_colors_only_their_own_values(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        samples = (("Yehat", 0.95, -0.56), ("Vux", 11.29, 10.04), ("Arilou", 1.0, 0.0))
+        for ship, mean, gain in samples:
+            screen.progress[ship] = ShipProgress(
+                ship, "ppo", 10, dealt_mean=mean, dealt_difference=gain, dealt_half_width=1.0,
+                dealt_history=((10, mean, 0.1),),
+            )
+        drawn = {}
+
+        def capture(font, text, left, row, color):
+            if screen.columns["dealt"] <= left < screen.right_edges["dealt"]:
+                drawn.setdefault(row.top, []).append((font, text, left, color))
+
+        screen._blit = capture
+        screen.draw()
+        positions = set()
+        for ship, mean, gain in samples:
+            row = drawn[screen._row_rect(screen.order.index(ship)).top]
+            (font, first, x1, first_ink), (_, separator, x2, ink), (_, last, x3, last_ink) = row
+            self.assertEqual((first.strip(), separator, last.strip()), (f"{mean:.2f}", " | ", f"{gain:+.2f}"))
+            self.assertEqual(first_ink, train_pilots.score_color("dealt", mean))
+            self.assertEqual(ink, train_pilots.ui.WHITE)
+            self.assertEqual(last_ink, train_pilots.score_color("difference", gain))
+            digit = train_pilots._advance(font, "0")
+            positions.add((font.get_height(), x1 + first.index(".") * digit, x2, x3 + last.index(".") * digit))
+            self.assertLessEqual(x3 + train_pilots._advance(font, last), screen.right_edges["dealt"])
+        self.assertEqual(len(positions), 1)
+
+    def test_harm_button_pairs_latest_mean_and_gain_and_opens_one_absolute_chart(self):
         from src.training.ppo.schedule import ShipProgress
         from src.UI.history_chart import REFERENCE_COLOR
 
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertEqual([dict(train_pilots.HEADERS)[c] for c in train_pilots.CHARTED],
-                         ["Harm Dealt", "Net vs. Pool"])
+                         ["Harm | vs. Coded", "Net vs. Pool"])
         self.assertNotIn("Dealt vs. Coded", dict(train_pilots.HEADERS).values())
         progress = ShipProgress(
             "Yehat", "ppo", 33, checked_iteration=30, dealt_mean=1.12, coded_mean=1.05,
@@ -1236,11 +1280,16 @@ class TrainingScreenTests(unittest.TestCase):
                 mock.patch.object(train_pilots.ui, "draw_tooltip") as tooltip:
             row = self.drawn_texts(screen)[screen._row_rect(index).top]
         self.assertEqual(row["dealt"], ("1.12", train_pilots.score_color("dealt", 1.12)))
+        self.assertEqual(row["dealt:1"], (" | ", train_pilots.ui.WHITE))
+        self.assertEqual(row["dealt:2"], ("+0.07", train_pilots.score_color("difference", 0.07)))
         self.assertNotIn("harm", row)
         self.assertEqual(row["panel"], ("-0.34", train_pilots.score_color("panel", -0.34)))
         message = tooltip.call_args.args[2]
-        for detail in ("Latest at iteration 30", "Selected at iteration 20", "1.24", "Coded", "1.05"):
+        for detail in ("Latest 1.12 (iteration 30)", "+0.07 vs. coded", "Selected 1.24 (iteration 20)", "Coded 1.05"):
             self.assertIn(detail, message)
+        selected = replace(progress, playable_iteration=30, playable_mean=1.12)
+        self.assertEqual(train_pilots.dealt_details(selected).splitlines(),
+                         ["Latest and selected 1.12 (iteration 30)  |  +0.07 vs. coded", "Coded 1.05"])
         self.click(screen, target)
         screen.draw()
         chart = screen.chart
