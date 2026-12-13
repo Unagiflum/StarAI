@@ -1132,6 +1132,18 @@ way on 2026-12-05: a ship flies its best pilot (D6).
 
 ## Before training all 25 ships
 
+The [four-ship screen](PILOT_EFFECTIVENESS_SPEC.md#first-neural-screen)
+tested D5 and D10 one setting at a time. At [30 iterations](PILOT_EFFECTIVENESS_PROGRESS.md#thirty-iteration-results)
+the standard discount improved output against coded pilots. The gain
+did not carry over to the rotating challenge across all four ships.
+At [60 iterations](PILOT_EFFECTIVENESS_PROGRESS.md#sixty-iteration-results)
+reducing the quiet cost helped Yehat and hurt Umgah on fixed starts.
+Neither showed a clear rotating gain from reducing the cost. With
+standard settings, [Umgah at 100](PILOT_EFFECTIVENESS_PROGRESS.md#umgah-at-100)
+improved on both panels over 60. Keep the ordinary trainer, league,
+release seeds and installed pilots unchanged. Test transfer to unseen
+pilots with independent runs before restarting the fleet.
+
 Changes to any of these after training can cost a ship its skill or mean
 retraining it, so settle them first:
 

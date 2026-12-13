@@ -6,6 +6,17 @@ supersedes the named earlier requirements as it lands. Entries marked as
 experiments require evidence before changing defaults. Do not delete saved
 pilots or start the fleet training run as part of these changes.
 
+**Current priority, 2026-12-13.** Keep the coded teachers at
+`0c9ab155` for stage 6. The [first neural trials](PILOT_EFFECTIVENESS_PROGRESS.md#decision-after-the-screen)
+support continued PPO experiments on selected ships.
+The last three stage 5 changes gained 0.00112 mean harm across the
+fleet at 100 s, with a paired 95% interval of [−0.00010, +0.00234].
+The [remaining cases](PILOT_EFFECTIVENESS_PROGRESS.md#which-weaknesses-repeated)
+are diagnostic matchups. Reopen a coded tactic when a failure persists
+after PPO across independent starts and the teacher could demonstrate
+a missing behaviour. Continue to fix reproducible simulation, observation
+and scoring errors. Retain schema 15 and the decisions from 5a and 5b.
+
 ## Goal and evidence
 
 Build strong coded teachers and select neural pilots that remain competent
@@ -201,10 +212,93 @@ under stages 2–4. Escapes, speed and survival have no standalone bonus.
 
 ## 6. Experiments before restarting all ships
 
-- Keep the PPO training recipe as control. Compare own-loss coefficients
-  1, 0.25 and 0. Separately compare per-frame discounts 0.998 and 0.9995
-  and reduced or zero quiet cost. Test whether discounting future gains
-  after a long stall works better than a continuing penalty. Avoid paying
+### First neural screen
+
+Start with **Yehat, Umgah, Mycon and Zoq-Fot-Pik**. These include a
+previously successful learner, frequent early losses, long stalls and
+a difficult Thraddash matchup. Keep all trial files separate from
+installed pilots. Make one fresh four-round copy per ship. Use the same
+copy, initial critic and optimizer state for all its comparisons.
+
+| Trial | Own loss weight | Discount per frame |
+| --- | ---: | ---: |
+| Control | 1 | 0.998 |
+| Quarter loss | 0.25 | 0.998 |
+| Zero loss | 0 | 0.998 |
+| Longer horizon | 1 | 0.9995 |
+
+Run ten iterations per trial for the first screen, including the three
+critic-only updates. Keep 300 fights per iteration, 50 s, all 25 fixed
+coded opponents, four strength combinations, three matched seeds and
+the normal training delays. Fix the quiet cost at 0.25 per 10 s after
+15 s. Use matched minibatch seeds. Share sampled flights only while the
+policies and fight settings are identical. Weight both own losses and
+their reversals in the learning target. Keep actual net exchange, the
+quiet cost, terminal boundaries and the evaluation ledger independent
+of that weight. Apply each discount to bootstrapping and GAE.
+
+Evaluate the coded teacher, copy and iteration ten on the same reserved
+100 s starts against all coded opponents at delay five. Compare each
+trial to control by paired lasting harm, with diagnostics by opponent
+and strength. Keep the release seeds unseen. This short run tests
+learning direction. Confirm promising changes with longer training,
+independent training and evaluation seeds and the rotating challenge
+before choosing defaults. Leave the full fleet paused.
+
+### Continue the two discount trials
+
+The [ten-iteration results](PILOT_EFFECTIVENESS_PROGRESS.md#ten-iteration-results)
+did not resolve a winner. Continue the control and longer horizon
+to 30 iterations for all four ships. Keep the own-loss weight at 1.
+Restore each branch's policy, teacher, critic and both optimizers.
+Continue the seed sequence, update schedule and penalty for straying
+from the copy. Keep the original checkpoints and measurements intact.
+
+Use fresh matched starts at 100 s to compare both discounts, each
+against its own iteration-ten policy, the coded teacher and a frozen
+installed pilot. Keep 25 opponents and four strengths equally represented.
+Separately run the stage 4 rotating challenge against frozen coded,
+Default and User rosters for the two new policies and both references.
+Group repeated geometry for intervals. Review early empty losses,
+stalls and concentrated regressions before extending promising trials
+to 60–100 iterations. Test the quiet cost separately. Keep the release
+panel reserved and the fleet paused.
+
+### Sixty iterations and reduced quiet cost
+
+For ships showing improvement after 30 iterations, continue the
+standard discount from its iteration-30 state to 60. Also train a
+second branch from that same state. Change only the quiet cost in
+the second branch from 0.25 to 0.05 per 10 s after 15 s. Retain
+the full own-loss penalty and the 0.998 discount in both. Match
+the training starts and shuffle seeds, and use separate optimizers
+initialized with the same moments and step counts. This measures the
+effect of reducing the cost after iteration 30.
+
+On fresh fixed and rotating starts compare these branches to one
+another, the common iteration-30 parent, coded and the same installed
+pilots. Look for missed openings, early empty losses and unproductive
+retreats. Use a separate directory, preserve previous results and
+review transfer before deciding on further training.
+
+Where the standard control continues improving on both panels,
+extend it to 100 iterations. Use a fresh pair of panels to compare
+60 and 100 with each other, coded and the frozen installed pilot.
+Keep all training settings fixed. This checks whether continued
+training closes the observed gap to older pilots at similar iteration
+counts. The training histories and opponent pools still differ.
+
+### Further experiments
+
+- Keep the PPO training recipe as control. Umgah improved on both
+  panels through 100, while Yehat's gains from 30 to 60 were clear
+  only on fixed starts. Repeat with independent training seeds.
+  Compare coded-only training against a mix of coded and frozen
+  learned opponents on matched starts. Reserve other pilots for
+  evaluation to test transfer.
+- The reduced quiet cost gave mixed results. Test zero quiet cost
+  separately. Test whether discounting future gains after a long stall
+  works better than a continuing penalty. Avoid paying
   for firing or surviving, or making early death a way to earn a bonus.
 - Compare bounded history with a small recurrent model on representative
   ships under matched compute and training seeds. Preserve the action set.

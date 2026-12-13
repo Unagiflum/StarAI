@@ -59,7 +59,8 @@ def stray_weight(iteration: int) -> float:
 
 
 def advantages(
-    fights: Sequence[Fight], values: np.ndarray, final_values: Sequence[float | None] | None = None
+    fights: Sequence[Fight], values: np.ndarray, final_values: Sequence[float | None] | None = None,
+    *, gamma: float = GAMMA, own_loss: float = 1.0,
 ) -> np.ndarray:
     """GAE for every sample, fight by fight.
 
@@ -74,7 +75,7 @@ def advantages(
     out_all = []
     start = 0
     for index, fight in enumerate(fights):
-        rewards, ends = fight.rewards, fight.ends
+        rewards, ends = fight.learning_rewards(own_loss), fight.ends
         count = len(rewards)
         value = values[start:start + count]
         start += count
@@ -86,7 +87,7 @@ def advantages(
         if ends[-1]:
             last = rewards[-1] - value[-1]
         elif final is not None:
-            last = rewards[-1] + GAMMA * final - value[-1]
+            last = rewards[-1] + gamma * final - value[-1]
         else:
             last = 0.0
         out[-1] = last
@@ -94,7 +95,7 @@ def advantages(
             if ends[t]:
                 last = rewards[t] - value[t]
             else:
-                last = rewards[t] + GAMMA * value[t + 1] - value[t] + GAMMA * LAMBDA * last
+                last = rewards[t] + gamma * value[t + 1] - value[t] + gamma * LAMBDA * last
             out[t] = last
         out_all.append(out)
     return np.concatenate(out_all) if out_all else np.zeros(0, np.float32)
@@ -280,6 +281,8 @@ class PPOLearner:
         iteration: int,
         *,
         generator=None,
+        gamma: float = GAMMA,
+        own_loss: float = 1.0,
     ) -> UpdateStats:
         """Update on ``fights``, the fights of ``iteration``. Before
         ``WARMUP_ITERATIONS`` only the critic learns."""
@@ -305,7 +308,7 @@ class PPOLearner:
             del old_log
             final_values = self._final_values(fights)
         value_array = values.cpu().numpy()
-        advantage = advantages(fights, value_array, final_values)
+        advantage = advantages(fights, value_array, final_values, gamma=gamma, own_loss=own_loss)
         returns = torch.from_numpy(advantage + value_array).to(device)
         explained = float(1 - np.var(advantage) / max(1e-8, np.var(advantage + value_array)))
         normalized = torch.from_numpy(

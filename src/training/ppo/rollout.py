@@ -201,12 +201,15 @@ class RecordingPilot(PilotController):
     ``fight`` returns the samples with the observation after the last frame.
     """
 
-    def __init__(self, pilot: PilotWeights, *, seed, pace: PaceRule = DEFAULT_PACE):
+    def __init__(self, pilot: PilotWeights, *, seed, pace: PaceRule = DEFAULT_PACE,
+                 record_taken: bool = False):
         super().__init__(pilot, seed=seed, greedy=False)
         self.pace = pace
         self.observations: list[np.ndarray] = []
         self.actions: list[int] = []
         self.rewards: list[float] = []
+        # Only the offline reward trials need the signed own loss per decision.
+        self.taken: list[float] | None = [] if record_taken else None
         self.ends: list[int] = []
         self.watch = deployment.PressureWatch(1)
         self.quiet_cost = 0.0
@@ -220,6 +223,8 @@ class RecordingPilot(PilotController):
             self.observations.append(standardized.astype(np.float16))
             self.actions.append(action)
             self.rewards.append(0.0)
+            if self.taken is not None:
+                self.taken.append(0.0)
             self.ends.append(0)
         return action
 
@@ -231,9 +236,11 @@ class RecordingPilot(PilotController):
                 found = watch.effects
                 cost = quiet_cost(watch, self.pace)
                 self.quiet_cost += cost
-                self.rewards[-1] += sum(
-                    c.amount for c in found if c.component in DEALT
-                ) - sum(c.amount for c in found if c.component in TAKEN) - cost
+                dealt = sum(c.amount for c in found if c.component in DEALT)
+                taken = sum(c.amount for c in found if c.component in TAKEN)
+                self.rewards[-1] += dealt - taken - cost
+                if self.taken is not None:
+                    self.taken[-1] += taken
             if simulation.player1 is not flown:
                 self.ends[-1] = 1
         watch.snapshot(simulation)
@@ -262,6 +269,7 @@ class RecordingPilot(PilotController):
             ends=np.asarray(self.ends, np.float32),
             quiet_cost=float(self.quiet_cost),
             final_observation=self.final_observation(),
+            taken=None if self.taken is None else np.asarray(self.taken, np.float32),
         )
 
 
@@ -296,6 +304,7 @@ class Fight:
     ends: np.ndarray
     quiet_cost: float = 0.0
     final_observation: np.ndarray | None = None
+    taken: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -306,6 +315,15 @@ class Fight:
 
         return float(self.rewards.sum()) + float(self.quiet_cost)
 
+    def learning_rewards(self, own_loss: float) -> np.ndarray:
+        """Vary only the signed loss term. Keep the actual net and quiet cost intact."""
+
+        if own_loss == 1.0:
+            return self.rewards
+        if self.taken is None or self.taken.shape != self.rewards.shape:
+            raise ValueError("Changing the loss weight requires own harm per decision")
+        return self.rewards + (1.0 - own_loss) * self.taken
+
 
 @dataclass(frozen=True)
 class RolloutJob:
@@ -315,6 +333,7 @@ class RolloutJob:
     pace: PaceRule = DEFAULT_PACE
     # The fight's length (the training screen's Fight Length).
     frames: int = arena.DEFAULT_FRAMES
+    record_taken: bool = False
 
 
 def rollout(job: RolloutJob) -> Fight:
@@ -322,7 +341,8 @@ def rollout(job: RolloutJob) -> Fight:
 
     match = with_training_delays(job.match)
     key = battle_key(match)
-    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key, pace=job.pace)
+    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key, pace=job.pace,
+                           record_taken=job.record_taken)
     controllers = {1: pilot}
     on_step = pilot.on_step
     opponent = job.opponent.controller(key)

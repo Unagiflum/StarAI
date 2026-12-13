@@ -9,10 +9,10 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | 2. Progress and competence | Implemented for scoring | Two clocks, deployment summaries and empty-loss diagnostics |
 | 3. Coded selection | Implemented | Paired output, 100 s confirmation, controlled mirrors and cycle checks |
 | 4. Neural selection | Implemented | Selection, release margins, chart, final panel and rotating challenge |
-| 5. Observable history and tactics | In progress | Schema 15, seven earlier changes and [three confirmed follow-ups](#stage-5-continued-from-05990e6c). [Fleet reassessment](#continuous-fleet-assessment) complete |
+| 5. Observable history and tactics | Broad tuning paused | Keep schema 15 and confirmed changes. Use the [fleet reassessment](#continuous-fleet-assessment) to diagnose failures after PPO |
 | 5a. Gravity assists for long-range ships | Evaluated | Keep current passes. Adopt the confirmed Mycon crossing against Yehat |
 | 5b. Defensive gravity assists | Evaluated | All 25 ships against fighters, limpets and DOGIs. Keep existing defences |
-| 6. Restart experiments | Planned | Compare controls on held-out seeds before choosing defaults |
+| 6. Restart experiments | Initial screen complete, fleet paused | [Ten iterations](#ten-iteration-results), [30](#thirty-iteration-results), [60](#sixty-iteration-results) and [100](#umgah-at-100) |
 
 ## 2026-12-12 implementation
 
@@ -1257,3 +1257,384 @@ with dummy SDL audio and video using
 the three policies, history and reset behaviour, continuous
 checkpoints, paired starts and interpretation of late output.
 Keep stage 6 and fleet training pending. No packaging or builds ran.
+
+## Four-ship neural screen
+
+Decision on 2026-12-12 at `0c9ab155`. Pause further broad stage 5
+tuning. The last 35,292 tactic flights found local gains but no clear
+fleet-wide increase. Keep the stage 5 findings as diagnostics.
+
+A read-only comparison selected the ten directions with zero output
+in all 24 starts of the recheck. On 75100–75105, with all four
+strengths, five-frame delays, fixed coded opponents and 100 s under
+harm 4, the installed User pilots scored on 62 of 240 starts and the
+coded pilots on 10. Early empty losses were 96 and 154. Mean harm was
+0.193 and 0.018 respectively. Umgah and Zoq-Fot-Pik against Thraddash
+accounted for most of the gain. Arilou, Pkunk and Umgah still scored
+zero against Shofixti, whose self-destruction earns no enemy kill.
+These pilots trained on schema 12 and harm 2. The selected cases do
+not estimate fleet gains or isolate any training setting.
+
+### Running the screen
+
+Run or resume from the checkout with
+`.\.venv\Scripts\python.exe -B -u -m work.ppo.stage6 --workers 18`. The first run
+uses CUDA and 18 compact arena workers. It processes Umgah, Yehat,
+Mycon and Zoq-Fot-Pik in sequence. An exclusive lock protects the run.
+To pause, place an empty file named `PAUSE` in
+`work/measurements/ppo/stage6/`. The runner checks between copies,
+iterations and evaluation panels. Remove that file before resuming.
+Use `--run NAME` for a separate directory if the source or settings
+change. A different directory alone does not give independent seeds.
+
+Each ship has an isolated copy repository and a `run.json` recording
+the game fingerprint and settings. Schema 15 copies use the standard
+seeds 0–2 and 10–15. The initial 50 s check uses 1000–1001. PPO uses
+100000 + 10i through 100002 + 10i for zero-based iteration i, with
+both delays drawn from 0–10. The four learners start from the same
+copy and critic. Each iteration draws its minibatch seed from the
+ship and training seeds. Identical policies share one batch of fights.
+After divergence, each policy samples its own actions on matched starts.
+The session saves the four learners and optimizers together in
+`training.pth` after every iteration. In `history.json`, `reward` is
+net harm less quiet cost and `learning_reward` applies the trial loss
+weight. Both are undiscounted sums. The discount enters the learning
+update. Batch wall times count shared flights once.
+
+The held-out screen uses 76100–76103 across 25 coded opponents and
+four strengths at delay 5, or 400 deployments per policy at 100 s.
+The release seeds remain unused. Each ship's `report.json` compares
+the four iteration-ten policies with the teacher, copy and control.
+The balanced panel uses paired 95% t intervals across starts. The
+intervals describe variation across these starts within one training
+run. Subgroup results have four seeds per cell and no multiplicity
+correction. Inspect individual deployment files before interpreting
+large changes. No trial installs a pilot or changes a game default.
+
+### Initial verification
+
+Umgah completed the four copy rounds in 164.6 s including its check.
+The final fit used 1,080,000 frames and agreed with 94.0% of training
+actions. On the 200 routine deployments the copy dealt 0.184 against
+the teacher's 0.238, a paired difference of −0.053 ± 0.069. These
+figures precede PPO. The first 300 training fights gave each branch
+the same 360,000 samples. Reloading the checkpoint showed one shared
+policy and four distinct critics. A separate 48-flight test on
+76210–76211 checked all twelve comparisons and the saved report
+against a fresh read using one opponent and repeated policy weights.
+
+At the fourth checkpoint all four policies and critics were distinct.
+All four updates used 360,000 samples each from the same 300 fights
+per iteration through that checkpoint. The control and longer horizon
+retained identical undiscounted rewards. The quarter-loss sum matched
+one quarter of the control plus three quarters of the zero-loss sum
+within 0.000002 in each iteration. The remaining training and held-out
+comparisons are pending. No setting has been selected.
+
+All 1,849 source tests passed in 181.6 s with dummy SDL audio and
+video using `python -B -m unittest discover -s tests`. The six new
+tests cover signed losses, discounting, terminal boundaries, matched
+starts, changed source, shared flights and checkpoint resumption.
+No builds or packaging checks ran.
+
+### Ten-iteration results
+
+The four-ship screen finished on 2026-12-12 at 22:31 local time.
+Each of 16 branches completed three critic-only and seven policy
+updates. The first four batches per ship were shared. The remaining
+six iterations used separate flights for each branch. In total,
+33,600 distinct training fights supplied 57.6 million samples counting
+each branch's use of a sample. The four copies and their routine
+checks took 720 s, PPO batches and updates 4,196 s and the held-out
+flights 533 s. Verified the run identities and saved weights, then
+recomputed all 48 comparisons from 9,600 held-out deployment rows.
+
+Mean lasting harm per deployment on the same 400 starts per ship
+and policy, with the same fixed opponent type after each kill.
+
+| Ship | Coded | Copy | Control | Quarter loss | Zero loss | Longer horizon |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Umgah | 0.201 | 0.144 | 0.206 | 0.207 | 0.197 | 0.215 |
+| Yehat | 3.529 | 3.369 | 3.393 | 3.519 | 3.287 | 3.485 |
+| Mycon | 0.849 | 0.859 | 0.889 | 0.813 | 0.949 | 0.877 |
+| Zoq-Fot-Pik | 0.766 | 0.719 | 0.799 | 0.744 | 0.779 | 0.781 |
+| Mean | 1.336 | 1.273 | 1.322 | 1.321 | 1.303 | 1.339 |
+| Early empty losses in 1,600 starts | 532 | 583 | 550 | 556 | 570 | 540 |
+
+All twelve per-ship comparisons of alternatives to control included
+zero in their 95% intervals. Across 1,600 paired starts the changes
+were −0.001 [−0.066, +0.064] for quarter loss, −0.019 [−0.088, +0.050]
+for zero loss and +0.018 [−0.049, +0.085] for the longer horizon.
+The latter gained 0.003 [−0.065, +0.072] over coded. The control
+improved over the copy by 0.049 [−0.021, +0.119] and reduced early
+empty losses by 2.1 percentage points [0.3, 3.8]. Umgah improved
+over its copy by 0.062 [0.021, 0.103] under control, recovering the
+initial imitation loss. No iteration-ten branch clearly beat its
+own coded teacher in dealt harm. Keep the defaults unchanged.
+
+On 16 starts against Thraddash all four Umgah branches scored zero.
+Zoq-Fot-Pik scored on one start each under quarter loss and longer
+horizon, none under control or zero loss. Against Chenjesu the
+Zoq-Fot-Pik control lost 0.479 [0.171, 0.787] relative to coded.
+Mycon's control lost 0.630 [0.080, 1.180] against Druuge and 0.420
+[0.002, 0.838] against Kzer-Za. The zero-loss Yehat fell behind
+coded by 0.242 [0.022, 0.463] overall. Treat these as cases to
+recheck on independent starts, given the number of comparisons.
+
+### Installed pilots on the same starts
+
+After the screen, froze the four installed User pilots and evaluated
+them once on the same 1,600 starts under harm 4. The 18-worker check
+took about 130 s. The rows and weight keys are under
+`work/measurements/ppo/stage6/reference-20261212/`. The table gives
+the iteration of the playable weights and 95% paired intervals.
+
+| Ship | Iteration | Mean dealt | Gain over coded | Early empty losses in 400 |
+| --- | ---: | ---: | ---: | ---: |
+| Umgah | 100 | 1.288 | +1.087 [0.904, 1.270] | 109 |
+| Yehat | 90 | 4.512 | +0.983 [0.701, 1.264] | 13 |
+| Mycon | 100 | 1.012 | +0.162 [0.012, 0.313] | 91 |
+| Zoq-Fot-Pik | 100 | 1.328 | +0.562 [0.407, 0.717] | 107 |
+
+These pilots averaged 2.035, gaining 0.699 [0.598, 0.799] over
+coded and 0.713 [0.613, 0.813] over the ten-iteration control.
+Early empty losses fell from 532 for coded to 320. Against Thraddash,
+Umgah scored in 13 of 16 starts and Zoq-Fot-Pik in 10. Yehat still
+scored in none. Umgah also scored in none against Shofixti. Mycon
+lost 0.378 against Yehat relative to coded.
+
+This comparison cannot isolate training duration. The installed
+pilots used schema 12, harm 2 and quiet cost 0.05 per 10 s after
+20 s, with different training histories. A useful next test is to
+continue the control and 0.9995 discount checkpoints to iteration
+30 on matched training starts and recheck on fresh seeds. Keep the
+iteration-ten results separate. Check longer training and rotating
+opponents before changing defaults or restarting the fleet.
+
+### Continuation to 30
+
+Started 2026-12-12 at 23:57 Mountain time. Run or resume with
+`.\.venv\Scripts\python.exe -B -u -m work.ppo.stage6_continue --workers 18`.
+The continuation lives in `work/measurements/ppo/stage6/round30/`.
+Use a `PAUSE` file in that directory to stop at the next iteration
+or panel boundary. Remove it before resuming. The iteration-ten
+folders remain read-only inputs. An exclusive lock prevents two
+continuations from writing the same checkpoints.
+
+Verified the source fingerprint, iteration-ten history, copy, teacher,
+policy and both optimizer states for Umgah, Yehat, Mycon and Zoq-Fot-Pik.
+Keep the iteration-ten checkpoint hash and frozen roster keys with
+each continuation. Use the same CUDA learner and 18 compact workers.
+Resume control and long at 11 with seeds 100100–100102, stepping by
+ten to 100290–100292 at 30, with separately sampled fights on matched
+starts and the same minibatch seeds. Both keep own-loss weight 1 and
+the standard quiet cost. Save the two branches together after each
+iteration. The first ten history entries retain the original screen.
+
+Each ship's fixed panel on 77000–77003 has 400 starts per policy at
+100 s, delay five and all four strength combinations. Fly coded, the
+installed reference, both iteration-ten policies and both iteration-30
+policies. Compare on the new starts only. Keep the results in
+`report.json` and the raw flights in the six named panel files.
+
+For `rotation.json`, use the three challenge profiles with coded,
+Default and User rosters on 77100–77101. Each of the two references
+and two iteration-30 policies gets the same 450 starts. Reuse each
+flight across comparisons. Group by opening opponent and seed for 50
+independent geometries per ship. Record all fallbacks and opponent
+sequences. The snapshot has 18 Default and 25 User pilots, seven
+Default fallbacks and 42 distinct keys. The four installed references
+match the keys in the first screen's supplementary check.
+
+Reloaded the first iteration-11 checkpoint. For both Umgah branches
+the teacher weights stayed identical, policy optimizer steps advanced
+from 2,464 to 2,816 and critic steps from 3,520 to 3,872. An isolated
+Umgah vs Thraddash check on 77500–77501 and 77510–77511 flew 48 fixed
+and 24 rotating deployments and reproduced all fourteen comparisons
+from saved reports. The rotation test accounts for JSON storing the
+opponent tuple as an array. All 1,851 source tests passed in 191.4 s
+with dummy SDL audio and video using
+`python -B -m unittest discover -s tests`. No packaging checks ran.
+
+### Thirty-iteration results
+
+Finished all four ships on 2026-12-13 at 01:55 Mountain time. The
+48,000 additional training fights supplied 57.6 million samples.
+Flight batches took 5,488 s and learning 475 s. The 9,600 fixed and
+7,200 rotating deployments took another 591 s and 489 s. Verified
+all checkpoint histories, teacher weights, optimizer advancement and
+panel identities. Recomputed 32 fixed comparisons and the grouped
+intervals of all 24 rotating comparisons.
+
+Each fixed entry is mean lasting harm over 400 matched starts.
+Both iteration-ten columns use the fresh starts for this panel.
+
+| Ship | Coded | Control 10 | Control 30 | Long 10 | Long 30 | Installed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Umgah | 0.190 | 0.192 | 0.335 | 0.219 | 0.331 | 1.114 |
+| Yehat | 3.444 | 3.425 | 3.821 | 3.378 | 3.651 | 4.449 |
+| Mycon | 0.910 | 0.883 | 0.836 | 0.817 | 0.788 | 1.025 |
+| Zoq-Fot-Pik | 0.804 | 0.852 | 0.914 | 0.723 | 0.883 | 1.372 |
+| Mean | 1.337 | 1.338 | 1.476 | 1.284 | 1.413 | 1.990 |
+| Early empty losses in 1,600 | 524 | 543 | 483 | 554 | 507 | 314 |
+
+Control gained 0.139 [0.069, 0.209] over iteration ten and 0.140
+[0.066, 0.213] over coded. Long gained 0.129 [0.058, 0.200] over
+its own iteration ten and changed by −0.063 [−0.134, +0.008] vs
+control. No ship showed a clear advantage for a different discount.
+Control's early empty loss rate fell by 2.6 percentage points
+[0.6, 4.5] relative to coded with little change in harm taken.
+
+Rotating results use 450 deployments per ship and policy. The paired
+intervals group all nine repeats of each ship, opening opponent and
+seed. The challenge also changes delays, strengths and impairments.
+
+| Ship | Coded | Control 30 | Long 30 | Installed |
+| --- | ---: | ---: | ---: | ---: |
+| Umgah | 0.087 | 0.103 | 0.110 | 0.317 |
+| Yehat | 1.206 | 1.202 | 1.203 | 1.343 |
+| Mycon | 0.471 | 0.476 | 0.425 | 0.566 |
+| Zoq-Fot-Pik | 0.311 | 0.265 | 0.305 | 0.490 |
+| Mean | 0.519 | 0.511 | 0.511 | 0.679 |
+| Early empty losses in 1,800 | 572 | 591 | 605 | 416 |
+
+Control changed by −0.008 [−0.045, +0.030] vs coded and took
+0.019 [0.006, 0.033] more harm. Long and control differed by less
+than 0.001 [−0.038, +0.037]. Against the frozen User roster control
+lost 0.075 [0.019, 0.131] vs coded. Under the impaired profile it
+lost 0.031 [0.002, 0.059]. Over-30-second progress gaps fell from
+279 to 223 with control, yet this did not increase overall output.
+These subgroup intervals are exploratory.
+
+Continue the control on Umgah and Yehat. Only these two controls
+had positive lower bounds vs both coded and their own iteration-ten
+policies on the fixed panel. Umgah still scored on none of 16 starts
+vs Thraddash and Yehat lost 1.681 vs coded against Arilou. Mycon
+did not improve over ten and long lost 0.122 [0.002, 0.243] vs coded.
+Zoq-Fot-Pik long improved over ten, but neither branch clearly beat
+coded. Its rotating control had 210 early empty losses vs 189 for
+coded. Hold those ships at 30 for this follow-up.
+
+### Quiet cost from 30 to 60
+
+Started 2026-12-13 at 01:55 Mountain time with 18 workers on CUDA.
+Run or resume with
+`.\.venv\Scripts\python.exe -B -u -m work.ppo.stage6_continue --quiet`.
+The separate `round60` folder has its own lock and `PAUSE` file
+convention. Copy the round-30 roster snapshot to reuse the same
+opponents. Both branches start with independent copies of the
+iteration-30 control's full learner state. Keep the 0.998 discount
+and change the quiet cost from 0.25 to 0.05 per 10 s after 15 s
+in the reduced branch only. Continue on matched training seeds
+100300–100302 through 100590–100592, advancing by ten each time.
+The five pilots on both panels are coded, installed, the common
+iteration-30 control and the two new pilots. Use 78000–78003 for
+fixed checks and 78100–78101 for rotation.
+
+### Sixty-iteration results
+
+Finished both ships at 03:14 Mountain time on 2026-12-13. The
+36,000 additional training fights supplied 43.2 million samples.
+Flights took 3,767 s, learning 354 s, 4,000 fixed deployments 268 s
+and 4,500 rotating deployments 348 s. At iteration 31 each ship's
+two branches had matching sample counts, lives and net exchange.
+The recorded quiet costs differed by the intended factor of five.
+At 60 each branch had 20,064 policy and 21,120 critic optimizer
+steps. Verified checkpoint histories, teachers and pilot keys.
+Recomputed all 18 fixed comparisons and the grouped intervals
+for all 18 rotating comparisons from saved deployments.
+
+Each entry is mean lasting harm. Within each row the five pilots
+flew the same 400 fixed or 450 rotating starts. The paired 95%
+intervals below group the nine rotations of each opening geometry.
+
+| Ship and panel | Coded | Control 30 | Control 60 | Reduced 60 | Installed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Umgah fixed | 0.226 | 0.362 | 0.704 | 0.590 | 1.214 |
+| Umgah rotating | 0.075 | 0.103 | 0.191 | 0.196 | 0.325 |
+| Yehat fixed | 3.396 | 3.669 | 4.193 | 4.490 | 4.442 |
+| Yehat rotating | 1.336 | 1.443 | 1.454 | 1.416 | 1.538 |
+
+Umgah's standard control gained 0.342 [0.239, 0.445] over 30 on
+fixed starts and 0.088 [0.050, 0.126] on rotating starts. Rotating
+early empty losses fell from 232 to 194. Gains appeared against
+each of the three rosters. Against Thraddash, neither new pilot
+scored in any of the 16 fixed starts. The installed pilot scored
+in 12. The reduced quiet cost hurt fixed performance by 0.114
+[0.025, 0.204]. Its rotating change relative to the standard setting
+was +0.005 [−0.030, +0.040].
+
+Yehat's standard control gained 0.524 [0.287, 0.762] over 30 on
+fixed starts. The rotating change was +0.011 [−0.102, +0.123].
+Rotating deployments with progress gaps over 30 s rose from 87
+to 111 and early empty losses rose from 31 to 33. Reducing the
+cost gained 0.297 [0.039, 0.555] over standard on fixed starts,
+but the rotating change was −0.037 [−0.180, +0.106]. Against
+Chenjesu, mean fixed output dropped from 2.197 to 0.812. Treat
+individual matchup results as exploratory.
+
+Keep the standard cost. The two ships responded differently on
+fixed starts and neither showed a clear benefit from reducing
+the cost on rotating starts. This test only changed the cost
+after iteration 30. Hold Yehat at 60. Extend Umgah alone because
+its standard control improved clearly on both panels.
+
+### Umgah at 100
+
+Started at 03:15 Mountain time on 2026-12-13. Run or resume with
+`.\.venv\Scripts\python.exe -B -u -m work.ppo.stage6_continue --hundred Umgah`.
+Use the same lock and pause convention in `round100`. Continue only
+the standard control from its full iteration-60 checkpoint on
+100600–100602 through 100990–100992, stepping by ten. Compare
+iterations 60 and 100, coded and the original installed reference
+on 79000–79003 fixed and 79100–79101 rotating. All 1,851 source
+tests passed in 193.5 s, including stale pilot rejection, optimizer
+continuity, seed separation and removal of the reduced branch.
+
+Finished at 03:39 Mountain time. The extra 12,000 training fights
+supplied 14.4 million samples. Flights took 1,234 s, learning 117 s,
+1,600 fixed deployments 58 s and 1,800 rotating deployments 63 s.
+Verified the first 60 history entries against the parent, the new
+minibatch seeds, unchanged teacher and the advance to 34,144 policy
+and 35,200 critic optimizer steps. Matched the evaluated pilots to
+the checkpoints and recomputed all six paired harm comparisons on
+each panel, grouping rotating repeats by opening opponent and seed.
+
+| Umgah on fresh starts | Coded | Control 60 | Control 100 | Installed 100 |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed mean harm | 0.211 | 0.735 | 1.357 | 1.235 |
+| Early empty losses in 400 | 200 | 157 | 108 | 105 |
+| Rotating mean harm | 0.096 | 0.211 | 0.276 | 0.288 |
+| Early empty losses in 450 | 241 | 202 | 170 | 174 |
+
+From 60 to 100, Umgah gained 0.622 [0.473, 0.770] on fixed starts
+and 0.066 [0.021, 0.110] on rotating starts. Mean fixed harm rose
+against 23 of 25 opponents. It fell by 0.120 against Supox and
+stayed at zero against Shofixti. Against Thraddash it went from
+scoring in 0 of 16 deployments to 14 of 16, matching the installed
+pilot's count. Excluding Thraddash, the fixed gain was still 0.562
+[0.414, 0.710]. Rotating progress gaps over 30 s rose from 21 to
+28 of 450 deployments, with an uncertain change in rate.
+
+Relative to the installed pilot, the new pilot scored +0.121
+[−0.012, +0.255] on fixed starts and −0.012 [−0.073, +0.049]
+on rotating starts. Neither comparison establishes a winner.
+These intervals measure variation over starts for a single training
+run. The older pilot used different observations, scoring and
+training history.
+
+### Decision after the screen
+
+Keep the standard PPO settings. Umgah learned a previously missing
+matchup late in training, so a failure at 30 or even 60 iterations
+alone is weak evidence for rewriting a teacher. The four ships
+differed substantially and only Umgah reached 100. Leave the
+installed pilots unchanged and the fleet paused. No release seeds,
+builds or packaged checks were used.
+
+The next useful comparison is a repeat with independent training
+seeds on Umgah and Yehat. Pair the coded-only control with a mix of
+coded and frozen learned opponents under the same training budget.
+Hold out a separate set of pilots and fresh starts to test whether
+that mix improves rotating performance, especially on Yehat. Check
+the fixed scores and early empty losses for regressions.
