@@ -655,15 +655,21 @@ class DeploymentResult:
         return self.empty and not self.survived_cap and self.active_frames <= PACE_LIMIT
 
 
-def measure(match, full=True, *, controllers=None, on_step=None, frames=None, opponent_factory=None):
+def measure(
+    match, full=True, *, controllers=None, on_step=None, frames=None,
+    opponent_factory=None, tracker: Deployment | None = None,
+):
     """Fly one fight with rebirth on; with ``full`` False, stop when the
     deployment ends. ``controllers`` is passed to ``arena.run_match``;
-    ``on_step``, if given, follows the fight after the deployment does."""
+    ``on_step``, if given, follows the fight after the deployment does.
+    Supply a fresh ``tracker`` to sample that same ledger in the callback."""
 
     limit = deployment_frames(match.ship) if frames is None else int(frames)
     if limit <= 0:
         raise ValueError("A deployment requires a positive frame limit.")
-    deployment = Deployment()
+    deployment = Deployment() if tracker is None else tracker
+    if deployment.ship is not None:
+        raise ValueError("Use a fresh deployment tracker for each fight.")
     stop = None if full else (lambda: deployment.lost)
 
     def step(simulation):

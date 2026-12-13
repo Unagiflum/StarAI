@@ -636,7 +636,7 @@ def _earthling_whip(ctx: BaselineContext) -> bool:
         ),
         key=lambda bearing: abs(wrap_degrees(bearing - enemy.bearing)),
     )
-    return ctx.steer(heading)
+    return ctx.seek_planet(heading)
 
 
 def earthling(ctx: BaselineContext) -> None:
@@ -2140,8 +2140,13 @@ def _chmmr_lead(ctx: BaselineContext) -> None:
 
 
 def _yehat_intercept(ctx: BaselineContext) -> None:
-    """Lead Mycon to gun range, then steer on the shot's own lead."""
-    if ctx.enemy_name != "Mycon" or ctx.enemy is None:
+    if ctx.enemy_name == "Mycon":
+        _range_intercept(ctx)
+
+
+def _range_intercept(ctx: BaselineContext) -> None:
+    """Lead to gun range, then steer on the shot's own lead."""
+    if ctx.enemy is None:
         return
     ctx.coast_above_top_speed = True
     me, enemy = ctx.me, ctx.enemy
@@ -2199,6 +2204,17 @@ def _yehat_vs_chmmr(ctx: BaselineContext) -> None:
         and ctx.me.battery - ctx.spec.a1_cost >= reserve
     ):
         ctx.a1(True)
+
+
+def _vux_intercept(ctx: BaselineContext) -> None:
+    """Leave a damaged Intruder room to evade an unimpaired Torch."""
+    if (
+        ctx.enemy_name == "Thraddash"
+        and ctx.me.crew <= .25 * ctx.me.max_crew
+        and not ctx.enemy_block.limpets
+    ):
+        return
+    _range_intercept(ctx)
 
 
 def _vux_disabled(ctx: BaselineContext) -> bool:
@@ -2685,6 +2701,24 @@ def _ilwrath_follow(ctx: BaselineContext) -> None:
     ctx.point_weapon(1)
 
 
+def _kohr_ah_pursuit(ctx: BaselineContext) -> None:
+    """Break a costly exchange with a Torch while we can still take a hit."""
+    if ctx.enemy is None or not 0.30 * ctx.me.max_crew < ctx.me.crew <= 0.95 * ctx.me.max_crew:
+        return
+    # Keep the battery for saws until the Torch itself is in gas range.
+    if not ctx.in_range(2):
+        ctx.a2(False)
+    if ctx.distance < 1400:
+        # Choose the side as we enter, but keep aiming until a saw is away.
+        heading = ctx.side("kohr_ah_pass", ctx.enemy.bearing, 80)
+        if ctx.held_shot() is not None:
+            ctx.steer(heading, thrust=abs(heading) < 45)
+    else:
+        heading = ctx.aim_bearing(1)
+        if heading is not None:
+            ctx.steer(heading, thrust=abs(heading) < 55)
+
+
 def _kohr_ah_gas(ctx: BaselineContext) -> None:
     """Special: gas when the opponent or any enemy object is within reach."""
 
@@ -2845,6 +2879,64 @@ def _melnorme_precise_release(ctx: BaselineContext) -> None:
     offset = turn * const.TURN_ANGLE * steps
     aligned = ctx.in_range(1) and abs(wrap_degrees(ctx.aim_bearing(1) - offset)) <= 3.5
     ctx.a1(not aligned)
+
+
+def mycon_crossing_ready(ctx: BaselineContext) -> bool:
+    return (
+        ctx.enemy is not None and ctx.enemy_name == "Yehat"
+        and ctx.enemy_block.max_thrust > ctx.spec.max_thrust
+        and ctx.me.battery >= 2 * ctx.spec.a1_cost and ctx.me.crew >= 12
+    )
+
+
+def _mycon_crossing(ctx: BaselineContext) -> None:
+    """Reserve a close plasmoid for a faster Yehat's approach.
+
+    Only commit with two shots in the battery and enough crew to take
+    the first volley. A weak opening still spends the reserve on crew.
+    """
+    if not mycon_crossing_ready(ctx):
+        return
+    _mycon_crossing_shot(ctx, 400)
+
+
+def _mycon_follow_up(ctx: BaselineContext) -> None:
+    """Line up the next shot while the last four battery units recharge."""
+    cost = ctx.spec.a1_cost
+    if ctx.enemy is None or ctx.enemy_name != "Yehat":
+        return
+    # Only follow a full reserve seen on this deployment. Turning in
+    # with a partly charged opening battery exposes the ship too soon.
+    if ctx.me.battery >= 2 * cost:
+        ctx.memory.values["mycon_reserve"] = True
+        return
+    if (
+        not ctx.memory.values.get("mycon_reserve") or ctx.me.limpets
+        or ctx.enemy_block.max_thrust <= ctx.spec.max_thrust
+        or ctx.me.battery < cost - 4
+    ):
+        return
+    if ctx.me.crew >= 12 and ctx.distance > 1300:
+        # With room to recover, save the shot and leave separation to the band.
+        ctx.a1(False)
+        return
+    _mycon_crossing_shot(ctx, 525)
+
+
+def _mycon_crossing_shot(ctx: BaselineContext, reach: float) -> None:
+    enemy = ctx.enemy
+    # The plasmoid inherits none of our drift. Aim five frames ahead
+    # on the opponent's course and leave room for the shot to clear.
+    bearing = bearing_of(
+        enemy.forward + (enemy.velocity_forward + ctx.me.velocity_forward) * 5,
+        enemy.right + (enemy.velocity_right + ctx.me.velocity_right) * 5,
+    )
+    ctx.a1(
+        ctx.me.battery >= ctx.spec.a1_cost and enemy.distance < reach
+        and abs(bearing) < 35 and ctx.me.velocity_forward <= ctx.spec.max_thrust
+    )
+    ctx.a2(False)
+    ctx.steer(bearing, thrust=abs(bearing) < 45 and not ctx.overspeed())
 
 
 def _mycon_regenerate(ctx: BaselineContext) -> None:
@@ -3244,6 +3336,7 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "ilwrath_follow": _ilwrath_follow,
     "ilwrath_hang_back": _ilwrath_hang_back,
     "kohr_ah_gas": _kohr_ah_gas,
+    "kohr_ah_pursuit": _kohr_ah_pursuit,
     "kohr_ah_saw": _kohr_ah_saw,
     "kzer_za_fighters": _kzer_za_fighters,
     "kzer_za_fighters_always": _kzer_za_fighters_always,
@@ -3254,6 +3347,8 @@ SPECIAL_RULES: dict[str, StrategyFunction] = {
     "chmmr_lead": _chmmr_lead,
     "melnorme_charge": _melnorme_charge,
     "mmrnmrhm_attack": _mmrnmrhm_attack,
+    "mycon_crossing": _mycon_crossing,
+    "mycon_follow_up": _mycon_follow_up,
     "mycon_plasmoid": _mycon_plasmoid,
     "mycon_regenerate": _mycon_regenerate,
     "mycon_save_regenerate": lambda ctx: _mycon_save_to_regenerate(ctx, 4.0),
@@ -3438,6 +3533,7 @@ SPECIAL_RULES.update(
         "umgah_hop_from_shots": _umgah_hop_from_shots,
         "umgah_hop_off_hull": _umgah_hop_off_hull,
         "utwig_chmmr": lambda ctx: _utwig_vs_chmmr(ctx),
+        "vux_intercept": _vux_intercept,
         "vux_rules": lambda ctx: vux(ctx),
         "yehat_chmmr": lambda ctx: _yehat_vs_chmmr(ctx) if ctx.enemy is not None else None,
         "yehat_range_intercept": _yehat_intercept,

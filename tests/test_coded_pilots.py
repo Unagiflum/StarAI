@@ -125,6 +125,24 @@ class ProjectionTests(unittest.TestCase):
         self.assertFalse(contact_soon(shot, "Earthling", 45, 3))
         self.assertFalse(contact_soon(replace(shot, remaining_seconds=0), "Mycon", 45, 5))
 
+    def test_arilou_predicts_a_melnorme_release_only_during_perception_delay(self):
+        def teleport(*, distance=480, heading=180, delay=5, just_fired=True, battery=3):
+            ctx = _rule_context("Arilou", enemy_name="Melnorme", enemy=_seen(0, distance), battery=battery)
+            ctx.view.perception_delay = delay
+            ctx.enemy_block.heading = heading
+            if just_fired:
+                cooldown = const.cooldown_frames(strategies.SHIP_DEFINITIONS["Melnorme"].a1_wait)
+                ctx.enemy_block.timer_seconds.return_value = cooldown / const.FPS
+            ctx.fire_weapon(2)
+            return ctx.plan.a2
+
+        self.assertTrue(teleport())
+        self.assertFalse(teleport(just_fired=False))
+        self.assertFalse(teleport(heading=90))
+        self.assertFalse(teleport(battery=2))
+        self.assertFalse(teleport(distance=1100))
+        self.assertFalse(teleport(delay=0))
+
     def test_orz_prediction_uses_turret_cooldown_and_delay(self):
         ctx = _rule_context("Arilou", enemy_name="Orz", enemy=_seen(0, 400, closing=10))
         ctx.view.perception_delay = 5

@@ -75,6 +75,10 @@ Also [test defensive planet passes](PILOT_EFFECTIVENESS_SPEC.md#5b-gravity-assis
 across the fleet to escape fighters, incoming limpets and DOGIs, then
 regain a useful attacking position.
 
+The [paired trials](PILOT_EFFECTIVENESS_PROGRESS.md#gravity-trials-baseline-aa0af3aa)
+retain the existing planet rules. Faster exits did not consistently
+increase lasting harm. The Mycon timing change below did.
+
 Live projections use the same credit accounting as battle controls,
 including a fresh tap, a held key, the initial turn and thrust timers and
 the movement penalties from limpets. A shot interception has to fit the
@@ -82,6 +86,54 @@ time to turn after refining the lead. Preserve the nominal horizon in
 the existing observation. Verify turns and speed against the simulator.
 
 ### 4. Timing and attacks
+
+The [stage 5 follow-up](PILOT_EFFECTIVENESS_PROGRESS.md#stage-5-follow-up)
+extends the firing-range intercept to VUX against Spathi and Thraddash.
+Keep the beam and limpet rules. Against Thraddash with at most a quarter
+of VUX crew left, keep away until a limpet has attached. Closing earlier
+caused more empty losses against the trained Torch.
+
+Against Mmrnmrhm, Androsynth uses the saved ram from any range on a
+90% battery and leads the target during the comet attack. This revises
+the straight ram in the Harm spec's earlier step 2.8a. Starting earlier
+helped even with straight steering, but the lead produced more lasting
+harm across both fixed opponents. The mirror keeps its old policy.
+
+Against Melnorme, Arilou can use the same emergency teleport as against
+Orz and Thraddash. Require visible evidence of a launch in the primary
+cooldown and a projected hit within two frames. This covers a close
+release during perception delay without reading the hidden projectile.
+
+Against a faster Yehat, Mycon reserves a close shot while it has at
+least 12 crew and enough battery for two plasmoids. Lead the target
+by five frames, preserve overspeed and fire within 400 units and
+35 degrees if the ship will clear the plasmoid. Keep earlier planet
+and evasion decisions. Keep opening regeneration below 12 crew.
+
+After observing that full reserve against Yehat, prepare a second
+crossing as the battery recharges to 16. Keep the five-frame lead
+and clearance check, firing within 525 units with at least 20 battery.
+With at least 12 crew beyond 1,300 units, save the shot and keep normal
+range control. Skip this follow-up with attached limpets or without
+a faster pursuer. Reset reserve history with the pilot. The restriction
+protects partial and impaired openings where starting the turn early
+increased empty losses. It changes the earlier return to range control
+because the old rule could spend the next shot facing away.
+
+Against Chmmr, Spathi starts its retreat at a projected range of 950,
+approaches from beyond 1,150 and limits closing speed to 35 on entry.
+The extra room helps it turn out of the tractor pull. Keep the usual
+gun and rear missile control. Measured gains mainly came against a
+weak Chmmr with one satellite.
+
+Against Thraddash, keep Kohr-Ah's usual defence with more than 95%
+or at most 30% crew. In between, advance on the saw lead at 1,400
+units or farther and thrust within 55°. Closer in, line up the saw
+and turn 80° off the bearing while it is in flight, thrusting within
+45° of that heading. Reserve gas for the ship itself in range. This
+narrower pursuit improves output against the coded Torch while leaving
+weak starts unchanged and limiting the extra damage taken against
+the trained pilot. It does not establish a gain against that pilot.
 
 The quiet clock is elapsed active time without pressure, not elapsed
 fight time or time since damage. The trigger reads the same normalized

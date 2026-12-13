@@ -5,7 +5,7 @@ from dataclasses import replace
 import unittest
 
 from src.training.baseline import deployment_screen as screen
-from src.training.baseline.strategies import SPECIAL_RULES, idle
+from src.training.baseline.strategies import SPECIAL_RULES, idle, shared
 from tests.test_baseline_strategy import _rule_context, _seen
 
 
@@ -20,6 +20,100 @@ def _mycon(*, crew, battery, distance=6000.0, enemy=True):
     context.view.me.crew = crew
     context.view.me.max_crew = 20.0
     return context
+
+
+class CrossingTests(unittest.TestCase):
+    def crossing(self, *, distance=350, crew=20, battery=40, speed=30, opponent="Yehat"):
+        ctx = _rule_context("Mycon", enemy=_seen(0, distance), enemy_name=opponent,
+                            battery=battery, max_battery=40)
+        ctx.view.me.crew = crew
+        ctx.view.me.max_crew = 20
+        ctx.view.enemy_block.max_thrust = speed
+        return ctx
+
+    def test_holds_until_the_crossing_and_leads_without_inheriting_own_drift(self):
+        far = self.crossing(distance=900)
+        far.view.me.velocity_right = 10
+        far.view.enemy = replace(far.enemy, velocity_right=-10)
+        shared(far)
+        self.assertEqual(far.plan.bearing, 0)
+        self.assertTrue(far.plan.thrust)
+        self.assertFalse(far.plan.a1)
+
+        near = self.crossing(crew=12)
+        shared(near)
+        self.assertTrue(near.plan.a1)
+        self.assertFalse(near.plan.a2)
+
+    def test_respects_earlier_steering_and_plasmoid_clearance(self):
+        ctx = self.crossing()
+        ctx.steer(-75, thrust=False)
+        ctx.view.me.velocity_forward = 36
+        shared(ctx)
+        self.assertEqual(ctx.plan.bearing, -75)
+        self.assertFalse(ctx.plan.thrust)
+        self.assertFalse(ctx.plan.a1)
+
+    def test_preserves_regeneration_and_ignores_other_matchups(self):
+        weak = self.crossing(crew=11)
+        shared(weak)
+        self.assertTrue(weak.plan.a2)
+        self.assertFalse(weak.plan.a1)
+        for ctx in (self.crossing(battery=39), self.crossing(speed=20)):
+            SPECIAL_RULES["mycon_crossing"](ctx)
+            self.assertFalse(ctx.plan.steering_claimed)
+            self.assertIsNone(ctx.plan.a1)
+            self.assertIsNone(ctx.plan.a2)
+        self.assertNotIn("mycon_crossing", self.crossing(opponent="Spathi").behaviour.specials)
+
+    def after_reserve(self, *, battery, **kwargs):
+        ctx = self.crossing(**kwargs)
+        SPECIAL_RULES["mycon_follow_up"](ctx)
+        ctx.view.me.battery = battery
+        return ctx
+
+    def test_partial_battery_needs_an_observed_reserve_on_this_deployment(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        ctx = self.crossing(battery=20)
+        follow(ctx)
+        self.assertFalse(ctx.plan.steering_claimed)
+        self.assertIsNone(ctx.plan.a1)
+        ctx = self.after_reserve(battery=20)
+        ctx.memory.reset_episode()
+        follow(ctx)
+        self.assertFalse(ctx.plan.steering_claimed)
+
+    def test_lines_up_as_a_single_shot_recharges_and_preserves_clearance(self):
+        for battery, fires in ((16, False), (19, False), (20, True), (39, True), (40, False)):
+            with self.subTest(battery=battery):
+                ctx = self.after_reserve(distance=500, battery=battery)
+                shared(ctx)
+                self.assertTrue(ctx.plan.thrust)
+                self.assertIs(ctx.plan.a1, fires)
+                self.assertFalse(ctx.plan.a2)
+        ctx = self.after_reserve(distance=500, battery=20, crew=9)
+        ctx.view.me.velocity_forward = 36
+        ctx.steer(-75, thrust=False)
+        shared(ctx)
+        self.assertFalse(ctx.plan.a1)
+        self.assertEqual(ctx.plan.bearing, -75)
+
+    def test_follow_up_preserves_separation_and_skips_impaired_turns(self):
+        follow = SPECIAL_RULES["mycon_follow_up"]
+        far = self.after_reserve(distance=1500, battery=20)
+        follow(far)
+        self.assertFalse(far.plan.steering_claimed)
+        self.assertIs(far.plan.a1, False)
+        weak = self.after_reserve(distance=1500, battery=20, crew=9)
+        follow(weak)
+        self.assertTrue(weak.plan.thrust)
+        self.assertFalse(weak.plan.a1)
+        impaired = self.after_reserve(battery=20)
+        impaired.view.me.limpets = 2
+        for ctx in (impaired, self.after_reserve(battery=15), self.after_reserve(battery=20, speed=20)):
+            follow(ctx)
+            self.assertFalse(ctx.plan.steering_claimed)
+            self.assertIsNone(ctx.plan.a1)
 
 
 class SaveToRegenerateTests(unittest.TestCase):

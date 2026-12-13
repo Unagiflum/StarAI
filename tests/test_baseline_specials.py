@@ -61,6 +61,9 @@ SPECIALS = {
 GENERIC_SPECIALS = (
     ("Chmmr", "Spathi", ("chmmr_lead", "chmmr_tractor")),
     ("Yehat", "Mycon", ("yehat_range_intercept",)),
+    ("Vux", "Thraddash", ("vux_intercept", "vux_rules")),
+    ("KohrAh", "Thraddash", ("kohr_ah_pursuit", "kohr_ah_gas", "kohr_ah_saw")),
+    ("Mycon", "Yehat", ("mycon_crossing", "mycon_follow_up", "mycon_save_regenerate_out_of_reach_below_12")),
     ("Spathi", "Syreen", ("collect_crew_pods", "collect_near_crew_pods")),
     ("Androsynth", "KzerZa", ("androsynth_escort_blaze",)),
     ("Androsynth", "KzerZa", ("androsynth_escort_sweep",)),
@@ -308,7 +311,7 @@ class PerOpponentOverrideTests(unittest.TestCase):
         self.assertEqual((utwig.band.near, utwig.band.far), (140.0, 280.0))
         self.assertEqual(ship_behaviour("Orz", "Arilou").specials, ("orz_marines",))
         # Ships and opponents without an entry are untouched.
-        self.assertIs(ship_behaviour("Spathi", "Chmmr"), ship_behaviour("Spathi"))
+        self.assertIs(ship_behaviour("Spathi", "Thraddash"), ship_behaviour("Spathi"))
 
     def test_the_kzer_za_holds_its_face_band_against_six_opponents(self):
         from src.training.baseline.arena import SHIP_TYPE_CATALOG_ORDER

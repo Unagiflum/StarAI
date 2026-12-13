@@ -407,6 +407,10 @@ class BaselineContext:
         # sets this, so ``strategies.shared`` skips recharge and the band
         # (which would otherwise still note the side they'd turn to).
         self.movement_taken = False
+        # Deliberate assists can be switched off for a paired flight.
+        # Neither of the collision avoidance rules uses this switch.
+        self.allow_assist = True
+        self.seeking_planet = False
 
     # ----------------------------------------------------------------- facts
 
@@ -1828,7 +1832,13 @@ class BaselineContext:
         if planet is None or planet.distance <= const.GRAVITY_RANGE:
             return False
         heading = self.side("gravity_whip", planet.bearing, APPROACH_ANGLE_OFFSET)
-        return self.steer(heading)
+        return self.seek_planet(heading)
+
+    def seek_planet(self, heading: float) -> bool:
+        if self.allow_assist and self.steer(heading):
+            self.seeking_planet = True
+            return True
+        return False
 
     def approach_range(
         self,
@@ -2119,7 +2129,7 @@ class BaselineContext:
                 )
                 if (
                     not threatened and self.ship_name == "Arilou"
-                    and self.enemy_name in ("Orz", "Thraddash")
+                    and self.enemy_name in ("Orz", "Thraddash", "Melnorme")
                     and self.enemy_block.timer_seconds("a1_timer") > 0
                 ):
                     # A teleport cancels the entire turn. Require evidence

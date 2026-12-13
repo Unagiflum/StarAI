@@ -302,6 +302,8 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
                 ("KohrAh", "Earthling", "Thraddash"),
                 {"specials": ("androsynth_saved_ram",), "band": None},
             ),
+            # Keep the normal band state for the next opponent after a ram.
+            "Mmrnmrhm": {"specials": ("androsynth_saved_ram",)},
             # Pass 2: off or back-off.
             "Mycon": {"band": None},
             "Yehat": {"band": Band(1000.0, None, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -488,6 +490,9 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         harm_taken_weight=1.0,
         shoot_down=False,
         specials=("kohr_ah_gas", "kohr_ah_saw"),
+        opponents={
+            "Thraddash": {"specials": ("kohr_ah_pursuit", "kohr_ah_gas", "kohr_ah_saw")},
+        },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: fighters
     # (a special) and the gun aimed, as before; a back-off band closes in at
@@ -964,7 +969,13 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             "KzerZa": {"band": Band(756.0, 1080.0, approach_speed=60.0)},
         },
     ),
-    "Vux": ShipBehaviour(harm_taken_weight=1.0, specials=("vux_rules",)),
+    "Vux": ShipBehaviour(
+        harm_taken_weight=1.0,
+        specials=("vux_rules",),
+        opponents=dict.fromkeys(
+            ("Thraddash", "Spathi"), {"specials": ("vux_intercept", "vux_rules")}
+        ),
+    ),
     # Pass 1 at the default perception delay, by the harm ranking: the
     # shield defends against a hit due within 0.2 s or after crew was lost;
     # the guns are aimed. A back-off band closes in at full speed to 700,
@@ -1327,7 +1338,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Utwig": {"band": Band(2676.96, 4818.528)},
         "Vux": {"specials": ("mycon_save_regenerate_out_of_reach",)},
         "Yehat": {
-            "specials": ("mycon_save_regenerate_out_of_reach_below_12",),
+            "specials": ("mycon_crossing", "mycon_follow_up", "mycon_save_regenerate_out_of_reach_below_12"),
             "band": Band(3747.744, 5353.92, approach_speed=math.inf, run_offset=110.0, back_off=True),
         },
         "ZoqFotPik": {"dodge_unseen": True},
@@ -1507,6 +1518,8 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "ZoqFotPik": {"dodge_unseen": True},  # cap: the most harm within the pace limits
     },
     "Spathi": {
+        # Allow room to turn out of the tractor pull before the laser pass.
+        "Chmmr": {"band": Band(950.0, 1150.0, approach_speed=35.0)},
         # Re-settled under the pace-gain rule (2026-11-28, pair_settle_pace/).
         "Druuge": {
             "band": Band(756.0, 1080.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),

@@ -1317,7 +1317,7 @@ class BehaviourSchemaTests(unittest.TestCase):
         )
         self.assertEqual(ship_behaviour("Spathi").band, Band(756.0, 1080.0, approach_speed=60.0))
         self.assertIsNone(ship_behaviour("Spathi", "Mycon").recharge_battery)
-        self.assertIs(ship_behaviour("Spathi", "Chmmr"), ship_behaviour("Spathi"))
+        self.assertEqual(ship_behaviour("Spathi", "Chmmr").band, Band(950.0, 1150.0, approach_speed=35.0))
         vux = ship_behaviour("Spathi", "Vux")
         self.assertEqual((vux.band.near, vux.band.far, vux.band.run_offset), (390.0, 982.8, 110.0))
         self.assertTrue(vux.band.intercept)
@@ -3374,6 +3374,16 @@ class SpathiBandTests(unittest.TestCase):
 
         self.assertAlmostEqual(abs(heading), 180.0)
 
+    def test_spathi_turns_out_earlier_and_limits_closing_speed_against_chmmr(self):
+        near = self._context(_seen(0, 920, closing=1), enemy_name="Chmmr")
+        STRATEGIES["Spathi"](near)
+        self.assertEqual(abs(near.plan.bearing), 180)
+        self.assertTrue(near.plan.a1)
+        for opponent, thrust in (("Chmmr", False), ("Thraddash", True)):
+            far = self._context(_seen(0, 3000, closing=40), enemy_name=opponent)
+            STRATEGIES["Spathi"](far)
+            self.assertIs(far.plan.thrust, thrust)
+
     def test_a_low_battery_does_not_stop_it_closing_in(self):
         # Pass 1 dropped recharging: it dealt less harm.
         far = _seen(20.0, 2500.0, closing=-5.0)
@@ -3449,6 +3459,69 @@ class SyreenChmmrTests(unittest.TestCase):
 
 
 class InterceptTests(unittest.TestCase):
+    def _marauder(self, crew, distance=1800, **kwargs):
+        ctx = _rule_context("KohrAh", enemy=_seen(0, distance), enemy_name="Thraddash", **kwargs)
+        ctx.view.me.max_crew = 42
+        ctx.view.me.crew = crew
+        return ctx
+
+    def test_kohr_ah_pursuit_preserves_weak_and_fresh_defence(self):
+        shot = _seen(0, 200, closing=120, group="enemy_a1", crew_effect=-1)
+        for crew in (11, 12, 40, 42):
+            ctx = self._marauder(crew, enemy_objects=(shot,))
+            STRATEGIES["KohrAh"](ctx)
+            self.assertTrue(ctx.plan.a2)
+            self.assertIsNone(ctx.plan.thrust)
+        pursuing = self._marauder(39, enemy_objects=(shot,))
+        STRATEGIES["KohrAh"](pursuing)
+        self.assertFalse(pursuing.plan.a2)
+        self.assertTrue(pursuing.plan.thrust)
+        self.assertNotIn("kohr_ah_pursuit", ship_behaviour("KohrAh", "Spathi").specials)
+
+    def test_kohr_ah_crosses_only_with_a_flying_saw_and_keeps_close_gas(self):
+        close = self._marauder(25, 300)
+        STRATEGIES["KohrAh"](close)
+        self.assertTrue(close.plan.a2)
+        self.assertAlmostEqual(close.plan.bearing, 0)
+        saw = _own_shot(0, 500, speed=64, damage=4)
+        crossing = self._marauder(25, 900, held=("a1",), friendly_shots=(saw,))
+        STRATEGIES["KohrAh"](crossing)
+        self.assertEqual(abs(crossing.plan.bearing), 80)
+        self.assertTrue(crossing.plan.a1)
+
+    def _intruder(self, opponent, crew, limpets=0, distance=1200):
+        ctx = _rule_context("Vux", enemy=_seen(0, distance), enemy_name=opponent, battery=40)
+        ctx.view.me.crew = crew
+        ctx.view.me.max_crew = 20
+        ctx.view.enemy_block.limpets = limpets
+        ctx.view.enemy_block.max_thrust = 40
+        return ctx
+
+    def test_vux_waits_for_a_limpet_only_when_weak_against_thraddash(self):
+        weak = self._intruder("Thraddash", 5)
+        STRATEGIES["Vux"](weak)
+        self.assertEqual(abs(weak.plan.bearing), 180)
+        self.assertFalse(weak.plan.thrust)
+        self.assertTrue(weak.plan.a2)
+        for ctx in (
+            self._intruder("Thraddash", 6),
+            self._intruder("Thraddash", 5, limpets=1),
+            self._intruder("Spathi", 5),
+        ):
+            STRATEGIES["Vux"](ctx)
+            self.assertEqual(ctx.plan.bearing, 0)
+            self.assertTrue(ctx.plan.thrust)
+            self.assertTrue(ctx.plan.a2)
+        self.assertNotIn("vux_intercept", ship_behaviour("Vux", "Pkunk").specials)
+
+    def test_vux_keeps_evasion_and_fires_the_beam_during_an_intercept(self):
+        ctx = self._intruder("Spathi", 20, distance=500)
+        ctx.steer(-80, thrust=False)
+        STRATEGIES["Vux"](ctx)
+        self.assertEqual(ctx.plan.bearing, -80)
+        self.assertFalse(ctx.plan.thrust)
+        self.assertTrue(ctx.plan.a1)
+
     def test_chmmr_leads_spathi_but_does_not_chase_pkunk_the_same_way(self):
         ctx = _rule_context("Chmmr", enemy=_seen(0, 1900), enemy_name="Spathi")
         ctx.view.enemy_block.held.side_effect = lambda key: key == "thrust"
@@ -3637,10 +3710,30 @@ class AndrosynthBlazerSteeringTests(unittest.TestCase):
         self.assertGreater(bearing, 0.0)
         self.assertLess(bearing, 80.0)
 
-    def test_blazer_rams_straight_at_a_supox_or_mmrnmrhm(self):
-        for name in ("Supox", "Mmrnmrhm"):
-            with self.subTest(name=name):
-                self.assertAlmostEqual(self._steered_bearing(self._blazer(name)), 90.0)
+    def test_blazer_rams_straight_at_supox_but_leads_mmrnmrhm(self):
+        self.assertAlmostEqual(self._steered_bearing(self._blazer("Supox")), 90.0)
+        ctx = self._blazer("Mmrnmrhm")
+        STRATEGIES["Androsynth"](ctx)
+        self.assertAlmostEqual(ctx.plan.bearing, blazer_intercept_bearing(ctx))
+        self.assertLess(ctx.plan.bearing, ctx.enemy.bearing)
+
+    def test_mmrnmrhm_opening_saves_for_a_full_ram_without_changing_the_mirror(self):
+        def opening(opponent, battery):
+            ctx = _rule_context("Androsynth", enemy=_seen(0, 2500), enemy_name=opponent,
+                                battery=battery, battery_fraction=battery / 24, max_battery=24)
+            STRATEGIES["Androsynth"](ctx)
+            return ctx.plan
+
+        full = opening("Mmrnmrhm", 24)
+        self.assertTrue(full.a2)
+        self.assertFalse(full.a1)
+        self.assertEqual(ship_behaviour("Androsynth", "Mmrnmrhm").band, ship_behaviour("Androsynth").band)
+        saving = opening("Mmrnmrhm", 18)
+        self.assertFalse(saving.a2)
+        self.assertFalse(saving.a1)
+        mirror = opening("Androsynth", 24)
+        self.assertTrue(mirror.a1)
+        self.assertFalse(mirror.a2)
 
 
 class OrzTurretTests(unittest.TestCase):
