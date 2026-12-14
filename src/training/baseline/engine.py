@@ -4,7 +4,7 @@ A strategy is an ordered list of rules. Each rule may set some of the four
 controls: turning, thrust, weapon 1 and weapon 2. The first rule to set a
 control claims it, and later rules cannot change a claimed control. A rule
 whose condition is false claims nothing. Controls nobody claims stay off.
-The one exception is the last rule, keep moving, which for a few ships may
+Yehat can cancel primary fire to pay for its shield. Keep moving may
 take back a turn the strategy claimed only to aim while the weapon could
 not fire anyway.
 """
@@ -331,8 +331,10 @@ class BaselineMemory:
         self.previous_heading = None
         self.previous_turn_state = TURN_NONE
         self.confused = False
+        self.yehat_shield_age = 0
 
     def reset_episode(self) -> None:
+        self.yehat_shield_age = 0
         self.previous_heading: float | None = None
         self.previous_turn_state = TURN_NONE
         # Whether the nose spins whatever the turn keys say (Melnorme
@@ -397,6 +399,15 @@ class BaselineContext:
         self.memory = memory
         self.plan = ControlPlan()
         self.span_frames = DECISION_FRAMES
+        if ship_name == "Yehat":
+            # The shield is absent from object slots. Date a successful
+            # payment by the observed cooldown, never by a requested press.
+            if not self.me.damage_shield_active:
+                memory.yehat_shield_age = 0
+            elif round(self.me.timer_seconds("a2_timer") * const.FPS) == SHIP_DEFINITIONS["Yehat"].a2_wait:
+                memory.yehat_shield_age = 1
+            else:
+                memory.yehat_shield_age += 1
         # The ship's table entry (or ``entry`` in its place), with its
         # overrides against this opponent.
         self.behaviour: ShipBehaviour = ship_behaviour(
@@ -555,12 +566,35 @@ class BaselineContext:
             or self.me.battery + self.view.pending_shield_energy >= self.spec.a2_cost
         )
 
+    @property
+    def yehat_protected(self) -> bool:
+        # Object updates remove a ten-tick shield before collision #11.
+        return (self.me.damage_shield_active
+                and self.memory.yehat_shield_age < ABILITY_DEFINITIONS["YehatA2"].life_time)
+
+    @property
+    def shield_battery(self) -> float:
+        # The float32 observation can decode three energy as 2.99999993.
+        return round(self.me.battery, 5)
+
+    def fighter_due(self, obj: ObservedObject, frames: float) -> bool:
+        return obj.unit_attack_seconds * const.FPS <= frames + 1e-5
+
+    def reserve_yehat_shield(self) -> None:
+        if self.plan.a2 and self.shield_battery < self.spec.a1_cost + self.spec.a2_cost:
+            # Primary commits first, even when evasion claimed it earlier.
+            self.plan.a1 = False
+
     def shield_needed(self, seconds: float, *, on_crew_loss: bool) -> bool:
         """Would the shield repel an incoming boarder or absorb a hit?"""
         # Yehat pays for the full duration with each press. Utwig has to
         # keep holding its shield, even during a paid cycle.
         if self.ship_name == "Yehat" and self.me.damage_shield_active:
-            return False
+            if self.yehat_protected:
+                return False
+            # On expiry only pay now for a hit before the next decision.
+            seconds = 0.0
+            on_crew_loss = False
         if on_crew_loss and self.crew_dropped():
             lost = self.memory.previous_crew - self.me.crew
             bypassed = self.view.shield_bypassing_crew_loss - self.memory.previous_bypass_loss
@@ -568,13 +602,14 @@ class BaselineContext:
                 return True
         for obj in self.threats():
             if obj.group == "enemy_non_a1":
+                if self.enemy_name == "KzerZa":
+                    if self.fighter_due(obj, seconds * const.FPS + self.span_frames):
+                        return True
+                    continue
                 if self.enemy_name in ("Slylandro", "Syreen"):
                     # The asteroid harvest and the song have nominal damage.
                     continue
                 if obj.unit_attack_seconds <= seconds + self.span_frames / const.FPS:
-                    if self.enemy_name == "KzerZa":
-                        # The fighter can fire in time, even on a return pass.
-                        return True
                     if self.enemy_name == "Chmmr" and obj.distance <= SATELLITE_LASER_RANGE:
                         return True
                     if self.enemy_name == "Orz" and self.imminent(obj, seconds):
@@ -2144,7 +2179,8 @@ class BaselineContext:
                 # the paid shield every remaining frame to absorb a hit.
                 if self.me.damage_shield_active and self.utwig_can_shield():
                     return self.a2(True)
-            if self.me.battery < cost + use.reserve:
+            battery = self.shield_battery if self.ship_name == "Yehat" else self.me.battery
+            if battery < cost + use.reserve:
                 return False
             if action == 2 and self.ship_name in ("Utwig", "Yehat"):
                 threatened = self.shield_needed(use.threat_seconds, on_crew_loss=use.on_crew_loss)

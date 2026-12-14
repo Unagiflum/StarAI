@@ -2225,7 +2225,7 @@ def _yehat_vs_chmmr(ctx: BaselineContext) -> None:
     exposed = ctx.distance <= CHMMR_LASER_RANGE
     laser_ready = exposed and ctx.enemy_block.battery >= ship_spec("Chmmr").a1_cost
     if (laser_ready or ctx.shield_needed(SHIELD_SECONDS, on_crew_loss=False)) and (
-        not ctx.me.damage_shield_active and ctx.me.battery >= ctx.spec.a2_cost
+        not ctx.yehat_protected and ctx.shield_battery >= ctx.spec.a2_cost
     ):
         ctx.a2(True)
     ctx.approach_weapon_range(1)
@@ -3360,7 +3360,7 @@ def _shield_glory(ctx: BaselineContext) -> None:
     and always within half its reach."""
 
     enemy = ctx.enemy
-    if enemy is None:
+    if enemy is None or (ctx.ship_name == "Yehat" and ctx.yehat_protected):
         return
     glory_radius = max(
         SHOFIXTI_SHIELD_DISTANCE,
@@ -3571,8 +3571,7 @@ def shared(ctx: BaselineContext) -> None:
         SPECIAL_RULES[name](ctx)
     if ctx.ship_name == "Yehat":
         ctx.fire_weapon(2)
-        if ctx.plan.a2 and ctx.me.battery < ctx.spec.a1_cost + ctx.spec.a2_cost:
-            ctx.a1(False)
+        ctx.reserve_yehat_shield()
         ctx.fire_weapon(1)
     else:
         for action in (1, 2):

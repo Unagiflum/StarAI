@@ -19,6 +19,10 @@ class BaselineController:
     entry instead of its own (candidate settings in the arena).
     """
 
+    # Read-only deployment trials can substitute a decision rule without
+    # changing perception, movement priority or the other player's pilot.
+    context_type = BaselineContext
+
     def __init__(
         self,
         ship_name: str,
@@ -50,7 +54,7 @@ class BaselineController:
     def decide(self, observation: Sequence[float]) -> int:
         view = ObservationView(observation)
         self.memory.begin_decision(view)
-        context = BaselineContext(
+        context = self.context_type(
             ship_name=self.ship_name,
             view=view,
             memory=self.memory,

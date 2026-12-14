@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–9 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–10 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -525,4 +525,70 @@ The earlier pilot experiments remain tied to their original revisions.
 The final `runalltests.cmd` source suite passed all 1,919 tests in
 104 seconds. No packaging, pilot promotion or fleet training was run.
 
-Stages 10–15 are pending.
+### 10. Yehat shield timing
+
+At `07506607` a stationary fighter on the flank with three ticks to
+reload fired on ticks 3 and 11. Paying on tick 1 left 19 crew. The
+shield flag was still true at decision 11, but object updates removed
+protection before impact. Paying on tick 2 instead left 20 crew with
+one payment. The coded pilot now dates protection from the observed
+activation cooldown, including refreshes. It credits all ten collisions
+and checks for a hit in the next tick on expiry. This also stops the
+blast special from renewing an already paid shield. No new inputs.
+
+With both buttons pressed, primary spent one first. Three energy
+then bought only the guns. Four bought both. Corrected the first-claim
+conflict even for evasion fire and the float32 reading of three as
+2.99999993. Retain these timing fixes on deterministic evidence.
+The earlier fighter horizon remains the tactical control.
+
+#### Shield comparison protocol
+
+Run `.venv\Scripts\python.exe -m work.ppo.shield_trials` with
+`--first`, `--seeds` (per cell), `--seconds`, `--variants` in row
+order and a new `--output` JSON path. The runner takes no cached rows.
+It records game and trial hashes and freezes installed weights before
+flight. Default rosters are fixed coded and greedy User-Trained. No
+fallbacks. All panels below use 24 Hz, delay 5 on both sides, schema
+15, harm 4, standard openings, ordinary warp-in, natural rebirth and
+same-type replacements until permanent loss or cap. Pair within each
+of SS, SW, WS and WW, then weight cells equally. Keep each row group
+separate. The CSV gives mean harm, paired changes from the reference
+with 95% bounds (also by cell for dealt harm), total active and pressure
+seconds, gap P90s in seconds, event counts and the deployment selection
+gate. Early changes are differences in the fraction lost empty within
+15 active seconds. A gate result alone does not change the teacher.
+
+[Yehat panel](SHIP_SHIELD_STAGE10.csv) uses game `5f4b39a44022`,
+trial `3b8f3671b532` and Kzer-Za `ea9ac41f80ce` (hash prefixes).
+The screen used 83100–83103 and confirmation 83200–83207. Compare
+`renew` (the corrections above) with `control` (previous), `two`
+(fighter trigger capped at two ticks) and `motion` (two ticks with a
+coasting projection toward the nearer flank or returning carrier).
+Readiness includes reload and the wait away from the flank. Jitter,
+turns and the formation slot are uncertain. Cannon and marine checks
+retain their own horizon. A1 and A2 count commits. Unused counts
+shields with no blocked damage through the end of observed play.
+Interceptions are launched crew lost to the defender's guns. Useful
+fire counts frames covered by the deployment watch's credible launches.
+
+Against coded Kzer-Za over 32 fresh starts, renewal reduced hits on
+expiry from 58 to 44, with 762 → 872 active seconds. Against trained
+Kzer-Za the counts were 78 → 57 in 804 → 1,005 seconds. With renewal
+held fixed, two ticks reduced fighter losses 167 → 123 and 206 → 107
+but cannon losses rose 233 → 275 and 185 → 272 respectively. Paired
+harm dealt changed by +0.337 [0.085, 0.589] and +0.121 [−0.002, 0.243].
+Motion spent much less but gained only +0.005 [−0.107, 0.117] and
+−0.027 [−0.146, 0.092]. Mirror runs (`--opponent Yehat --rosters
+control coded --variants control renew`) held each side fixed in
+turn, with 83500–83501 at 50 s and 83300–83302 at 100 s.
+Mirror results were unchanged. Rechecking `renew two` with
+83400–83407 at 100 s gave +0.054 [−0.118, 0.225] against coded
+and +0.371 [0.202, 0.540] against trained. The fighter benefit and
+higher cannon losses repeated. Keep both fighter trials experimental
+under the teacher freeze. The positive lower bound did not repeat
+consistently and eight starts per cell leave wide intervals. The
+focused pilot, deployment and ability run passed 359 tests. The
+expanded timing cases and cache invalidation checks passed 13.
+
+Stages 11–15 are pending.
