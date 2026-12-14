@@ -2,6 +2,11 @@
 
 ## Status And Authority
 
+The [training performance plan](TRAINING_PERFORMANCE_SPEC.md) governs
+the environment upgrade and speed experiments. [D20](#d20-reproducible-training-performance)
+defines the numerical exception to D17 and the evidence needed to adopt it.
+No performance experiment has been adopted by writing this plan.
+
 The [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) governs the
 staged scoring and evaluation changes. See [progress](PILOT_EFFECTIVENESS_PROGRESS.md)
 for the implemented stages and outstanding training trials.
@@ -1168,6 +1173,26 @@ The pilot can misattribute self-inflicted damage or a Pkunk rebirth
 and miss an instant replacement by the same type. Evaluate these inputs against the scoring
 clock before adopting a tactic. Retain existing fleet lookup keys for
 pilots whose new inputs have zero weight.
+
+### D20. Reproducible training performance
+
+2026-12-14. Training will restart, so a new implementation may change
+small decimal places, including through single precision. D17's identical
+samples remain the control for exact optimizations. For an intentional
+numerical change, compare the old and new arithmetic on identical inputs,
+bound the error and check the resulting fights as specified in the
+[performance plan](TRAINING_PERFORMANCE_SPEC.md#numerical-agreement).
+Old trajectories, trained weights and continuation from old checkpoints
+are not acceptance criteria for that change. Leave user files intact.
+
+Require repeatable results within each adopted configuration, including
+after worker rescheduling and resume. Keep D18 agreement between play and
+training, the rules, information available to pilots, sampling, reward and
+evaluation design. Include the effective simulation implementation and
+numerical settings in D7 and D12 check identity before enabling variants.
+Never use scores from incompatible configurations to choose, promote
+or release pilots. See the
+[phase record](TRAINING_PERFORMANCE_PROGRESS.md) for what has landed.
 
 ## Suggestions (not decided)
 
