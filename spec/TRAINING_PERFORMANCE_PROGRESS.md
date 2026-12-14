@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 10](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry).
+**Next chat** — Implement [training performance phase 11](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -22,8 +22,8 @@ optimization does not require another chat to undo.
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Complete | [Python control R and ranked costs](#phase-7--profile-the-upgraded-reference) |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Measured, rejected | [Per-module Cython results and build costs](TRAINING_PERFORMANCE_CYTHON.md) |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Measured, kept | [Observation reads and new Python control](TRAINING_PERFORMANCE_PYTHON.md) |
-| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Ready | Typed delta benchmark and isolated build command |
-| 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Planned | Consistent selection and comparison identities |
+| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry, conversion costs and replay](TRAINING_PERFORMANCE_GEOMETRY.md) |
+| 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Ready | Consistent selection and comparison identities |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Planned | Measured observation loop |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Planned | NumPy and Numba comparison |
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Planned | Precision and error table |
@@ -838,4 +838,48 @@ standalone wrapper has limited room to save fight time.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p10-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 10 — Test native wrapped geometry
+
+2026-12-14 · Started clean at `e6724111`. Keep the phase 9 Python
+implementation. See [the geometry report](TRAINING_PERFORMANCE_GEOMETRY.md)
+for commands, sources, compiler settings, manifests, timings and tests.
+
+- Added the private `work/ppo/_native/` double-precision helpers,
+  `performance_native.py` for isolated builds and `performance_geometry.py`
+  for recorded inputs. Extended the comparison and manifest runners.
+  Untimed verification and mismatch workers now receive the same
+  imports as the parent. No changes to `src`, dependencies or requirements.
+- Matched all 15,467 recorded pairs and 6,241 object groups. Retained
+  Python distance rounding after the C library changed 2,511 distances.
+  Packing and unpacking groups made selection 2.33 times as slow.
+  Phase 12 can test the inline axis helper inside a larger loop.
+- Three paired screens per panel saved a median 1.88% on Quick and
+  1.77% on Mixed Yehat (0.72–1.78%). Both fell below the 5% guide
+  for an extra toolchain. Quick, the trained copy, all 300 Mixed jobs
+  and the 47-case worker and pause/retry verification matched Python.
+- Passed 540 targeted tests with the private extension and 567 on
+  each Python installation, with no skips. The initial Python run
+  exposed a test double missing the new configuration keyword. Updated
+  it to check that the default backend remains Python and reran both
+  installations. The 217 protected files kept their names, sizes and
+  timestamps. No full suite or packaging. Rollback requires only
+  leaving the private runs unused.
+
+**Next** — Implement training performance phase 11. Neither Cython
+experiment qualified for production. Keep native selection in the
+runner and follow the spec's Python-only path for game identity.
+Trace dependency and numerical settings through the baseline store,
+champion checks, pool, schedule, resume and release eligibility before
+changing their identities. Use private fixtures throughout. Start with
+the following source checks from the repository root.
+
+```powershell
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+$env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/measurements/ppo/performance/p11-tests-" + [Guid]::NewGuid().ToString('N'))).FullName
+$env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
+.\.venv\Scripts\python.exe -B -m unittest test_training_performance_geometry test_training_performance_cython test_ppo_training test_ppo_league test_training_session test_release_pilots
 ```

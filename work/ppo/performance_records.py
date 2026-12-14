@@ -70,6 +70,8 @@ def sources(run):
     diff = git("diff", "--binary", "HEAD")
     (run / "changes.diff").write_bytes(diff)
     files = sorted(Path(__file__).parent.glob("performance_*.py"))
+    for pattern in ("*.pyx", "*.pxi"):
+        files.extend(sorted(Path(__file__).with_name("_native").glob(pattern)))
     files.extend(Path(__file__).with_name(name + ".py") for name in ("training_performance", "probe_environment"))
     files.extend((ROOT / "src").rglob("*.py"))
     hashes = {}
@@ -116,7 +118,9 @@ def manifest(run, args, fixtures, frozen, selection, ships):
 
     return dict(
         **base_manifest(run),
-        device="cpu", backend=args.backend, extension=None, precision="Python, float32 policy, float16 samples",
+        device="cpu", backend=args.backend, extension=None,
+        precision=("float64 wrapped geometry" if args.backend == "cython-geometry" else "Python")
+                  + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},
         fixtures=str(fixtures), inputs_sha256=identity(frozen), pilots=frozen["pilots"],
         selection_seconds=selection, panel=args.panel, ships=ships, workers=args.workers, repeats=args.repeats,

@@ -1,0 +1,150 @@
+"""Exercise the current geometry bindings. Never compile or activate an extension here."""
+
+import hashlib
+import math
+from pathlib import Path
+import pickle
+import sys
+import sysconfig
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src import const, toroidal
+from src.training import observation
+from src.training.ppo import rollout
+from work.ppo import performance_geometry as geometry
+from work.ppo import performance_native as native
+from work.ppo.probe_environment import digest
+from work.ppo.training_performance import write_json
+
+
+class GeometryTests(unittest.TestCase):
+    def test_signed_ties_and_adjacent_values_on_each_axis(self):
+        for size in (const.ARENA_SIZE, 13, 1.125):
+            half = size / 2
+            inside, outside = math.nextafter(half, 0), math.nextafter(half, math.inf)
+            for d, expected in ((inside, inside), (half, half), (outside, outside - size)):
+                for sign in (-1, 1):
+                    end = (sign * d, -sign * d)
+                    actual = toroidal.wrapped_delta((0, 0), end, size)
+                    self.assertIs(type(actual), list)
+                    self.assertEqual(actual, [sign * expected, -sign * expected])
+                    self.assertEqual(toroidal.wrapped_distance((0, 0), end, size), math.hypot(*actual))
+
+    def test_seams_coincidence_and_negative_midpoint_modulo(self):
+        self.assertEqual(toroidal.wrapped_delta([9, 1], (1, 9), 10), [2, -2])
+        self.assertEqual(toroidal.nearest_position((1, 9), [9, 1], 10), [11, -1])
+        self.assertEqual(toroidal.wrapped_midpoint([1, 1], (9, 7), 10), [0, 9])
+        self.assertEqual(toroidal.wrapped_distance((0, 0), (10, -10), 10), 0)
+        self.assertEqual(toroidal.wrapped_delta((0, 0), (21, -21), 10), [11, -11])
+        delta = toroidal.wrapped_delta((0.0, 0.0), (-0.0, 0.0))
+        self.assertEqual([math.copysign(1, d) for d in delta], [-1, 1])
+        delta[0] = 1
+        self.assertEqual(toroidal.wrapped_delta((0, 0), (0, 0)), [0, 0])
+
+    def test_distance_keeps_python_rounding_at_a_range_boundary(self):
+        # MSVC hypot rounds this one higher on the phase 10 host.
+        start = (7062.245859833075, 5846.186943880929)
+        end = (5436.134088707948, 5618.74077127476)
+        boundary = math.hypot(end[0] - start[0], end[1] - start[1])
+        self.assertEqual(toroidal.wrapped_distance(from_position=start, to_position=end), boundary)
+
+    def test_view_bounds_follow_both_midpoint_switches_in_time_order(self):
+        half = const.ARENA_SIZE / 2
+        before = [(0, 0), (half - 30, half - 10)]
+        after = [(0, 0), (half + 10, half + 30)]
+        x, y = half / 2 - 5, half / 2 + 5
+        self.assertEqual(toroidal.swept_view_bounds(before, after),
+                         [(point, half + 20, half + 20) for point in ([x, y], [x, y + half], [x + half, y + half])])
+
+
+class GeometryRunnerTests(unittest.TestCase):
+    def test_trace_freezes_positions_and_uses_the_sort_key_name(self):
+        item = SimpleNamespace(position=[1.0, 2.0], obj=object(), name="", player_sort=1)
+        original = observation._nearest_objects
+
+        def fly(job):
+            selection = observation._nearest_objects((0, 0), [item], 1)
+            item.position[0] = 4
+            return selection[0][1]
+
+        with (patch.object(rollout, "rollout", fly),
+              patch.object(geometry.records, "fight_record", side_effect=lambda job, fight: fight)):
+            groups, delta = geometry.capture(None)
+        self.assertEqual(groups, [((0, 0), [((1.0, 2.0), "object", 1)], 1)])
+        self.assertEqual(delta, [1, 2])
+        self.assertIs(observation._nearest_objects, original)
+
+    def test_build_identity_and_spawn_configuration_without_a_compiler(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(native, "OUTPUT", root))
+        build = root / "private"
+        build.mkdir()
+        tools = dict(python=sys.version, abi=native.cython.SUFFIX, platform=sysconfig.get_platform(),
+                     compile_flags=native.FLAGS, recipe=hashlib.sha256(native.COMPILE.encode()).hexdigest())
+        sources = {p.name: digest(p) for p in native.SOURCES}
+        key = native.cache_key(tools, sources)
+        row = dict(sources=sources, key=key, sha256="binary")
+        info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(native.cython.SOURCES[native.REFERENCE]))
+        write_json(build / "manifest.json", info)
+        control = native.imports(build, False)
+        self.assertEqual(set(control.paths), {native.REFERENCE})
+        config = pickle.loads(pickle.dumps(native.imports(build, True)))
+        self.assertEqual(config.paths[native.NAME], native.cython.binary(build / key, native.NAME))
+        self.assertEqual(config.hashes[native.NAME], "binary")
+        with self.assertRaisesRegex(ValueError, "isolated"):
+            config(root.parent)
+        for field in ("platform", "abi", "compile_flags", "binaries"):
+            with patch.dict(tools, {field: ["changed"]}):
+                self.assertNotEqual(native.cache_key(tools, sources), key)
+                write_json(build / "manifest.json", info)
+                with self.assertRaises(ValueError):
+                    native.imports(build, True)
+        for name in sources:
+            with patch.dict(sources, {name: "changed"}):
+                self.assertNotEqual(native.cache_key(tools, sources), key)
+                write_json(build / "manifest.json", info)
+                with self.assertRaisesRegex(ValueError, "Stale"):
+                    native.imports(build, True)
+
+
+# Additional checks only in a process explicitly configured by the private runner.
+if native.NAME in sys.modules:
+    extension = sys.modules[native.NAME]
+
+    class NativeGeometryTests(unittest.TestCase):
+        def test_bindings_and_read_only_batch_against_python_arithmetic(self):
+            self.assertIs(observation.wrapped_delta, extension.wrapped_delta)
+            self.assertIs(toroidal.wrapped_distance, extension.wrapped_distance)
+            pairs = np.random.default_rng(131700).random((1000, 4)) * 10
+            pairs[:4] = [[0, 0, 5, -5], [9, 2, 1, 9], [2, 2, 2, 2], [0, 0, -0.0, 0.0]]
+            pairs.flags.writeable = False
+
+            def wrap(d):
+                return d + 10 if d < -5 else d - 10 if d > 5 else d
+
+            expected = [[wrap(c - a), wrap(d - b)] for a, b, c, d in pairs.tolist()]
+            actual = extension.batch(pairs, 10)
+            self.assertEqual(actual.tobytes(), np.asarray(expected).tobytes())
+            lengths = extension.batch(pairs, 10, distances=True)
+            self.assertEqual(lengths.tolist(), [math.hypot(*delta) for delta in expected])
+            self.assertEqual(extension.batch(pairs[:0]).shape, (0, 2))
+            self.assertFalse(np.shares_memory(actual, pairs))
+
+        def test_malformed_buffers_sizes_and_nonfinite_coordinates_raise(self):
+            for value in (None, np.zeros(4), np.zeros((1, 3)), np.zeros((2, 4), np.float32),
+                          np.zeros((2, 8))[:, ::2], np.full((2, 4), math.nan)):
+                with self.assertRaises((TypeError, ValueError)):
+                    extension.batch(value)
+            for size in (0, -1, math.inf, math.nan):
+                with self.assertRaises(ValueError):
+                    extension.batch(np.zeros((0, 4)), size)
+                with self.assertRaises(ValueError):
+                    toroidal.wrapped_delta([0, 0], [0, 0], size)
+            for value in (None, [], [0], [0, math.inf], ["x", 0]):
+                with self.assertRaises((IndexError, TypeError, ValueError)):
+                    toroidal.wrapped_distance([0, 0], value)

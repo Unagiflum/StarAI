@@ -71,6 +71,16 @@ def arm(root, args, name, configure):
     write_json(root / "replay.json", replay)
 
 
+def spawn(directory, target, *args):
+    print(directory.name, flush=True)
+    with patch.dict(os.environ, environment(directory)):
+        process = multiprocessing.get_context("spawn").Process(target=target, args=(directory, *args))
+        process.start()
+        process.join()
+    if process.exitcode:
+        raise RuntimeError(f"{directory.name} failed with {process.exitcode}")
+
+
 def verify_workers(root, workers):
     directory = root / "repeat-1"
     parent = read(root / "imports.json")
@@ -104,6 +114,10 @@ def compare(root, args):
     if args.observation:
         configs = {name: observation_config(root / f"source-{name}", path)
                    for name, path in zip(variants, args.observation, strict=True)}
+    elif args.geometry:
+        from work.ppo import performance_native
+
+        configs = {name: performance_native.imports(args.geometry, name == "geometry") for name in variants}
     else:
         configs = {name: cython.imports(args.build, name) for name in variants}
     configs["python"](root)
@@ -111,8 +125,9 @@ def compare(root, args):
     manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, workers=args.workers,
                     fixtures=str(args.fixtures), profile=str(args.profile),
                     module_hashes={k: v.hashes for k, v in configs.items()})
-    if args.build:
-        manifest.update(build=str(args.build), build_sha256=digest(args.build / "manifest.json"))
+    build = args.build or args.geometry
+    if build:
+        manifest.update(build=str(build), build_sha256=digest(build / "manifest.json"))
     write_json(root / "manifest.json", manifest)
     expected = None
     times = []
@@ -121,14 +136,7 @@ def compare(root, args):
             block = {}
             for name in (variants if i % 2 == 0 else reversed(variants)):
                 directory = root / f"{i+1}-{name}"
-                print(directory.name, flush=True)
-                with patch.dict(os.environ, environment(directory)):
-                    process = multiprocessing.get_context("spawn").Process(
-                        target=arm, args=(directory, args, name, configs[name]))
-                    process.start()
-                    process.join()
-                if process.exitcode:
-                    raise RuntimeError(f"{directory.name} failed with {process.exitcode}")
+                spawn(directory, arm, args, name, configs[name])
                 row = collect(directory, args)
                 log.write(json.dumps(dict(pair=i+1, variant=name, **row)) + "\n")
                 log.flush()
@@ -151,6 +159,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", type=Path)
+    mode.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
     mode.add_argument("--observation", type=Path, nargs=2, metavar=("CONTROL", "CANDIDATE"))
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--profile", type=Path, help="Phase 7 serial run with the trained copy for Quick")
@@ -161,9 +170,11 @@ def main():
     parser.add_argument("--variants", choices=variants, nargs="+")
     parser.set_defaults(repeats=1, verify=False)
     args = parser.parse_args()
-    if args.observation and args.variants:
+    if not args.build and args.variants:
         parser.error("--variants requires --build")
-    args.variants = ["candidate"] if args.observation else args.variants or variants
+    args.variants = args.variants or variants
+    if not args.build:
+        args.variants = ["candidate" if args.observation else "geometry"]
     quick = args.panel == "quick"
     args.ship = None if quick else "Yehat"
     if args.workers is None:
@@ -179,6 +190,8 @@ def main():
     args.fixtures = args.fixtures.resolve(strict=True)
     if args.build:
         args.build = args.build.resolve(strict=True)
+    if args.geometry:
+        args.geometry = args.geometry.resolve(strict=True)
     root = new_run(args.run_id)
     with patch.dict(os.environ, environment(root)), patch.object(tempfile, "tempdir", str(root)):
         compare(root, args)

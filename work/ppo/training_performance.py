@@ -197,7 +197,7 @@ def benchmark(run, args, *, configure=None, validate=None):
     jobs = inputs.replay_jobs(run / "pilots", panel)
     if args.verify:
         from work.ppo.performance_verify import verify
-        verify(run, manifest, jobs, args)
+        verify(run, manifest, jobs, args, configure=configure)
         return
     write_json(run / "manifest.json", manifest)
     summary = [f"# {args.panel} · workers {args.workers}", ""]
@@ -250,7 +250,9 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--fixtures", type=Path)
-    parser.add_argument("--backend", choices=("python",), default="python")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--backend", choices=("python",), default="python")
+    mode.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
     args = parser.parse_args()
     if args.workers < 1 or args.repeats < 1:
         parser.error("Use positive workers and repeats")
@@ -258,9 +260,15 @@ def main():
         parser.error("--resume is for untimed --verify only")
     if args.fixtures:
         args.fixtures = args.fixtures.resolve(strict=True)
+    configure = None
+    if args.geometry:
+        from work.ppo import performance_native
+
+        configure = performance_native.imports(args.geometry.resolve(strict=True), True)
+        args.backend = "cython-geometry"
     run = new_run(args.run_id)
     with patch.dict(os.environ, environment(run)), patch.object(tempfile, "tempdir", str(run)):
-        benchmark(run, args)
+        benchmark(run, args, configure=configure)
 
 
 if __name__ == "__main__":

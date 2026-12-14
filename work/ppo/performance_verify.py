@@ -188,7 +188,7 @@ def dispatch(pool, tasks, previous):
     return [results[i] for i in range(len(tasks))], len(tasks) - len(remaining)
 
 
-def mismatch(directory, plan, manifest, delta, left, right, seeds):
+def mismatch(directory, plan, manifest, delta, left, right, seeds, *, configure=None):
     """Save both original records and fresh full diagnostic replays of the first failure."""
     index = delta["job"]
     case = plan[index]
@@ -197,7 +197,10 @@ def mismatch(directory, plan, manifest, delta, left, right, seeds):
     write_json(path, failure)
     expanded = []
     for name, seed in zip(("expected", "actual"), seeds):
-        with patch.dict(os.environ, PYTHONHASHSEED=str(seed)), workers_for(directory / name, 1) as pool:
+        with (
+            patch.dict(os.environ, PYTHONHASHSEED=str(seed)),
+            workers_for(directory / name, 1, configure=configure) as pool,
+        ):
             result = pool.fly(replay, [case], lambda: False)[0]
         (directory / f"{name}.json").write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
         expanded.append(result)
@@ -211,7 +214,7 @@ def mismatch(directory, plan, manifest, delta, left, right, seeds):
     raise RuntimeError(f"Replay mismatch {detail or delta}. See {path}")
 
 
-def passes(run, args):
+def passes(run, args, *, configure=None):
     """Start each group with a new interpreter. Keep the first pool for both order checks."""
     groups = [(args.workers, HASH_SEEDS[0], ("fresh", "warm", "reverse")),
               (args.workers, HASH_SEEDS[1], ("hash",))]
@@ -223,13 +226,13 @@ def passes(run, args):
             root = run / f"{repeat}-{arms[0]}" / "workers"
             with (
                 patch.dict(os.environ, PYTHONHASHSEED=str(seed)),
-                workers_for(root, workers, pause=pause) as pool,
+                workers_for(root, workers, pause=pause, configure=configure) as pool,
             ):
                 for arm in arms:
                     yield f"{repeat}-{arm}", pool, seed, pause if arm == arms[-1] else None
 
 
-def verify(run, manifest, jobs, args):
+def verify(run, manifest, jobs, args, *, configure=None):
     rows = manifest["jobs"]["rows"]
     plan = cases(jobs, rows, args.panel)
     inputs = [case.inputs(manifest) for case in plan]
@@ -243,7 +246,10 @@ def verify(run, manifest, jobs, args):
             raise ValueError("Cannot resume a different verification manifest")
     summary = [f"# {args.panel} replay verification", "", f"Manifest identity `{key}`.", ""]
     reference = None
-    with (run / "runs.jsonl").open("x", encoding="utf-8") as log, closing(passes(run, args)) as groups:
+    with (
+        (run / "runs.jsonl").open("x", encoding="utf-8") as log,
+        closing(passes(run, args, configure=configure)) as groups,
+    ):
         for label, pool, seed, pause in groups:
             directory = run / label
             directory.mkdir(exist_ok=True)
@@ -258,7 +264,8 @@ def verify(run, manifest, jobs, args):
                 reference = results
             delta = first_difference(reference, results)
             if delta:
-                mismatch(directory, plan, manifest, delta, reference, results, (HASH_SEEDS[0], seed))
+                mismatch(directory, plan, manifest, delta, reference, results, (HASH_SEEDS[0], seed),
+                         configure=configure)
             for case, row in zip(plan, results, strict=True):
                 if case.kind == "trace" and row["digest"] != results[case.source]["digest"]:
                     raise RuntimeError(f"Instrumentation changed fight {case.source} in {label}")
@@ -268,7 +275,8 @@ def verify(run, manifest, jobs, args):
                 ordered_scores(rows[:1], [retry])
                 delta = first_difference([reference[0]], [retry])
                 if delta:
-                    mismatch(directory, plan, manifest, delta, reference, [retry], (HASH_SEEDS[0], seed))
+                    mismatch(directory, plan, manifest, delta, reference, [retry], (HASH_SEEDS[0], seed),
+                             configure=configure)
 
             # Retain a directly comparable E0/E1 digest in addition to the stricter verification digest.
             batches = {ship: identity([(inputs[i]["input"], results[i]["digest"])

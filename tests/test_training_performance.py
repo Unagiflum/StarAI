@@ -61,7 +61,9 @@ class PerformanceTests(unittest.TestCase):
         before = os.environ.copy()
         previous = tempfile.tempdir
 
-        def fail(run, args):
+        def fail(run, args, *, configure=None):
+            self.assertIsNone(configure)
+            self.assertEqual(args.backend, "python")
             self.assertEqual(run, self.root / "private")
             self.assertEqual(Path(os.environ["STARAI_DATA_DIR"]), run / "data")
             self.assertEqual(Path(tempfile.gettempdir()), run)
@@ -273,6 +275,13 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(row["metadata"]["affected_objects"], [refs.ref(a), row["actor"]])
         self.assertNotIn(str(id(a)), json.dumps(row))
 
+    def test_all_verification_pools_receive_the_selected_imports(self):
+        config = object()
+        with patch.object(verify, "workers_for", return_value=nullcontext()) as opened:
+            arms = list(verify.passes(self.root, SimpleNamespace(workers=4, repeats=1), configure=config))
+        self.assertEqual([label for label, *_ in arms], ["1-fresh", "1-warm", "1-reverse", "1-hash", "1-serial"])
+        self.assertEqual([call.kwargs["configure"] for call in opened.call_args_list], [config] * 3)
+
     def test_first_difference_and_saved_replay_for_value_order_and_extra_draw(self):
         # Three real decision ticks only, without a pool, checkpoint or benchmark.
         job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Earthling", 131700),
@@ -307,9 +316,12 @@ class PerformanceTests(unittest.TestCase):
         pool = Mock()
         pool.fly.side_effect = [[clean], [changed]]
         manifest = dict(pilots={"Yehat": {"arrays": "pilot"}}, jobs={"rows": [{}]})
-        with patch.object(verify, "workers_for", side_effect=lambda *_: nullcontext(pool)):
+        config = object()
+        with patch.object(verify, "workers_for", return_value=nullcontext(pool)) as opened:
             with self.assertRaisesRegex(RuntimeError, "rng.battle"):
-                verify.mismatch(self.root, [case], manifest, delta, [clean], [changed], verify.HASH_SEEDS)
+                verify.mismatch(self.root, [case], manifest, delta, [clean], [changed], verify.HASH_SEEDS,
+                                configure=config)
+        self.assertEqual([call.kwargs["configure"] for call in opened.call_args_list], [config] * 2)
         failure = json.loads((self.root / "mismatch.json").read_text(encoding="utf-8"))
         self.assertEqual(failure["replay"], delta)
         for name in ("expected", "actual"):
