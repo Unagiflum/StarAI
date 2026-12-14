@@ -1141,3 +1141,13 @@ paid protection, held shots, turret conflicts, impairment bypass and
 delayed visibility. The projection estimates shot contact from the hull
 centre and the trail from a stationary patch. It cannot know future
 commands, the teleport destination or exact mask contacts.
+
+The control completed 10,000 starts in 554.9 s at 22 workers. The paired
+screen reused all 10,000. Run `python -m work.ppo.fleet_review PANEL.csv
+--full` to check both grids, policy identities, counts, cell weights,
+intervals and exposure. Add `--repeat` to list pairs for fresh seeds.
+Repeat either sign of a resolved pooled change, a clear cell loss or
+an increase in early empty losses with positive lower bound. Also check
+changes of 0.2 harm or more in the same direction against both fixed
+rosters. This last cutoff sets review priority only. Keep every start
+and apply the existing selection rule independently to each matchup.

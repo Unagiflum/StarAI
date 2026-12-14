@@ -18,10 +18,34 @@ from src.training.contracts import (
 from src.training.ppo.rollout import observe
 from tests.test_shield_timing import battle, step
 from tests.test_utwig_decisions import cannon, command
-from work.ppo import coordination as joint, defense_trials, fleet_defense
+from work.ppo import coordination as joint, defense_trials, fleet_defense, fleet_review
 
 
 class PanelTests(unittest.TestCase):
+    def test_recheck_includes_cell_regressions_with_positive_total(self):
+        old, new = [], []
+        for cell in deployment.CELL_ORDER:
+            for seed in range(2):
+                row = deployment.DeploymentResult("Supox", "Supox", "control", seed, cell,
+                                                  0, 0, 1, 1, 100, 99, 90, 9, True)
+                old.append(row)
+                new.append(replace(row, variant="joint", deployment_harm=.8 if cell == "WS" else 2.))
+
+        def summary(rows):
+            from collections import Counter
+
+            stats = defense_trials.panel_row([(r, Counter()) for r in rows], old)
+            return dict(stats, reference="control", seeds=2, schema=15, harm_version=4, seconds=50)
+
+        pair = fleet_review.Pair(summary(old), summary(new))
+        pair.check()
+        self.assertEqual(pair.joint["gate"], "review")
+        self.assertEqual(list(pair.flags()), ["gain", "WS"])
+        self.assertEqual(fleet_review.repeat({("Supox", "Supox", "coded"): pair}), [("Supox", "Supox")])
+        pair.joint["WS_dealt"] = 1
+        with self.assertRaises(ValueError):
+            pair.check()
+
     def test_control_and_candidate_share_starts_but_never_results(self):
         args = SimpleNamespace(profile="low")
         keys = set()
@@ -132,7 +156,7 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(actions(ledger, me), ["A2"])
         self.assertTrue(me.teleport_frame)
 
-    def test_heat_of_battle_cannot_override_unknown_geometry_or_planet(self):
+    def test_unknown_geometry_and_planet_keep_incumbent(self):
         sim, me, _ = approach("Umgah", across=-20, behind=-150)
         obs = observe(sim)
         self.assertNotEqual(joint.Coordinated(me.name).decide(obs), BaselineController(me.name).decide(obs))
