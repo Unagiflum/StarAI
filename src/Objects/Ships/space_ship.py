@@ -165,12 +165,6 @@ class SpaceShip(PlayerObject):
         self.battles_fought += 1
 
     def attach_limpet(self, *, source=None):
-        ship_definition = self._intrinsic_movement_definition()
-        start_thrust_inc = ship_definition.thrust_increment
-        start_max_thrust = ship_definition.max_thrust
-        start_turn_wait = ship_definition.turn_wait
-        start_thrust_wait = ship_definition.thrust_wait
-
         self.limpets_attached += 1
         event_ledger.record_debuff_applied(
             self,
@@ -179,20 +173,24 @@ class SpaceShip(PlayerObject):
             source=source,
         )
 
-        # Calculate new stats based on number of limpets
-        self.turn_wait = min(255, start_turn_wait + self.limpets_attached)
-        self.thrust_wait = min(255, start_thrust_wait + self.limpets_attached)
+        self._apply_active_limpet_penalties()
+        self._attach_limpet_visual()
 
-        if start_thrust_inc > 4:
-            self.thrust_increment = max(4, start_thrust_inc - self.limpets_attached)
+    def _apply_active_limpet_penalties(self):
+        definition = self._intrinsic_movement_definition()
+        count = self.limpets_attached
+        self.turn_wait = min(255, definition.turn_wait + count)
+        self.thrust_wait = min(255, definition.thrust_wait + count)
+        if definition.thrust_increment > 4:
+            self.thrust_increment = max(4, definition.thrust_increment - count)
             self.max_thrust = int(
-                start_max_thrust * self.thrust_increment / start_thrust_inc
+                definition.max_thrust
+                * self.thrust_increment
+                / definition.thrust_increment
             )
         else:
-            self.thrust_increment = start_thrust_inc
-            self.max_thrust = 8
-
-        self._attach_limpet_visual()
+            self.thrust_increment = definition.thrust_increment
+            self.max_thrust = 2 * self.thrust_increment if count else definition.max_thrust
 
     def _new_limpet_visual(self):
         """Return a limpet sprite and random opaque attachment offset."""

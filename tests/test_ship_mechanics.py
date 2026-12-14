@@ -3,16 +3,19 @@
 from dataclasses import replace
 import math
 import unittest
+from unittest.mock import patch
 
 import src.const as const
 from src.Objects.Ships.Earthling.A1.EarthlingA1 import EarthlingA1
 from src.Objects.Ships.registry import create_ability
 from src.toroidal import wrapped_delta
 from src.training.baseline import deployment, threats
+from src.training.baseline.engine import BaselineContext, BaselineMemory
+from src.training.baseline.observation_view import ObservationView
 from src.training.baseline.ship_specs import ship_spec, weapon_spec
 from src.training.baseline.shot_outcomes import ShotTracker
 from src.training.baseline.strategies import STRATEGIES, _melnorme_pulse_bearing
-from tests.test_baseline_strategy import _duel, _rule_context, _seen
+from tests.test_baseline_strategy import _duel, _observation, _rule_context, _seen, _simulation
 from tests.test_shot_outcomes import _A2
 
 
@@ -20,6 +23,39 @@ def stationary_path(frames):
     return threats.fly_move(
         ship_spec("Supox"), (0, 0), frames, lambda _: (0, False, False), planet=None
     )[0]
+
+
+class LimpetTests(unittest.TestCase):
+    def test_repeated_attachment_observation_prediction_and_reset(self):
+        for name, increment in (("Earthling", 3), ("Androsynth", 3), ("Chenjesu", 3), ("Druuge", 2)):
+            with self.subTest(name=name):
+                sim = _simulation(name, "Vux")
+                ship = sim.player1
+                initial = ship.max_thrust, ship.turn_wait, ship.thrust_wait
+                for count in range(1, 4):
+                    ship.attach_limpet()
+                    self.assertEqual(ship.thrust_increment, increment)
+                    self.assertEqual(ship.max_thrust, 2 * increment)
+                    self.assertEqual(ship.turn_wait, initial[1] + count)
+                    self.assertEqual(ship.thrust_wait, initial[2] + count)
+                    ctx = BaselineContext(ship_name=name, view=ObservationView(_observation(sim)), memory=BaselineMemory())
+                    self.assertAlmostEqual(ctx.spec.max_thrust, ship.max_thrust, places=5)
+                    self.assertAlmostEqual(ctx.spec.thrust_increment, increment, places=5)
+                ship.reset_limpets()
+                self.assertEqual((ship.max_thrust, ship.turn_wait, ship.thrust_wait), initial)
+
+    def test_increment_four_and_external_recoil(self):
+        ship = _duel("Druuge", "Vux").player1
+        definition = replace(ship._intrinsic_movement_definition(), thrust_increment=4)
+        with patch.object(ship, "_intrinsic_movement_definition", return_value=definition):
+            ship.attach_limpet()
+            self.assertEqual((ship.thrust_increment, ship.max_thrust), (4, 8))
+        ship.reset_limpets()
+        ship.attach_limpet()
+        ship.perform_action1()
+        ship.update_physics()
+        self.assertAlmostEqual(math.hypot(*ship.velocity), 24)
+        self.assertEqual(ship.max_thrust, 4)
 
 
 class IndependentLaunchTests(unittest.TestCase):

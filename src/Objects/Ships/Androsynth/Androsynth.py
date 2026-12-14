@@ -114,22 +114,6 @@ class Androsynth(SpaceShip):
                 # comet's speed in the inertial form, well past its top speed.
                 self.velocity = [0.0, 0.0]
 
-    def _apply_active_limpet_penalties(self):
-        definition = self._intrinsic_movement_definition()
-        count = self.limpets_attached
-        self.turn_wait = min(255, definition.turn_wait + count)
-        self.thrust_wait = min(255, definition.thrust_wait + count)
-        if definition.thrust_increment > 4:
-            self.thrust_increment = max(4, definition.thrust_increment - count)
-            self.max_thrust = int(
-                definition.max_thrust
-                * self.thrust_increment
-                / definition.thrust_increment
-            )
-        else:
-            self.thrust_increment = definition.thrust_increment
-            self.max_thrust = 8 if count else definition.max_thrust
-
     def _intrinsic_movement_definition(self):
         return SHIP_DEFINITIONS[self.name].forms[self.form]
 

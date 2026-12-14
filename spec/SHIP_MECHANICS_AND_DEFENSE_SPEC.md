@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–4 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–5 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -436,4 +436,16 @@ and outside. Beam, pilot and collision rerun passed 330 tests after
 correcting the satellite ring expectation. The separate form, action
 and beam run passed 79.
 
-Stages 5–15 are pending.
+### 5. VUX limpet penalties
+
+Adopted the vux.c low-increment rule. One display unit is four
+world units. At or below that increment, attachment adds the wait
+penalties and doubles the unchanged increment for the engine limit.
+The previous flat 8 reproduced on all four affected hulls. Repeated
+attachments give 6 on Earthling, base Androsynth and Chenjesu, 4 on
+Druuge and 8 at the threshold. Druuge still recoils by 24. Both
+transformers restore their own form counts through the shared penalty
+method, preserving the higher-increment calculation and reset.
+LimpetTests and form, movement, observation and unit checks passed (82).
+
+Stages 6–15 are pending.

@@ -244,6 +244,12 @@ class AndrosynthTests(unittest.TestCase):
 
         self.ship._activate_form(self.ship.BASE)
         self.assertEqual(self.ship.limpets_attached, 1)
+        self.assertEqual((self.ship.thrust_increment, self.ship.max_thrust), (3, 6))
+        self.ship.reset_limpets()
+        self.assertEqual(self.ship.max_thrust, 24)
+        self.assertTrue(self.ship._try_transform())
+        self.assertEqual(self.ship.limpets_attached, 0)
+        self.assertEqual(self.ship.max_thrust, 60)
 
     def test_blazer_destroys_limpets_and_marines_before_they_attach(self):
         self.assertTrue(self.ship._try_transform())
