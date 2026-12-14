@@ -23,6 +23,7 @@ class KzerZaA2(Ability):
     LAUNCHING = "launching"
     ATTACKING = "attacking"
     RETURNING = "returning"
+    OFF_STATION_WAIT = 2
     COLLIDING_SPECIAL_OBJECTS = {"ChenjesuA2", "OrzA3"}
 
     def __init__(
@@ -76,6 +77,7 @@ class KzerZaA2(Ability):
         # UQM reuses its initial tracking delay as the fighter's initial
         # weapon cooldown, then advances that cooldown every active frame.
         self.weapon_timer = self.launch_time
+        self.off_station_frames = 0
         self.formation_index = formation_index
         self.formation_direction = -1 if formation_direction < 0 else 1
         self.spawned_objects = []
@@ -135,6 +137,7 @@ class KzerZaA2(Ability):
             if target:
                 self.mode = self.ATTACKING
             else:
+                self.off_station_frames = 0
                 self.velocity = [0.0, 0.0]
                 return self._finish_active_frame()
         elif self.expiration_timer < self.one_way_flight:
@@ -146,6 +149,7 @@ class KzerZaA2(Ability):
 
         destination = self._destination(target)
         if destination is None:
+            self.off_station_frames = 0
             self.velocity = [0.0, 0.0]
             return self._finish_active_frame()
 
@@ -154,8 +158,7 @@ class KzerZaA2(Ability):
         else:
             self._move_toward(destination)
 
-        if self.mode == self.ATTACKING and target and self._is_at_position(destination):
-            self._update_weapon(target)
+        self._update_weapon(target, destination)
         return self._finish_active_frame()
 
     def _finish_active_frame(self):
@@ -198,19 +201,53 @@ class KzerZaA2(Ability):
         return self._attack_position(target, side + spread)
 
     def frames_until_laser(self, target):
-        """Earliest shot at the target's current firing station, at full speed.
-
-        A launching fighter attacks once its launch ends: its weapon and its
-        flight wait until then. One heading home never fires again.
-        """
-        if self.mode == self.RETURNING or target is None:
+        """Estimate the next shot assuming stationary ships and full speed."""
+        if (
+            target is None
+            or not target.trackable
+            or not target.currently_alive
+            or target.current_hp <= 0
+            or self.expiration_timer <= 0
+        ):
             return math.inf
         launch = self.launch_timer if self.mode == self.LAUNCHING else 0
-        if self._parent_alive() and self.expiration_timer - launch < self.one_way_flight:
-            return math.inf
+        speed = self.speed * const.SPEED_SCALE
+        if self.mode == self.RETURNING or (
+            self._parent_alive() and self.expiration_timer - launch < self.one_way_flight
+        ):
+            return self._return_shot_delay(target, speed)
+
         dx, dy = wrapped_delta(self.position, self._destination(target))
-        travel = math.hypot(dx, dy) / (self.speed * const.SPEED_SCALE)
-        return launch + max(self.weapon_timer, travel)
+        station = max(self.weapon_timer, math.hypot(dx, dy) / speed)
+        dx, dy = wrapped_delta(self.position, target.position)
+        approach = (math.hypot(dx, dy) - self.laser_range) / speed
+        wait = self.OFF_STATION_WAIT - self.off_station_frames
+        passing = max(self.weapon_timer, approach) + wait
+        return launch + min(station, passing)
+
+    def _return_shot_delay(self, target, speed):
+        if not self._parent_alive():
+            return math.inf
+        px, py = wrapped_delta(self.position, self.parent.position)
+        distance = math.hypot(px, py)
+        if not distance:
+            return math.inf
+        # Intersect the straight route home with the target's range circle.
+        dx, dy = wrapped_delta(self.position, target.position)
+        along = (dx * px + dy * py) / distance
+        lateral = (dx * py - dy * px) / distance
+        if abs(lateral) > self.laser_range:
+            return math.inf
+        half_width = math.sqrt(self.laser_range ** 2 - lateral ** 2)
+        delay = max(self.weapon_timer, math.ceil((along - half_width) / speed))
+        # Each shot follows movement, even when the laser is already ready.
+        step = max(1, delay)
+        if step > self.expiration_timer or step > math.ceil(distance / speed):
+            return math.inf
+        travel = min(step * speed, distance)
+        if not along - half_width <= travel <= along + half_width:
+            return math.inf
+        return delay
 
     def _attack_position(self, target, angle_offset):
         jitter_angle = (
@@ -308,12 +345,25 @@ class KzerZaA2(Ability):
         self.set_hp(0)
         return True
 
-    def _update_weapon(self, target):
-        if self.weapon_timer <= 0:
-            self.spawned_objects.append(KzerZaA2Laser(self, target))
-            if self.laser_sound:
-                self.laser_sound.play()
-            self.weapon_timer = self.weapon_wait
+    def _update_weapon(self, target, destination):
+        if self.weapon_timer > 0 or target is None:
+            self.off_station_frames = 0
+            return
+        dx, dy = wrapped_delta(self.position, target.position)
+        if dx * dx + dy * dy > self.laser_range ** 2 + 1e-6:
+            self.off_station_frames = 0
+            return
+        # Give the formation time to settle, but a turning target can't
+        # indefinitely deny a shot. Returning fighters never break course.
+        if self.mode == self.ATTACKING and not self._is_at_position(destination):
+            if self.off_station_frames < self.OFF_STATION_WAIT:
+                self.off_station_frames += 1
+                return
+        self.off_station_frames = 0
+        self.spawned_objects.append(KzerZaA2Laser(self, target))
+        if self.laser_sound:
+            self.laser_sound.play()
+        self.weapon_timer = self.weapon_wait
 
     def drain_spawned_objects(self):
         result = self.spawned_objects
@@ -325,6 +375,7 @@ class KzerZaA2(Ability):
 
     def on_opponent_lost(self, opponent):
         super().on_opponent_lost(opponent)
+        self.off_station_frames = 0
         if self._parent_alive() and self.mode != self.LAUNCHING:
             self.mode = self.RETURNING
 

@@ -101,7 +101,7 @@ class ObservedObject:
     expires: bool
     remaining_seconds: float
     # For an enemy unit: seconds until it can next board or fire at me, inf
-    # if it can't (heading home, aboard, or not a unit). NaN where the
+    # if it can't (e.g. a marine aboard or heading home). NaN where the
     # observation doesn't say, so comparisons with it are all false.
     unit_attack_seconds: float = math.nan
     # A unit of either side flying back to its ship to be recovered.

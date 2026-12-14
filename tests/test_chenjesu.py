@@ -45,9 +45,10 @@ class ChenjesuTests(unittest.TestCase):
         self.assertEqual(SHIP_DEFINITIONS["Chenjesu"].ship_type, "Broodhome")
         self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA1"].fragment_count, 8)
         self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].mass, 4)
-        self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].avoid_angle, 22.5)
+        self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].avoid_angle, 33.75)
         self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].collision_wait, 6)
         self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].ship_collision_wait, 3)
+        self.assertEqual(ABILITY_DEFINITIONS["ChenjesuA2"].ship_turn_wait, 1)
         self.assertEqual(get_ship_class("Chenjesu").__name__, "Chenjesu")
         self.assertEqual(get_ability_class("ChenjesuA2").__name__, "ChenjesuA2")
 
@@ -182,10 +183,10 @@ class ChenjesuTests(unittest.TestCase):
         target.rotation = 0.0
         ship.opponent = target
         cloud = ChenjesuA2(ship)
-        # Twenty degrees is inside the configured 22.5-degree half-angle.
+        # Thirty degrees is inside the widened forward arc.
         cloud.position = [
-            target.position[0] + math.sin(math.radians(20)) * 500,
-            target.position[1] - math.cos(math.radians(20)) * 500,
+            target.position[0] + math.sin(math.radians(30)) * 500,
+            target.position[1] - math.cos(math.radians(30)) * 500,
         ]
         cloud.rng = SimpleNamespace(uniform=lambda start, end: 0.0)
 
@@ -195,8 +196,10 @@ class ChenjesuTests(unittest.TestCase):
         ) % 360
 
         self.assertAlmostEqual(math.hypot(*base_velocity), cloud.speed)
-        self.assertAlmostEqual(move_angle, 112.5)
+        self.assertAlmostEqual(move_angle, 118.125)
         self.assertEqual(move_angle % const.TURN_ANGLE, 0.0)
+        target.rotation = 350.0  # 40 degrees off the bow, so close directly.
+        self.assertAlmostEqual(cloud._target_move_angle(target), 208.125)
 
     def test_a2_equal_avoidance_choice_uses_persistent_instance_direction(self):
         ship = self.make_ship()
@@ -251,7 +254,14 @@ class ChenjesuTests(unittest.TestCase):
         self.assertGreater(target.velocity[0], 0.0)
         self.assertEqual(cloud.collision_wait_timer, 6)
         self.assertEqual(target.thrust_timer, const.cooldown_frames(3))
-        self.assertEqual(target.turn_timer, const.cooldown_frames(3))
+        self.assertEqual(target.turn_timer, const.cooldown_frames(1))
+
+    def test_a2_contact_preserves_longer_control_delays(self):
+        cloud = ChenjesuA2(self.make_ship())
+        target = self.make_ship(player=2)
+        target.thrust_timer, target.turn_timer = 8, 5
+        cloud._delay_ship_controls(target)
+        self.assertEqual((target.thrust_timer, target.turn_timer), (8, 5))
 
     def test_a2_takes_projectile_damage_and_kills_projectile(self):
         ship = self.make_ship()

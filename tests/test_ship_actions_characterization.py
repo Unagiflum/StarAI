@@ -1073,6 +1073,79 @@ class ShipActionCharacterizationTests(unittest.TestCase):
         self.assertEqual(sprite.get_size(), ship.sprites[ship.heading].get_size())
         self.assertGreaterEqual(ship.fade_timer, 0)
 
+    def ready_fighter(self):
+        carrier = create_ship("KzerZa", 1)
+        target = create_ship("Earthling", 2)
+        carrier.initialize_in_battle([3000, 2000], 0)
+        target.initialize_in_battle([2000, 2000], 0)
+        carrier.opponent = target
+        fighter = create_ability("KzerZaA2", carrier)
+        fighter.mode = fighter.ATTACKING
+        fighter.position = [2000.0, 2150.0]
+        fighter.weapon_timer = 0
+        return fighter, target
+
+    def test_kzerza_fires_on_third_ready_tick_while_still_seeking_flank(self):
+        fighter, target = self.ready_fighter()
+        for ticks_left in (2, 1, 0):
+            self.assertEqual(fighter.frames_until_laser(target), ticks_left)
+            fighter.update()
+            self.assertFalse(fighter._is_at_position(fighter._destination(target)))
+            self.assertEqual(len(fighter.drain_spawned_objects()), int(ticks_left == 0))
+        self.assertEqual(fighter.weapon_timer, 8)
+        self.assertEqual(fighter.off_station_frames, 0)
+        for _ in range(7):
+            fighter.update()
+            self.assertEqual(fighter.drain_spawned_objects(), [])
+        fighter.update()
+        self.assertEqual(len(fighter.drain_spawned_objects()), 1)
+
+    def test_kzerza_fires_immediately_on_station_at_full_range(self):
+        fighter, target = self.ready_fighter()
+        fighter.jitter_dist_toggle = False
+        fighter.position = fighter._destination(target)
+        with mock.patch.object(fighter.rng, "random", return_value=1.0):
+            fighter.update()
+        self.assertAlmostEqual(math.hypot(*wrapped_delta(fighter.position, target.position)), 176)
+        self.assertEqual(len(fighter.drain_spawned_objects()), 1)
+
+    def test_kzerza_losing_range_or_target_restarts_the_wait(self):
+        for reason in ("range", "cloak", "cooldown"):
+            with self.subTest(reason=reason):
+                fighter, target = self.ready_fighter()
+                fighter.update()
+                self.assertEqual(fighter.off_station_frames, 1)
+                if reason == "range":
+                    fighter.position = [1000.0, 2000.0]
+                elif reason == "cloak":
+                    target.trackable = False
+                else:
+                    fighter.weapon_timer = 2
+                fighter.update()
+                self.assertEqual(fighter.off_station_frames, 0)
+                self.assertEqual(fighter.drain_spawned_objects(), [])
+
+    def test_kzerza_fires_on_return_without_diverting_or_losing_recovery(self):
+        fighter, target = self.ready_fighter()
+        fighter.expiration_timer = fighter.one_way_flight - 1
+        fighter.position = [1800.0, 2000.0]
+        carrier = fighter.parent
+        carrier.current_hp -= 1
+        for tick in range(1, 10):
+            fighter.update()
+            self.assertTrue(fighter.can_recover_with_parent())
+            self.assertEqual(fighter.position, [1800.0 + tick * 32, 2000.0])
+            shots = fighter.drain_spawned_objects()
+            self.assertEqual(len(shots), int(tick in (1, 9)))
+            if shots:
+                self.assertIs(shots[0].aim_target, target)
+        while fighter.position != carrier.position and fighter.currently_alive:
+            fighter.update()
+        self.assertEqual(fighter.drain_spawned_objects(), [])
+        fighter.recover_with_parent()
+        self.assertEqual(carrier.current_hp, carrier.max_hp)
+        self.assertFalse(fighter.currently_alive)
+
     def test_kzerza_fighter_cooldown_advances_while_repositioning(self):
         carrier = create_ship("KzerZa", 1)
         target = create_ship("Earthling", 2)

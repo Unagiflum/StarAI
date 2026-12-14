@@ -37,6 +37,7 @@ class ChenjesuA2(Ability):
         self.avoid_angle = definition.avoid_angle
         self.collision_wait = definition.collision_wait or 0
         self.ship_collision_wait = definition.ship_collision_wait or 0
+        self.ship_turn_wait = definition.ship_turn_wait or 0
         self.collision_wait_timer = 0
         self.steering_tie_direction = self.rng.choice((-1, 1))
         self.launch_frames_remaining = 1
@@ -220,9 +221,8 @@ class ChenjesuA2(Ability):
             self.collision_wait_timer = timer + collision_wait
 
     def _delay_ship_controls(self, ship):
-        delay = const.cooldown_frames(self.ship_collision_wait)
-        ship.thrust_timer = max(ship.thrust_timer, delay)
-        ship.turn_timer = max(ship.turn_timer, delay)
+        ship.thrust_timer = max(ship.thrust_timer, const.cooldown_frames(self.ship_collision_wait))
+        ship.turn_timer = max(ship.turn_timer, const.cooldown_frames(self.ship_turn_wait))
 
     def _advance_with_current_velocity(self):
         self.position[0] = (

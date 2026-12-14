@@ -331,20 +331,64 @@ class OrzAbilityTests(unittest.TestCase):
         self.assertEqual(self.ship.current_hp, self.ship.max_hp - 1)
         self.assertIn(marine, self.ship.active_marines)
 
-    def test_a3_starts_stationary_and_tracks_on_its_first_update(self):
+    def test_aligned_a3_starts_stationary_and_accelerates_every_tick(self):
         enemy = create_ship("Earthling", 2)
-        enemy.initialize_in_battle([700, 500], 0)
+        enemy.initialize_in_battle([1500, 500], 0)
         self.ship.opponent = enemy
+        self.ship.initialize_in_battle([500, 500], 48)
 
         marine, _ = self.ship.perform_action3()
 
         self.assertEqual(marine.mode, OrzA3.OUTBOUND)
+        self.assertEqual(marine.rotation, 90)
         self.assertEqual(marine.velocity, [0.0, 0.0])
+        for speed in (8, 16, 24, 32, 32):
+            marine.update()
+            self.assertAlmostEqual(math.hypot(*marine.velocity), speed)
+
+    def test_a3_coasts_during_a_reversal_then_thrusts(self):
+        enemy = create_ship("Earthling", 2)
+        enemy.initialize_in_battle([1500, 500], 0)
+        self.ship.opponent = enemy
+        marine = OrzA3(self.ship)
+        marine.position = [500.0, 500.0]
+        marine.rotation = 270.0
+        marine.velocity = [-8.0, 0.0]
+        marine.steering_tie_direction = 1
+        for tick in range(1, 9):
+            marine.update()
+            self.assertEqual(marine.rotation, (270 + tick * 22.5) % 360)
+            self.assertEqual(marine.velocity, [-8.0, 0.0])
+            self.assertEqual(marine.position[0], 500 - 8 * tick * const.SPEED_SCALE)
+            self.assertEqual(marine.drain_spawned_objects(), [])
         marine.update()
-        self.assertAlmostEqual(
-            math.hypot(*marine.velocity),
-            marine.thrust_increment,
-        )
+        self.assertAlmostEqual(marine.velocity[0], 0)
+
+    def test_a3_can_thrust_within_half_a_turn_step(self):
+        for rotation, speed in ((348.75, 8), (16.875, 0)):
+            with self.subTest(rotation=rotation):
+                marine = OrzA3(self.ship)
+                marine.rotation = rotation
+                marine._steer(0, -1)
+                marine.update_physics()
+                self.assertEqual(marine.rotation, 0)
+                self.assertEqual(marine.velocity[1], -speed)
+
+    def test_a3_leads_both_ships_across_the_arena_seam(self):
+        enemy = create_ship("Earthling", 2)
+        enemy.initialize_in_battle([100, 500], 0)
+        enemy.velocity = [0.0, -20.0]
+        self.ship.opponent = enemy
+        marine = OrzA3(self.ship)
+        marine.position = [const.ARENA_SIZE - 95, 500.0]
+        self.assertEqual(marine._flight_destination(enemy), (100, 440))
+        self.ship.position = [const.ARENA_SIZE - 1, 500.0]
+        self.ship.velocity = [10.0, 16.0]
+        marine.opponent = None
+        with mock.patch.object(marine, "_steer") as steer:
+            marine.update()
+        self.assertTrue(marine.is_returning)
+        steer.assert_called_once_with(104.0, 16.0)
 
     def test_a3_boards_after_immediate_crew_kill_and_registers_hud_icon(self):
         enemy = create_ship("Earthling", 2)
@@ -440,8 +484,12 @@ class OrzAbilityTests(unittest.TestCase):
 
         marine.rng = mock.Mock()
         marine.rng.randrange.return_value = 144
-        marine.boarding_timer = 1
+        for _ in range(11):
+            marine.update()
+        marine.rng.randrange.assert_not_called()
         marine.update()
+        marine.rng.randrange.assert_called_once_with(256)
+        self.assertEqual(marine.boarding_timer, 12)
         self.assertEqual(enemy.current_hp, enemy.max_hp - 1)
 
         marine.rng.randrange.return_value = 16
@@ -593,7 +641,8 @@ class OrzAbilityTests(unittest.TestCase):
         enemy.initialize_in_battle([700, 500], 0)
         self.ship.opponent = enemy
         marine, _ = self.ship.perform_action3()
-        marine.mode = OrzA3.OUTBOUND
+        marine.rotation = 90
+        marine.position = [500.0, 500.0]
 
         marine.update()
         markers = marine.drain_spawned_objects()
@@ -612,14 +661,17 @@ class OrzAbilityTests(unittest.TestCase):
             marine,
             "predict_planet_collision",
             return_value=None,
-        ) as predict_planet_collision:
+        ) as predict_planet_collision, mock.patch.object(
+            self.ship, "predict_marine_target_trajectory", return_value=()
+        ) as forecast:
             marine.update()
+            forecast.assert_not_called()
+            predict_planet_collision.assert_called_once_with(frames=45, margin=marine.size[1])
+            predict_planet_collision.return_value = 15
+            marine.update()
+            forecast.assert_called_once_with(enemy, 45)
 
         self.assertEqual(marine.planet_look_ahead, 45)
-        predict_planet_collision.assert_called_once_with(
-            frames=45,
-            margin=marine.size[1],
-        )
 
     def test_headless_a3_accelerates_without_emitting_thrust_markers(self):
         enemy = create_ship("Earthling", 2)
@@ -627,7 +679,8 @@ class OrzAbilityTests(unittest.TestCase):
         self.ship.opponent = enemy
         self.ship.visual_effects_enabled = False
         marine, _ = self.ship.perform_action3()
-        marine.mode = OrzA3.OUTBOUND
+        marine.rotation = 90
+        marine.position = [500.0, 500.0]
 
         marine.update()
 
@@ -803,6 +856,7 @@ class OrzAbilityTests(unittest.TestCase):
         marine.velocity = [10.0, 0.0]
         marine.planet = SimpleNamespace(position=[600.0, 500.0])
 
+        marine.rotation = 90
         marine.steering_tie_direction = 1
         marine._apply_avoidance_thrust()
         positive_rotation = marine.rotation
@@ -810,12 +864,14 @@ class OrzAbilityTests(unittest.TestCase):
         marine.position = [500.0, 500.0]
         marine.velocity = [10.0, 0.0]
         marine.thrust_timer = 0
+        marine.rotation = 90
         marine.steering_tie_direction = -1
         marine._apply_avoidance_thrust()
         negative_rotation = marine.rotation
 
-        self.assertEqual(positive_rotation, 0.0)
-        self.assertEqual(negative_rotation, 180.0)
+        self.assertEqual(positive_rotation, 67.5)
+        self.assertEqual(negative_rotation, 112.5)
+        self.assertEqual(marine.velocity, [10.0, 0.0])
 
     def test_a3_bounces_without_boarding_an_active_shield(self):
         enemy = create_ship("Yehat", 2)

@@ -522,8 +522,10 @@ class BaselineContext:
         return not self.enemy_block.trackable
 
     def imminent(self, obj: ObservedObject, seconds: float) -> bool:
-        """Whether ``obj`` will touch me within ``seconds`` plus one decision."""
+        """Whether a contact or passing shot is due within the decision window."""
 
+        if obj.heading_home and self.enemy_name == "KzerZa":
+            return obj.unit_attack_seconds <= seconds + self.span_frames / const.FPS
         window = float(seconds) * const.FPS + self.span_frames
         # Leave room to slide across the incoming path before it arrives.
         hull = max(50.0, self.spec.shot_reach) if self.ship_name == "Supox" else self.spec.shot_reach
@@ -570,7 +572,7 @@ class BaselineContext:
                     continue
                 if obj.unit_attack_seconds <= seconds + self.span_frames / const.FPS:
                     if self.enemy_name == "KzerZa":
-                        # The fighter can reach its firing station in time.
+                        # The fighter can fire in time, even on a return pass.
                         return True
                     if self.enemy_name == "Chmmr" and obj.distance <= SATELLITE_LASER_RANGE:
                         return True

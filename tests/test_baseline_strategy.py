@@ -2149,6 +2149,17 @@ class ShipRuleTests(unittest.TestCase):
         self.assertFalse(blasts(0.0, 3.0))
         self.assertFalse(blasts(90.0, 2.0))
 
+    def test_shofixti_counts_only_an_imminent_return_shot_as_fatal(self):
+        fighter = _seen(0.0, 100.0, group="enemy_non_a1")
+        for delay, fatal in ((0.0, True), (1.0, False), (math.inf, False)):
+            with self.subTest(delay=delay):
+                returning = dataclasses.replace(fighter, heading_home=True, unit_attack_seconds=delay)
+                ctx = self._shofixti(
+                    _seen(0.0, 500.0), enemy_name="KzerZa", enemy_crew=42.0,
+                    crew=1.0, enemy_objects=(returning,),
+                )
+                self.assertEqual(bool(ctx.plan.a2), fatal)
+
     def test_shofixti_backs_off_until_its_battery_is_full(self):
         memory = BaselineMemory()
         enemy = _seen(0.0, 2000.0, closing=5.0)
@@ -2664,6 +2675,9 @@ class ShipRuleTests(unittest.TestCase):
             return bool(context.plan.a1)
 
         self.assertTrue(fires("KzerZa", ahead))
+        returning = dataclasses.replace(ahead, heading_home=True, unit_attack_seconds=0.4)
+        self.assertTrue(fires("KzerZa", returning))
+        self.assertFalse(fires("KzerZa", dataclasses.replace(returning, unit_attack_seconds=math.inf)))
         self.assertTrue(fires("Vux", ahead))
         self.assertFalse(fires("KzerZa", ahead, behind))
         self.assertFalse(fires("KzerZa", opening))

@@ -945,15 +945,16 @@ the pilots saw neither.
 
 ### D15. Shields and units heading home
 
-Decided 2026-12-12.
+Decided 2026-12-12. Revised 2026-12-13 for the
+[deployed unit changes](BATTLE_AND_TRAINING_REVIEW_SPEC.md#deployed-units-2026-12-13).
 
 The coded Utwig and Yehat raised their shields against anything about to
 touch them. The shields stop only damage, so that wasted battery on Vux
 limpets (`VuxA2.handle_ship_contact` attaches one to any ship, as UQM's
 `limpet_collision` does), Melnorme confusion and Chenjesu Dogi, and on Orz
 marines and Kzer-Za fighters that could no longer board or fire. A marine
-heading home collides only with its own Orz, and a fighter heading home
-never fires, but the observation showed them like any other: a pilot saw
+heading home collides only with its own Orz. A fighter heading home
+originally never fired. The observation showed them like any other. A pilot saw
 one frame of each unit's motion, its own or the enemy's, and the coded Orz
 guessed which of its marines were heading home from how they flew.
 
@@ -964,10 +965,10 @@ guessed which of its marines were heading home from how they flew.
     drop the shield could have stopped can be told from one it couldn't;
   - for each of the 8 enemy objects outside weapon 1, *when it can next
     attack*: (frames + 1) / FPS until an Orz marine can board (0 frames
-    while it launches or flies out), a Kzer-Za fighter can fire from its
-    station at full speed (a launching one once its launch ends), or a
-    Chmmr satellite's laser is ready, and 0 for an object that can't
-    (heading home, aboard, or not such a unit);
+    while it launches or flies out), a Kzer-Za fighter can fire (including
+    an off-station or return shot), or a Chmmr satellite's laser is ready.
+    Zero for an object with no predicted attack, including a returning
+    or boarded marine.
   - for each of those 8 and each of the viewer's own 5, *heading home*:
     1 for an Orz marine or Kzer-Za fighter flying back to its ship to be
     recovered (`can_recover_with_parent`).
@@ -987,13 +988,13 @@ guessed which of its marines were heading home from how they flew.
     the Chmmr can afford a shot;
   - the Orz reads which of its marines are heading home from the input
     (the HARM_REWARD_AND_CHMMR_BASELINE_SPEC's notes from play, item 7);
-  - dodging (rule 1), the Druuge's recoil escape, the Thraddash's
-    pursuers and the Shofixti's count of fighter lasers leave out units
-    heading home.
+  - dodging, shields, recoil escape and the Shofixti's laser count
+    distinguish a possible return shot from a harmless trip home.
+    A returning fighter is no longer pursuing the viewer.
 - Review follow-up (2026-12-12). The general dodge rule gives Melnorme
   confusion a positive weight on all ships, since it can remove steering
   for 400 frames. Both evasion and defensive actions exclude an Orz marine
-  already aboard and units heading home. The Utwig can keep a paid shield
+  already aboard or heading home. The Utwig can keep a paid shield
   up at zero energy and absorb a hit before its next renewal. Earthling
   point defense checks laser eligibility, remaining pulses before impact
   or expiry, and whether a surviving hit still weakens the target. A
@@ -1001,6 +1002,12 @@ guessed which of its marines were heading home from how they flew.
 - The coded Kzer-Za still counts fighters heading home toward the eight it
   keeps out; whether to stop counting them, as the Orz does its marines, is
   for a screen to say.
+- Return fire restores UQM's passing shots. Keep the recovery flag
+  independent of the attack delay. Estimate a returning fighter's window
+  along the route to its parent, bounded by cooldown and remaining life.
+  Apply the same rule outside the nearest slots. D16's counts still
+  describe flight modes. The schema, slot order and perception delay stay
+  unchanged so existing pilots remain playable.
 
 ### D16. Readiness, protection and omitted threats (2026-12-12)
 

@@ -239,7 +239,6 @@ class AbilityDefinition(_DefinitionMapping):
     planet_look_ahead: int | None = None
     fade_duration: int | None = None
     max_marines: int | None = None
-    spiral_distance: float | None = None
     retraction_frames: int | None = None
     advancing_frames: int | None = None
     retracting_frames: int | None = None
@@ -272,6 +271,7 @@ class AbilityDefinition(_DefinitionMapping):
     avoid_angle: float | None = None
     collision_wait: int | None = None
     ship_collision_wait: int | None = None
+    ship_turn_wait: int | None = None
     base_speed: float | None = None
     silhouette_count: int | None = None
     silhouette_colors: tuple[tuple[int, int, int, int], ...] | None = None
@@ -346,7 +346,6 @@ class AbilityDefinition(_DefinitionMapping):
         "planet_look_ahead": "planet_look_ahead",
         "fade_duration": "fade_duration",
         "max_marines": "max_marines",
-        "spiral_distance": "spiral_distance",
         "retraction_frames": "retraction_frames",
         "advancing_frames": "advancing_frames",
         "retracting_frames": "retracting_frames",
@@ -379,6 +378,7 @@ class AbilityDefinition(_DefinitionMapping):
         "avoid_angle": "avoid_angle",
         "collision_wait": "collision_wait",
         "ship_collision_wait": "ship_collision_wait",
+        "ship_turn_wait": "ship_turn_wait",
         "base_speed": "base_speed",
         "silhouette_count": "silhouette_count",
         "silhouette_colors": "silhouette_colors",
@@ -794,7 +794,6 @@ def parse_ability_definition(name, data):
         "planet_look_ahead",
         "fade_duration",
         "max_marines",
-        "spiral_distance",
         "retraction_frames",
         "advancing_frames",
         "retracting_frames",
@@ -824,6 +823,7 @@ def parse_ability_definition(name, data):
         "avoid_angle",
         "collision_wait",
         "ship_collision_wait",
+        "ship_turn_wait",
         "base_speed",
         "silhouette_count",
         "silhouette_colors",
@@ -910,7 +910,6 @@ def parse_ability_definition(name, data):
         "planet_look_ahead": ("planet_look_ahead", int),
         "fade_duration": ("fade_duration", int),
         "max_marines": ("max_marines", int),
-        "spiral_distance": ("spiral_distance", float),
         "retraction_frames": ("retraction_frames", int),
         "advancing_frames": ("advancing_frames", int),
         "retracting_frames": ("retracting_frames", int),
@@ -940,6 +939,7 @@ def parse_ability_definition(name, data):
         "avoid_angle": ("avoid_angle", float),
         "collision_wait": ("collision_wait", int),
         "ship_collision_wait": ("ship_collision_wait", int),
+        "ship_turn_wait": ("ship_turn_wait", int),
         "base_speed": ("base_speed", float),
         "silhouette_count": ("silhouette_count", int),
         "anim_length": ("anim_length", int),
@@ -1019,6 +1019,7 @@ def parse_ability_definition(name, data):
         "avoid_angle",
         "collision_wait",
         "ship_collision_wait",
+        "ship_turn_wait",
         "anim_length",
         "stroke_width",
     ):

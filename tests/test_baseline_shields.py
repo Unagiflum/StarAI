@@ -85,7 +85,7 @@ class CodedShieldTests(unittest.TestCase):
             self.assertFalse(self.shields())
             self.assertFalse(self.ship.plan_action2().valid)
 
-    def test_arilou_ignores_boarded_marines_and_returning_fighters(self):
+    def test_arilou_ignores_boarded_marines_and_harmless_returning_fighters(self):
         for enemy, ability, mode in (("Orz", "OrzA3", "boarded"), ("KzerZa", "KzerZaA2", "returning")):
             self.fight("Arilou", enemy)
             self.add(ability).mode = mode
@@ -140,7 +140,7 @@ class CodedShieldTests(unittest.TestCase):
                     self.assertTrue(self.shields())
                     self.assertFalse(self.shields())
 
-    def test_fighter_must_be_close_to_firing_on_its_attack_run(self):
+    def test_shields_require_an_imminent_fighter_shot_on_attack_or_return(self):
         for defender in ("Utwig", "Yehat"):
             with self.subTest(defender=defender):
                 self.fight(defender, "KzerZa")
@@ -152,6 +152,9 @@ class CodedShieldTests(unittest.TestCase):
                 fighter.weapon_timer = 0
                 self.assertTrue(self.shields())
                 fighter.mode = fighter.RETURNING
+                fighter.position = [2900.0, 3000.0]
+                self.assertTrue(self.shields())
+                fighter.position = [3170.0, 3000.0]
                 self.assertFalse(self.shields())
                 fighter.mode = fighter.ATTACKING
                 fighter.position = self.enemy.position.copy()

@@ -13,7 +13,7 @@ import math
 from typing import Callable
 
 import src.const as const
-from src.training.baseline.threats import SHIELD_BYPASSING_PROJECTILES, enemy_weapon_for
+from src.training.baseline.threats import SHIELD_BYPASSING_PROJECTILES, enemy_weapon_for, inactive_unit
 from src.training.baseline.engine import (
     APPROACH_ANGLE_OFFSET,
     AVOID_ANGLE_OFFSET,
@@ -530,7 +530,7 @@ def druuge(ctx: BaselineContext) -> None:
         [
             danger
             for danger in ctx.view.objects("enemy_non_a1")
-            if danger.distance < DRUUGE_ESCAPE_RANGE and not danger.heading_home
+            if danger.distance < DRUUGE_ESCAPE_RANGE and not inactive_unit(danger, ctx.enemy_name)
         ]
         if ctx.enemy_name in DRUUGE_ESCAPE_DANGER_SHIPS
         else []
@@ -1070,7 +1070,11 @@ def _instant_hit_damage(ctx: BaselineContext) -> float:
         escorts = sum(
             1
             for item in ctx.view.objects("enemy_non_a1")
-            if item.distance <= reach and not item.heading_home
+            if item.distance <= reach and (
+                not item.heading_home or (
+                    name == "KzerZa" and item.unit_attack_seconds <= ctx.span_frames / const.FPS
+                )
+            )
         )
         total += float(definition.damage[0]) * escorts
     return total
@@ -2599,7 +2603,7 @@ def _druuge_recoil_escape(
     dangers = [
         danger
         for danger in ctx.view.objects("enemy_non_a1")
-        if danger.distance < DRUUGE_ESCAPE_RANGE and not danger.heading_home
+        if danger.distance < DRUUGE_ESCAPE_RANGE and not inactive_unit(danger, ctx.enemy_name)
     ]
     enemy = ctx.enemy
     if hull and enemy is not None and enemy.distance < DRUUGE_ESCAPE_HULL_RANGE:

@@ -8,7 +8,6 @@ from src.collision_capabilities import (
     ProjectileContactPolicy,
     SameTypeContactPolicy,
 )
-from src.Objects.object import ThrustMarker
 from src.Objects.Ships.ability import Ability, SPECIAL_OBJECT_AREA_IMMUNITIES
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.toroidal import wrapped_delta
@@ -28,7 +27,9 @@ class OrzA3(Ability):
         if ABILITY_DEFINITIONS["OrzA3"].max_marines is not None
         else 8
     )
-    BOARDING_WAIT = const.cooldown_frames(12)
+    TURN_STEP = 22.5
+    THRUST_TOLERANCE = TURN_STEP / 2
+    BOARDING_WAIT = 12
     DEATH_ROLL_LIMIT = 16
     KILL_ROLL_LIMIT = 144
     SHIELD_BOUNCE_FRAMES = 5
@@ -67,22 +68,13 @@ class OrzA3(Ability):
         self.boarding_timer = self.BOARDING_WAIT
         self.shield_bounce_timer = 0
 
-        ability_def = ABILITY_DEFINITIONS["OrzA3"]
-        self.spiral_distance = (
-            ability_def.spiral_distance
-            if ability_def.spiral_distance is not None
-            else 500
-        )
         self.max_thrust = (
             ability_def.max_thrust if ability_def.max_thrust else self.speed
         )
         self.thrust_increment = (
             ability_def.thrust_increment if ability_def.thrust_increment else 8
         )
-        self.thrust_wait = ability_def.thrust_wait if ability_def.thrust_wait else 1
-        self.look_ahead = (
-            ability_def.look_ahead if ability_def.look_ahead is not None else 15
-        )
+        self.thrust_wait = ability_def.thrust_wait or 0
         self.planet_look_ahead = (
             ability_def.planet_look_ahead
             if ability_def.planet_look_ahead is not None
@@ -176,12 +168,8 @@ class OrzA3(Ability):
             return True
 
         target = self._live_trackable_opponent() if self.mode == self.OUTBOUND else None
-        target_trajectory = (
-            self.parent.predict_marine_target_trajectory(target, self.look_ahead)
-            if target is not None
-            else ()
-        )
-        destination = self._flight_destination(target, target_trajectory)
+        if target is None and self.mode == self.OUTBOUND:
+            self._begin_return()
 
         avoid = False
 
@@ -208,8 +196,9 @@ class OrzA3(Ability):
 
         if avoid:
             self._apply_avoidance_thrust()
-        elif destination is not None:
-            self._move_toward(destination)
+        elif target is not None or self._parent_alive():
+            destination = self._flight_destination(target if target is not None else self.parent)
+            self._steer(*wrapped_delta(self.position, destination))
         else:
             self.velocity = [0.0, 0.0]
 
@@ -244,96 +233,42 @@ class OrzA3(Ability):
                 self._leave_ship()
         return self.currently_alive
 
-    def _flight_destination(self, target, target_trajectory):
-        if self.mode == self.OUTBOUND:
-            if target is not None:
-                intercept_frame = self.predict_target_interception(
-                    target,
-                    frames=self.look_ahead,
-                    target_trajectory=target_trajectory,
-                )
+    def _flight_destination(self, unit):
+        # UQM's WORLD_TO_TURN lead, for boarding and for recovery.
+        distance = math.hypot(*wrapped_delta(self.position, unit.position))
+        lead = max(1, int(distance / 64)) * const.SPEED_SCALE
+        return (
+            (unit.position[0] + unit.velocity[0] * lead) % const.ARENA_SIZE,
+            (unit.position[1] + unit.velocity[1] * lead) % const.ARENA_SIZE,
+        )
 
-                if intercept_frame is None or intercept_frame >= self.look_ahead:
-                    if len(target_trajectory) > 0:
-                        return list(target_trajectory[-1])
-                    return target.position
-                else:
-                    if intercept_frame < len(target_trajectory):
-                        return list(target_trajectory[intercept_frame])
-                    elif len(target_trajectory) > 0:
-                        return list(target_trajectory[-1])
-                    return target.position
-            self._begin_return()
-        return self.parent.position if self._parent_alive() else None
-
-    def _move_toward(self, destination):
-        dx, dy = wrapped_delta(self.position, destination)
-        distance = math.hypot(dx, dy)
-        if distance <= 0:
+    def _steer(self, dx, dy):
+        if dx == dy == 0:
+            return
+        step = const.TURN_ANGLE
+        desired = round(math.degrees(math.atan2(dx, -dy)) / step) * step % 360
+        delta = (desired - self.rotation + 180) % 360 - 180
+        # A turn uses this tick. Coasting preserves momentum and gravity.
+        if abs(delta) > self.THRUST_TOLERANCE:
+            if delta == -180:
+                delta = self.steering_tie_direction * 180
+            turn = max(-self.TURN_STEP, min(delta, self.TURN_STEP))
+            self.rotation = (self.rotation + turn) % 360
             return
 
-        desired_angle = math.degrees(math.atan2(dx / distance, -dy / distance)) % 360
-        angle_step = 360 / const.SHIP_DIRECTIONS
-        self.rotation = round(desired_angle / angle_step) * angle_step % 360
-
-        speed = math.hypot(self.velocity[0], self.velocity[1])
-        if speed > 0:
-            current_heading = (
-                math.degrees(math.atan2(self.velocity[0], -self.velocity[1])) % 360
-            )
-        else:
-            current_heading = self.rotation
-
-        if speed > 0 and distance <= self.spiral_distance:
-            min_diff_to_90 = min(
-                abs(abs((k * angle_step - current_heading + 180) % 360 - 180) - 90)
-                for k in range(const.SHIP_DIRECTIONS)
-            )
-            current_diff_to_90 = abs(
-                abs((self.rotation - current_heading + 180) % 360 - 180) - 90
-            )
-
-            if math.isclose(current_diff_to_90, min_diff_to_90, abs_tol=1e-5):
-                anti_heading = (current_heading + 180) % 360
-                adj1 = (self.rotation + angle_step) % 360
-                adj2 = (self.rotation - angle_step) % 360
-
-                diff1 = abs((adj1 - anti_heading + 180) % 360 - 180)
-                diff2 = abs((adj2 - anti_heading + 180) % 360 - 180)
-
-                if math.isclose(diff1, diff2):
-                    self.rotation = (
-                        adj1 if self.steering_tie_direction > 0 else adj2
-                    )
-                elif diff1 < diff2:
-                    self.rotation = adj1
-                else:
-                    self.rotation = adj2
-
-        in_gravity = False
-        if self.planet:
-            p_dx, p_dy = wrapped_delta(self.position, self.planet.position)
-            in_gravity = math.hypot(p_dx, p_dy) < const.GRAVITY_RANGE
-
-        top_speed = const.SPEED_LIMIT if in_gravity else self.max_thrust
-        angle_diff = abs((current_heading - desired_angle + 180) % 360 - 180)
-        threshold = 180 / const.SHIP_DIRECTIONS
-
-        if angle_diff <= threshold and speed >= top_speed - 0.001:
-            return
-
-        if self.thrust_timer <= 0:
-            marker = self.apply_thrust(
-                self.max_thrust,
-                self.thrust_increment,
-                0,
-                self._thrust_markers_enabled(),
-            )
-            if marker:
-                self.spawned_objects.append(marker)
-            self.thrust_timer = self.thrust_wait
-        else:
+        self.rotation = desired
+        if self.thrust_timer > 0:
             self.thrust_timer -= 1
+            return
+        marker = self.apply_thrust(
+            self.max_thrust,
+            self.thrust_increment,
+            0,
+            self._thrust_markers_enabled(),
+        )
+        if marker:
+            self.spawned_objects.append(marker)
+        self.thrust_timer = self.thrust_wait
 
     def predict_target_interception(
         self,
@@ -439,42 +374,10 @@ class OrzA3(Ability):
                     thrust_dir_x = vy / speed
                     thrust_dir_y = -vx / speed
 
-            desired_angle = math.degrees(math.atan2(thrust_dir_x, -thrust_dir_y)) % 360
-            angle_step = 360 / const.SHIP_DIRECTIONS
-            self.rotation = round(desired_angle / angle_step) * angle_step % 360
-            if self.thrust_timer <= 0:
-                marker = self.apply_thrust(
-                    self.max_thrust,
-                    self.thrust_increment,
-                    0,
-                    self._thrust_markers_enabled(),
-                )
-                if marker:
-                    self.spawned_objects.append(marker)
-                self.thrust_timer = self.thrust_wait
-            else:
-                self.thrust_timer -= 1
+            self._steer(thrust_dir_x, thrust_dir_y)
 
     def _thrust_markers_enabled(self):
         return bool(getattr(self.parent, "visual_effects_enabled", True))
-
-    def _coast(self):
-        self.position[0] = (
-            self.position[0] + self.velocity[0] * const.SPEED_SCALE
-        ) % const.ARENA_SIZE
-        self.position[1] = (
-            self.position[1] + self.velocity[1] * const.SPEED_SCALE
-        ) % const.ARENA_SIZE
-
-    def _spawn_thrust_marker(self):
-        angle = math.radians(self.rotation)
-        offset = self.size[1] / 2 + 6
-        self.spawned_objects.append(
-            ThrustMarker(
-                self.position[0] - math.sin(angle) * offset,
-                self.position[1] + math.cos(angle) * offset,
-            )
-        )
 
     def drain_spawned_objects(self):
         result = self.spawned_objects

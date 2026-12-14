@@ -721,10 +721,10 @@ def _consider_omitted_attack(values, observed, viewer, position, velocity, rotat
     """Keep the earliest off-slot laser or predicted coasting contact.
 
     Shots and marines use circular bounds and the current wrapped path.
-    A fighter may fire remotely, so use its time to reach firing position.
+    A fighter may fire remotely, even during recovery.
     """
     obj = observed.obj
-    if getattr(obj, "mode", None) in ("returning", "boarded"):
+    if observed.name != "KzerZaA2" and getattr(obj, "mode", None) in ("returning", "boarded"):
         return
     dx, dy = wrapped_delta(position, observed.position)
     if observed.name in ("KzerZaA2", "ChmmrSatellite"):
@@ -771,8 +771,7 @@ def _unit_attack_delay(observed, viewer):
 
 
 def _heading_home(obj) -> float:
-    """1 for a launched unit flying back to its ship to be recovered (an
-    Orz marine or a Kzer-Za fighter), which can attack nothing on the way."""
+    """Recovery is independent of whether a fighter can fire on the way."""
 
     recover = getattr(obj, "can_recover_with_parent", None)
     return _flag(callable(recover) and recover())

@@ -164,7 +164,8 @@
         "drain": 10,
         "collision_wait": 6,
         "ship_collision_wait": 3,
-        "avoid_angle": 22.5,
+        "ship_turn_wait": 1,
+        "avoid_angle": 33.75,
         "mass": 4
     },
     "ChmmrA1": {
@@ -953,7 +954,7 @@
         "thrust_increment": 8,
         "thrust_wait": 0,
         "launch_time": 0,
-        "turn_wait": 1,
+        "turn_wait": 0,
         "inertia": true,
         "omnidirectional": true,
         "file_path": "Objects/Ships/Orz/A3/",
@@ -962,10 +963,8 @@
         "damage_asteroids": false,
         "damage_projectiles": false,
         "collide_fighters": false,
-        "look_ahead": 15,
         "planet_look_ahead": 45,
         "max_marines": 8,
-        "spiral_distance": 500,
         "gun_locations": [
             [
                 71,

@@ -4,6 +4,30 @@ The user approved implementing the findings of the December 12 review in
 tested commits. This plan supplements the PPO and Harm specs. Record each
 completed step and verification here. Leave packaging to its own schedule.
 
+## Deployed units, 2026-12-13
+
+The requested follow-up changes battle mechanics and the interpretation
+of unit readiness in [PPO D15](PPO_TRAINING_SPEC.md#d15-shields-and-units-heading-home).
+It supersedes the earlier no-mechanics-change scope for these units.
+Keep carrier cleanup, crew accounting, pilot compatibility and scoring.
+
+- A turning enemy could indefinitely deny a Kzer-Za fighter its station.
+  Keep current formations and 171–176 distance. Fire immediately on
+  station. After two consecutive ready ticks in range off station, fire
+  on the third. Reset the wait on losing range or target. Fire when ready
+  in range on the way home without diverting. Keep the launch delay,
+  eight-tick laser cooldown, 176 range, damage, lifetime and recovery.
+- An Orz marine turns its thrust direction up to 22.5° per tick and
+  coasts until within 11.25° of the desired heading. Preserve inertia.
+  Allow aligned thrust every tick. Use UQM's linear lead of at least
+  one tick, otherwise whole distance divided by 64, outbound and home.
+  Reserve trajectory simulation for a predicted planet encounter within
+  45 ticks. This reduces pursuit cost while preserving planet avoidance.
+  Roll every 12 unpaused ticks aboard to match UQM's countdown.
+- A Chenjesu DOGI avoids the forward 33.75° on either side to approximate
+  UQM's rounded headings. Separate turn and thrust interruption on contact
+  (one and three ticks). Keep its own six-tick recovery.
+
 ## Steps
 
 1. Count one kill per life. At carrier death settle the crew still away
@@ -113,3 +137,59 @@ All eight verdicts were ties. Each interval includes zero. The choice
 to keep the fixes rests on the reproducible control and scoring errors.
 This sample covers the listed matchups only. It cannot establish a
 roster-wide improvement.
+
+### Deployed unit results, 2026-12-13
+
+Implemented the three changes above, including the pilot rules in PPO D15.
+All 1,887 source tests passed with dummy SDL video and audio using
+`.venv\Scripts\python.exe -B -m unittest discover -s tests`.
+No packaging or pilot retraining was performed.
+
+Regression tests cover firing while moving, loss of readiness, cooldown,
+recovery, pilot perception and defense, marine turning, lead, thrust and
+boarding, and DOGI approach and contact. A separate check compared the
+estimated return shot with stepping through 12,000 random straight routes
+with stationary ships, varying initial cooldown and remaining life. All
+agreed. The estimate uses the carrier center. Ship movement, an earlier
+hull contact and planet detours can still change the actual window.
+
+Compared the source at `43d89d90` with these changes using
+`src.training.baseline.arena.run_match`, default coded pilots on both
+sides, 720 frames with respawns, all 25 opponents and all four strong
+and weak starting combinations. Seeds were 291–296 for Kzer-Za and
+291–292 for the other two ships. These are paired fights. The last
+column uses `arena.paired_difference` for the change in mean score.
+
+| Ship | Pairs | Mean harm dealt, before → after | Mean harm taken, before → after | Score change and 95% interval |
+|---|---:|---:|---:|---:|
+| Kzer-Za | 600 | 1.4656 → 1.4635 | 0.7982 → 0.7721 | +0.021 [−0.058, +0.100] |
+| Orz | 200 | 1.3291 → 1.3773 | 1.4385 → 1.3988 | +0.052 [−0.082, +0.187] |
+| Chenjesu | 200 | 1.3323 → 1.4183 | 0.9831 → 1.0287 | +0.028 [−0.142, +0.199] |
+
+Excluding mirror matches so only one side has fighters, the Kzer-Za
+fired 4,526 fighter lasers over 576 fights, up from 3,907. Actual crew
+damage rose from 2,144 to 2,397 (+11.8%). The paired mean gain per
+fight was 0.439 [0.152, 0.726]. Of the 2,397 damage, 1,847 came from
+station, 489 from maneuvering and 61 from return fire. Earlier shots can
+replace later ones. None of the three ships showed a clear overall score
+change in this sample.
+
+A separate run of the same 600 Kzer-Za starts disabled return fire
+and its pilot estimate while retaining the other changes. Enabling
+return fire changed at least one of the recorded battle outcomes in
+39 fights. Mean score changed by −0.004 [−0.024, +0.016]. In the 576
+non-mirror fights, laser damage rose from 2,365 to 2,397. Most of the
+measured increase came from allowing fire during maneuvering. Keep
+return fire for UQM fidelity. Its separate effect on score is uncertain.
+
+For eight headless marines tracking a target moving at 16 units per
+tick, the median time for their updates together fell from 0.137 to
+0.044 ms per tick in open pursuit, 0.276 to 0.107 ms at close range
+and 0.291 to 0.188 ms with a planet in the path. Each median used seven
+timing samples of ten 40-tick runs on this machine. These measurements
+exclude other battle work and rendering.
+
+The pilot pays a small extra cost to estimate eight fighter shots.
+For a stationary target on the route home, eight return estimates took
+about 9.8 µs together, up from 0.5 µs for the previous unconditional
+answer. Eight attack estimates took about 27 µs, up from 25 µs.

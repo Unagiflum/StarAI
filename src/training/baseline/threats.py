@@ -165,10 +165,13 @@ def enemy_weapon_for(enemy_name: str | None, group: str, enemy_form: str) -> Wea
 
 
 def inactive_unit(obj: ObservedObject, enemy_name: str | None) -> bool:
-    """A returning unit cannot attack, and a boarded marine moves with us."""
-    return obj.heading_home or (
-        enemy_name == "Orz" and obj.group == "enemy_non_a1" and math.isinf(obj.unit_attack_seconds)
-    )
+    """Exclude boarded marines and units with no shot on the way home."""
+    if obj.heading_home:
+        return not (
+            enemy_name == "KzerZa" and obj.group == "enemy_non_a1"
+            and math.isfinite(obj.unit_attack_seconds)
+        )
+    return enemy_name == "Orz" and obj.group == "enemy_non_a1" and math.isinf(obj.unit_attack_seconds)
 
 
 def threat_tracks(
@@ -196,7 +199,9 @@ def threat_tracks(
             weight += 1.0
         if weight <= 0.0:
             continue
-        homing = weapon is not None and (weapon.tracking or name in _CHASING_ABILITIES)
+        homing = not obj.heading_home and weapon is not None and (
+            weapon.tracking or name in _CHASING_ABILITIES
+        )
         life = obj.remaining_seconds * const.FPS if obj.expires else math.inf
         tracks.append(
             ThreatTrack(

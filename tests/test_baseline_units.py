@@ -69,6 +69,11 @@ class UnitsHeadingHomeTests(unittest.TestCase):
         self.assertAlmostEqual(seen["context.omitted_attack_delay"],
                                (1 + fighter.frames_until_laser(self.ship)) / const.FPS)
         self.assertGreater(seen["context.omitted_attack_delay"], 0)
+        fighter.mode = fighter.RETURNING
+        fighter.position = [2500.0, 3000.0]
+        self.assertAlmostEqual(fields()["context.omitted_attack_delay"], 12 / const.FPS)
+        fighter.position = [3500.0, 3000.0]
+        self.assertEqual(fields()["context.omitted_attack_delay"], 0)
 
     def test_held_charge_is_only_visible_after_delay_and_until_release(self):
         self.fight("Utwig", "Melnorme")
@@ -122,16 +127,43 @@ class UnitsHeadingHomeTests(unittest.TestCase):
             tracks = threat_tracks(objects, (0.0, 0.0), enemy_name=ship, enemy_form="")
             self.assertEqual(bool(tracks), danger)
 
-    def test_dodging_ignores_units_heading_home(self):
+    def test_dodging_ignores_harmless_units_heading_home(self):
         for ship, ability, active in (("Orz", "OrzA3", "outbound"), ("KzerZa", "KzerZaA2", "attacking")):
             with self.subTest(ability=ability):
                 self.fight("Spathi", ship)
                 self.add(self.enemy, ability, active)
-                self.add(self.enemy, ability, "returning", position=(2700.0, 3000.0))
+                self.add(self.enemy, ability, "returning", position=(3300.0, 3000.0))
                 units = self.view().objects("enemy_non_a1")
                 self.assertEqual(len(units), 2)
                 tracks = threat_tracks(units, (0.0, 0.0), enemy_name=ship, enemy_form="")
                 self.assertEqual([track.source.heading_home for track in tracks], [False])
+
+    def test_dodging_tracks_a_return_shot_without_predicting_pursuit(self):
+        self.fight("Spathi", "KzerZa")
+        fighter = self.add(self.enemy, "KzerZaA2", "returning", position=(2700.0, 3000.0))
+        fighter.weapon_timer = 7
+        units = self.view().objects("enemy_non_a1")
+        (track,) = threat_tracks(units, (0.0, 0.0), enemy_name="KzerZa", enemy_form="")
+        self.assertTrue(track.source.heading_home)
+        self.assertAlmostEqual(track.source.unit_attack_seconds, 7 / const.FPS)
+        self.assertEqual(track.turn_period, 0)
+
+    def test_return_shot_requires_a_ready_tick_before_expiry_or_recovery(self):
+        self.fight("Spathi", "KzerZa")
+        fighter = self.add(self.enemy, "KzerZaA2", "returning", position=(2700.0, 3000.0))
+        fighter.weapon_timer = 0
+        self.assertEqual(fighter.frames_until_laser(self.ship), 4)
+        fighter.expiration_timer = 3
+        self.assertEqual(fighter.frames_until_laser(self.ship), math.inf)
+        fighter.expiration_timer = 124
+        self.enemy.position = [2800.0, 3000.0]
+        self.assertEqual(fighter.frames_until_laser(self.ship), math.inf)
+        self.enemy.position = [3050.0, 3000.0]
+        fighter.weapon_timer = 12
+        self.assertEqual(fighter.frames_until_laser(self.ship), math.inf)
+        fighter.weapon_timer = 0
+        self.enemy.position = [2700.0, 5000.0]
+        self.assertEqual(fighter.frames_until_laser(self.ship), math.inf)
 
     def test_a_launching_fighter_attacks_once_its_launch_ends(self):
         self.fight("Spathi", "KzerZa")
@@ -143,6 +175,7 @@ class UnitsHeadingHomeTests(unittest.TestCase):
         (unit,) = self.view().objects("enemy_non_a1")
         self.assertAlmostEqual(unit.unit_attack_seconds, 14 / const.FPS)
         fighter.mode = fighter.RETURNING
+        fighter.position = [3100.0, 3000.0]
         self.assertEqual(fighter.frames_until_laser(self.ship), math.inf)
         (unit,) = self.view().objects("enemy_non_a1")
         self.assertEqual(unit.unit_attack_seconds, math.inf)
