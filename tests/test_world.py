@@ -22,7 +22,8 @@ from src.Objects.object import Object, ThrustMarker
 from src.Objects.Space.space_obj import Asteroid, Planet, Star
 from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.space_ship import SpaceShip
-from src.collision_capabilities import CollisionCapabilities, CollisionRole
+from src.collision_capabilities import AreaDamageCapabilities, CollisionCapabilities, CollisionRole
+from src.training import event_ledger
 
 
 class WorldCharacterizationTests(unittest.TestCase):
@@ -263,6 +264,118 @@ class WorldCharacterizationTests(unittest.TestCase):
 
         self.assertNotIn(id(star), snapshot.spatial_categories)
         self.assertIn(id(ship), snapshot.spatial_categories)
+
+    def test_held_snapshots_keep_roles_order_and_duplicates_after_mutation(self):
+        first = self.ability("projectile")
+        other = self.ability("projectile")
+        for obj in (first, other):
+            obj.collision_capabilities = CollisionCapabilities(CollisionRole.PROJECTILE)
+        world = World([first, other, first])
+        held = world.frame_snapshot()
+        other.collision_capabilities = CollisionCapabilities(CollisionRole.AREA)
+        other.type = "area"
+        other.area_damage_capabilities = AreaDamageCapabilities(emits=True)
+        other.area_damage_pending = True
+        world.remove(first)
+        current = world.collision_snapshot()
+        pending = world.frame_snapshot(include_tracking=False, include_collision=False)
+
+        self.assertEqual(held.objects, [first, other, first])
+        self.assertEqual(held.tracked_objects, held.objects)
+        self.assertEqual(held.colliding_projectiles, held.objects)
+        self.assertEqual(list(held.spatial_categories), [id(first), id(other)])
+        for categories in held.spatial_categories.values():
+            self.assertIsInstance(categories, frozenset)
+            self.assertEqual(categories, {"projectiles", "area_targets", "laser_targets"})
+        self.assertEqual(current.objects, [other, first])
+        self.assertEqual(current.tracked_objects, [])
+        self.assertEqual(current.spatial_categories[id(other)], {"laser_targets"})
+        self.assertEqual(current.pending_area_damage, [other])
+        self.assertEqual(pending.area_abilities, [other])
+        self.assertEqual(pending.pending_area_damage, [])
+        self.assertEqual(pending.spatial_categories, {})
+        current.objects.clear()
+        current.spatial_categories.clear()
+        current.colliding_projectiles.clear()
+        self.assertEqual(world.objects, [other, first])
+        self.assertEqual(held.colliding_projectiles, [first, other, first])
+        self.assertEqual(len(held.spatial_categories), 2)
+
+    def test_update_excludes_by_identity_and_keeps_repeated_occurrences(self):
+        class EqualDouble:
+            def __eq__(self, other):
+                return True
+
+        active, excluded = EqualDouble(), EqualDouble()
+        dead = SpaceShip.__new__(SpaceShip)
+        dead.current_hp = 0
+        active.update = mock.Mock(return_value=True)
+        excluded.update = dead.update = mock.Mock()
+        world = World([active, excluded, dead, active, excluded])
+        world.update_objects(iter([excluded]))
+        self.assertEqual(active.update.call_count, 2)
+        excluded.update.assert_not_called()
+        self.assertEqual(len(world.objects), 5)
+
+    def test_update_spawns_collide_this_tick_without_being_updated(self):
+        parent = self.ability("special_object")
+        child = self.ability("projectile")
+        child.position, child.previous_position = [2, 3], [0, 0]
+        child.update = mock.Mock()
+        parent.update = lambda: False
+        parent.drain_spawned_objects = lambda: iter([child])
+        world = World([parent])
+        ledger = event_ledger.BattleEventLedger()
+        world.set_training_event_ledger(ledger)
+        ledger.current_frame = world.frame_id = 71
+        tracking = world.frame_snapshot(include_collision=False)
+        world.update_objects(frame_snapshot=tracking)
+        collision = world.collision_snapshot()
+
+        self.assertEqual(tracking.tracked_projectiles, [parent])
+        self.assertEqual(collision.objects, [child])
+        self.assertEqual(collision.colliding_projectiles, [child])
+        child.update.assert_not_called()
+        self.assertEqual(child.world_entry_frame, 71)
+        self.assertEqual(child.previous_position, [2, 3])
+        self.assertIsNot(child.previous_position, child.position)
+        self.assertIs(event_ledger.ledger_for(child), ledger)
+        self.assertEqual([(e.frame_id, e.event_type, e.obj, e.removal_reason) for e in ledger.events], [
+            (71, event_ledger.EVENT_OBJECT_REMOVED, parent, "natural_expiration"),
+            (71, event_ledger.EVENT_OBJECT_SPAWNED, child, None),
+        ])
+
+    def test_cleanup_before_and_after_finalizers_preserves_ledger_and_list(self):
+        expired = self.ability("laser", alive=False)
+        destroyed = self.ability("projectile")
+        survivor = self.ability("special_object")
+        child = self.ability("projectile")
+        expired.finalize_collision_frame = mock.Mock()
+        child.finalize_collision_frame = mock.Mock()
+        objects = [expired, survivor, expired, destroyed]
+        world = World(objects)
+        ledger = event_ledger.BattleEventLedger()
+        world.set_training_event_ledger(ledger)
+        world.frame_id = 9
+
+        def finalize():
+            self.assertEqual(objects, [survivor, destroyed])
+            destroyed.currently_alive = False
+            destroyed.current_hp = 0
+
+        destroyed.finalize_collision_frame = finalize
+        destroyed.drain_spawned_objects = lambda: [child]
+        world.finalize_collision_frame()
+        self.assertIs(world.objects, objects)
+        self.assertEqual(objects, [survivor, child])
+        self.assertEqual(child.world_entry_frame, 9)
+        expired.finalize_collision_frame.assert_not_called()
+        child.finalize_collision_frame.assert_not_called()
+        self.assertEqual([(e.obj, e.event_type, e.destroyed) for e in ledger.events], [
+            (expired, event_ledger.EVENT_OBJECT_REMOVED, False),
+            (destroyed, event_ledger.EVENT_OBJECT_REMOVED, True),
+            (child, event_ledger.EVENT_OBJECT_SPAWNED, None),
+        ])
 
     def test_battle_initialization_keeps_stars_out_of_world_objects(self):
         class Ship:

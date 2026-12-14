@@ -150,6 +150,22 @@ class GeometryRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Stale masks"):
                     native.imports(build, True, kernel)
 
+    def test_world_variants_share_implementation_and_check_role_and_ledger_sources(self):
+        kernel = native.WORLD
+        build, info, binary = self.build_fixture(kernel)
+        pure = pickle.loads(pickle.dumps(native.world_python()))
+        compiled = pickle.loads(pickle.dumps(native.imports(build, True, kernel)))
+        self.assertEqual(compiled.paths[kernel.name], binary)
+        self.assertEqual(pure.hashes[kernel.name], info["rebuilds"]["clean"]["sources"]["world_methods.py"])
+        self.assertEqual(compiled.hashes[kernel.reference], pure.hashes[kernel.reference])
+        for field in ("roles", "ledger"):
+            with patch.dict(info["toolchain"], {field: "changed"}):
+                row = info["rebuilds"]["clean"]
+                row["key"] = native.cache_key(info["toolchain"], row["sources"])
+                write_json(build / "manifest.json", info)
+                with self.assertRaisesRegex(ValueError, "Stale world"):
+                    native.imports(build, True, kernel)
+
     def test_sweep_build_requires_matching_exact_and_wrapped_geometry(self):
         kernel = native.SWEEPS
         build, info, binary = self.build_fixture(kernel)
@@ -209,6 +225,18 @@ class GeometryRunnerTests(unittest.TestCase):
 
 
 # Additional checks only in a process explicitly configured by the private runner.
+if native.WORLD.name in sys.modules:
+    class PrivateWorldTests(unittest.TestCase):
+        def test_world_class_and_fingerprint_use_selected_methods(self):
+            from src.Battle.world import World
+            from src.training.ppo import identity
+
+            module = sys.modules[native.WORLD.name]
+            for name in native.WORLD.bindings:
+                self.assertIs(getattr(World, name), getattr(module, name))
+            self.assertEqual(identity._overrides()[native.WORLD.name], Path(module.__file__))
+
+
 if native.SWEEPS.name in sys.modules:
     class NativeSweepTests(unittest.TestCase):
         def test_geometry_and_response_use_the_same_kernel(self):

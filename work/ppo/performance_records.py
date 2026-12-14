@@ -70,7 +70,7 @@ def sources(run):
     diff = git("diff", "--binary", "HEAD")
     (run / "changes.diff").write_bytes(diff)
     files = sorted(Path(__file__).parent.glob("performance_*.py"))
-    for pattern in ("*.pyx", "*.pxi"):
+    for pattern in ("*.pyx", "*.pxi", "*.py"):
         files.extend(sorted(Path(__file__).with_name("_native").glob(pattern)))
     files.extend(Path(__file__).with_name(name + ".py") for name in ("training_performance", "probe_environment"))
     files.extend((ROOT / "src").rglob("*.py"))
@@ -125,6 +125,7 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         precision={"cython-geometry": "float64 wrapped geometry",
                    "cython-masks": "float64 swept bounds, uint64 cell masks",
                    "cython-sweeps": "float64 swept overlap samples",
+                   "cython-world": "typed world bookkeeping, Python arithmetic",
                    "cython-slots": "float64 observation slots"}.get(args.backend, "Python")
                   + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},

@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 17](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping).
+**Next chat** — Implement [training performance phase 18](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -29,8 +29,8 @@ optimization does not require another chat to undo.
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Measured, rejected | [Precision, error, timing and decision changes](TRAINING_PERFORMANCE_PRECISION.md) |
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Measured, rejected | [Typed masks, ordered contacts and full batch costs](TRAINING_PERFORMANCE_MASKS.md) |
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Measured, rejected | [Swept contacts, impact and fight comparisons](TRAINING_PERFORMANCE_SWEEPS.md) |
-| 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Ready | World lifetime and allocation results |
-| 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Planned | Coded prediction and copy costs |
+| 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Inconclusive | [World lifetime, allocations and batch timings](TRAINING_PERFORMANCE_WORLD.md) |
+| 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Ready | Coded prediction and copy costs |
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Planned | Original and residual simulation costs |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Planned | Worker scaling and cancellation |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Planned | Transfer cost and memory bounds |
@@ -1266,4 +1266,40 @@ spawns. Start with a fresh Python control.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p17-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 17 — Reduce world bookkeeping
+
+2026-12-14 · Started clean at `2c072242`. Kept the current Python
+World, PPO version 4 and game key `549571831a086b11`. The [world
+report](TRAINING_PERFORMANCE_WORLD.md) has the profile split, fixed
+costs, allocation probes, paired timings, commands and manifest hashes.
+
+- Compared immutable category reuse and less work on empty exclusions,
+  spawns and cleanup in Python and in a private typed build of the same
+  three methods. The early and late snapshots remain separate.
+  At 22 objects, collision snapshot peak allocation fell from 7,976
+  to 3,356 bytes in both candidates. All fixed groups matched.
+- Three Quick pairs saved 1.21% in Python and 2.75% with Cython.
+  Five Mixed Yehat pairs saved **0.37%** (95% interval −1.12 to
+  +5.15%) and **0.13%** (−0.13 to +3.66%) respectively. The Python
+  result was inconclusive. The typed build also fell short of the 5%
+  toolchain guide. Neither was adopted.
+- All Quick, trained-copy, 300-job and 236 verification records
+  matched across implementations, including pause and retry.
+  Passed 615 targeted tests on each pinned installation and 616
+  with each candidate, plus the four earlier binding suites.
+  All 217 protected files retained names, sizes and modification times.
+  No production changes, packaging or rollback needed.
+
+**Next** — Implement training performance phase 18. Start with
+`p15-serial/functions.json`. The 12 jobs recorded 12,603 calls each to
+`threat_path` and `first_contact` (0.713 and 0.160 exclusive seconds),
+plus 391,847 calls to `flight.step` (0.453 s). Freeze observations
+and proposed moves before comparing Python and typed predictions.
+Preserve move-dependent homing paths and the existing reuse of
+straight paths. Start a fresh control from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p18-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

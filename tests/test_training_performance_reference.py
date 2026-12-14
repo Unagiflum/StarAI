@@ -19,6 +19,7 @@ from work.ppo import performance_numbers as numbers
 from work.ppo import performance_profile as profile
 from work.ppo import performance_records as records
 from work.ppo import performance_stages as stages
+from work.ppo import performance_world as worlds
 
 
 class ReferenceTests(unittest.TestCase):
@@ -57,6 +58,30 @@ class ReferenceTests(unittest.TestCase):
             masks.validate(dict(rows, masks=[dict(actual, ordered_pairs="changed")]))
         with self.assertRaisesRegex(RuntimeError, "Brute-force"):
             masks.validate(dict(rows, brute=[dict(brute, contacts=[["unexpected"]])]))
+
+    def test_world_classification_keeps_order_and_reads_capabilities_each_pass(self):
+        from work.ppo._native import world_methods
+
+        world = worlds.scene(22)
+        first = world.objects[8]
+        world.add(first)
+        before = world.collision_snapshot()
+        self.assertEqual(before.colliding_projectiles.count(first), 2)
+        encoded = worlds.describe(before)
+        self.assertEqual(encoded["colliding_projectiles"][0], encoded["colliding_projectiles"][-1])
+        index = encoded["colliding_projectiles"][0]
+        self.assertIn((index, ["area_targets", "laser_targets", "projectiles"]), encoded["spatial_categories"])
+        first.can_collide = False
+        for tracking in (True, False):
+            for collision in (True, False):
+                flags = dict(include_tracking=tracking, include_collision=collision)
+                frame = world_methods.frame_snapshot(world, **flags)
+                self.assertEqual(frame, world.frame_snapshot(**flags))
+                self.assertEqual(frame.objects, world.objects)
+                self.assertNotIn(first, frame.colliding_projectiles)
+                self.assertEqual(frame.tracked_projectiles.count(first), 2 if tracking else 0)
+                self.assertEqual(id(first) in frame.spatial_categories, collision)
+        self.assertEqual(before.colliding_projectiles.count(first), 2)
 
     def test_numeric_trace_preserves_mutable_values_and_missing_attributes(self):
         from src.training import observation

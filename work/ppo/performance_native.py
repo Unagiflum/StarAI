@@ -61,7 +61,9 @@ SLOTS = Kernel("slots", "src.training.observation", bindings=("_write_object_slo
 PRECISION = Kernel("precision", "src.training.observation", headers=())
 MASKS = Kernel("masks", "src.Battle.collisions", bindings=("_PhysicalCellMasks", "_dispatch_masked_pairs"))
 SWEEPS = Kernel("sweeps", "src.Battle.collision_geometry", bindings=("swept_overlap_positions",))
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS)}
+WORLD = Kernel("world", "src.Battle.world", headers=("world_methods.py",),
+               bindings=("frame_snapshot", "update_objects", "remove_dead_collision_objects"))
+KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS, WORLD)}
 
 
 def toolchain(kernel):
@@ -101,6 +103,9 @@ def dependencies(kernel):
                     geometry=digest(cython.SOURCES[GEOMETRY.reference]))
     if kernel == SWEEPS:
         deps.update(geometry=digest(GEOMETRY.reference_path))
+    if kernel == WORLD:
+        deps.update(roles=digest(cython.ROOT / "src/collision_capabilities.py"),
+                    ledger=digest(cython.ROOT / "src/training/event_ledger.py"))
     return deps
 
 
@@ -173,9 +178,17 @@ class NativeImports(cython.Imports):
                 raise RuntimeError(f"Game identified before {kernel.label} selection")
             overrides = identity._overrides
             identity._overrides = lambda: {**overrides(), kernel.name: self.paths[kernel.name]}
+            reference = sys.modules[kernel.reference]
+            owner = reference.World if kernel == WORLD else reference
             for name, function in bindings.items():
-                setattr(sys.modules[kernel.reference], name, function)
+                setattr(owner, name, function)
             return
+
+
+def world_python():
+    """Load the very same methods as Python without requiring a compiler."""
+    paths = {WORLD.reference: WORLD.reference_path, WORLD.name: NATIVE / "world_methods.py"}
+    return NativeImports(paths, {name: digest(path) for name, path in paths.items()})
 
 
 def imports(root, native, kernel=GEOMETRY):

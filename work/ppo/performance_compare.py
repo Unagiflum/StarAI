@@ -64,7 +64,7 @@ def check_copy(profile, pool, directory, frozen):
 
 
 def arm(root, args, name, configure):
-    args.backend = "python" if name == "python" or args.observation else "cython-" + name
+    args.backend = "python" if name in ("python", "reuse") or args.observation else "cython-" + name
     validate = partial(check_copy, args.profile) if args.panel == "quick" else None
     with patch.object(tempfile, "tempdir", str(root)):
         replay = runner.benchmark(root, args, configure=configure, validate=validate)
@@ -115,14 +115,19 @@ def collect(root, args):
 def compare(root, args):
     variants = ["python", *args.variants]
     label, private = runner.kernel_build(args)
-    if args.observation:
+    if args.world_python:
+        from work.ppo import performance_native
+
+        configs = {"python": cython.Imports({}, {}), "reuse": performance_native.world_python()}
+    elif args.observation:
         configs = {name: observation_config(root / f"source-{name}", path)
                    for name, path in zip(variants, args.observation, strict=True)}
     elif private:
         from work.ppo import performance_native
 
         kernel = performance_native.KERNELS[label]
-        configs = {name: performance_native.imports(private, name == kernel.label, kernel)
+        configs = {name: (performance_native.world_python() if name == "reuse"
+                          else performance_native.imports(private, name == kernel.label, kernel))
                    for name in variants}
     else:
         configs = {name: cython.imports(args.build, name) for name in variants}
@@ -180,7 +185,11 @@ def main():
     if not args.build and args.variants:
         parser.error("--variants requires --build")
     args.variants = args.variants or variants
-    if not args.build:
+    if args.world_python:
+        args.variants = ["reuse"]
+    elif args.world:
+        args.variants = ["reuse", "world"]
+    elif not args.build:
         args.variants = ["candidate" if args.observation else runner.kernel_build(args)[0]]
     quick = args.panel == "quick"
     args.ship = None if quick else "Yehat"
