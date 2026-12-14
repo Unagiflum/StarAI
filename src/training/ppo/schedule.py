@@ -50,7 +50,7 @@ SCHEDULE_FILE_NAME = "pilot_training.json"
 LOG_FILE_NAME = "pilot_training.log"
 # Schedules from before runs (version 1) keep their ships and settings; their
 # place in the old rotation means nothing now.
-SCHEDULE_VERSION = 2
+SCHEDULE_VERSION = 3
 # A turn trains a ship this many iterations: about 10 minutes on most ships,
 # longer on slow ones. Every turn ends with a check against the baseline, so
 # short turns cost more checks (spec D7).
@@ -183,6 +183,8 @@ class Schedule:
     seconds: Mapping[str, float] = field(default_factory=dict)
     exploiter_seconds: float = 0.0
     exploiter_iterations: int = 0
+    # Retain an older paused run for display and Clear Schedule only.
+    version: int = SCHEDULE_VERSION
 
     # ----- the run --------------------------------------------------------
 
@@ -254,6 +256,7 @@ class Schedule:
 
         return replace(
             self,
+            version=SCHEDULE_VERSION,
             starts={ship: max(0, int(iterations.get(ship, 0))) for ship in self.ships},
             finished=False, round=0, next_index=0, current=None,
             phases=0, phase=False, exploiter_index=0, exploiter_iteration=0,
@@ -474,7 +477,6 @@ class Schedule:
         data["starts"] = dict(self.starts)
         data["seconds"] = dict(self.seconds)
         data["pace"] = self.pace.to_json()
-        data["version"] = SCHEDULE_VERSION
         return data
 
     @classmethod
@@ -524,11 +526,13 @@ class Schedule:
             pace=PaceRule.from_json(data.get("pace")),
             fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
         )
-        if data.get("version") != SCHEDULE_VERSION:
+        version = data.get("version", 1)
+        if not isinstance(version, int) or version < 2:
             return settings
         current = data.get("current")
         return replace(
             settings,
+            version=version,
             starts=per_ship("starts", int),
             finished=bool(data.get("finished", False)),
             round=max(0, number("round", int)),

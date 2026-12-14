@@ -675,10 +675,15 @@ How these are built (`src/training/ppo/league.py`):
     30.
 - A turn ends with a snapshot, so by the round that reaches 30 every ship's
   main pilot has 30 iterations and a version in the pool.
-- An exploiter flies fights of its own: its seeds start at 1,000,000, a
-  thousand apart for each exploiter, past every main pilot's. It used to
-  share its main pilot's seeds, so its first iterations replayed the main
-  pilot's first fights.
+- An exploiter flies fights of its own. From phase 6 the next pool
+  insertion number assigns a block of a thousand seeds starting at
+  1,000,000. The 30 iterations use the first 300 positions. An endless
+  main run reaching iteration 90,000 skips those reserved positions in
+  every block. The run start, phase, ship and block identify the learner
+  even if paused before its first save. A saved exploiter keeps that
+  identity when a later run continues it. Sequence numbers also give
+  pool versions their score keys and panel order, so the clock cannot
+  change the opponents or merge two same-second saves.
 - Exploiters wait until every scheduled ship's main pilot has 30 iterations
   and a version in the pool, three rounds in at 10 per turn. (Decided
   2026-12-05: an exploiter hunts the other ships' pilots. In the first round
@@ -1193,6 +1198,14 @@ numerical settings in D7 and D12 check identity before enabling variants.
 Never use scores from incompatible configurations to choose, promote
 or release pilots. See the
 [phase record](TRAINING_PERFORMANCE_PROGRESS.md) for what has landed.
+
+Phase 6 uses PPO state and schedule version 3. Copy initialization and
+row selection, critic initialization and each update's permutation have
+separate seeded streams (`ppo-v1`). Resume requires the same learner
+device, Torch build, thread count and seed recipe, including GPU model
+and cuBLAS workspace on CUDA. Older active schedules, learner states and
+timestamp-based pools lack this replay information. Refuse them before
+continuing training and leave the playable pilot loader unchanged.
 
 ## Suggestions (not decided)
 

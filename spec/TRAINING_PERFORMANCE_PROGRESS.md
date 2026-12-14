@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 6](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable).
+**Next chat** — Implement [training performance phase 7](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -18,8 +18,8 @@ optimization does not require another chat to undo.
 | 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Complete | [CPU install and E1](#phase-3--upgrade-the-cpu-environment) |
 | 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Complete | [CUDA install and E1](#phase-4--upgrade-the-cuda-and-development-environment) |
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Complete | [Repeatable fights and mismatch diagnostics](#phase-5--build-the-deterministic-fight-replay-checks) |
-| 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Ready | Repeatable updates and resume on each device |
-| 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Planned | Profiled Python control R and ranked costs |
+| 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Complete | [CPU and CUDA replay and costs](#phase-6--make-learning-and-resume-repeatable) |
+| 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Ready | Profiled Python control R and ranked costs |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Planned | Per-module Cython results and build costs |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Planned | Best simple Python control |
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Planned | Typed delta benchmark and isolated build command |
@@ -538,3 +538,182 @@ and `.\.venv-cpuai\Scripts\python.exe -m unittest test_ppo_training test_ppo_lea
 Trace copy initialization, learner RNG, optimizer saves, opponent scoring
 and exploiter identity before changing training. Reliable fight retries
 alone provide no evidence for CPU or CUDA learner resume.
+
+## Phase 6 — Make learning and resume repeatable
+
+2026-12-14 · Started clean at `a36322e1`. Phase 5 changed only the
+diagnostics. The starting production code matched E1 at `099b7410`. Kept the
+[phase 4 installations](TRAINING_PERFORMANCE_SETUP.md) and Python backend.
+No fleet training, packaging or changes to live pilots or schedules.
+
+### Training changes
+
+- `src/training/ppo/learner.py` and `trainer.py` derive `ppo-v1`
+  streams for the copy network and row draws per round, critic
+  initialization and the permutation generator per update. Linear
+  layers initialize on CPU with its generator restored afterwards.
+  The policy, teacher, critic, both Adam states and the learner seed
+  survive reconstruction. The D8 draw routine, score updates and
+  PPO hyperparameters are unchanged.
+- `league.py` assigns the next pool insertion number under D7's
+  single writer. A per-pool counter survives evictions and individual
+  hull deletion. It orders the panel halves, separates same-second
+  snapshots and replaces timestamps in score keys. `service.py` passes
+  the scheduled ship's starting iteration and phase. Together with the
+  hull and pool position they identify a new exploiter before its first
+  save. Only a missing copy skips a ship. [PPO D8](PPO_TRAINING_SPEC.md#d8-pilots-train-against-a-pool-of-opponents-not-only-baselines)
+  now explains how endless training avoids the reserved blocks.
+- `schedule.py`, `pilot_files.py` and `Menus/train_pilots.py` retain a
+  version 2 paused schedule for display and clearing. Start checks
+  metadata and the pool without loading Torch. The training service checks
+  all scheduled version 3 learner states before advancing the schedule.
+  A different device, Torch build, GPU model, learner thread count or
+  seed recipe requires a fresh training directory. No pilot migration ran.
+  The game still loads playable pilots independently. Phase 11 covers
+  broader code and simulation identity.
+- Training requests strict deterministic algorithms, highest float32
+  matmul precision, cuDNN benchmarking off and CUDA workspace `:4096:8`
+  before device initialization. The optional `probe_environment --ppo`
+  path uses the same setup. No operation failed on either tested device.
+
+### Reproduce phase 6
+
+Run from the root with fresh IDs. The [learner runner](../work/ppo/performance_learning.py)
+shares isolation, hardware and source manifests with
+`training_performance.py` and `performance_records.py`. The local Git
+object for `099b7410` supplies the E1 learner. All outputs are under
+`work/measurements/ppo/performance/`. Each branch has its own data,
+schedule, repository, pool and worker scratch directories.
+
+```powershell
+.\.venv-cpuai\Scripts\python.exe -B -m work.ppo.performance_learning --device cpu --workers 8 --pairs 5 --run-id p6-cpu
+.\.venv\Scripts\python.exe -B -m work.ppo.performance_learning --device cuda --workers 8 --pairs 10 --run-id p6-cuda
+```
+
+The small diagnostic trains Yehat against Yehat and Vux in all four
+cells. The Vux pool holds two different `fixture-v1` policies from Vux
+and Orz. Four copy rounds fly seeds 0, 10, 11, 12 with production copy
+length. The checks use 1000 and 1001 privately. Each iteration flies
+24 jobs at 400 ticks and three production seeds, starting at 100000.
+The exploiter starts at 1002000. Workers use compact assets and NumPy.
+Policies and critics are float32 with float16 sample storage.
+
+Fresh processes with ambient Torch and Python hash seeds 17 and 83
+independently made the copy and ran three critic-only updates. One
+continued and the other paused on the first policy update, immediately
+before its check. The latter left the pilot, metadata and learner files
+byte-identical to their prior saves. A third process at 91 restored that
+save with four workers instead of eight, repeated the lost step and
+check, then reloaded both populated optimizers for the next iteration.
+All three branches use 16 learner threads. Also reconstructed an unsaved
+exploiter twice, ran its first iteration and reloaded it.
+
+Exact comparisons passed within each device for every named tensor,
+optimizer state, copy and deployment row, score, draw, job hash,
+update statistic and the reloaded playable model. Each `result.json`
+records the steps. The next policy batch had 9,055 CPU and 9,174 CUDA
+samples and the exploiter had 8,935 and 9,040. The trained copies differ
+between devices. No cross-device bit equality is implied.
+
+| Run | Manifest SHA-256 | Replay prefix | Post-warmup state prefix | First updated policy / critic | Policy / critic Adam |
+| --- | --- | --- | --- | --- | --- |
+| `p6-cpu` | `b3d552bea00b5feca4d773bbaedae28aeafcdebd802c70438438558ac006b370` | `19543657b10bd959` | `5139fa2725a9f3a9` | `bbc6e3fdf07c` / `86592f642c06` | `db0b2fe7f50a` / `e0e21cf7e8b3` |
+| `p6-cuda` | `899a9b2523847ff4a719e26de0ed5e6cec738e1088584d3ed98ed24b109cc74d` | `ba1a671a23130009` | `d2cd9fcc09de142b` | `b7dd430b3ac4` / `7eb89ec867cc` | `fcff9ce4476e` / `e245c7610658` |
+
+Both used game and asset SHA-256
+`67e832e04c13d72b61066f66987ebb2a14784402371467b845ecb08cdcf1a2f2`
+and learner runner SHA-256
+`92200010b0853530ce987073cc254ac4d50da0467a5033242d3c8af8f8a37ed1`.
+The manifests capture different working diffs as tests and documentation
+were added.
+For Learn, verify all file hashes in `checkpoint.json` before copying
+`continuous/checkpoint/` to a fresh arm. The main state is
+`models/Yehat-01.ppo.pth` at iteration 3. It can fly the next full
+300 jobs with seeds 100030–100032. Keep the two-hull checks private.
+Phase 7 still needs the full production copy and representative pool.
+
+### Cost of repeatability
+
+Timed only `PPOLearner.update` on the same real frozen trajectories
+after warmup. Both arms loaded identical tensors. E1 received the same
+permutation seed via its optional generator. R created its own generator
+inside the timer. All statistics and model and optimizer hashes matched
+E1 on every pair. Each process ran one untimed warmup, restored again
+and timed one update with CUDA synchronized at both boundaries.
+Alternated E1/R and R/E1, resampling 10,000 sets of whole pairs with
+seed 131700 for the median R/E1 time ratio. Small sample intervals.
+
+| Device | Samples | Pairs | Median seconds E1 → R | Samples/s E1 → R | Paired overhead | Range | 95% interval | Peak parent MiB E1 → R |
+| --- | ---: | ---: | --- | --- | ---: | --- | --- | --- |
+| CPU | 8,985 | 5 | 1.0750 → 1.0800 | 8,358 → 8,319 | +0.46% | −1.67 to +0.72% | −1.67 to +0.72% | 486 → 484 |
+| RTX 3090 | 9,005 | 10 | 0.0943 → 0.1105 | 95,452 → 81,525 | +14.57% | +5.04 to +27.64% | +8.03 to +26.58% | 1,678 → 1,732 |
+
+Each `timing.json` records the following pairs in seconds, shown in E1/R order.
+
+- CPU — 1.0803/1.0877, 1.0639/1.0653, 1.0846/1.0666,
+  1.0728/1.0804, 1.0750/1.0800.
+- CUDA — 0.0881/0.1125, 0.0970/0.1030, 0.0919/0.1015,
+  0.0882/0.0927, 0.0959/0.1215, 0.0878/0.1042, 0.0983/0.1245,
+  0.1013/0.1097, 0.1012/0.1112, 0.0927/0.1161.
+
+The initial CUDA trial showed +16.6% on one pair. The ten fresh pairs
+confirmed extra cost. Keep deterministic operation selection for D20.
+Median CUDA update time rose by 16 ms on this small batch.
+Peak CUDA tensor allocation was 135.7 MiB on both arms. Median cold
+Torch import and setup took 0.98 → 1.74 s CPU and 1.16 → 2.02 s CUDA.
+The setup boundary includes device configuration for R, while E1
+defers some initialization. Exclude process startup, fights, copying,
+checks and saves from these ratios. Measure complete iteration time
+in phase 7 before estimating a training cost.
+
+Changing only the learner thread count to one took 4.69 s on CPU
+and changed the policy, critic and both optimizers. The private
+`p6-cpu-threads/probe.py` compared the first critic forward pass on
+the frozen batch with 16 and one thread. Of 8,985 float32 values,
+12 changed, maximum absolute difference 5.96e−8, P99 zero, RMS
+6.73e−10, signed bias +1.15e−11. Bootstrap values were identical,
+but first-step clipped gradients differed. The CUDA one-thread probe
+matched the 16-thread tensors. Keep learner threads fixed on both.
+
+### Source checks and handoff
+
+For the source checks use the phase 5 isolated PowerShell loop with
+`p6-tests-` in the path and this test list on both installations.
+Run full discovery separately with fresh isolated data and temporary
+paths and no extra Python path. Repeat Quick and Mixed as below.
+
+```powershell
+& ".\$tag\Scripts\python.exe" -m unittest test_ppo_training test_ppo_league test_training_session test_train_pilots_ui test_training_performance test_ppo_stage6 test_ppo_stage6_transfer test_probe_environment
+& ".\$tag\Scripts\python.exe" -m unittest discover -s tests
+$f = 'work\measurements\ppo\performance\e0-quick\fixtures'
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p6-quick --fixtures $f
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel mixed --ship Yehat --workers 24 --repeats 1 --run-id p6-mixed --fixtures $f
+```
+
+Quick twice (7,175 samples, `b1264d8b88f61009`) and all 300 Mixed
+Yehat fights (348,727 samples, `12ceb702d1719304`) matched E1. These
+runs overlapped tests so use their digests only. Separate invocations
+of the training service validated private copies of the post-warmup
+trees with the stop event set. Every checkpoint file kept its hash.
+Both phase 4 environment probes also passed with `--ppo` alone in
+`p6-cpu-probe` and `p6-cuda-probe`.
+All 255 recorded source files and all run result hashes matched the
+measurements on recheck. The 217 protected user and release files
+retained their names, sizes and modification times.
+
+Both environments passed 210 targeted tests. The first main run
+failed the new thread mismatch test because a previous test had already
+initialized CUDA without the required workspace. Isolated that CPU
+fixture from automatic device selection. The separate CUDA test still
+checks rejection of late or inconsistent setup.
+
+Full discovery passed 2,052 tests per installation with no skips.
+Both emitted the SQLite ResourceWarning previously traced in phase 2.
+
+**Next** — Implement training performance phase 7. Use the two private
+checkpoints as small reference inputs, then create the production copy
+and measure the complete Learn panel on both stacks. Start with
+`.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p7-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures`.
+Profile one worker separately. Keep the timing runs free of other tests.
+For rollback keep version 3 files separate and use the pre-phase code
+at `a36322e1` with its matching saved data.

@@ -7,6 +7,7 @@ settings.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from typing import Any, Sequence
 
 import numpy as np
@@ -18,7 +19,7 @@ from src.training.pilot_network import (
     build_pilot_network,
     pilot_architecture_metadata,
 )
-from src.training.ppo.rollout import Fight
+from src.training.ppo.rollout import Fight, stable_seed
 
 
 # Discount per frame and GAE lambda.
@@ -47,6 +48,42 @@ COPY_EPOCHS = 12
 COPY_BATCH = 2048
 COPY_LEARNING_RATE = 1e-3
 COPY_WEIGHT_DECAY = 1e-4
+
+# Change the checkpoint version when changing this recipe. Each draw depends
+# on its logical step, never on how many modules a restart reconstructed.
+SEED_VERSION = "ppo-v1"
+CUBLAS_WORKSPACE = ":4096:8"
+
+
+def configure_training(device=None):
+    """Set up the learner process before CUDA or the worker pool starts."""
+    workspace = os.environ.get("CUBLAS_WORKSPACE_CONFIG")
+    if workspace is None and device != "cpu":
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = CUBLAS_WORKSPACE
+    torch = torch_backend.require_torch()
+    if device is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    target = torch.device(device)
+    if target.type == "cuda":
+        if workspace is None and torch.cuda.is_initialized():
+            del os.environ["CUBLAS_WORKSPACE_CONFIG"]
+            raise RuntimeError("CUDA already initialized without deterministic training settings")
+        if workspace not in (None, CUBLAS_WORKSPACE):
+            raise RuntimeError(f"Start training with CUBLAS_WORKSPACE_CONFIG={CUBLAS_WORKSPACE} before CUDA loads")
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA training requested but unavailable")
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    torch.set_float32_matmul_precision("highest")
+    settings = dict(seeds=SEED_VERSION, torch=str(torch.__version__), threads=torch.get_num_threads(),
+                    device=target.type)
+    if target.type == "cuda":
+        settings.update(gpu=torch.cuda.get_device_name(target), workspace=CUBLAS_WORKSPACE)
+    return str(target), settings
+
+
+def stream_seed(*parts):
+    return stable_seed(SEED_VERSION, *parts)
 
 
 def stray_weight(iteration: int) -> float:
@@ -149,11 +186,15 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
     loss. Rescaling comes from these observations."""
 
     torch = torch_backend.require_torch()
-    torch.manual_seed(int(seed))
     mean, scale = input_rescaling(observations)
-    network = build_pilot_network(
-        pilot_architecture_metadata(input_size=observations.shape[1]), device=device
-    )
+    # Linear layers initialize on CPU before moving to the learner device.
+    # Seed only that generator, and restore it even if construction fails.
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(stream_seed("copy network", seed))
+        network = build_pilot_network(
+            pilot_architecture_metadata(input_size=observations.shape[1]), device=device
+        )
+    generator = torch.Generator().manual_seed(stream_seed("copy rows", seed))
     with torch.no_grad():
         network.input_mean.copy_(torch.as_tensor(mean))
         network.input_scale.copy_(torch.as_tensor(scale))
@@ -171,7 +212,7 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
     loss = torch.zeros(())
     network.train()
     for _ in range(steps):
-        rows = torch.randint(0, count, (min(COPY_BATCH, count),))
+        rows = torch.randint(0, count, (min(COPY_BATCH, count),), generator=generator)
         logits = network(inputs[rows].to(device).float())
         loss = torch.nn.functional.cross_entropy(logits, targets[rows].to(device))
         optimizer.zero_grad()
@@ -216,15 +257,18 @@ class UpdateStats:
 class PPOLearner:
     """The policy, its copy (to stray from), the critic, and their optimizers."""
 
-    def __init__(self, copy: PilotWeights, *, device, policy: PilotWeights | None = None):
+    def __init__(self, copy: PilotWeights, *, device, policy: PilotWeights | None = None, seed: int = 0):
         torch = self.torch = torch_backend.require_torch()
         self.device = device
-        self.policy = (policy or copy).to_network(device)
-        self.teacher = copy.to_network(device)
+        self.seed = seed
+        with torch.random.fork_rng(devices=[]):
+            self.policy = (policy or copy).to_network(device)
+            self.teacher = copy.to_network(device)
+            torch.random.default_generator.manual_seed(stream_seed("critic", seed))
+            self.critic = _critic(torch, copy.input_size, device)
         self.teacher.eval()
         for parameter in self.teacher.parameters():
             parameter.requires_grad_(False)
-        self.critic = _critic(torch, copy.input_size, device)
         self.policy_optimizer = torch.optim.Adam(
             self.policy.parameters(), POLICY_LEARNING_RATE, eps=1e-5
         )
@@ -236,6 +280,7 @@ class PPOLearner:
 
     def state_dict(self) -> dict[str, Any]:
         return {
+            "seed": self.seed,
             "policy": self.policy.state_dict(),
             "teacher": self.teacher.state_dict(),
             "critic": self.critic.state_dict(),
@@ -244,6 +289,7 @@ class PPOLearner:
         }
 
     def load_state_dict(self, state) -> None:
+        self.seed = state["seed"]
         self.policy.load_state_dict(state["policy"])
         self.teacher.load_state_dict(state["teacher"])
         self.critic.load_state_dict(state["critic"])
@@ -289,6 +335,8 @@ class PPOLearner:
         torch = self.torch
         functional = torch.nn.functional
         device = self.device
+        if generator is None:
+            generator = torch.Generator(device=device).manual_seed(stream_seed("minibatches", self.seed, iteration))
         fights = [fight for fight in fights if len(fight)]
         inputs = torch.from_numpy(np.concatenate([f.observations for f in fights])).to(device)
         actions = torch.from_numpy(np.concatenate([f.actions for f in fights])).to(device)

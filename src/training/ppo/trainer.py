@@ -62,6 +62,7 @@ from src.training.ppo import league as ppo_league
 # An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
 # joins the opponent pool (spec D8).
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
+from src.training.ppo.pilot_files import STATE_VERSION
 from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY
 from src.training.ppo.rollout import (
     CopyJob,
@@ -78,9 +79,6 @@ from src.training.ppo.rollout import (
 
 
 STATE_FORMAT = "starai-ppo"
-# 2: the ships in alphabetical order (observation schema 11), so no earlier
-# state can go on training.
-STATE_VERSION = 2
 STAGE_COPY = "copy"
 STAGE_PPO = "ppo"
 DEFAULT_TARGET_ITERATIONS = 200
@@ -90,11 +88,10 @@ FIGHTS_PER_ITERATION = len(SHIP_TYPE_CATALOG_ORDER) * len(arena.CELLS) * SEEDS_P
 # Training seeds start here; evaluation seeds are never trained on. An
 # iteration flies seeds base + 10 * iteration + k.
 TRAINING_SEED_BASE = 100_000
-# An exploiter's seeds start past every main pilot's (1,000 iterations at
-# most), each exploiter EXPLOITER_SEED_STRIDE apart (30 iterations use 300).
+# Above this boundary reserve the first 300 seeds per thousand for D8,
+# including on endless schedules.
 EXPLOITER_SEED_BASE = 1_000_000
 EXPLOITER_SEED_STRIDE = 1_000
-EXPLOITER_SEED_STARTS = 1_000_000
 EVALUATION_SEEDS = (1000, 1001)
 # How often a pool flying fights asks whether the player has paused.
 POLL_SECONDS = 0.1
@@ -128,6 +125,15 @@ BASELINE_CHECKS_FORMAT = 2
 CHECK_OBJECTIVE = "deployment_harm"
 # Files are hashed in pieces of this many bytes.
 FINGERPRINT_CHUNK = 1 << 20
+
+
+def iteration_seeds(base, iteration, role):
+    first = base + iteration * 10
+    if role == ROLE_MAIN and first >= EXPLOITER_SEED_BASE:
+        reserved = 10 * EXPLOITER_ITERATIONS
+        block, offset = divmod(first - EXPLOITER_SEED_BASE, EXPLOITER_SEED_STRIDE - reserved)
+        first = EXPLOITER_SEED_BASE + block * EXPLOITER_SEED_STRIDE + reserved + offset
+    return [first + k for k in range(SEEDS_PER_ITERATION)]
 
 
 def pilot_arrays(pilot: PilotWeights) -> dict[str, Any]:
@@ -197,6 +203,10 @@ def widen_state_inputs(state: dict[str, Any], input_size: int = OBSERVATION_INPU
                     if torch.is_tensor(value) and value.dim() == 2:
                         moments[key] = widened(value)
     return old
+
+
+class MissingCopyError(RuntimeError):
+    """The only reason to skip a scheduled exploiter."""
 
 
 class PilotInUseError(RuntimeError):
@@ -1024,6 +1034,7 @@ class ShipTraining:
         replace_existing: bool = False,
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
+        exploiter_run: tuple[int, int] | None = None,
         status: Callable[[str, int | None, int | None], None] | None = None,
         on_update: Callable[[int], None] | None = None,
         pace: PaceRule = DEFAULT_PACE,
@@ -1038,13 +1049,14 @@ class ShipTraining:
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
         )
-        torch = torch_backend.require_torch()
-        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.device, self.runtime = ppo_learner.configure_training(device)
         self.log = log
         self.status = status or (lambda text, done=None, total=None, **_: None)
         self.on_update = on_update
         self.pool = pool
         self.role = role
+        if pool is not None:
+            pool.check_compatible()
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
         main_state_path = pilot_training_state_path(self.model_path)
         if role == ROLE_EXPLOITER:
@@ -1055,21 +1067,19 @@ class ShipTraining:
             self.state_path = main_state_path
             self._check_user_pilot(replace_existing)
         self.state = self._load_state()
-        self._check_inputs()
         if role == ROLE_EXPLOITER and self.state["copy"] is None:
             # Start from the main pilot's copy of the baseline.
-            main = _read_state(main_state_path) if main_state_path.exists() else None
+            main = _resume_state(main_state_path, ship, ROLE_MAIN, self.runtime) if main_state_path.exists() else None
             if main is None or main.get("copy") is None:
-                raise RuntimeError(f"{ship} has no copy to start an exploiter from")
+                raise MissingCopyError(f"{ship} has no copy to start an exploiter from")
             self.state["copy"] = main["copy"]
             self.state["stage"] = STAGE_PPO
-        if role == ROLE_EXPLOITER and "seed_base" not in self.state:
-            # Each exploiter flies fights of its own: none its main pilot
-            # flew, none an earlier exploiter of its ship flew. The minute it
-            # starts tells exploiters apart (the pool drops old ones, so it
-            # can't count them); the state keeps the base from then on.
-            started = int(time.time() // 60) % EXPLOITER_SEED_STARTS
-            self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * started
+            # D7 schedules one whole exploiter at a time. No pool insertion
+            # intervenes before its first save. A saved, unfinished exploiter
+            # keeps its original identity even across Clear Schedule.
+            self.state["exploiter_run"] = exploiter_run or (main["iteration"], 0)
+            slot = pool.next_sequence() - 1
+            self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * slot
         self.learner: ppo_learner.PPOLearner | None = None
         self.checks = PilotChecks(
             ship, log=log, status=self.status, store=baseline_checks_directory(self.repository), pace=pace
@@ -1093,11 +1103,14 @@ class ShipTraining:
 
     def _load_state(self) -> dict[str, Any]:
         if self.state_path.exists():
-            return _read_state(self.state_path)
+            return _resume_state(self.state_path, self.ship, self.role, self.runtime)
         return {
             "format": STATE_FORMAT,
             "version": STATE_VERSION,
             "ship": self.ship,
+            "role": self.role,
+            "runtime": self.runtime,
+            "seed_base": TRAINING_SEED_BASE,
             "stage": STAGE_COPY,
             "iteration": 0,
             "copy": None,
@@ -1111,20 +1124,6 @@ class ShipTraining:
             "seconds": 0.0,
             "copy_seconds": 0.0,
         }
-
-    def _check_inputs(self) -> None:
-        """Refuse training state made for more observation inputs than the
-        game gives (``_read_state`` widens state made for fewer)."""
-
-        copy = self.state.get("copy")
-        if copy is None:
-            return
-        size = int(np.asarray(copy["mean"]).shape[0])
-        if size != OBSERVATION_INPUT_SIZE:
-            raise RuntimeError(
-                f"{self.state_path.name} was made for {size} observation inputs, not "
-                f"{OBSERVATION_INPUT_SIZE}; delete it to start {self.ship} afresh"
-            )
 
     @property
     def stage(self) -> str:
@@ -1195,6 +1194,7 @@ class ShipTraining:
             architecture=pilot.architecture(),
             training={
                 "method": "ppo",
+                "state_version": STATE_VERSION,
                 "harm": HARM_VERSION,
                 "note": note,
                 "pace": self.pace.to_json(),
@@ -1350,7 +1350,8 @@ class ShipTraining:
         pilot = None
         for round_index in range(COPY_ROUNDS):
             self.status("Copying", round_index + 1, COPY_ROUNDS)
-            pilot, loss = ppo_learner.fit_copy(observations, labels, device=self.device, seed=round_index)
+            seed = ppo_learner.stream_seed("copy", self.ship, self.state["seed_base"], round_index)
+            pilot, loss = ppo_learner.fit_copy(observations, labels, device=self.device, seed=seed)
             # Agreement says how often the copy picks the baseline's action,
             # not how well it fights: the copy's check after the last round
             # does that. The frames are spread over every opponent.
@@ -1388,7 +1389,7 @@ class ShipTraining:
         self.state["copy"] = pilot_arrays(pilot)
         self.state["stage"] = STAGE_PPO
         self.state["iteration"] = 0
-        self.learner = ppo_learner.PPOLearner(pilot, device=self.device)
+        self._ensure_learner()
         result = self.evaluate_pilot(pool, self._pilot_file(pilot, "copy"))
         result["iteration"] = 0
         self.state["evaluations"].append(result)
@@ -1409,7 +1410,10 @@ class ShipTraining:
         if self.learner is not None:
             return
         copy = pilot_from_arrays(self.state["copy"])
-        self.learner = ppo_learner.PPOLearner(copy, device=self.device)
+        seed = ppo_learner.stream_seed(
+            self.role, self.ship, self.state["seed_base"], self.state.get("exploiter_run")
+        )
+        self.learner = ppo_learner.PPOLearner(copy, device=self.device, seed=seed)
         if self.state.get("learner") is not None:
             self.learner.load_state_dict(self.state["learner"])
 
@@ -1462,7 +1466,7 @@ class ShipTraining:
         iteration = self.iteration
         pilot_path = self._pilot_file(self.learner.pilot(), f"policy_{iteration:04d}")
         base = int(self.state.get("seed_base", TRAINING_SEED_BASE))
-        seeds = [base + iteration * 10 + k for k in range(SEEDS_PER_ITERATION)]
+        seeds = iteration_seeds(base, iteration, self.role)
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         opponents = self.opponents_for(matches)
         jobs = [
@@ -1717,14 +1721,46 @@ def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:
 def _read_state(path: Path) -> dict[str, Any]:
     torch = torch_backend.require_torch()
     state = torch.load(path, map_location="cpu", weights_only=False)
-    if state.get("format") != STATE_FORMAT or int(state.get("version", 0)) != STATE_VERSION:
-        raise RuntimeError(f"{path} isn't a pilot training state this game reads")
+    if not isinstance(state, dict) or state.get("format") != STATE_FORMAT or state.get("version") != STATE_VERSION:
+        raise RuntimeError(f"Incompatible PPO state in {path}. Expected version {STATE_VERSION}. "
+                           "Start with a fresh training directory.")
     for key, default in (
         ("panels", []), ("opponent_scores", {}), ("last_snapshot", None), ("copy_seconds", 0.0),
     ):
         state.setdefault(key, default)
     widen_state_inputs(state)
     return state
+
+
+def _resume_state(path, ship, role, runtime):
+    state = _read_state(path)
+    if (state.get("ship"), state.get("role")) != (ship, role):
+        raise RuntimeError(f"{path} does not hold the {ship} {role} learner")
+    if state.get("runtime") != runtime:
+        raise RuntimeError(f"Incompatible PPO settings in {path}. Saved {state.get('runtime')}, current {runtime}")
+    if (not isinstance(state.get("seed_base"), int)
+            or (role == ROLE_EXPLOITER and not state.get("exploiter_run"))
+            or (state.get("learner") is not None and "seed" not in state["learner"])):
+        raise RuntimeError(f"Missing PPO seed identity in {path}")
+    if state.get("copy") is not None:
+        size = len(state["copy"]["mean"])
+        if size != OBSERVATION_INPUT_SIZE:
+            raise RuntimeError(f"{path.name} was made for {size} observation inputs, not "
+                               f"{OBSERVATION_INPUT_SIZE}; delete it to start {ship} afresh")
+    return state
+
+
+def check_resume(ships, repository, pool, runtime):
+    """Refuse incompatible saves across the whole schedule before its first write."""
+    pool.check_compatible()
+    for ship in ships:
+        model, _ = model_paths(repository.user_dir, ship)
+        main = pilot_training_state_path(model)
+        exploiter = pool.ship_directory(ship) / "exploiter.ppo.pth"
+        if main.exists():
+            _resume_state(main, ship, ROLE_MAIN, runtime)
+        if exploiter.exists():
+            _resume_state(exploiter, ship, ROLE_EXPLOITER, runtime)
 
 
 def _write_state(path: Path, state: Mapping[str, Any]) -> None:

@@ -18,6 +18,28 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import model_basename, model_paths, pilot_training_state_path
 from src.training.ppo.league import OpponentPool
 
+
+# 3: role, deterministic streams, learner configuration and logical pool IDs.
+STATE_VERSION = 3
+
+
+def check_training_files(schedule, user_dir: Path) -> None:
+    """Check the schedule and readable metadata without importing Torch in the game."""
+    from src.persistence import read_json
+    from src.training.ppo.schedule import SCHEDULE_VERSION
+
+    if schedule.in_run and schedule.version != SCHEDULE_VERSION:
+        raise RuntimeError("Incompatible paused training schedule. Clear Schedule before starting a new run.")
+    OpponentPool.beside(user_dir).check_compatible()
+    for ship in schedule.ships:
+        model, metadata = model_paths(user_dir, ship)
+        if pilot_training_state_path(model).exists():
+            saved = read_json(metadata) if metadata.exists() else {}
+            training = saved.get("training") if isinstance(saved, dict) else None
+            if not isinstance(training, dict) or training.get("state_version") != STATE_VERSION:
+                raise RuntimeError(f"Incompatible PPO save for {ship}. Start with a fresh training directory.")
+
+
 def _pilot_files(user_dir: Path, ship: str) -> list[Path]:
     base = model_basename(ship)
     directory = Path(user_dir)

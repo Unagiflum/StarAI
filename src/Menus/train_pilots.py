@@ -773,13 +773,19 @@ class TrainingScreen:
             if self.session.pause():
                 self._log("Pausing: giving up the fights under way and dropping the unsaved step...")
             return
-        if not self.schedule.in_run:
-            if not self._scheduled_ships():
-                self._log("Check the ships to train first.")
-                return
+        plan = self._plan()
+        if not plan.in_run and not plan.ships:
+            self._log("Check the ships to train first.")
+            return
+        try:
+            pilot_files.check_training_files(plan, const.MODELS_PATH)
+        except (RuntimeError, OSError, ValueError) as error:
+            self._log(f"Cannot train. {error}")
+            return
+        if not plan.in_run:
             self._refresh_progress(force=True)
-            self.schedule = self._plan().start_run(self._iterations())
-        save_schedule(self.schedule)
+            self.schedule = plan.start_run(self._iterations())
+            save_schedule(self.schedule)
         self.session.start(schedule_path(), const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
         self._log("Training started.")
 

@@ -177,6 +177,10 @@ def ppo_probe(run, device):
 
 
 def inventory(run, device, native, ppo):
+    if ppo:
+        from src.training.ppo import learner
+
+        learner.configure_training(device)
     for name, args in (
         ("python", ["-VV"]),
         ("list", ["-m", "pip", "list"]),

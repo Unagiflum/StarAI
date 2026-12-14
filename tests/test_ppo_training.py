@@ -289,6 +289,49 @@ class LearnerTests(unittest.TestCase):
             )
         return fights
 
+    def test_copy_and_critic_use_private_reproducible_streams(self):
+        from src.training.ppo import learner
+
+        torch = torch_backend.require_torch()
+        sample = self.synthetic_fights(count=1)[0]
+        with torch.random.fork_rng(devices=[]):
+            def fresh():
+                before = torch.get_rng_state()
+                pilot, loss = learner.fit_copy(sample.observations, sample.actions, device="cpu", seed=31)
+                model = learner.PPOLearner(pilot, device="cpu", seed=42)
+                self.assertTrue(torch.equal(before, torch.get_rng_state()))
+                return loss, model
+
+            loss, first = fresh()
+            torch.rand(91)
+            repeated, second = fresh()
+            self.assertEqual(loss, repeated)
+            torch.testing.assert_close(first.state_dict(), second.state_dict(), rtol=0, atol=0)
+            other = learner.PPOLearner(first.pilot(), device="cpu", seed=43)
+            self.assertFalse(torch.equal(first.critic[0].weight, other.critic[0].weight))
+
+    def test_minibatches_repeat_after_both_optimizers_are_restored(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from src.training.ppo import learner
+
+        torch = torch_backend.require_torch()
+        pilot = random_pilot(width=512)
+        fights = self.synthetic_fights(count=2, length=24)
+        with torch.random.fork_rng(devices=[]), patch.object(learner, "MINIBATCH", 23):
+            first = learner.PPOLearner(pilot, device="cpu", seed=53)
+            first.update(fights, 0)
+            first.update(fights, learner.WARMUP_ITERATIONS)
+            saved = deepcopy(first.state_dict())
+            before = torch.get_rng_state()
+            expected = first.update(fights, learner.WARMUP_ITERATIONS + 1)
+            self.assertTrue(torch.equal(before, torch.get_rng_state()))
+            torch.rand(125)
+            second = learner.PPOLearner(pilot, device="cpu")
+            second.load_state_dict(saved)
+            self.assertEqual(second.update(fights, learner.WARMUP_ITERATIONS + 1), expected)
+            torch.testing.assert_close(first.state_dict(), second.state_dict(), rtol=0, atol=0)
+
     def test_the_policy_waits_for_the_critic_then_learns(self):
         from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
 
@@ -448,6 +491,20 @@ class StateWideningTests(unittest.TestCase):
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class LearnerThreadTests(unittest.TestCase):
+    def test_training_rejects_cuda_initialized_before_workspace_setup(self):
+        from unittest.mock import patch
+        from src.training.ppo import learner
+
+        torch = torch_backend.require_torch()
+        with patch.dict(os.environ), patch.object(torch.cuda, "is_initialized", return_value=True):
+            os.environ.pop("CUBLAS_WORKSPACE_CONFIG", None)
+            with self.assertRaisesRegex(RuntimeError, "already initialized"):
+                learner.configure_training("cuda")
+            self.assertNotIn("CUBLAS_WORKSPACE_CONFIG", os.environ)
+            os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":16:8"
+            with self.assertRaisesRegex(RuntimeError, "CUBLAS_WORKSPACE_CONFIG"):
+                learner.configure_training("cuda")
+
     def test_opening_the_fight_workers_leaves_the_learner_every_core(self):
         """The workers run one thread each; the process that learns must not
         inherit that, or the copy runs on one core (seen in the packaged game,

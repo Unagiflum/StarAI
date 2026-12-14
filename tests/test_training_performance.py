@@ -18,6 +18,7 @@ from src.training import contracts, pilot_network, torch_backend
 from src.training.baseline import arena
 from src.training.ppo import league, rollout
 from work.ppo import performance_inputs as inputs
+from work.ppo import performance_learning as learning
 from work.ppo import performance_records as records
 from work.ppo import performance_replay as replay
 from work.ppo import performance_verify as verify
@@ -27,6 +28,34 @@ from work.ppo import probe_environment, training_performance as runner
 class PerformanceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_learner_hashes_distinguish_optimizer_values_shapes_and_types(self):
+        state = {name: {} for name in ("teacher", "critic", "policy", "policy_optimizer", "critic_optimizer")}
+        values = np.array([1, 2], np.float32)
+        state["critic_optimizer"] = {0: {"moment": values}}
+        expected = learning.learner_hashes(state)
+        self.assertEqual(learning.learner_hashes(deepcopy(state)), expected)
+        for changed in (values[::-1], values[None], values.astype(np.float64)):
+            state["critic_optimizer"][0]["moment"] = changed
+            actual = learning.learner_hashes(state)
+            self.assertEqual([k for k in actual if actual[k] != expected[k]], ["critic_optimizer"])
+
+    def test_learner_replay_checks_the_dropped_update_before_accepting_a_retry(self):
+        ready = dict(champion="copy")
+        policy = dict(state=dict(champion="iteration", policy="new"), jobs=[dict(kind="rollout"), dict(kind="check")])
+        continuous = dict(ready=ready, policy=policy)
+        pause = dict(ready=ready, dropped=dict(state=dict(champion="copy", policy="new"), jobs=policy["jobs"][:1]))
+        self.assertEqual(learning.verify_results(self.root, continuous, pause, continuous),
+                         inputs.identity(continuous))
+        pause["dropped"]["state"]["policy"] = "changed"
+        with self.assertRaisesRegex(RuntimeError, "dropped differs at state.policy"):
+            learning.verify_results(self.root, continuous, pause, continuous)
+        self.assertEqual(json.loads((self.root / "mismatch.json").read_text())["step"], "dropped")
+
+    def test_learner_overhead_resamples_whole_pairs(self):
+        result = learning.paired_times([(1, 2), (10, 20), (3, 6)])
+        self.assertEqual(result["median"], 2)
+        self.assertEqual(result["interval"], [2, 2])
 
     def test_private_environment_even_on_error(self):
         before = os.environ.copy()

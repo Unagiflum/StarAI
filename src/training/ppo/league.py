@@ -80,6 +80,8 @@ class PoolEntry:
     file: str
     # Kept beyond the newest versions (``KEPT_VERSIONS``).
     kept: bool = False
+    # Globally ordered across hulls, even when two saves share a clock tick.
+    sequence: int = 0
 
     def path(self, pool: "OpponentPool") -> Path:
         return pool.ship_directory(self.ship) / self.file
@@ -107,18 +109,40 @@ class OpponentPool:
     def _index_path(self, ship: str) -> Path:
         return self.ship_directory(ship) / "index.json"
 
+    def next_sequence(self) -> int:
+        """One writer (D7). Deleting a hull must not recycle its score keys."""
+        path = self.directory / "sequence.json"
+        if not path.exists():
+            return 1
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if type(value) is not int or value < 1:
+            raise RuntimeError(f"Invalid opponent pool sequence in {path}")
+        return value + 1
+
     def entries(self, ship: str) -> list[PoolEntry]:
         """The ship's saved versions, oldest first."""
 
         path = self._index_path(ship)
         if not path.exists():
             return []
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or any(not isinstance(row, Mapping) or "sequence" not in row for row in rows):
+            raise RuntimeError(f"Incompatible opponent pool in {path}. Start with a fresh training directory.")
         try:
-            rows = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
-        entries = [PoolEntry(**row) for row in rows if isinstance(row, Mapping)]
-        return [entry for entry in entries if entry.path(self).exists()]
+            entries = [PoolEntry(**row) for row in rows]
+        except TypeError as error:
+            raise RuntimeError(f"Invalid opponent pool in {path}") from error
+        if any(entry.ship != ship or type(entry.sequence) is not int or entry.sequence < 0
+               or not entry.path(self).is_file() for entry in entries):
+            raise RuntimeError(f"Incomplete opponent pool in {path}")
+        return entries
+
+    def check_compatible(self) -> None:
+        """Check every hull before touching a pilot, schedule or old pool."""
+        entries = self.all_entries()
+        following = self.next_sequence()
+        if any(entry.sequence >= following for entry in entries):
+            raise RuntimeError(f"Missing or stale opponent pool sequence in {self.directory}")
 
     def all_entries(self) -> list[PoolEntry]:
         return [entry for ship in SHIP_TYPE_CATALOG_ORDER for entry in self.entries(ship)]
@@ -132,15 +156,19 @@ class OpponentPool:
         the newest ``POOL_VERSIONS`` is kept if it is worth keeping
         (``KEPT_VERSIONS``), else deleted."""
 
+        self.check_compatible()
+        entries = self.entries(ship)
+        sequence = self.next_sequence()
         directory = self.ship_directory(ship)
         directory.mkdir(parents=True, exist_ok=True)
         created = time.time()
-        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(created))
-        name = f"{ship}:{kind}:{iteration:04d}:{stamp}"
-        file = f"{kind}_{iteration:04d}_{stamp}.npz"
+        name = f"{ship}:{kind}:{iteration:04d}:{sequence}"
+        file = f"{kind}_{iteration:04d}_{sequence}.npz"
+        atomic_write_json(self.directory / "sequence.json", sequence)
         pilot.save(directory / file)
-        entry = PoolEntry(ship=ship, name=name, kind=kind, iteration=int(iteration), created=created, file=file)
-        entries = [*self.entries(ship), entry]
+        entry = PoolEntry(ship=ship, name=name, kind=kind, iteration=int(iteration), created=created,
+                          file=file, sequence=sequence)
+        entries.append(entry)
         kept = [item for item in entries if item.kept]
         recent = [item for item in entries if not item.kept]
         dropped = []
@@ -151,7 +179,7 @@ class OpponentPool:
                 dropped.append(old)
         dropped.extend(kept[:-KEPT_VERSIONS])
         kept = kept[-KEPT_VERSIONS:]
-        rows = sorted([*kept, *recent[-POOL_VERSIONS:]], key=lambda item: item.created)
+        rows = [*kept, *recent[-POOL_VERSIONS:]]
         atomic_write_json(self._index_path(ship), [asdict(item) for item in rows])
         for old in dropped:
             old.path(self).unlink(missing_ok=True)
@@ -263,7 +291,7 @@ def summarize_panel(
     for name, row in zip(names, rows):
         per_name.setdefault(name, []).append(float(row.net))
     results = {name: [float(np.mean(values)), len(values)] for name, values in per_name.items()}
-    entries = sorted(pool.all_entries(), key=lambda entry: entry.created)
+    entries = sorted(pool.all_entries(), key=lambda entry: entry.sequence)
     entries = [entry for entry in entries if entry.name in per_name]
     recent = [entry for entry in entries if not entry.kept]
     half = len(recent) // 2

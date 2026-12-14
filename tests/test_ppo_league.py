@@ -40,6 +40,40 @@ class PoolTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.pool = league.OpponentPool.beside(Path(directory.name))
 
+    def test_score_keys_and_panel_halves_follow_insertions_even_when_the_clock_reverses(self):
+        pilot = random_pilot(width=8)
+        other = league.OpponentPool(self.pool.directory.parent / "another")
+
+        def populate(pool, times):
+            with mock.patch.object(league.time, "time", side_effect=times):
+                return [
+                    pool.add(ship, pilot, kind=league.EXPLOITER, iteration=30)
+                    for ship in ("Vux", "Vux", "Yehat", "Yehat")
+                ]
+
+        first = populate(self.pool, [5, 5, 2, 2])
+        second = populate(other, [100, 110, 120, 130])
+        names = [item.name for item in first]
+        self.assertEqual(names, [item.name for item in second])
+        self.assertEqual(len(set(names)), 4)
+        self.assertEqual(len({item.path(self.pool) for item in first}), 4)
+        rows = [Evaluation("", 0, "", dealt=i, taken=0, frames=1, longest_gap=0) for i in range(4)]
+        summary = league.summarize_panel(names, rows, self.pool)
+        self.assertEqual((summary["pool_older"], summary["pool_newer"]), (0.5, 2.5))
+
+    def test_legacy_pool_cannot_feed_or_be_overwritten_by_a_new_run(self):
+        folder = self.pool.ship_directory("Vux")
+        folder.mkdir(parents=True)
+        index = folder / "index.json"
+        old = '[{"name":"old timestamped opponent"}]'
+        index.write_text(old)
+        with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
+            self.pool.check_compatible()
+        with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
+            self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=1)
+        self.assertEqual(index.read_text(), old)
+        self.assertEqual(list(folder.iterdir()), [index])
+
     def test_the_pool_keeps_the_newest_versions_and_a_few_spaced_out_older_ones(self):
         pilot = random_pilot(width=8)
         for iteration in range(0, 130, 10):
@@ -422,6 +456,67 @@ class TrainerTestCase(unittest.TestCase):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class TrainerLeagueTests(TrainerTestCase):
+    def test_unsaved_exploiter_retries_and_next_exploiter_gets_new_streams(self):
+        from src.training.ppo import trainer
+
+        self.trained(iteration=30)
+
+        def streams():
+            training = self.training(role=league.EXPLOITER, exploiter_run=(0, 0))
+            training._ensure_learner()
+            self.assertFalse(training.state_path.exists())
+            return training.state["seed_base"], training.learner.seed
+
+        with mock.patch.object(trainer.time, "time", return_value=123.0):
+            first = streams()
+        self.assertEqual(streams(), first)
+        self.pool.add("Yehat", random_pilot(width=8), kind=league.EXPLOITER, iteration=30)
+        for i in range(league.POOL_VERSIONS):
+            self.pool.add("Yehat", random_pilot(width=8), kind=league.MAIN, iteration=40+i)
+        self.assertIsNone(self.pool.newest("Yehat", league.EXPLOITER))
+        following = streams()
+        self.assertNotEqual(first[0], following[0])
+        self.assertNotEqual(first[1], following[1])
+
+    def test_endless_main_skips_reserved_exploiter_ranges(self):
+        from src.training.ppo import trainer
+
+        boundary = (trainer.EXPLOITER_SEED_BASE - trainer.TRAINING_SEED_BASE) // 10
+        main = [seed for i in range(boundary - 1, boundary + 141)
+                for seed in trainer.iteration_seeds(trainer.TRAINING_SEED_BASE, i, league.MAIN)]
+        exploiters = {seed for slot in range(3) for i in range(trainer.EXPLOITER_ITERATIONS)
+                      for seed in trainer.iteration_seeds(trainer.EXPLOITER_SEED_BASE +
+                                                         slot * trainer.EXPLOITER_SEED_STRIDE, i, league.EXPLOITER)}
+        self.assertEqual(main, sorted(set(main)))
+        self.assertTrue(exploiters.isdisjoint(main))
+
+    def test_incompatible_learner_rejected_before_the_schedule_advances(self):
+        from src.training.ppo import service, trainer
+
+        last = self.trained(ship="Vux", iteration=30)
+        settings = dict(last.state["runtime"])
+        last.state["runtime"] = dict(settings, threads=settings["threads"] + 1)
+        trainer._write_state(last.state_path, last.state)
+        path = self.repository.user_dir.parent / "schedule.json"
+        save_schedule(Schedule(ships=("Yehat", "Vux")).start_run({"Vux": 30}), path)
+        previous = path.read_bytes()
+        # The saved fixture is a CPU learner. Isolate a thread mismatch
+        # even when earlier tests have initialized the host's CUDA runtime.
+        with (
+            mock.patch("src.training.windows_qos.request_current_process_below_normal_priority"),
+            mock.patch.object(torch_backend.require_torch().cuda, "is_available", return_value=False),
+            mock.patch.object(trainer, "open_pool") as open_pool,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Incompatible PPO settings"):
+                service._run(path, self.repository.default_dir, self.repository.user_dir, None, None, 1, print)
+        open_pool.assert_not_called()
+        self.assertEqual(previous, path.read_bytes())
+        last.state.update(runtime=settings, version=trainer.STATE_VERSION - 1)
+        trainer._write_state(last.state_path, last.state)
+        with self.assertRaisesRegex(RuntimeError, "Incompatible PPO state"):
+            self.training("Vux", replace_existing=True)
+        self.assertFalse((path.parent / "models_backup").exists())
+
     def test_a_turn_ends_with_a_snapshot_and_a_panel_the_screen_can_show(self):
         training = self.trained()
         workers = FakeWorkers(net=0.25)

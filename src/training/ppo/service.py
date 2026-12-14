@@ -140,7 +140,7 @@ def useful_seconds(began: float, training, whose: str, log) -> float:
 
 def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> None:
     from src.training.model_registry import PilotRepository
-    from src.training.ppo import trainer
+    from src.training.ppo import learner, pilot_files, trainer
     from src.training.ppo.league import OpponentPool
     from src.training.ppo.schedule import EXPLOITER, load_schedule, read_progress, save_schedule, schedule_lock
     from src.training.windows_qos import request_current_process_below_normal_priority
@@ -156,13 +156,23 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
         # Where each ship stands: nothing done until its copy is made.
         return {ship: read_progress(ship, user_dir).iteration for ship in schedule.ships}
 
+    # Validate all scheduled learners before advancing any turn or moving a
+    # user pilot. A later ship may be the one with an incompatible save.
+    with schedule_lock(schedule_file):
+        schedule = load_schedule(schedule_file)
+        if not schedule.ships:
+            log("No ships are scheduled.")
+            return
+        pilot_files.check_training_files(schedule, user_dir)
+    validated_ships = schedule.ships
+    _, runtime = learner.configure_training()
+    trainer.check_resume(schedule.ships, repository, opponent_pool, runtime)
     with trainer.open_pool(workers) as pool:
         while not stopping():
             with schedule_lock(schedule_file):
                 schedule = load_schedule(schedule_file)
-                if not schedule.ships:
-                    log("No ships are scheduled.")
-                    return
+                if schedule.ships != validated_ships:
+                    raise RuntimeError("The scheduled ships changed during training")
                 done = iterations(schedule)
                 if not schedule.in_run:
                     schedule = schedule.start_run(done)
@@ -248,9 +258,10 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     try:
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
+            exploiter_run=(schedule.starts[ship], schedule.phases),
             status=_status(messages, ship), pace=schedule.pace, fight_frames=schedule.fight_frames,
         )
-    except RuntimeError as error:
+    except trainer.MissingCopyError as error:
         # The ship has no copy to start from: its exploiter is skipped.
         log(f"{ship} exploiter skipped: {error}")
         update_schedule(lambda schedule: schedule.exploiter_done(), schedule_file)

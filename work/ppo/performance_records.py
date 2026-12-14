@@ -71,7 +71,7 @@ def sources(run):
     (run / "changes.diff").write_bytes(diff)
     files = [Path(__file__).with_name(name + ".py") for name in
              ("performance_inputs", "performance_records", "performance_replay", "performance_verify",
-              "training_performance", "probe_environment")]
+              "training_performance", "performance_learning", "probe_environment")]
     files.extend((ROOT / "src").rglob("*.py"))
     hashes = {}
     for path in files:
@@ -85,14 +85,13 @@ def sources(run):
                 files=hashes)
 
 
-def manifest(run, args, fixtures, frozen, selection, ships):
+def base_manifest(run):
     import numpy as np
     import pygame
     from src import const
     from src.training import contracts, harm, pilot_network, torch_backend
     from src.training.baseline import arena
     from src.training.ppo import trainer
-    from work.ppo.performance_inputs import identity, panel_for
 
     torch = torch_backend.require_torch()
     return dict(
@@ -102,15 +101,24 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         modules={m.__name__: [m.__version__, m.__file__] for m in (pygame, np, torch)},
         sdl=pygame.get_sdl_version(), numpy=np.show_config(mode="dicts"),
         torch_threads=torch.get_num_threads(), cuda_runtime=torch.version.cuda,
-        device="cpu", backend=args.backend, extension=None, precision="Python, float32 policy, float16 samples",
         game_and_assets=trainer.game_fingerprint(),
-        evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},
         settings=dict(architecture=pilot_network.pilot_architecture_metadata(),
                       headings=const.SHIP_DIRECTIONS, fps=const.FPS, asteroids=const.DEFAULT_GAMEPLAY["asteroid_count"],
                       observation=contracts.OBSERVATION_SCHEMA_VERSION, action=contracts.ACTION_SCHEMA_VERSION,
                       harm=harm.HARM_VERSION, fast_start=arena.HIGH_SPEED_START_CHANCE,
                       qos="below normal priority and high QoS requested by arena._worker_init",
                       assets="compact", default_workers=arena.DEFAULT_WORKERS),
+    )
+
+
+def manifest(run, args, fixtures, frozen, selection, ships):
+    from src.training.ppo import trainer
+    from work.ppo.performance_inputs import identity, panel_for
+
+    return dict(
+        **base_manifest(run),
+        device="cpu", backend=args.backend, extension=None, precision="Python, float32 policy, float16 samples",
+        evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},
         fixtures=str(fixtures), inputs_sha256=identity(frozen), pilots=frozen["pilots"],
         selection_seconds=selection, panel=args.panel, ships=ships, workers=args.workers, repeats=args.repeats,
         workload={k: v for k, v in frozen.items() if k not in ("panels", "pilots")},

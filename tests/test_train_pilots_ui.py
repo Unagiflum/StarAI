@@ -414,6 +414,30 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(saved.starts, {"Yehat": 0, "Vux": 0})
         self.assertEqual(saved.run_iterations, 50)
 
+    def test_start_refuses_a_legacy_paused_run_before_writing(self):
+        path = train_pilots.schedule_path()
+        save_schedule(replace(Schedule(ships=("Yehat",)).start_run({"Yehat": 0}), version=2), path)
+        original = path.read_bytes()
+        screen = train_pilots.TrainingScreen(self.surface)
+        with mock.patch.object(service, "TrainingProcess") as process:
+            screen._start_or_pause()
+        process.assert_not_called()
+        self.assertIn("Incompatible paused", screen.log_lines[-1])
+        self.assertEqual(path.read_bytes(), original)
+        self.assertTrue(load_schedule(path).in_run)
+
+    def test_start_checks_every_ships_metadata_before_starting_a_new_run(self):
+        path = train_pilots.schedule_path()
+        save_schedule(Schedule(ships=("Yehat", "Vux")), path)
+        self.make_trained("Vux").with_suffix(".json").write_text('{"training":{"method":"ppo"}}')
+        original = path.read_bytes()
+        screen = train_pilots.TrainingScreen(self.surface)
+        with mock.patch.object(service, "TrainingProcess") as process:
+            screen._start_or_pause()
+        process.assert_not_called()
+        self.assertIn("Incompatible PPO save for Vux", screen.log_lines[-1])
+        self.assertEqual(path.read_bytes(), original)
+
     def test_a_run_fixes_its_ships_and_settings_until_it_is_cleared(self):
         save_schedule(Schedule(ships=("Yehat",), exploiters=True).start_run({"Yehat": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -1424,6 +1448,23 @@ class TrainingScreenTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_exploiter_identity_survives_a_failed_start_without_skipping_the_ship(self):
+        from src.training.ppo import trainer
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = root / "schedule.json"
+        plan = Schedule(ships=("Yehat",)).start_run({"Yehat": 37})
+        save_schedule(replace(plan, phase=True, phases=2), path)
+        original = path.read_bytes()
+        with mock.patch.object(trainer, "ShipTraining", side_effect=RuntimeError("bad save")) as start:
+            with self.assertRaisesRegex(RuntimeError, "bad save"):
+                service._exploiter_turn("Yehat", path, None, None, None, print, None, lambda: False)
+        self.assertEqual(start.call_args.kwargs["exploiter_run"], (37, 2))
+        self.assertEqual(path.read_bytes(), original)
+        with mock.patch.object(trainer, "ShipTraining", side_effect=trainer.MissingCopyError("no copy")):
+            service._exploiter_turn("Yehat", path, None, None, None, lambda _: None, None, lambda: False)
+        self.assertEqual(load_schedule(path).exploiter_index, 1)
+
     def test_an_empty_schedule_reports_and_stops(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
