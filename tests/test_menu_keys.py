@@ -948,7 +948,8 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         red, green, blue, alpha = grey.get_at((3, 3))
         self.assertEqual(red, green)
         self.assertEqual(green, blue)
-        self.assertLess(red, 200)
+        original_grey = pygame.transform.grayscale(sprite).get_at((2, 2)).r
+        self.assertAlmostEqual(red, original_grey / 2, delta=1)
         self.assertEqual(alpha, 255)
         shade = defeated_ship.OUTLINE[0]
         self.assertGreater(shade, 0)

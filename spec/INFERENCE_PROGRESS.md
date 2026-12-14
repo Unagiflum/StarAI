@@ -279,3 +279,19 @@ states keep the same silhouette and black rim. All 25 living sprites and
 their outlined defeated versions fit their slots. Verified identical
 robot pixels outside the letter at 34, 42 and 54 px.
 All 1,993 source tests passed with dummy SDL video and audio.
+
+### Separate ship heading and dimmer defeated ships, 2026-12-14
+
+The ship name, controller icon and optional status indicator now share
+a 56 px heading with its own 4 px bevel. The ship view has 31 px above
+and below the viewport, including the bevel, a 3 px gap and the 24 px
+reserved for the status row. The heading moved up 35 px to keep the
+viewport, crew and energy bars, captain and fleet in place.
+
+The ship picker and battle fleet now multiply grayscale brightness by
+128/255, down from 150/255. The dark red slots and outlines are unchanged.
+
+Checked headless renders of all 25 ships on both sides with a three-digit
+limpet count and enough boarded marines to show the overflow count.
+All 25 defeated sprites were darker and fit their slots at both sizes.
+All 1,994 source tests passed with dummy SDL video and audio.

@@ -89,13 +89,15 @@ Requirements:
 - When a side is marked AI, that side is AI-controlled for every ship selected
   from that fleet during the match.
 - A side marked AI remains AI-controlled even when no trained model is found.
-  In that case it uses fallback controls and displays `AI: None found`.
+  In that case it uses fallback controls and shows the active controller
+  in the HUD.
 
 ### Defeated ships
 
 Keep defeated ships in their slots in both the ship picker and the battle
 fleet list. Use a dark red background (`#802020`) to clearly distinguish
-defeated slots. Keep the ship grayscale with a one-pixel antialiased
+defeated slots. Dim the grayscale ship to half brightness in both views
+so living ships stand out. Keep the one-pixel antialiased
 dark grey outline. The outline should be darker than the slot so the ship
 remains recognizable without a bright edge competing with living ships.
 
@@ -198,11 +200,7 @@ First AI definition:
 - `TrainingModelRepository.slot_for()` already resolves bundled/user precedence
   for a slot and should be reused.
 
-Status label:
-
-- Loaded model label should use `model_basename(ship, slot)`, for example
-  `Earthling-01`.
-- If no model is loaded, label is `None found`.
+Show the resulting controller in the [battle HUD](#battle-hud).
 
 ### Model Loading Time
 
@@ -295,23 +293,22 @@ Turning behavior:
 - The sign convention must match the existing training helper or battle
   controls.
 
-### HUD AI Status
+### Battle HUD
 
-If a player is AI-controlled, display the AI status immediately below that
-player's HUD:
+The controller badges in `PPO_TRAINING_SPEC.md` supersede the original
+model labels in the implementation plan below. Show who is flying each
+ship, including after a fallback.
 
-- Loaded model: `AI: Earthling-01`
-- No model loaded: `AI: None found`
-
-Requirements:
-
-- Human-controlled sides show no AI label.
-- Labels must be clipped or positioned so they do not overlap the status bars,
-  ship viewport, pause/exit instructions, or screen edge.
-- Labels must be drawn through the battle HUD rendering path so normal battle
-  and any reused draw controller behavior stay consistent.
-- Tests should assert label text is requested in the expected state; pixel tests
-  are optional unless layout risk becomes high.
+- Give the heading its own beveled panel above the ship view so the
+  badges stay separate from the action. Center the ship name between
+  the optional status indicator on the left (Shofixti, Umgah or Pkunk)
+  and the human or AI controller icon on the right.
+- Match the space above the viewport to the existing space below it.
+  Keep boarded marines and limpets in the lower row and the divider
+  above the captain at the arena midpoint.
+- Draw the heading in the shared battle HUD renderer. Keep it inside
+  the sidebar and clear of the status bars, Pause and Exit controls.
+  Test controller selection and the rendered layout.
 
 ## Proposed Implementation Shape
 

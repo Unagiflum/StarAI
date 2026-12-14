@@ -42,15 +42,14 @@ VIEWPORT_COLUMN_WIDTH = (
 
 # Shared HUD colour (fill only; HUD_BORDER is imported from status_bar)
 HUD_FILL = (0, 0, 0)
-# The ship's part of the HUD and the captain's name under the captain are
-# raised plates in the player's colour, their edges this many pixels wide.
+# The heading, ship view and captain's name each have a raised plate.
 HUD_PANEL_BEVEL = 4
-# The status row under the viewport: room for a marine on its yellow mark.
+# Mirror the status row and its 3 px gap to the bevel above the viewport.
 HUD_BOTTOM_PADDING = 24
+HUD_VIEWPORT_INSET = HUD_PANEL_BEVEL + 3 + HUD_BOTTOM_PADDING
 # Under the status row, a border across the sidebar at the arena's middle
 # closes the ship's HUD; the captain at work hangs from it, as wide as the
 # sidebar.
-HUD_DIVIDER_GAP = 3
 HUD_DIVIDER_WIDTH = 2
 # Under the captain, the captain's name in UQM's Tiny font on its plate:
 # the gap from the captain to the name's row, and from the row to the
@@ -62,13 +61,12 @@ HUD_CAPTAIN_BOTTOM_MARGIN = HUD_PANEL_BEVEL + 3
 # Names in UQM's bitmap fonts are white, edged in black.
 HUD_TEXT_OUTLINE = (0, 0, 0)
 HUD_TEXT_OUTLINE_WIDTH = 1
-# Over the viewport: a heading with the ship's status light on the left, who
-# plays on the right and the ship's name between them. Under it, limpets on
-# the left and boarded marines on the right.
+# The heading has the ship's status light on the left, who plays on the
+# right and the ship's name between them.
 HUD_HEADING_HEIGHT = 48
-# The heading starts under the plate's top edge.
 HUD_HEADING_TOP = HUD_PANEL_BEVEL
-HUD_TOP_HEIGHT = HUD_HEADING_TOP + HUD_HEADING_HEIGHT
+HUD_HEADING_PLATE_HEIGHT = HUD_HEADING_HEIGHT + 2 * HUD_PANEL_BEVEL
+HUD_TOP_HEIGHT = HUD_HEADING_PLATE_HEIGHT + HUD_VIEWPORT_INSET
 HUD_HEADING_GAP = 10
 # Space kept above and below the name's letters.
 HUD_NAME_MARGIN = 6
@@ -633,9 +631,15 @@ def _draw_player_hud(
     panel_fill = hud_panel_fill(player_id)
 
     local_base_y = HUD_TOP_HEIGHT + highest_bar
-    divider_top = local_base_y + HUD_BOTTOM_PADDING + HUD_DIVIDER_GAP + HUD_PANEL_BEVEL
+    divider_top = local_base_y + HUD_VIEWPORT_INSET
     ui.draw_embossed(
-        panel_surface, (0, 0, panel_w, divider_top), panel_fill, HUD_PANEL_BEVEL
+        panel_surface, (0, 0, panel_w, HUD_HEADING_PLATE_HEIGHT), panel_fill, HUD_PANEL_BEVEL
+    )
+    ui.draw_embossed(
+        panel_surface,
+        (0, HUD_HEADING_PLATE_HEIGHT, panel_w, divider_top - HUD_HEADING_PLATE_HEIGHT),
+        panel_fill,
+        HUD_PANEL_BEVEL,
     )
     draw_x_offset = (panel_w - _TOTAL_WIDTH) // 2
 
@@ -792,13 +796,7 @@ def hud_panel_rect(hud_rect, highest_bar=VIEWPORT_SIZE):
 
     hud_rect = pygame.Rect(hud_rect)
     divider_top = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
-    ship_part = (
-        HUD_TOP_HEIGHT
-        + highest_bar
-        + HUD_BOTTOM_PADDING
-        + HUD_DIVIDER_GAP
-        + HUD_PANEL_BEVEL
-    )
+    ship_part = HUD_TOP_HEIGHT + highest_bar + HUD_VIEWPORT_INSET
     below_divider = (
         HUD_DIVIDER_WIDTH
         + window_height(hud_rect.width)

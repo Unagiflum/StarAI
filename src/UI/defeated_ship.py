@@ -4,7 +4,7 @@ import pygame
 
 BACKGROUND = (128, 32, 32)
 OUTLINE = (20, 20, 20)
-DEFEATED_SHADE = (150, 150, 150)
+DEFEATED_SHADE = (128, 128, 128)
 
 
 def outlined(sprite):

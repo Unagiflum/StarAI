@@ -32,6 +32,7 @@ from src.Battle.battle_draw import (
     create_play_battle_layout,
     draw_battle,
     draw_battle_arena,
+    hud_panel_rect,
 )
 from src.Menus.pick_ship import show_battle_countdown
 from src.UI import battle_buttons
@@ -327,7 +328,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         unchanged = (11, 12, 13)
         screen.fill(unchanged)
-        hud_rect = pygame.Rect(410, 300, 320, 320)
+        hud_rect = pygame.Rect(410, 300, 320, 640)
         ship = self._ship(1)
         layout = BattleDrawLayout(
             arena_rect=pygame.Rect(0, 0, 1, 1),
@@ -348,15 +349,15 @@ class BattleHudLayoutTests(unittest.TestCase):
         hud_content_width = BAR_WIDTH * 2 + VIEWPORT_COLUMN_WIDTH
         draw_x_offset = (hud_rect.width - hud_content_width) // 2
         viewport_left = hud_rect.left + draw_x_offset + BAR_WIDTH + VIEWPORT_MARGIN
-        viewport_top = hud_rect.top + HUD_TOP_HEIGHT
+        viewport_top = hud_panel_rect(hud_rect).top + HUD_TOP_HEIGHT
         hp_x = hud_rect.left + draw_x_offset + 2
-        hp_y = hud_rect.top + HUD_TOP_HEIGHT + VIEWPORT_SIZE - 2
+        hp_y = viewport_top + VIEWPORT_SIZE - 2
 
         self.assertEqual(
             screen.get_at((viewport_left, viewport_top))[:3],
             const.HUD_VIEWPORT_BORDER,
         )
-        self.assertNotEqual(screen.get_at((hp_x, hp_y))[:3], unchanged)
+        self.assertEqual(screen.get_at((hp_x, hp_y))[:3], const.HUD_BAR_BORDER)
         self.assertEqual(
             screen.get_at((hud_rect.left - 1, hud_rect.top + 1))[:3],
             unchanged,
@@ -421,7 +422,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         flip.assert_not_called()
 
     def test_panels_hang_from_the_middle_and_buttons_sit_in_the_top_corners(self):
-        from src.Battle.battle_draw import HUD_DIVIDER_WIDTH, hud_panel_rect
+        from src.Battle.battle_draw import HUD_DIVIDER_WIDTH
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         session = mock.Mock()
@@ -486,8 +487,6 @@ class BattleHudLayoutTests(unittest.TestCase):
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect
 
-        from src.Battle.battle_draw import hud_panel_rect
-
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(40, 50, 320, 900)
         layout = BattleDrawLayout(
@@ -537,9 +536,10 @@ class BattleHudLayoutTests(unittest.TestCase):
                 badge = controller_badge_rect(hud_rect)
                 self.assertEqual(screen.get_at((badge.right - 1, badge.centery))[:3], const.P2_COLOR)
 
-    def test_the_heading_sits_above_the_viewport_under_the_plates_edge(self):
+    def test_the_heading_and_controller_fit_inside_their_own_bevel(self):
         from src.Battle.battle_draw import (
             HUD_HEADING_HEIGHT,
+            HUD_HEADING_PLATE_HEIGHT,
             HUD_HEADING_TOP,
             HUD_PANEL_BEVEL,
             controller_badge_rect,
@@ -550,14 +550,27 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertGreaterEqual(HUD_HEADING_TOP, HUD_PANEL_BEVEL)
         self.assertGreaterEqual(badge.top, HUD_HEADING_TOP)
         self.assertLessEqual(badge.bottom, HUD_HEADING_TOP + HUD_HEADING_HEIGHT)
-        self.assertEqual(HUD_TOP_HEIGHT, HUD_HEADING_TOP + HUD_HEADING_HEIGHT)
+        self.assertEqual(
+            HUD_HEADING_TOP + HUD_HEADING_HEIGHT, HUD_HEADING_PLATE_HEIGHT - HUD_PANEL_BEVEL
+        )
+
+    def test_the_viewport_has_matching_space_above_and_below(self):
+        from src.Battle.battle_draw import HUD_DIVIDER_WIDTH, HUD_HEADING_PLATE_HEIGHT
+
+        screen, hud_rect = self._drawn_hud(self._ship(1))
+        top = hud_panel_rect(hud_rect).top + HUD_HEADING_PLATE_HEIGHT
+        bottom = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
+        border_rows = [
+            y
+            for y in range(top, bottom)
+            if screen.get_at((hud_rect.centerx, y))[:3] == const.HUD_VIEWPORT_BORDER
+        ]
+        self.assertTrue(border_rows)
+        self.assertEqual(border_rows[-1] + 1 - border_rows[0], VIEWPORT_SIZE)
+        self.assertEqual(border_rows[0] - top, bottom - (border_rows[-1] + 1))
 
     def test_the_ship_name_is_centred_in_the_heading_between_its_badges(self):
-        from src.Battle.battle_draw import (
-            HUD_HEADING_HEIGHT,
-            controller_badge_rect,
-            hud_panel_rect,
-        )
+        from src.Battle.battle_draw import HUD_HEADING_HEIGHT, controller_badge_rect
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         hud_rect = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
@@ -770,12 +783,12 @@ class BattleHudLayoutTests(unittest.TestCase):
             )
         return screen, hud_rect
 
-    def test_the_ships_part_and_the_captains_name_are_raised_plates(self):
+    def test_the_heading_ship_view_and_captains_name_are_raised_plates(self):
         from src.Battle.battle_draw import (
             HUD_DIVIDER_WIDTH,
+            HUD_HEADING_PLATE_HEIGHT,
             HUD_PANEL_BEVEL,
             hud_panel_fill,
-            hud_panel_rect,
         )
         from src.Battle.captain_window import window_height
 
@@ -785,6 +798,8 @@ class BattleHudLayoutTests(unittest.TestCase):
         panel = hud_panel_rect(hud_rect)
         fill = hud_panel_fill(1)
         divider_top = hud_rect.centery - HUD_DIVIDER_WIDTH // 2
+        heading = pygame.Rect(panel.left, panel.top, panel.width, HUD_HEADING_PLATE_HEIGHT)
+        ship_view = pygame.Rect(panel.left, heading.bottom, panel.width, divider_top - heading.bottom)
         strip = pygame.Rect(
             panel.left,
             divider_top + HUD_DIVIDER_WIDTH + window_height(panel.width),
@@ -794,7 +809,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         strip.height = panel.bottom - strip.top
         brightness = lambda point: sum(screen.get_at(point)[:3])
 
-        for plate in (pygame.Rect(panel.left, panel.top, panel.width, divider_top - panel.top), strip):
+        for plate in (heading, ship_view, strip):
             with self.subTest(plate=plate):
                 middle_x, middle_y = plate.centerx, plate.top + HUD_PANEL_BEVEL
                 inside_y = plate.bottom - HUD_PANEL_BEVEL - 1
@@ -820,7 +835,7 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertLess(max(white_rows), strip.bottom - HUD_PANEL_BEVEL)
 
     def test_the_plates_edges_leave_the_bars_clear_and_the_panel_fits_its_sidebar(self):
-        from src.Battle.battle_draw import HUD_PANEL_BEVEL, hud_panel_rect
+        from src.Battle.battle_draw import HUD_PANEL_BEVEL
         from src.Battle.status_bar import StatusBar
         from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 
