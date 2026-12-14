@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 13](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation).
+**Next chat** — Implement [training performance phase 14](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -25,8 +25,8 @@ optimization does not require another chat to undo.
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry, conversion costs and replay](TRAINING_PERFORMANCE_GEOMETRY.md) |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Complete | [Selection, identities and replay](#phase-11--select-one-backend-safely-and-identify-the-game) |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Measured, rejected | [Slot projection, conversion and flight comparisons](TRAINING_PERFORMANCE_SLOTS.md) |
-| 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Ready | NumPy and Numba comparison |
-| 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Planned | Precision and error table |
+| 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Measured, rejected | [Array costs, break-even sizes and worker starts](TRAINING_PERFORMANCE_ARRAYS.md) |
+| 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Ready | Precision and error table |
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Planned | Ordered candidate selection and timing |
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Planned | Exact geometry comparison |
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Planned | World lifetime and allocation results |
@@ -1100,4 +1100,52 @@ from the repository root, run
 ```powershell
 $base = 'work\measurements\ppo\performance'
 .\.venv\Scripts\python.exe -B -m work.ppo.performance_slots --run-id p13-control --build "$base\p12-occupied" --fixtures "$base\e0-quick\fixtures"
+```
+
+## Phase 13 — Compare NumPy and a JIT on the same calculation
+
+2026-12-14 · Started clean at `efefd4d4`. Kept the phase 9 Python
+encoder, float64 projection and phase 11 game identity. See the
+[array comparison](TRAINING_PERFORMANCE_ARRAYS.md) for reproduction,
+timings, numerical errors, memory, tests and manifests.
+
+- Added `work/ppo/performance_projection.py` and
+  `work/ppo/performance_arrays.py`. Compared Python, phase 12 Cython,
+  preallocated NumPy and serial Numba on the same 1,408 observations
+  and 312 synthetic cases. Used Numba 0.68.1 and llvmlite 0.50.0 in
+  a private venv with matching Python, NumPy and pygame-ce.
+- Cython reproduced the raw trace. The array implementations changed
+  5,741 float64 values by at most 2.22e−16. All standardized float32
+  inputs matched exactly. The first rounding difference is covered by
+  `tests/test_training_performance_arrays.py`.
+- In the initial three pairs, NumPy took 56.01% longer and Numba
+  1.17% longer through standardization. A fresh three-pair repeat put
+  NumPy 55.70% behind and Numba 0.19% ahead. Numba's break-even size
+  moved from 16 to 12 occupied slots. With 24 simultaneous starts,
+  even cache hits used 2,439 MiB of aggregate working set against
+  1,000 MiB in the first screen.
+- Rechecked the fastest candidate, Cython, with real fights. Median
+  savings were 1.65% on Quick and 0.63% on Mixed Yehat (95% interval
+  −7.42 to +1.57%). Every trajectory matched. No repeatable gain
+  meeting the toolchain guide. No changes to production, dependencies,
+  packaging or requirements. Rollback requires only leaving the
+  private runs unused.
+- Passed 742 targeted tests on each pinned installation, 744 with
+  private Cython and 12 in the disposable environment. No skips.
+  Ran the compiled JIT separately from unit tests. No full suite
+  or packaging. The 217 protected files kept their names, sizes
+  and modification times.
+
+**Next** — Implement training performance phase 14. Keep the Python
+control. Use the phase 13 packed inputs to isolate the same projection
+in a typed loop at float64, narrow storage with wide arithmetic and
+float32. Also check motion in isolation. The phase 9 serial profile
+recorded 90,598 `apply_verlet` calls (0.091 exclusive seconds) and
+181,196 `get_gravity` calls in `src/Objects/object.py` (0.086 s).
+Keep the existing numerical contract until the precision and replay
+evidence supports changing it. Start with a fresh control from the
+repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p14-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```
