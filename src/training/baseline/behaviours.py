@@ -431,7 +431,8 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
     # Pass 1 at the default perception delay, by the harm ranking: point
     # defence only at what matters, nukes from a standstill turn, and a
     # planet whip away from the opponent are specials; it holds 1,000-2,160
-    # (the nuke's reach), facing the opponent inside, veering 135 degrees
+    # (the settled pursuit band, independent of the accelerated nuke's
+    # firing reach), facing the opponent inside, veering 135 degrees
     # from a closer, coasting above top speed. Its Chmmr rule (circling
     # across the bearing, out of the tractor's drag) was dropped after the
     # tolerance check: against the wider-aimed laser the base entry dealt

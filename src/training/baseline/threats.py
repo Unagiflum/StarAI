@@ -21,6 +21,7 @@ from typing import Callable, Sequence
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+from src.Objects.Ships.projectile_motion import SPEED_CURVES, remaining_speeds
 from src.training.baseline.flight import FlightTiming, ShipFlight, planet_gravity, turn_step_degrees
 from src.training.baseline.observation_view import ObservedObject, bearing_of
 from src.training.baseline.ship_specs import (
@@ -56,7 +57,8 @@ def threat_radius(obj: ObservedObject, enemy_name: str | None, frames: int = 0) 
     return THREAT_SIZE
 
 
-def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, window: float) -> bool:
+def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, window: float,
+                 own_velocity=(0.0, 0.0)) -> bool:
     """Sweep through the time window, clipped to the shot's remaining life."""
     if obj.expires:
         window = min(window, obj.remaining_seconds * const.FPS)
@@ -65,6 +67,9 @@ def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, windo
     # A large plasma may already overlap the hull long before its centre
     # reaches the nearest point. Allow it to expand during the approach.
     reach = hull + threat_radius(obj, enemy_name)
+    if obj.expires and obj.group == "enemy_a1" and (curve := SPEED_CURVES.get(f"{enemy_name}A1")):
+        speeds = remaining_speeds(curve, obj.remaining_seconds * const.FPS)
+        return _curved_pass(obj, own_velocity, speeds, reach, window) is not None
     if obj.distance <= reach:
         return True
     if obj.closing_speed <= 0.0:
@@ -126,6 +131,7 @@ class ThreatTrack:
     radius: float = THREAT_SIZE
     # Positions of a straight threat, once flown: (frames, xs, ys).
     fixed_path: tuple[int, list[float], list[float]] | None = None
+    speeds: tuple[float, ...] = ()
 
     @property
     def homing(self) -> bool:
@@ -203,6 +209,10 @@ def threat_tracks(
             weapon.tracking or name in _CHASING_ABILITIES
         )
         life = obj.remaining_seconds * const.FPS if obj.expires else math.inf
+        speeds = ()
+        if obj.expires and weapon and weapon.speeds:
+            speeds = remaining_speeds(weapon.speeds, life)
+            life = len(speeds)
         tracks.append(
             ThreatTrack(
                 source=obj,
@@ -213,6 +223,7 @@ def threat_tracks(
                 weight=weight,
                 hit_points=max(0.0, obj.hit_points),
                 life=life,
+                speeds=speeds,
                 turn_period=(weapon.turn_wait + 1) if homing and weapon is not None else 0,
                 inertial=bool(weapon is not None and weapon.inertial),
                 standoff=_STANDOFF_REACH.get(name, 0.0),
@@ -222,8 +233,35 @@ def threat_tracks(
     return tracks
 
 
+def _curved_pass(obj, own_velocity, speeds, contact, limit, other=None):
+    """Sweep a changing-speed shot along its current bearing in world space."""
+    vx = obj.velocity_forward + own_velocity[0]
+    vy = obj.velocity_right + own_velocity[1]
+    length = math.hypot(vx, vy)
+    if not length:
+        return None
+    ux, uy = vx / length, vy / length
+    x, y = obj.forward, obj.right
+    tx, ty = own_velocity
+    if other is not None:
+        x -= other.forward
+        y -= other.right
+        tx += other.velocity_forward
+        ty += other.velocity_right
+    for frame, speed in enumerate(speeds):
+        if frame >= limit:
+            break
+        dt = min(1.0, limit - frame)
+        nx, ny = x + (ux * speed - tx) * dt, y + (uy * speed - ty) * dt
+        if _segment_closest(x, y, nx, ny) <= contact:
+            return frame + dt
+        x, y = nx, ny
+    return None
+
+
 def pass_frames(
-    mover: ObservedObject, target: ObservedObject, contact: float, limit: float
+    mover: ObservedObject, target: ObservedObject, contact: float, limit: float,
+    *, speeds=(), own_velocity=(0.0, 0.0),
 ) -> float | None:
     """Frame ``mover`` first passes within ``contact`` of ``target``, both
     flying straight on, if it does within ``limit`` frames.
@@ -232,6 +270,8 @@ def pass_frames(
     difference doesn't depend on how the observer moves.
     """
 
+    if speeds:
+        return _curved_pass(target, own_velocity, speeds, contact, limit, mover)
     offset_x = mover.forward - target.forward
     offset_y = mover.right - target.right
     if math.hypot(offset_x, offset_y) <= contact:
@@ -263,6 +303,9 @@ def straight_line_danger(track: ThreatTrack, frames: int, reach: float) -> bool:
     span = min(float(frames), track.life)
     if span <= 0.0:
         return False
+    if track.speeds:
+        own_speed = math.hypot(track.vx - source.velocity_forward, track.vy - source.velocity_right)
+        return source.distance <= reach + sum(track.speeds[:frames]) + own_speed * span
     if track.homing:
         speed = math.hypot(track.vx, track.vy) + source.relative_speed
         return source.distance <= reach + speed * span
@@ -276,7 +319,7 @@ def arrival_frames(track: ThreatTrack, limit: int) -> int:
     """Frames worth flying to see how ``track`` ends: a homing threat
     until it expires, a straight one until its closest pass."""
 
-    if track.homing:
+    if track.homing or track.speeds:
         span = track.life
     else:
         closest_frame, _ = track.source.closest_approach()
@@ -358,7 +401,7 @@ def threat_path(
     x, y, vx, vy = track.x, track.y, track.vx, track.vy
     xs, ys = [x], [y]
     pull = const.GRAVITY_MULTIPLIER * PLANET_GRAVITY if track.inertial and planet else 0.0
-    if not homing and pull <= 0.0:
+    if not homing and pull <= 0.0 and not track.speeds:
         for frame in range(1, last + 1):
             xs.append(x + vx * frame)
             ys.append(y + vy * frame)
@@ -393,10 +436,12 @@ def threat_path(
             if size >= half_fine_step:
                 heading += copysign(min(step, size), error)
                 next_turn = frame + turn_period
-            if pull > 0.0 or heading != velocity_heading:
-                radians = radians_of(heading)
-                vx, vy = speed * cos(radians), speed * sin(radians)
-                velocity_heading = heading
+        if track.speeds or (steers and (pull > 0.0 or heading != velocity_heading)):
+            if track.speeds:
+                speed = track.speeds[frame]
+            radians = radians_of(heading)
+            vx, vy = speed * cos(radians), speed * sin(radians)
+            velocity_heading = heading
         if pull > 0.0:
             px, py = x - planet[0], y - planet[1]
             gx, gy = planet_gravity(px, py, hypot(px, py), pull)

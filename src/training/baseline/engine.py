@@ -19,6 +19,7 @@ from typing import Callable
 import zlib
 
 import src.const as const
+from src.Objects.Ships.projectile_motion import SPEED_CURVES, remaining_speeds
 from src.training.baseline.behaviours import (
     BAND_INSIDE_CHASE,
     BAND_INSIDE_FACE,
@@ -529,7 +530,7 @@ class BaselineContext:
         window = float(seconds) * const.FPS + self.span_frames
         # Leave room to slide across the incoming path before it arrives.
         hull = max(50.0, self.spec.shot_reach) if self.ship_name == "Supox" else self.spec.shot_reach
-        return contact_soon(obj, self.enemy_name, hull, window)
+        return contact_soon(obj, self.enemy_name, hull, window, (self.me.velocity_forward, self.me.velocity_right))
 
     def threats(self) -> tuple[ObservedObject, ...]:
         """Enemy objects, plus the enemy hull when it is a blazer."""
@@ -742,6 +743,12 @@ class BaselineContext:
     def _shot_stops(self, shot: ObservedObject, threat: ObservedObject) -> bool:
         if -shot.crew_effect < threat.hit_points:
             return False
+        if threat.expires and threat.group == "enemy_a1" and (curve := SPEED_CURVES.get(f"{self.enemy_name}A1")):
+            speeds = remaining_speeds(curve, threat.remaining_seconds * const.FPS)
+            return bool(speeds) and pass_frames(
+                shot, threat, HELD_SHOT_INTERCEPT_CONTACT, HELD_SHOT_HORIZON_FRAMES,
+                speeds=speeds, own_velocity=(self.me.velocity_forward, self.me.velocity_right),
+            ) is not None
         frames, miss = threat.closest_approach()
         limit = frames if 0.0 <= frames and miss <= COLLISION_MARGIN else HELD_SHOT_HORIZON_FRAMES
         return pass_frames(shot, threat, HELD_SHOT_INTERCEPT_CONTACT, limit) is not None
@@ -764,7 +771,8 @@ class BaselineContext:
             for shot in shots:
                 if -shot.crew_effect < threat.hit_points:
                     continue
-                if pass_frames(shot, threat, HELD_SHOT_INTERCEPT_CONTACT, limit) is not None:
+                if pass_frames(shot, threat, HELD_SHOT_INTERCEPT_CONTACT, limit, speeds=track.speeds,
+                               own_velocity=(self.me.velocity_forward, self.me.velocity_right)) is not None:
                     stopped.add(index)
                     break
         return stopped
@@ -792,14 +800,16 @@ class BaselineContext:
         carry = 1.0 - weapon.parent_velocity
         own_forward = self.me.velocity_forward
         own_right = self.me.velocity_right
-        last = int(math.floor(weapon.range / weapon.speed))
+        last = len(weapon.speeds) - 1 if weapon.speeds else int(weapon.range / weapon.speed)
+        travel = 0.0
         for frames in range(1, last + 1):
             forward, right = predict(frames)
             # The shot moves at its speed relative to where this ship would
             # be had it kept only the share of its motion the shot carries.
             forward += carry * own_forward * frames
             right += carry * own_right * frames
-            if math.hypot(forward, right) <= weapon.speed * frames:
+            travel += weapon.speeds[frames - 1] if weapon.speeds else weapon.speed
+            if math.hypot(forward, right) <= min(travel, weapon.range):
                 return bearing_of(forward, right), frames
         return None
 
@@ -2360,6 +2370,28 @@ def _lead_bearing(
     ``path`` must travel to meet ``track`` flying straight on."""
 
     fire_frame = min(fire_frame, len(path.xs) - 1)
+    if track.speeds or weapon.speeds:
+        # The bearing estimate assumes straight flight. judge_move subsequently
+        # tests the swept shot against the homing path for each candidate move.
+        speed = math.hypot(track.vx, track.vy)
+        x, y = track.x, track.y
+        travel = 0.0
+        for t in range(len(path.xs)):
+            if t >= fire_frame:
+                dt = t - fire_frame
+                dx = x - path.xs[fire_frame] - weapon.parent_velocity * path.vxs[fire_frame] * dt
+                dy = y - path.ys[fire_frame] - weapon.parent_velocity * path.vys[fire_frame] * dt
+                if weapon.kind == "laser" or (dt and math.hypot(dx, dy) <= travel):
+                    return bearing_of(dx, dy)
+                if dt + 1 >= weapon.life_frames:
+                    break
+                travel += weapon.speeds[dt] if weapon.speeds else weapon.speed
+            if t >= track.life:
+                break
+            scale = track.speeds[t] / speed if track.speeds and speed else 1.0
+            x += track.vx * scale
+            y += track.vy * scale
+        return None
     qx = track.x + track.vx * fire_frame - path.xs[fire_frame]
     qy = track.y + track.vy * fire_frame - path.ys[fire_frame]
     if weapon.kind == "laser":

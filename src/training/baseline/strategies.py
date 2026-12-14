@@ -642,6 +642,18 @@ def _earthling_whip(ctx: BaselineContext) -> bool:
     return ctx.seek_planet(heading)
 
 
+def _can_launch_nuke(ctx: BaselineContext) -> bool:
+    # Primary executes first. Keep enough charge for a requested, ready
+    # point defence in this tick, including at the extended nuke reach.
+    reserve = ctx.spec.a2_cost if ctx.plan.a2 and ctx.me.a2_ready else 0
+    return (
+        ctx.me.battery >= ctx.spec.a1_cost + reserve
+        and ctx.me.a1_ready
+        and EARTHLING_NUKE_MIN_DISTANCE <= ctx.distance <= ctx.weapon(1).range
+        and ctx.me.velocity_forward < EARTHLING_NUKE_OVERRUN_SPEED
+    )
+
+
 def earthling(ctx: BaselineContext) -> None:
     """Keep a nuke-range standoff, whipping off the planet away from the opponent.
 
@@ -656,15 +668,8 @@ def earthling(ctx: BaselineContext) -> None:
     enemy = ctx.enemy
     if enemy is None:
         return
-    nuke_range = ctx.weapon(1).range
     distance = enemy.distance
-    can_nuke = (
-        ctx.me.battery >= ctx.spec.a1_cost
-        and ctx.me.a1_ready
-        and EARTHLING_NUKE_MIN_DISTANCE <= distance <= nuke_range
-        and ctx.me.velocity_forward < EARTHLING_NUKE_OVERRUN_SPEED
-    )
-    if can_nuke:
+    if _can_launch_nuke(ctx):
         ctx.point_weapon(1)
         ctx.plan.claim_thrust(False)
         if ctx.pointing(1, tolerance=EARTHLING_NUKE_TOLERANCE):
@@ -2663,13 +2668,7 @@ def _earthling_nuke(ctx: BaselineContext) -> None:
             return
         if enemy.closing_speed > 0 and (not ctx.me.a1_ready or ctx.me.battery < ctx.spec.a1_cost):
             ctx.steer(ctx.side("comet", enemy.bearing, 110.0))
-    can_nuke = (
-        ctx.me.battery >= ctx.spec.a1_cost
-        and ctx.me.a1_ready
-        and EARTHLING_NUKE_MIN_DISTANCE <= enemy.distance <= ctx.weapon(1).range
-        and ctx.me.velocity_forward < EARTHLING_NUKE_OVERRUN_SPEED
-    )
-    if can_nuke:
+    if _can_launch_nuke(ctx):
         ctx.point_weapon(1)
         ctx.plan.claim_thrust(False)
         if ctx.pointing(1, tolerance=EARTHLING_NUKE_TOLERANCE):

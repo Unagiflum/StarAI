@@ -8,8 +8,9 @@ import math
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
+from src.Objects.Ships.projectile_motion import SPEED_CURVES
 
-# Projectile reach is speed x lifetime; the margin keeps the baseline from
+# Apply the margin to nominal travel over the lifetime to keep the baseline from
 # firing at targets the shot would only just reach.
 PROJECTILE_RANGE_MARGIN = 0.9
 # All planets share one diameter and one gravity, a pull of this many
@@ -109,6 +110,7 @@ class WeaponSpec:
     inertial: bool = False
     life_frames: float = 0.0
     turn_wait: int = 0
+    speeds: tuple[float, ...] = ()
 
     @property
     def auto_aims(self) -> bool:
@@ -187,7 +189,9 @@ def ability_spec(ability_name: str) -> WeaponSpec:
     return WeaponSpec(
         ability_name=ability_name,
         kind=str(definition.ability_type),
-        range=_weapon_range(str(definition.ship_name), definition),
+        range=(sum(SPEED_CURVES[ability_name]) * PROJECTILE_RANGE_MARGIN
+               if ability_name in SPEED_CURVES else _weapon_range(str(definition.ship_name), definition)),
+        speeds=SPEED_CURVES.get(ability_name, ()),
         speed=float(definition.speed or 0.0),
         parent_velocity=float(definition.parent_vel or 0.0),
         tracking=bool(definition.tracking),

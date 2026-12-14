@@ -1,0 +1,106 @@
+"""Live 24 Hz battle rules and the corresponding pilot projections."""
+
+from dataclasses import replace
+import math
+import unittest
+
+import src.const as const
+from src.Objects.Ships.Earthling.A1.EarthlingA1 import EarthlingA1
+from src.toroidal import wrapped_delta
+from src.training.baseline import deployment, threats
+from src.training.baseline.ship_specs import ship_spec, weapon_spec
+from src.training.baseline.shot_outcomes import ShotTracker
+from src.training.baseline.strategies import STRATEGIES
+from tests.test_baseline_strategy import _duel, _rule_context, _seen
+
+
+def stationary_path(frames):
+    return threats.fly_move(
+        ship_spec("Supox"), (0, 0), frames, lambda _: (0, False, False), planet=None
+    )[0]
+
+
+class EarthlingFlightTests(unittest.TestCase):
+    def test_launch_coast_and_expiry(self):
+        ship = _duel("Earthling", "Supox").player1
+        ship.velocity = [50, -90]
+        ship.opponent.trackable = False
+        shot = EarthlingA1(ship)
+        self.assertEqual(shot.velocity, [0, -40])
+        self.assertTrue(shot.hit_parent)
+        trace = []
+        for tick in range(1, 61):
+            self.assertEqual(shot.update(), tick < 60)
+            trace.append(-wrapped_delta(shot.previous_position, shot.position)[1])
+        self.assertEqual(trace, list(range(40, 80, 4)) + [80] * 50)
+        self.assertEqual(sum(trace), 4580)
+        self.assertEqual(sum(trace[:-1]), 4500)
+
+    def test_tracking_and_acceleration_are_independent(self):
+        ship = _duel("Earthling", "Supox").player1
+        ship.opponent.position = [3600, 2000]
+        shot = EarthlingA1(ship)
+        for age in range(10):
+            shot.update()
+            self.assertAlmostEqual(math.hypot(*shot.velocity), 40 + age * 4)
+        self.assertGreater(shot.rotation, 0)
+        self.assertLess(shot.rotation, 90)
+
+    def test_final_hit_and_first_unreachable_segment(self):
+        for extra, outcome in ((0, "hit"), (80, "missed")):
+            sim = _duel("Earthling", "Supox")
+            ship, enemy = sim.player1, sim.player2
+            shot = EarthlingA1(ship)
+            enemy.position = [shot.position[0], (shot.position[1] - 4540 - extra) % const.ARENA_SIZE]
+            enemy.trackable = False  # Hold the long course across the arena seam.
+            tracker = ShotTracker()
+            tracker.on_step(sim)
+            sim.world.add(shot)
+            for tick in range(1, 61):
+                sim.step(actions={})
+                tracker.on_step(sim)
+                if tracker.finished:
+                    break
+            self.assertEqual((tick, tracker.finished[0].outcome), (59 if not extra else 60, outcome))
+
+    def test_pressure_and_intercept_against_receding_ship(self):
+        sim = _duel("Earthling", "Supox")
+        ship, enemy = sim.player1, sim.player2
+        shot = EarthlingA1(ship)
+        enemy.position = [shot.position[0], (shot.position[1] - 3000) % const.ARENA_SIZE]
+        enemy.velocity = [0, -20]
+        due = deployment.attack_frames(shot, ship, enemy, sim.world)
+        self.assertIsNotNone(due)
+        self.assertIn(due, range(51, 55))
+        sim.world.add(shot)
+        hp = enemy.current_hp
+        for tick in range(1, 61):
+            sim.step(actions={})
+            if enemy.current_hp < hp:
+                break
+        self.assertLessEqual(abs(tick - due), 1)
+        ctx = _rule_context("Earthling", enemy=_seen(0, 3000, closing=-20))
+        self.assertEqual(ctx.intercept(1, lambda t: (3000 + 20 * t, 0)), (0, 54))
+        self.assertIsNone(ctx.intercept(1, lambda t: (3000 + 40 * t, 0)))
+
+    def test_evasion_uses_remaining_segments(self):
+        for age, remaining in ((0, 4500), (5, 4260), (10, 3920), (58, 80), (59, 0)):
+            incoming = replace(
+                _seen(0, 4800, group="enemy_a1", closing=min(80, 40 + 4 * max(0, age - 1)), crew_effect=-4),
+                expires=True, remaining_seconds=(60 - age) / const.FPS,
+            )
+            track, = threats.threat_tracks([incoming], (0, 0), enemy_name="Earthling", enemy_form="base")
+            xs, _ = threats.threat_path(track, stationary_path(60), planet=None)
+            self.assertAlmostEqual(xs[0] - xs[-1], remaining)
+
+    def test_launch_restraint_and_defence(self):
+        self.assertEqual(weapon_spec("Earthling", 1).range, 4122)
+        for speed, battery, fires in ((0, 13, True), (30, 13, False), (0, 9, False)):
+            ctx = _rule_context(
+                "Earthling", enemy=_seen(0, 3000), battery=battery,
+                enemy_objects=[_seen(0, 260, group="enemy_a1", closing=40, crew_effect=-1)],
+            )
+            ctx.me.velocity_forward = speed
+            STRATEGIES["Earthling"](ctx)
+            self.assertTrue(ctx.plan.a2)
+            self.assertEqual(bool(ctx.plan.a1), fires)

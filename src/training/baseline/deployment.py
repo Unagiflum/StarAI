@@ -79,6 +79,7 @@ from typing import Iterable, Mapping, Sequence
 
 import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
+from src.Objects.Ships.projectile_motion import SPEED_CURVES, remaining_speeds
 from src.toroidal import wrapped_delta
 from src.training.baseline import arena
 from src.training.event_ledger import EVENT_BATTERY_CHANGED, EVENT_CREW_CHANGED
@@ -274,8 +275,14 @@ def predicted_contact(obj, enemy, targets, frames, turn=0.0) -> int | None:
     speed = max(math.hypot(vx, vy), float(getattr(obj, "speed", 0.0) or 0.0)) if turn else 0.0
     enemy_path = next(path for target, path in targets if target is enemy)
     reach = {id(target): radius(obj) + radius(target) for target, _ in targets}
+    curve = SPEED_CURVES.get(getattr(obj, "name", None))
+    if curve:
+        speeds = remaining_speeds(curve, obj.expiration_timer)
+        frames = min(frames, len(speeds))
     for t in range(frames):
-        if turn:
+        if turn or curve:
+            if curve:
+                speed = speeds[t]
             dx, dy = wrapped_delta((x, y), enemy_path(t))
             heading = _bearing(vx, vy) if (vx or vy) else _bearing(dx, dy)
             diff = (_bearing(dx, dy) - heading + 180.0) % 360.0 - 180.0

@@ -122,7 +122,7 @@ class ProjectionTests(unittest.TestCase):
             expires=True, remaining_seconds=2.0,
         )
         self.assertTrue(contact_soon(shot, "Mycon", 45, 3))
-        self.assertFalse(contact_soon(shot, "Earthling", 45, 3))
+        self.assertFalse(contact_soon(shot, "Spathi", 45, 3))
         self.assertFalse(contact_soon(replace(shot, remaining_seconds=0), "Mycon", 45, 5))
 
     def test_arilou_predicts_a_melnorme_release_only_during_perception_delay(self):

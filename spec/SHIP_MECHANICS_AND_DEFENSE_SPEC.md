@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Planned, no stages implemented**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stage 1 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -379,9 +379,21 @@ was uncertain. Use fresh seeds for future confirmations.
 
 ## Progress
 
-All 15 stages are pending. Record each requested stage here as it is
-completed, including changed requirements, relevant source tests,
-measurement conditions, results, regressions and the decision to adopt,
-retain or revisit. Run focused source tests for each stage and the
-source suite for integrated changes. Packaging remains on its separate
-schedule.
+### 1. Earthling nuke
+
+Adopted the human.c speed curve. At 24 Hz, 10, 1 and 20 display units
+convert to 40 launch speed, +4 per movement and an 80 cap. The old
+trace stayed at 40. The new 60 segments cover 4,580 from the projectile
+start, excluding the gun and mask offset. World removal before collision
+leaves segments 1–59 (4,500) available. Pilot reach uses 90% of nominal
+travel (4,122). Retained the tuned pursuit bands, launch minimum, forward
+speed restraint, tracking credits and self-hit rules. A requested ready
+defence now keeps its four energy when primary would spend it first.
+
+EarthlingFlightTests covers turning, fast launch, final hit versus expiry,
+a receding target, pressure and evasion at five ages. The focused battle,
+pilot, shot and deployment runs passed 426 tests. These mechanical
+corrections supersede the fixed battle rules in Coded pilots. The frozen
+teacher revision, score and observation format remain unchanged.
+
+Stages 2–15 are pending.
