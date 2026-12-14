@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–14 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–15 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -1104,7 +1104,7 @@ both panels for complete cells, paired differences, bounds, exposure,
 action commitments and unit accounting. No training, promotion or
 packaging.
 
-### 15. Coordinate defense across the fleet (in progress)
+### 15. Coordinate defense across the fleet
 
 Freeze the accepted coded tactics at `aa4a3518`. Use the same game for
 the separate experimental controller. Screen seeds 88100–88101 for all
@@ -1287,3 +1287,32 @@ interception finding. Output remained uncertain at +0.113
 went 22 → 19 and 20 → 22. Yehat changed 62 → 56 and 76 → 72
 attachments, with harm changes of −0.094 and +0.061 respectively.
 Keep the correction available for experiments. Neither tactic passed.
+
+#### Final decisions
+
+The [last two repeats](SHIP_DEFENSE_REPEAT_STAGE15.csv) use 100 s and
+all three opponent policies. On 88900–88911, Supox against VUX reduced
+attachments again. Coded counts fell 91 → 59 over 2,370 → 2,346 active
+seconds, trained counts 131 → 69 over 2,761 → 2,640 s, and changed
+opponent counts 85 → 63 over 2,279 → 2,443 s. Keep this defensive
+finding separate. The harm changes were +0.015 [−0.474, +0.504],
++0.455 [−0.034, +0.945] and +0.196 [−0.336, +0.728]. Coded survival
+fell 29 → 27. On 88900–88907, the zero-delay Orz/KzerZa estimates
+became −0.126 coded, −0.370 trained and −0.144 against the replacement.
+All three intervals crossed zero.
+
+**Keep the accepted individual tactics.** Comparing legal combinations
+helped in specific encounters with limpets. It did not reliably improve
+output across the fleet, and suppressing teleports was particularly
+costly. Do not enable the shared trial or any matchup override in battle,
+training opponents or demonstrations. A `promote` value in the `gate`
+column applies to that row alone. The one positive 100 s result
+against trained Orz failed both mirror requirements and the independent
+repeat. No tactical change met the complete selection rule.
+
+Checked all five tables, 27,248 deployments including 400 timing replays,
+with all 22 review pairs repeated against both fixed rosters. Verified
+all 25 changed mirrors, source and pilot identities, four-cell weights,
+intervals, counts and exposure. The full source suite passed 1,990 tests.
+Battle mechanics, training state, saved pilots and packaged files are
+unchanged.
