@@ -93,7 +93,7 @@ class GeometryRunnerTests(unittest.TestCase):
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"test bytes only")
         row = dict(sources=sources, key=key, sha256=digest(binary))
-        info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(native.cython.SOURCES[kernel.reference]))
+        info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(kernel.reference_path))
         write_json(build / "manifest.json", info)
         return build, info, binary
 
@@ -150,6 +150,23 @@ class GeometryRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Stale masks"):
                     native.imports(build, True, kernel)
 
+    def test_sweep_build_requires_matching_exact_and_wrapped_geometry(self):
+        kernel = native.SWEEPS
+        build, info, binary = self.build_fixture(kernel)
+        config = pickle.loads(pickle.dumps(native.imports(build, True, kernel)))
+        self.assertEqual(config.paths[kernel.name], binary)
+        self.assertEqual(config.paths[kernel.reference], const.SOURCE_ROOT / "Battle/collision_geometry.py")
+        with patch.dict(info["toolchain"], geometry="changed"):
+            row = info["rebuilds"]["clean"]
+            row["key"] = native.cache_key(info["toolchain"], row["sources"])
+            write_json(build / "manifest.json", info)
+            with self.assertRaisesRegex(ValueError, "Stale sweeps"):
+                native.imports(build, True, kernel)
+        info["reference"] = "changed"
+        write_json(build / "manifest.json", info)
+        with self.assertRaisesRegex(ValueError, "Stale sweeps"):
+            native.imports(build, True, kernel)
+
     def test_missing_damaged_or_stale_build_falls_back_only_in_auto(self):
         build, info, binary = self.build_fixture()
 
@@ -192,6 +209,18 @@ class GeometryRunnerTests(unittest.TestCase):
 
 
 # Additional checks only in a process explicitly configured by the private runner.
+if native.SWEEPS.name in sys.modules:
+    class NativeSweepTests(unittest.TestCase):
+        def test_geometry_and_response_use_the_same_kernel(self):
+            from src.Battle import collision_geometry, collision_responses
+            from src.training.ppo import identity
+
+            sweep = sys.modules[native.SWEEPS.name].swept_overlap_positions
+            self.assertIs(collision_geometry.swept_overlap_positions, sweep)
+            self.assertIs(collision_responses.swept_overlap_positions, sweep)
+            self.assertIn(native.SWEEPS.name, identity._overrides())
+
+
 if native.MASKS.name in sys.modules:
     class NativeMaskTests(unittest.TestCase):
         def test_selected_both_bindings_and_decline_unsupported_grid_sizes(self):

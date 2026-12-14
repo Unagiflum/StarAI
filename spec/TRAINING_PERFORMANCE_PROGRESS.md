@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 16](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry).
+**Next chat** — Implement [training performance phase 17](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -28,8 +28,8 @@ optimization does not require another chat to undo.
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Measured, rejected | [Array costs, break-even sizes and worker starts](TRAINING_PERFORMANCE_ARRAYS.md) |
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Measured, rejected | [Precision, error, timing and decision changes](TRAINING_PERFORMANCE_PRECISION.md) |
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Measured, rejected | [Typed masks, ordered contacts and full batch costs](TRAINING_PERFORMANCE_MASKS.md) |
-| 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Ready | Exact geometry comparison |
-| 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Planned | World lifetime and allocation results |
+| 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Measured, rejected | [Swept contacts, impact and fight comparisons](TRAINING_PERFORMANCE_SWEEPS.md) |
+| 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Ready | World lifetime and allocation results |
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Planned | Coded prediction and copy costs |
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Planned | Original and residual simulation costs |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Planned | Worker scaling and cancellation |
@@ -1230,4 +1230,40 @@ Use a fresh Quick control from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p16-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 16 — Optimize exact collision geometry
+
+2026-12-14 · Started clean at `04ef6c14`. Kept the Python sweep,
+PPO version 4 and game key `549571831a086b11`. See the
+[sweep report](TRAINING_PERFORMANCE_SWEEPS.md) for timings, commands,
+manifests and test coverage.
+
+- Tested a private float64 loop in `work/ppo/_native/_sweeps.pyx`.
+  The fixed runner compared the first positions of both bodies, contact
+  and normal directly with Python. All 4,128 cases matched. Added
+  regression tests for unpruned samples, tangency, half-pixel rounding,
+  cache invalidation and equal-distance laser targets.
+- Saved 75.72% on contact-heavy inputs. The sweep and all its callees
+  consumed only 0.45% of phase 15 profiled time. Three pairs saved
+  0.16% on Quick and **−0.15%** on 24-worker Mixed Yehat (95% interval
+  −0.49 to +1.56%). No repeatable benefit to justify a toolchain.
+- Quick, the trained copy, the full 300-fight batch and 236 verification
+  records matched, including a pause and retry. Passed 439 targeted
+  tests on each pinned installation and 440 with the private build.
+  Previous mask, slot and geometry binding suites passed too.
+  All 217 protected files retained names, sizes and modification times.
+  No production changes, packaging or rollback needed.
+
+**Next** — Implement training performance phase 17. In the 12 jobs of
+`p15-serial/functions.json`, world bookkeeping accounted for 6.22% of
+exclusive time. The 28,800 calls to `frame_snapshot` cost 1.035 s,
+14,400 calls to `update_objects` cost 0.488 s and 28,836 calls to
+`remove_dead_collision_objects` cost 0.135 s before callees. Compare
+immutable category reuse with typed classification and measure tracking
+and collision snapshots separately. Check held snapshots and same-tick
+spawns. Start with a fresh Python control.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p17-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

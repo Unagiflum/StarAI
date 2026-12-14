@@ -1,3 +1,4 @@
+import math
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -6,6 +7,7 @@ import pygame
 
 import src.const as const
 from collision_test_support import CollisionTestCase
+from src.Battle import collision_geometry as geometry
 from src.Battle.collision_geometry import (
     collision_info,
     contact_point,
@@ -182,6 +184,48 @@ class CollisionGeometryTests(CollisionTestCase):
 
         self.assertIsNotNone(contact)
         self.assertLess(min(contact[0], const.ARENA_SIZE - contact[0]), 10)
+
+    def test_sweep_matches_unpruned_samples_and_leaves_both_bodies_untouched(self):
+        from work.ppo.performance_sweeps import cases, make_body
+
+        def samples(a, b):
+            starts = [geometry.sweep_previous_position(obj) for obj in (a, b)]
+            motion = [geometry.wrapped_delta(p, obj.position) for p, obj in zip(starts, (a, b))]
+            distance = math.dist(*motion)
+            count = math.ceil(distance / geometry.sweep_step_size(a, b))
+            for step in range(1, count + 1):
+                positions = tuple(
+                    [(v + dv * (step / count)) % const.ARENA_SIZE for v, dv in zip(p, dp)]
+                    for p, dp in zip(starts, motion)
+                )
+                if geometry.objects_overlap_at_positions(a, b, *positions):
+                    return positions
+            return None, None
+
+        for index, pair in enumerate(cases(const.ARENA_SIZE, count=128)):
+            with self.subTest(case=index), geometry.pair_geometry_cache():
+                a, b = map(make_body, pair)
+                before = [p.copy() for obj in (a, b) for p in (obj.previous_position, obj.position)]
+                self.assertEqual(geometry.swept_overlap_positions(a, b), samples(a, b))
+                self.assertEqual(before, [a.previous_position, a.position, b.previous_position, b.position])
+
+    def test_sweep_tangent_is_strict_with_one_missing_mask(self):
+        moving = body([100, 0], previous_position=[0, 0], mask=pygame.Mask((10, 10), fill=True))
+        for y in (10, math.nextafter(10, math.inf)):
+            self.assertEqual(geometry.swept_overlap_positions(moving, body([50, y])), (None, None))
+        inside = math.nextafter(10, 0)
+        self.assertEqual(geometry.swept_overlap_positions(moving, body([50, inside])),
+                         ([50, 0], [50, inside]))
+
+    def test_sweep_rounds_half_pixels_to_even_and_rereads_invalidated_mask(self):
+        dot = pygame.Mask((1, 1), fill=True)
+        moving = body([4, 1], (1, 1), previous_position=[0, 1], mask=dot)
+        target = body([2.5, 1], (1, 1), mask=dot)
+        with geometry.pair_geometry_cache():
+            self.assertEqual(geometry.swept_overlap_positions(moving, target), ([2, 1], [2.5, 1]))
+            target.get_collision_mask = lambda: pygame.Mask((1, 1))
+            geometry.invalidate_geometry(target)
+            self.assertEqual(geometry.swept_overlap_positions(moving, target), (None, None))
 
     def test_solid_sweep_uses_twelve_pixel_samples(self):
         full_mask = pygame.mask.Mask((10, 10), fill=True)

@@ -797,6 +797,18 @@ class CollisionPipelineTests(CollisionTestCase):
         self.assertFalse(first.currently_alive)
         self.assertFalse(live.currently_alive)
 
+    def test_equal_distance_laser_blockers_keep_target_order(self):
+        parent = self.make_ship()
+        parent.player = 1
+        parent.position = [100, 100]
+        first, second = self.make_ship(), self.make_ship()
+        first.position = second.position = [180, 100]
+        for targets in ([first, second], [second, first]):
+            with mock.patch.object(collisions.responses, "resolve_laser_hit") as hit:
+                collisions._handle_laser_collisions([self.make_laser(parent)], targets, [], [], [], [], [])
+                hit.assert_called_once()
+                self.assertIs(hit.call_args.args[1], targets[0])
+
     def test_laser_selects_nearest_intercept_across_target_roles(self):
         parent = self.make_ship()
         parent.player = 1

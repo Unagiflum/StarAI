@@ -29,6 +29,11 @@ class Kernel:
     label: str
     reference: str
     headers: tuple[str, ...] = ("wrapped.pxi",)
+    bindings: tuple[str, ...] = ()
+
+    @property
+    def reference_path(self):
+        return cython.ROOT / (self.reference.replace(".", "/") + ".py")
 
     @property
     def name(self):
@@ -52,10 +57,11 @@ setup(name="{self.label}", packages=[], ext_modules=cythonize(
 
 
 GEOMETRY = Kernel("geometry", "src.toroidal")
-SLOTS = Kernel("slots", "src.training.observation")
+SLOTS = Kernel("slots", "src.training.observation", bindings=("_write_object_slots",))
 PRECISION = Kernel("precision", "src.training.observation", headers=())
-MASKS = Kernel("masks", "src.Battle.collisions")
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS)}
+MASKS = Kernel("masks", "src.Battle.collisions", bindings=("_PhysicalCellMasks", "_dispatch_masked_pairs"))
+SWEEPS = Kernel("sweeps", "src.Battle.collision_geometry", bindings=("swept_overlap_positions",))
+KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS)}
 
 
 def toolchain(kernel):
@@ -93,6 +99,8 @@ def dependencies(kernel):
         deps.update(spatial=digest(cython.ROOT / "src/Battle/collision_spatial_index.py"),
                     exact=digest(cython.ROOT / "src/Battle/collision_geometry.py"),
                     geometry=digest(cython.SOURCES[GEOMETRY.reference]))
+    if kernel == SWEEPS:
+        deps.update(geometry=digest(GEOMETRY.reference_path))
     return deps
 
 
@@ -104,7 +112,7 @@ def build(root, measure_rebuilds, kernel):
     command = [sys.executable, "-I", "-B", "-c", kernel.recipe, json.dumps([kernel.name, FLAGS]),
                "build_ext", "--build-lib", "lib", "--build-temp", "obj"]
     manifest.update(toolchain=tools, discovery_seconds=perf_counter() - start, compile_command=command,
-                    reference=digest(cython.SOURCES[kernel.reference]), rebuilds={})
+                    reference=digest(kernel.reference_path), rebuilds={})
     sources = {p.name: p.read_bytes() for p in kernel.sources}
     for label in (("clean", "unchanged", "edit") if measure_rebuilds else ("clean",)):
         if label == "edit":
@@ -150,14 +158,14 @@ class NativeImports(cython.Imports):
                 raise ImportError("Incomplete geometry extension")
             reference.wrapped_delta = native.wrapped_delta
             reference.wrapped_distance = native.wrapped_distance
-        if SLOTS.name in self.paths or MASKS.name in self.paths:
+        for kernel in KERNELS.values():
+            if not kernel.bindings or kernel.name not in self.paths:
+                continue
             from src.training.ppo import identity
 
-            kernel = MASKS if MASKS.name in self.paths else SLOTS
             native = sys.modules[kernel.name]
-            names = (("PhysicalCellMasks", "dispatch_masked_pairs") if kernel == MASKS
-                     else ("write_object_slots",))
-            if not all(callable(getattr(native, name, None)) for name in names):
+            bindings = {name: getattr(native, name.removeprefix("_"), None) for name in kernel.bindings}
+            if not all(map(callable, bindings.values())):
                 raise ImportError(f"Incomplete {kernel.label} extension")
             # The game tracks geometry bindings itself. Register this research-only
             # binding in the private process before the first game fingerprint.
@@ -165,8 +173,9 @@ class NativeImports(cython.Imports):
                 raise RuntimeError(f"Game identified before {kernel.label} selection")
             overrides = identity._overrides
             identity._overrides = lambda: {**overrides(), kernel.name: self.paths[kernel.name]}
-            for name in names:
-                setattr(sys.modules[kernel.reference], "_" + name, getattr(native, name))
+            for name, function in bindings.items():
+                setattr(sys.modules[kernel.reference], name, function)
+            return
 
 
 def imports(root, native, kernel=GEOMETRY):
@@ -179,13 +188,13 @@ def imports(root, native, kernel=GEOMETRY):
     row = info["rebuilds"]["clean"]
     sources = {p.name: digest(p) for p in kernel.sources}
     key = cache_key(tools, sources)
-    if (row["sources"] != sources or row["key"] != key or info["reference"] != digest(cython.SOURCES[kernel.reference])
+    if (row["sources"] != sources or row["key"] != key or info["reference"] != digest(kernel.reference_path)
             or any(tools.get(k) != v for k, v in dependencies(kernel).items())
             or tools["compile_flags"][-len(FLAGS):] != FLAGS
             or "/fp:fast" in tools["compile_flags"]
             or tools["recipe"] != hashlib.sha256(kernel.recipe.encode()).hexdigest()):
         raise ValueError(f"Stale {kernel.label} build")
-    paths = {kernel.reference: cython.SOURCES[kernel.reference]}
+    paths = {kernel.reference: kernel.reference_path}
     hashes = {kernel.reference: info["reference"]}
     if native:
         path = paths[kernel.name] = cython.binary(root / key, kernel.name)

@@ -19,7 +19,7 @@ from work.ppo.probe_environment import new_run
 
 
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
-FLIGHT_KERNELS = ("geometry", "slots", "masks")
+FLIGHT_KERNELS = ("geometry", "slots", "masks", "sweeps")
 
 
 def kernel_options(group):
