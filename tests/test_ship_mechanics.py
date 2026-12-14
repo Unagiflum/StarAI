@@ -11,8 +11,9 @@ from src.toroidal import wrapped_delta
 from src.training.baseline import deployment, threats
 from src.training.baseline.ship_specs import ship_spec, weapon_spec
 from src.training.baseline.shot_outcomes import ShotTracker
-from src.training.baseline.strategies import STRATEGIES
+from src.training.baseline.strategies import STRATEGIES, _melnorme_pulse_bearing
 from tests.test_baseline_strategy import _duel, _rule_context, _seen
+from tests.test_shot_outcomes import _A2
 
 
 def stationary_path(frames):
@@ -42,7 +43,28 @@ class IndependentLaunchTests(unittest.TestCase):
         ctx = _rule_context(ship.name, enemy=replace(_seen(0, 800), velocity_right=-30))
         ctx.me.velocity_right = 30
         self.assertEqual(weapon_spec(ship.name, action).parent_velocity, 0)
-        self.assertAlmostEqual(ctx.aim_bearing(action), 0)
+        lead = ctx.aim_bearing(1) if action == 1 else _melnorme_pulse_bearing(ctx)
+        self.assertAlmostEqual(lead, 0)
+
+    def test_confusion_pulse(self):
+        self.check_launch(_duel("Melnorme", "Yehat").player1, 2, 0, 120, 20)
+
+    def test_drifting_pulse_last_sweep_bypasses_shield(self):
+        for tick in (19, 20):
+            sim = _duel("Melnorme", "Yehat")
+            ship, target = sim.player1, sim.player2
+            ship.velocity = [30, 0]
+            shot = create_ability("MelnormeA2", ship)
+            target.position = [shot.position[0], (shot.position[1] - tick * 120) % const.ARENA_SIZE]
+            sim.world.add(shot)
+            for _ in range(18):
+                sim.step(actions={})
+            self.assertEqual(target.confused_timer, 0)
+            sim.step(actions={2: _A2})
+            self.assertTrue(target.damage_shield_is_active())
+            self.assertEqual(target.confused_timer, 400 if tick == 19 else 0)
+            sim.step(actions={})
+            self.assertEqual(target.confused_timer, 399 if tick == 19 else 0)
 
     def test_rotated_howitzer(self):
         ship = _duel("Orz", "Supox").player1

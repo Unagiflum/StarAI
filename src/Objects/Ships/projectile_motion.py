@@ -14,7 +14,7 @@ SPEED_CURVES = {"EarthlingA1": _nuke_speeds()}
 
 def collision_ticks(name, timer):
     """Preserve legacy prediction horizons outside the audited projectiles."""
-    if name in SPEED_CURVES or name == "OrzA1":
+    if name in SPEED_CURVES or name in ("OrzA1", "MelnormeA2"):
         return max(0, round(timer) - 1)
     return timer
 

@@ -61,7 +61,7 @@ def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, windo
                  own_velocity=(0.0, 0.0)) -> bool:
     """Sweep through the time window, clipped to the shot's remaining life."""
     if obj.expires:
-        name = f"{enemy_name}A1" if obj.group == "enemy_a1" else None
+        name = f"{enemy_name}A1" if obj.group == "enemy_a1" else f"{enemy_name}A2"
         window = min(window, collision_ticks(name, obj.remaining_seconds * const.FPS))
         if window <= 0:
             return False

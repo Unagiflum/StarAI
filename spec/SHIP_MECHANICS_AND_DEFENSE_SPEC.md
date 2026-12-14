@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–2 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–3 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -407,4 +407,16 @@ prediction on the discarded twelfth sweep. Clipped that horizon and
 the corresponding threat checks. IndependentLaunchTests, turret,
 marine, geometry, catalog, pilot and deployment tests passed (146).
 
-Stages 3–15 are pending.
+### 3. Melnorme pulse
+
+Adopted initialize_confusion's independent 30 × 4 = 120 along
+ship facing. A drift of 30 used to add 30 to the pulse. Corrected
+the pilot's muzzle lead to use target world velocity. At 24 Hz,
+20 movements cover 2,400 and the last hit is on tick 19 (2,280).
+A drifting launch through an active Yehat shield now starts 400
+ticks of confusion on that last sweep, then reads 399. Retained
+charged primary attachment, release and shield-aware follow-up.
+IndependentLaunchTests and Melnorme, pilot, unit, shield and special
+object checks passed (61).
+
+Stages 4–15 are pending.

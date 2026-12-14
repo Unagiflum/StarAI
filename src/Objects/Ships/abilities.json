@@ -704,7 +704,7 @@
         "damage": [
             0
         ],
-        "parent_vel": 1.0,
+        "parent_vel": 0.0,
         "frames": 8,
         "frame_delay": 2,
         "speed": 120,

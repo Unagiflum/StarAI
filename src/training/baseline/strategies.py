@@ -2826,9 +2826,10 @@ CONFUSION_TARGETS = frozenset({"Yehat", "Utwig", "Thraddash"})
 
 
 def _melnorme_pulse_bearing(ctx: BaselineContext) -> float:
-    """Lead in the moving launcher's frame, allowing for the muzzle."""
+    """Lead from the muzzle using the target's world velocity."""
     enemy = ctx.enemy
-    vx, vy = enemy.velocity_forward, enemy.velocity_right
+    vx = enemy.velocity_forward + ctx.me.velocity_forward
+    vy = enemy.velocity_right + ctx.me.velocity_right
     x, y = enemy.forward, enemy.right
     speed = ctx.weapon(2).speed
     # Forward distance to the pulse centre at launch with battle assets.
@@ -2858,7 +2859,6 @@ def _melnorme_charge(ctx: BaselineContext) -> None:
         setup = can_defend and not confused and not _stalled(ctx)
         ready = ctx.me.battery >= ctx.spec.a2_cost and ctx.me.a2_ready
         if setup and not pending and ready and ctx.in_range(1):
-            # The pulse carries our velocity. Lead using relative motion.
             heading = _melnorme_pulse_bearing(ctx)
             ctx.point_at(heading)
             ctx.a2(abs(heading) <= const.TURN_ANGLE / 2)
