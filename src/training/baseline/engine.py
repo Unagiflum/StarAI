@@ -629,6 +629,22 @@ class BaselineContext:
         carry = 1.0 - weapon.parent_velocity
         drift_forward = enemy.velocity_forward + carry * own_forward
         drift_right = enemy.velocity_right + carry * own_right
+        if weapon.speeds:
+            # Intersect the target's course with each expanding reach circle.
+            # A future random veer is unknowable, so use the current bearing.
+            travel = 0.0
+            for age, speed in enumerate(weapon.speeds[:-1]):
+                x = enemy.forward + age * drift_forward
+                y = enemy.right + age * drift_right
+                dt = _smallest_positive_root(
+                    drift_forward**2 + drift_right**2 - speed**2,
+                    2 * (x * drift_forward + y * drift_right - travel * speed),
+                    x * x + y * y - travel**2,
+                )
+                if dt is not None and dt <= 1.0 + 1e-9:
+                    return bearing_of(x + drift_forward * dt, y + drift_right * dt)
+                travel += speed
+            return enemy.bearing
         speed = weapon.speed
         a = drift_forward * drift_forward + drift_right * drift_right - speed * speed
         b = 2.0 * (enemy.forward * drift_forward + enemy.right * drift_right)
@@ -1394,15 +1410,19 @@ class BaselineContext:
         shots = []
         for gun in sorted(set(weapon.gun_directions)):
             radians = math.radians(nose + gun)
-            vx = weapon.speed * math.cos(radians) + weapon.parent_velocity * enemy_forward - own_forward
-            vy = weapon.speed * math.sin(radians) + weapon.parent_velocity * enemy_right - own_right
+            ux, uy = math.cos(radians), math.sin(radians)
+            drift_x = weapon.parent_velocity * enemy_forward - own_forward
+            drift_y = weapon.parent_velocity * enemy_right - own_right
             for age in ages:
                 life = weapon.life_frames - age
                 if life <= 0.0:
                     continue
                 # Rewind the launch platform, then advance the projectile.
-                x = enemy.forward + (vx - enemy.velocity_forward) * age
-                y = enemy.right + (vy - enemy.velocity_right) * age
+                travel = sum(weapon.speeds[:age]) if weapon.speeds else age * weapon.speed
+                speed = weapon.speeds[age - 1] if weapon.speeds and age else weapon.speed
+                x = enemy.forward + (drift_x - enemy.velocity_forward) * age + ux * travel
+                y = enemy.right + (drift_y - enemy.velocity_right) * age + uy * travel
+                vx, vy = ux * speed + drift_x, uy * speed + drift_y
                 distance = max(math.hypot(x, y), 1e-6)
                 shots.append(ObservedObject(
                     group="enemy_a1", distance=distance, bearing=math.degrees(math.atan2(y, x)),

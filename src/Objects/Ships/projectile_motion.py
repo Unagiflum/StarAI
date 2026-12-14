@@ -9,7 +9,14 @@ def _nuke_speeds():
     return tuple(min(80, nuke.speed + 4 * age) for age in range(round(nuke.life_time)))
 
 
-SPEED_CURVES = {"EarthlingA1": _nuke_speeds()}
+def _spit_speeds():
+    spit = ABILITY_DEFINITIONS["ZoqFotPikA1"]
+    # zoqfot.c: wait two ticks, then drop two display units on the third.
+    period = int(spit.turn_wait) + 1
+    return tuple(spit.speed - 8 * (age // period) for age in range(round(spit.life_time)))
+
+
+SPEED_CURVES = {"EarthlingA1": _nuke_speeds(), "ZoqFotPikA1": _spit_speeds()}
 
 
 def collision_ticks(name, timer):

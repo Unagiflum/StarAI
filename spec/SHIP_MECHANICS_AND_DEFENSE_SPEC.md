@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–5 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–6 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -448,4 +448,17 @@ transformers restore their own form counts through the shared penalty
 method, preserving the higher-increment calculation and reset.
 LimpetTests and form, movement, observation and unit checks passed (82).
 
-Stages 6–15 are pending.
+### 6. Zoq-Fot-Pik spit
+
+Adopted SPIT_WAIT 2, a drop of two display units (8 world) after
+each three movements. Replaced the two-tick, 816-unit trace with
+96 × 3, 88 × 3, 80 × 3, 72 × 1 (864). Ticks 1–9 can hit (792).
+The first change on tick 4 draws one deflection. Pilot lead, pressure
+and threat paths use nominal speeds and the observed bearing without
+guessing the random draw. Firing and approach bands tied to primary
+range now use 777.6 (90%). Kept closer and wider tactical overrides,
+tongue controls and battery policy for stage 13. Adjusted the earlier
+rule's test to probe inside 70% of current reach. The focused spit,
+tongue, mechanics and pilot rerun passed 302 tests.
+
+Stages 7–15 are pending.

@@ -1657,7 +1657,7 @@
         "speed": 96,
         "parent_vel": 0.0,
         "life_time": 10,
-        "turn_wait": 1,
+        "turn_wait": 2,
         "inertia": true,
         "omnidirectional": true,
         "frames": 16,

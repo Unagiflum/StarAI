@@ -529,17 +529,19 @@ def shot_meets(
             return fire_frame
         return None
     carry = weapon.parent_velocity
-    vx = ux * weapon.speed + carry * path.vxs[fire_frame]
-    vy = uy * weapon.speed + carry * path.vys[fire_frame]
+    vx = carry * path.vxs[fire_frame]
+    vy = carry * path.vys[fire_frame]
     life = collision_ticks(weapon.ability_name, weapon.life_frames) if weapon.life_frames > 0.0 else math.inf
     previous_x = txs[fire_frame] - sx
     previous_y = tys[fire_frame] - sy
+    travel = 0.0
     for frame in range(fire_frame + 1, len(txs)):
         elapsed = frame - fire_frame
         if elapsed > life:
             return None
-        rx = txs[frame] - (sx + vx * elapsed)
-        ry = tys[frame] - (sy + vy * elapsed)
+        travel += weapon.speeds[elapsed - 1] if weapon.speeds else weapon.speed
+        rx = txs[frame] - (sx + vx * elapsed + ux * travel)
+        ry = tys[frame] - (sy + vy * elapsed + uy * travel)
         if _segment_closest(previous_x, previous_y, rx, ry) <= SHOT_CONTACT:
             return frame
         previous_x, previous_y = rx, ry

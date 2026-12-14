@@ -30,6 +30,10 @@ from dataclasses import dataclass, field, replace
 import math
 from typing import Any, Mapping
 
+from src.training.baseline.ship_specs import weapon_spec
+
+SPIT_RANGE = weapon_spec("ZoqFotPik", 1).range
+
 # What a band does with steering while the opponent is inside it and not
 # closing in fast: leave it free (for aiming), face the opponent without
 # thrust, fly across the line to the opponent, or fly straight at it.
@@ -1031,7 +1035,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
     # degrees (not 11.25) and keeping the tongue's 7 battery spare; it
     # took clearly less harm.
     # Below 30% battery it keeps out of reach; otherwise a back-off band
-    # closes in at full speed to the gun's 864 and steers 110 degrees off
+    # closes in at full speed to the gun's firing range and steers 110 degrees off
     # only inside 100, where approach_range backed off inside 605. Against
     # the Orz it keeps that earlier band. Against the Arilou (user note,
     # 2026-11-24) it doesn't lunge: lunging took it into the laser about
@@ -1043,10 +1047,10 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         harm_taken_weight=0.5,
         specials=("zoq_fot_pik_tongue", "zoq_fot_pik_lunge"),
         recharge_battery=3.0,
-        band=Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True),
+        band=Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True),
         weapons=(WeaponUse(FIRE_AIMED, tolerance=30.0, reserve=7.0), None),
         opponents={
-            "Orz": {"band": Band(604.8, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
+            "Orz": {"band": Band(604.8, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True)},
             "Arilou": {"specials": ("zoq_fot_pik_tongue",)},
             # Pass 2: nearer or farther.
             "Melnorme": {"band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -1708,11 +1712,11 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Chenjesu": {"dodge_unseen": True},
         "Chmmr": {"band": Band(169.0, 1460.16, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         "Druuge": {
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Earthling": {"band": Band(0.0, 100.0, intercept=True)},
         "Ilwrath": {
-            "band": Band(100.0, 864.0, approach_speed=60.0, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=60.0, intercept=True),
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "KohrAh": {"band": Band(70.0, 604.8, approach_speed=math.inf, run_offset=110.0, back_off=True)},
@@ -1720,12 +1724,12 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
         "Melnorme": {"recharge_battery": None, "band": Band(0.0, 70.0)},
         "Mmrnmrhm": {
             "recharge_battery": None,
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Mycon": {
             "band": Band(
-                100.0, 864.0, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
+                100.0, SPIT_RANGE, approach_speed=math.inf, inside=BAND_INSIDE_CHASE, run_offset=110.0, back_off=True,
                 intercept=True,
             ),
         },
@@ -1746,11 +1750,11 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Umgah": {
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Utwig": {
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "Vux": {
             "recharge_battery": None,
@@ -1758,7 +1762,7 @@ PAIR_SETTLED: dict[str, dict[str, dict[str, Any]]] = {
             "weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None),
         },
         "Yehat": {
-            "band": Band(100.0, 864.0, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
+            "band": Band(100.0, SPIT_RANGE, approach_speed=math.inf, run_offset=110.0, back_off=True, intercept=True),
         },
         "ZoqFotPik": {"weapons": (WeaponUse(FIRE_AIMED, tolerance=30.0), None)},
     },

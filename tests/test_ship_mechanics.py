@@ -25,6 +25,44 @@ def stationary_path(frames):
     )[0]
 
 
+class SpitTests(unittest.TestCase):
+    def test_tick_nine_is_last_hit(self):
+        for travel in (792, 864):
+            sim = _duel("ZoqFotPik", "Supox")
+            ship, enemy = sim.player1, sim.player2
+            shot = create_ability("ZoqFotPikA1", ship)
+            enemy.position = [shot.position[0], shot.position[1] - travel - 20]
+            predicted = deployment.attack_frames(shot, ship, enemy, sim.world)
+            sim.world.add(shot)
+            with patch.object(shot.rng, "choice", return_value=0):
+                for _ in range(8):
+                    sim.step(actions={})
+                hp = enemy.current_hp
+                sim.step(actions={})
+                self.assertEqual(hp - enemy.current_hp, int(travel == 792))
+                sim.step(actions={})
+            self.assertEqual(hp - enemy.current_hp, int(travel == 792))
+            self.assertEqual(predicted, 9 if travel == 792 else None)
+
+    def test_remaining_travel_lead_and_interception(self):
+        path = stationary_path(10)
+        for age, distance in ((0, 792), (3, 504), (6, 240), (8, 80)):
+            obj = replace(_seen(0, 1100, group="enemy_a1", closing=96, crew_effect=-1),
+                          expires=True, remaining_seconds=(10 - age) / const.FPS)
+            track, = threats.threat_tracks([obj], (0, 0), enemy_name="ZoqFotPik", enemy_form="base")
+            xs, _ = threats.threat_path(track, path, planet=None)
+            self.assertAlmostEqual(xs[0] - xs[-1], distance)
+        gun = weapon_spec("ZoqFotPik", 1)
+        self.assertAlmostEqual(gun.range, 777.6)
+        self.assertIsNone(threats.shot_meets([840] * 11, [0] * 11, path, 0, gun, 0))
+        self.assertEqual(threats.shot_meets([780] * 11, [0] * 11, path, 0, gun, 0), 9)
+        # At tick 8 the target and shot are both at radius 712.
+        ctx = _rule_context("ZoqFotPik", enemy=replace(
+            _seen(0, math.sqrt(712**2 - 160**2)), velocity_right=20
+        ))
+        self.assertAlmostEqual(ctx.aim_bearing(1), math.degrees(math.asin(160 / 712)))
+
+
 class LimpetTests(unittest.TestCase):
     def test_repeated_attachment_observation_prediction_and_reset(self):
         for name, increment in (("Earthling", 3), ("Androsynth", 3), ("Chenjesu", 3), ("Druuge", 2)):

@@ -1813,12 +1813,13 @@ class ShipRuleTests(unittest.TestCase):
         # Without tongue battery it holds its band (backing off only inside
         # 100) instead of lunging; the earlier rules backed off inside 0.7
         # of weapon 1's reach.
-        waiting = context_at(0.0, 600.0, a2_cost - 1)
+        inside_old_rule = 0.69 * weapon_spec("ZoqFotPik", 1).range
+        waiting = context_at(0.0, inside_old_rule, a2_cost - 1)
         self.assertFalse(waiting.plan.a2)
         self.assertNotIn("band_near", waiting.memory.sides)
         backing_off = context_at(0.0, 80.0, a2_cost - 1)
         self.assertIn("band_near", backing_off.memory.sides)
-        earlier = context_at(0.0, 600.0, a2_cost - 1, variant="earlier")
+        earlier = context_at(0.0, inside_old_rule, a2_cost - 1, variant="earlier")
         self.assertIn("a1_range_near", earlier.memory.sides)
         self.assertFalse(earlier.plan.a2)
 

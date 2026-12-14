@@ -249,9 +249,9 @@ class MovedShipTests(unittest.TestCase):
     def test_the_zoq_fot_pik_closes_to_its_gun_except_against_the_orz(self):
         self.assertIs(strategies.STRATEGIES["ZoqFotPik"], strategies.shared)
         behaviour = ship_behaviour("ZoqFotPik", "Mycon")
-        self.assertEqual((behaviour.band.near, behaviour.band.far), (100.0, 864.0))
+        self.assertEqual((behaviour.band.near, behaviour.band.far), (100.0, 777.6))
         self.assertEqual(behaviour.recharge_battery, 3.0)
-        # It holds back to 605-864 against the Orz (pair settling kept it).
+        # It keeps the settled inner distance against the Orz.
         self.assertEqual(ship_behaviour("ZoqFotPik", "Orz").band.near, 604.8)
         # It doesn't lunge into the Arilou's laser.
         self.assertEqual(ship_behaviour("ZoqFotPik", "Arilou").specials, ("zoq_fot_pik_tongue",))

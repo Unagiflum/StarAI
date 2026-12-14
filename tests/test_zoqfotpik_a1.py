@@ -48,13 +48,31 @@ class ZoqFotPikA1Tests(unittest.TestCase):
         projectile = self.parent.perform_action1()
         speeds = []
 
-        for _ in range(7):
-            projectile.update()
+        for tick in range(1, 11):
+            self.assertEqual(projectile.update(), tick < 10)
             speeds.append(round(math.hypot(*projectile.velocity)))
+            self.assertEqual(projectile.variant_index, 5)
+            self.assertAlmostEqual(projectile.rotation, 0 if tick < 4 else 5.625)
 
-        self.assertEqual(speeds, [96, 96, 88, 88, 80, 80, 72])
+        self.assertEqual(speeds, [96] * 3 + [88] * 3 + [80] * 3 + [72])
+        self.assertEqual(sum(speeds), 864)
         self.assertAlmostEqual(projectile.rotation, 5.625)
         self.parent.rng.choice.assert_called_once_with((-1, 0, 1))
+
+    def test_straight_and_left_paths(self):
+        from src.Objects.Ships.registry import create_ability
+        from src.toroidal import wrapped_delta
+
+        for turn in (0, -1):
+            self.parent.rng.choice.return_value = turn
+            shot = create_ability("ZoqFotPikA1", self.parent)
+            start = shot.position.copy()
+            for _ in range(10):
+                shot.update()
+            dx, dy = wrapped_delta(start, shot.position)
+            angle = math.radians(5.625 * turn)
+            self.assertAlmostEqual(dx, 576 * math.sin(angle))
+            self.assertAlmostEqual(dy, -288 - 576 * math.cos(angle))
 
     def test_projectile_does_not_inherit_parent_velocity(self):
         self.parent.velocity = [30.0, 20.0]
