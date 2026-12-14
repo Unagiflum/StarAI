@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 14](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision).
+**Next chat** — Implement [training performance phase 15](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -26,8 +26,8 @@ optimization does not require another chat to undo.
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Complete | [Selection, identities and replay](#phase-11--select-one-backend-safely-and-identify-the-game) |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Measured, rejected | [Slot projection, conversion and flight comparisons](TRAINING_PERFORMANCE_SLOTS.md) |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Measured, rejected | [Array costs, break-even sizes and worker starts](TRAINING_PERFORMANCE_ARRAYS.md) |
-| 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Ready | Precision and error table |
-| 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Planned | Ordered candidate selection and timing |
+| 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Measured, rejected | [Precision, error, timing and decision changes](TRAINING_PERFORMANCE_PRECISION.md) |
+| 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Ready | Ordered candidate selection and timing |
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Planned | Exact geometry comparison |
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Planned | World lifetime and allocation results |
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Planned | Coded prediction and copy costs |
@@ -1148,4 +1148,44 @@ repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p14-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 14 — Evaluate float32 and mixed precision
+
+2026-12-14 · Started clean at `76442eda`. Kept Python float64 simulation
+and observation encoding, float32 policy inputs and float16 recordings.
+PPO version 4 and game key `549571831a086b11` are unchanged. See the
+[precision report](TRAINING_PERFORMANCE_PRECISION.md) for the commands,
+source and manifest hashes, per-field errors, time and replay results.
+
+- Added private Cython buffer experiments in `_native/_precision.pyx`
+  and the `performance_precision*.py` runners under `work/ppo`. Extended
+  the standalone builder to handle kernels without a shared header.
+  No production changes, installation changes or packaging.
+- Compared the same 15,355 occupied slots and 47,901 real movement
+  steps in all three modes. In three fresh pairs, observation encoding
+  through standardization took 7.14% longer than Python with double,
+  9.42% longer with mixed and 7.61% longer with single. All lost the
+  earlier screen too. Stopped before full-batch confirmation.
+- Both narrowed modes changed three synthetic gravity cases and lost
+  small motion at large coordinates over 4,800 steps. With only the slot
+  projection changed, Original Chmmr saw a stationary opponent as moving
+  at tick 94 of Quick job 7. Both modes reproduced that cancellation
+  problem in 9 of 12 held-out fights. All 47 fights in each mode
+  repeated in reverse job order with four workers. Keep exact velocity
+  cancellation and wide geometry in future experiments.
+- Passed 535 targeted tests on each pinned installation and 538 with
+  the private extension. No skips. Protected file names, sizes and
+  modification times matched for all 217 files. No rollback needed.
+
+**Next** — Implement training performance phase 15. Keep the Python
+control. Start with `p9-profile/functions.json` and refresh the profile.
+The four candidate functions cost 0.551 exclusive seconds in that
+profile, with another 0.352 in `collision_extents`. Include mask
+extraction and response-driven membership changes in the comparison.
+Keep the 63-cell seam and upper-bit cases exact. Start a fresh control
+from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p15-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

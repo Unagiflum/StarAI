@@ -28,6 +28,7 @@ FLAGS = ["/fp:strict"]
 class Kernel:
     label: str
     reference: str
+    headers: tuple[str, ...] = ("wrapped.pxi",)
 
     @property
     def name(self):
@@ -35,7 +36,7 @@ class Kernel:
 
     @property
     def sources(self):
-        return NATIVE / f"_{self.label}.pyx", NATIVE / "wrapped.pxi"
+        return (NATIVE / f"_{self.label}.pyx", *(NATIVE / h for h in self.headers))
 
     @property
     def recipe(self):
@@ -52,7 +53,8 @@ setup(name="{self.label}", packages=[], ext_modules=cythonize(
 
 GEOMETRY = Kernel("geometry", "src.toroidal")
 SLOTS = Kernel("slots", "src.training.observation")
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS)}
+PRECISION = Kernel("precision", "src.training.observation", headers=())
+KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION)}
 
 
 def toolchain(kernel):
@@ -75,15 +77,17 @@ def cache_key(tools, sources):
 
 
 def dependencies(kernel):
-    # The extension imports NumPy and reads ARENA_SIZE at module initialization.
+    # Bind the game sources and array provider used by the experiment.
     import numpy as np
 
     deps = dict(backend=kernel.label + "-v1", numpy=np.__version__,
                 constants=digest(cython.ROOT / "src/const.py"))
-    if kernel == SLOTS:
+    if kernel in (SLOTS, PRECISION):
         deps.update(contracts=digest(cython.ROOT / "src/training/contracts.py"),
                     geometry=digest(cython.SOURCES[GEOMETRY.reference]),
                     observation=digest(cython.SOURCES[SLOTS.reference]))
+    if kernel == PRECISION:
+        deps.update(motion=digest(cython.ROOT / "src/Objects/object.py"))
     return deps
 
 
@@ -99,8 +103,8 @@ def build(root, measure_rebuilds, kernel):
     sources = {p.name: p.read_bytes() for p in kernel.sources}
     for label in (("clean", "unchanged", "edit") if measure_rebuilds else ("clean",)):
         if label == "edit":
-            # Change only a staged header. Keep the measured clean binary immutable.
-            sources["wrapped.pxi"] += b"\n# Rebuild probe\n"
+            # Change only a staged source. Keep the measured clean binary immutable.
+            sources[kernel.sources[-1].name] += b"\n# Rebuild probe\n"
         hashes = {k: hashlib.sha256(v).hexdigest() for k, v in sources.items()}
         key = cache_key(tools, hashes)
         directory = root / key
