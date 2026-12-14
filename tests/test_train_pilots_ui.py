@@ -800,7 +800,7 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual(render(column, ["1", "22"]), [" 1", "22"])
         self.assertEqual(render("dealt", ["0.21", "12.00"]), [" 0.21", "12.00"])
         self.assertEqual(render("dealt", ["0.95 | -0.56", "12.00 | +11.22", "0.50"]),
-                         [" 0.95 |  -0.56", "12.00 | +11.22", " 0.50"])
+                         [" 0.95 |   -0.56", "12.00 |  +11.22", " 0.50"])
         self.assertEqual(render("panel", ["+0.21", "-12.00"]), [" +0.21", "-12.00"])
 
     def test_waiting_exploiters_count_the_iterations_before_their_phase(self):
@@ -840,7 +840,7 @@ class TrainingScreenTests(unittest.TestCase):
     def test_ship_scores_have_independent_saturation_and_no_confidence_threshold(self):
         from src.UI import ui
 
-        for name, full in (("dealt", 2.5), ("difference", 0.5), ("panel", 2.25)):
+        for name, full in (("dealt", 3.5), ("panel", 2.25)):
             self.assertEqual(train_pilots.score_color(name, 0), ui.WHITE)
             self.assertEqual(train_pilots.score_color(name, full / 4), (202, 255, 178))
             self.assertEqual(train_pilots.score_color(name, full), ui.BRIGHT_GREEN)
@@ -1197,7 +1197,10 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual(shown(screen, column), [], column)
         self.assertIn("this run", shown(screen, "run")[0])
         self.assertIn("Lifetime", shown(screen, "iterations")[0])
-        self.assertIn("trainee minus coded", shown(screen, "dealt")[0])
+        self.assertEqual(shown(screen, "dealt"), [
+            "Mean harm dealt per deployment | trainee minus coded.\n"
+            "Selection uses the highest mean on identical starts."
+        ])
         self.assertIn("harm dealt minus harm taken", shown(screen, "panel")[0])
         self.assertIn("90th percentile", shown(screen, "pace")[0])
         self.assertIn("per ship", screen._strip_tooltip(screen.turn_slider.rect.center)[0])
@@ -1238,6 +1241,7 @@ class TrainingScreenTests(unittest.TestCase):
                 ship, "ppo", 10, dealt_mean=mean, dealt_difference=gain, dealt_half_width=1.0,
                 dealt_history=((10, mean, 0.1),),
             )
+        screen.progress["Orz"] = ShipProgress("Orz", "ppo", 10, dealt_mean=0.82)
         drawn = {}
 
         def capture(font, text, left, row, color):
@@ -1246,6 +1250,8 @@ class TrainingScreenTests(unittest.TestCase):
 
         screen._blit = capture
         screen.draw()
+        [(title_font, title, title_x, _)] = drawn[screen._row_rect(-1).top]
+        bar_x = title_x + train_pilots._advance(title_font, title.split("|")[0])
         positions = set()
         for ship, mean, gain in samples:
             row = drawn[screen._row_rect(screen.order.index(ship)).top]
@@ -1253,11 +1259,52 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual((first.strip(), separator, last.strip()), (f"{mean:.2f}", " | ", f"{gain:+.2f}"))
             self.assertEqual(first_ink, train_pilots.score_color("dealt", mean))
             self.assertEqual(ink, train_pilots.ui.WHITE)
-            self.assertEqual(last_ink, train_pilots.score_color("difference", gain))
+            self.assertEqual(last_ink, train_pilots.result_color(gain, full=10.04) or train_pilots.ui.WHITE)
             digit = train_pilots._advance(font, "0")
+            self.assertEqual(x2 + digit, bar_x)
+            self.assertEqual(font.get_height(), title_font.get_height())
+            self.assertGreaterEqual(x1, screen.columns["dealt"])
             positions.add((font.get_height(), x1 + first.index(".") * digit, x2, x3 + last.index(".") * digit))
             self.assertLessEqual(x3 + train_pilots._advance(font, last), screen.right_edges["dealt"])
         self.assertEqual(len(positions), 1)
+        [(font, mean, left, _)] = drawn[screen._row_rect(screen.order.index("Orz")).top]
+        self.assertEqual(mean.strip(), "0.82")
+        self.assertEqual(left + train_pilots._advance(font, mean + " "), bar_x)
+
+    def test_coded_comparisons_share_the_largest_displayed_magnitude_with_a_floor(self):
+        from src.training.ppo.schedule import ShipProgress
+        from src.UI import ui
+
+        save_schedule(Schedule(ships=("Yehat",)))
+        screen = train_pilots.TrainingScreen(self.surface)
+        for ship, gain in (("Yehat", 0.054), ("Vux", -0.196), ("Orz", -0.004)):
+            screen.progress[ship] = ShipProgress(
+                ship, "ppo", 10, dealt_mean=1.7, dealt_difference=gain, dealt_half_width=0.5,
+                dealt_history=((10, 1.7, 0.1),), panel={"pool_newer": -0.35}, panel_history=((10, -0.35),),
+            )
+        # Without a mean, this difference isn't on the table.
+        screen.progress["Arilou"] = ShipProgress("Arilou", "ppo", 10, dealt_difference=3.0)
+
+        def results():
+            rows = self.drawn_texts(screen)
+            return {ship: rows[screen._row_rect(screen.order.index(ship)).top] for ship in ("Yehat", "Vux", "Orz")}
+
+        # Unticked Vux sets the scale for both signs, even with a wide margin.
+        self.assertFalse(screen.included["Vux"])
+        first = results()
+        self.assertEqual(first["Vux"]["dealt:2"][1], ui.RED)
+        self.assertEqual(first["Yehat"]["dealt:2"][1], train_pilots.result_color(0.05, full=0.20))
+        self.assertEqual(first["Orz"]["dealt:2"][1], ui.WHITE)
+
+        screen.progress["Vux"] = replace(screen.progress["Vux"], dealt_difference=None)
+        second = results()
+        self.assertNotIn("dealt:2", second["Vux"])
+        self.assertEqual(second["Yehat"]["dealt:2"][1], train_pilots.result_color(0.05, full=0.10))
+        for key in ("dealt", "dealt:1", "panel"):
+            self.assertEqual(first["Yehat"][key], second["Yehat"][key])
+
+        screen.progress["Vux"] = replace(screen.progress["Vux"], dealt_difference=0.20)
+        self.assertEqual(results()["Vux"]["dealt:2"][1], ui.BRIGHT_GREEN)
 
     def test_harm_button_pairs_latest_mean_and_gain_and_opens_one_absolute_chart(self):
         from src.training.ppo.schedule import ShipProgress
@@ -1281,7 +1328,7 @@ class TrainingScreenTests(unittest.TestCase):
             row = self.drawn_texts(screen)[screen._row_rect(index).top]
         self.assertEqual(row["dealt"], ("1.12", train_pilots.score_color("dealt", 1.12)))
         self.assertEqual(row["dealt:1"], (" | ", train_pilots.ui.WHITE))
-        self.assertEqual(row["dealt:2"], ("+0.07", train_pilots.score_color("difference", 0.07)))
+        self.assertEqual(row["dealt:2"], ("  +0.07", train_pilots.result_color(0.07, full=0.10)))
         self.assertNotIn("harm", row)
         self.assertEqual(row["panel"], ("-0.34", train_pilots.score_color("panel", -0.34)))
         message = tooltip.call_args.args[2]

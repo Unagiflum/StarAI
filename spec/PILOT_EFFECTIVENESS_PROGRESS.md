@@ -22,17 +22,26 @@ Stage 4 now shows **Harm | vs. Coded** and **Net vs. Pool** in equal-width
 columns. The latest mean and its signed gain share a button so the player
 can read the comparison directly and still use one chart. The gain uses
 the paired check or, for older saves, the two unrounded means from the
-same check. Each side aligns independently. The dashed coded reference sits
+same check. Each side aligns independently. The neutral divider lines
+up with the heading's bar, even for two-digit scores. The mean stays
+in place when a comparison is missing. The dashed coded reference sits
 behind the trainee's history, 95% margins and selected pilot marker.
 The legend identifies the coded pilot and gives its mean, even when
 the selected marker is unavailable. The trainer retains paired gains
 and margins for diagnostics and release checks.
 
 The pool chart keeps the latest panel's net measure without a margin.
-Colour follows each central value. Local training logs showed peak
-magnitudes of 2.153 for harm, 0.301 for the gain and 2.138 for pool net
-harm. Full colour starts at 2.5, 0.5 and 2.25 respectively. The divider
-stays neutral. Table counts use a shared font and field widths per column,
+Harm and Net vs. Pool use the same fixed scales in the table and on
+their chart dots. Raised full colour for Harm from 2.50 to 3.50 because
+the trained Yehat reached 2.741 in a routine 50 s check under harm 4.
+Earlier scoring rules produced means up to 3.497. Net vs. Pool stays
+at 2.25, above the observed peak magnitude of 2.138.
+
+To highlight the largest changes from coded, both signs now share the
+largest absolute difference displayed across all ships, including
+unticked ships. The scale has a floor of 0.10 so small changes early
+in a run stay pale. Differences that round to zero stay white.
+Table counts use a shared font and field widths per column,
 including totals. Tooltips explain the quantities and limits, including
 locked settings. The latest and selected scores share a line when they
 refer to the same iteration.
@@ -47,6 +56,11 @@ combining the harm values and revising the tooltips, all 175 focused
 tests passed. They cover decimal alignment, independent shading,
 dash spacing, drawing order, legend labels and column sizing. Verified
 the table, tooltips and chart at 1536 × 960.
+
+After aligning the heading and revising the scales, all 83 focused
+screen and chart tests and all 1,876 source tests passed. Checked the
+rendered table at 1536 × 960 with saved scores, two-digit means and
+missing comparisons.
 
 ## 2026-12-12 implementation
 

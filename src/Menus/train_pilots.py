@@ -113,13 +113,14 @@ ENDLESS_LABEL = "Endless"
 # Wheeling the run slider during a run changes the run once the wheel has
 # been still this long, not at every notch.
 RUN_WHEEL_SECONDS = 0.5
+HARM_SEPARATOR = " | "
+HARM_HEADING = "Harm | vs. Coded"
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
-    ("dealt", "Harm | vs. Coded"), ("panel", "Net vs. Pool"), ("pace", "Pace"),
+    ("dealt", HARM_HEADING), ("panel", "Net vs. Pool"), ("pace", "Pace"),
     ("time", "Time"), ("remaining", "Remaining"),
 )
 RIGHT_ALIGNED = ("time", "remaining")
-HARM_SEPARATOR = " | "
 # The table is in a monospaced font, so numbers keep their places as they
 # change. These are the widest entries each column makes room for (the
 # headings and ship names besides); the font is the largest that fits them
@@ -128,7 +129,8 @@ WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
-    "dealt": ("99.99 | -99.99",),
+    # A two-digit mean extends one place left of the centred heading.
+    "dealt": ("99.99 | -99.99", f" {HARM_HEADING} "),
     "panel": ("-9.99",),
     "pace": ("99.9s (99.9)",),
     "time": (WIDEST_TIME,),
@@ -188,8 +190,10 @@ FOUND_TOOLTIP = (
 LOCKED_TOOLTIP = "Pause and clear the schedule to edit."
 # The run's length can change while it is under way.
 RUN_LENGTH_TOOLTIP = "Run length in whole turns. Current minimum is {shortest} iterations per ship."
-# Fixed scales above the observed peaks of 2.15, 0.30 and 2.14.
-SCORE_SATURATION = {"dealt": 2.5, "difference": 0.5, "panel": 2.25}
+# Charted scores keep the same colours across checks. The comparison
+# scales to the largest displayed change in either direction.
+SCORE_SATURATION = {"dealt": 3.5, "panel": 2.25}
+MIN_DIFFERENCE_SCALE = 0.10
 # Exploiter checks retain their own scale and confidence threshold.
 RESULT_FULL_COLOR = 2.0
 RESULT_CLEAR_SHARE = 0.5
@@ -315,12 +319,14 @@ def _scores(progress):
 
     if progress.dealt_mean is not None:
         text = f"{progress.dealt_mean:.2f}"
+        difference = None
         if progress.dealt_difference is not None:
-            text += f"{HARM_SEPARATOR}{progress.dealt_difference:+.2f}"
-        yield "dealt", progress.dealt_mean, text
+            difference = round(progress.dealt_difference, 2)
+            text += f"{HARM_SEPARATOR}{difference:+.2f}"
+        yield "dealt", progress.dealt_mean, text, difference
     if progress.panel.get("pool_newer") is not None:
         value = float(progress.panel["pool_newer"])
-        yield "panel", value, f"{value:+.2f}"
+        yield "panel", value, f"{value:+.2f}", None
 
 
 def _advance(font, text) -> int:
@@ -1397,6 +1403,22 @@ class TrainingScreen:
             cached = self._baselines[id(font)] = font.get_ascent() - cap / 2
         return int(round(rect.centery - cached))
 
+    def _fit_harm(self, first, second, room):
+        """Keep the bar under the heading's bar and centre the signed
+        values as a group under the comparison label."""
+
+        mean, comparison = HARM_HEADING.split(HARM_SEPARATOR)
+        heading = self._header_rect("dealt").left - self.columns["dealt"]
+        bar = heading + _advance(self.table_font, mean + " ")
+        second += max(0, (len(comparison) - second) // 2)
+
+        def fits(font):
+            digit = _advance(font, "0")
+            return (first + 1) * digit <= bar and (second + 2) * digit <= room - bar
+
+        font = self._fitting(fits)
+        return font, bar - (first + 1) * _advance(font, "0"), second
+
     def _fit_numbers(self, column, entries):
         """Fit all rows including totals. Right-align each fixed-precision
         number separately so decimal places and separators line up."""
@@ -1411,10 +1433,13 @@ class TrainingScreen:
         join = separator if second else ""
         if join == "/" and (first + second + 3) * _advance(self.table_font, "0") <= room:
             join = " / "
-        characters = first + len(join) + second
-        font = self._fitting(lambda font: characters * _advance(font, "0") <= room)
-        width = characters * _advance(font, "0")
-        offset = (room - width) // 2 if column in CHARTED else 0
+        if column == "dealt":
+            font, offset, second = self._fit_harm(first, second, room)
+        else:
+            characters = first + len(join) + second
+            font = self._fitting(lambda font: characters * _advance(font, "0") <= room)
+            width = characters * _advance(font, "0")
+            offset = (room - width) // 2 if column in CHARTED else 0
         aligned = {
             text: before.rjust(first) + (join + after.rjust(second) if after else "")
             for text, (before, _, after) in parts.items()
@@ -1523,6 +1548,7 @@ class TrainingScreen:
         """Measure the same values we draw, including any unsaved iteration."""
 
         rows = {}
+        difference_scale = MIN_DIFFERENCE_SCALE
         columns = {key: [] for key in (*COUNT_COLUMNS, *CHARTED, *RIGHT_ALIGNED)}
         for ship in self.order:
             values = {"run": self._run_label(ship), "iterations": self._iterations_label(ship)}
@@ -1536,14 +1562,16 @@ class TrainingScreen:
             rows[ship] = values, scores
             for key, text in values.items():
                 columns[key].append(text)
-            for key, _value, text in scores:
+            for key, _value, text, difference in scores:
                 columns[key].append(text)
+                if difference is not None:
+                    difference_scale = max(difference_scale, abs(difference))
         columns["run"].append(self._exploiter_labels()[2])
         for key, text in totals.items():
             columns[key].append(text)
         for key, entries in columns.items():
             self._fit_numbers(key, entries)
-        return rows
+        return rows, difference_scale
 
     def draw(self):
         if self.background:
@@ -1557,7 +1585,7 @@ class TrainingScreen:
         plan = self._plan()
         found = self._estimates(plan)
         totals = self._totals()
-        numbers = self._table_numbers(plan, found, totals)
+        numbers, difference_scale = self._table_numbers(plan, found, totals)
         self._shade(self._row_rect(-1), HEADER_BAND)
         self._draw_sort_button(mouse, editable)
         for column, text in HEADERS:
@@ -1593,13 +1621,13 @@ class TrainingScreen:
                     self._text(text, column, row, color)
             for column in CHARTED:
                 self._draw_result_button(index, ship, column, mouse)
-            for column, value, text in scores:
+            for column, value, text, difference in scores:
                 ink = self._result_ink(ship, column, score_color(column, value), color, ticked)
-                if column == "dealt" and progress.dealt_difference is not None:
+                if difference is not None:
                     _, _, aligned = self.number_layout[column]
                     mean, divider, gain = aligned[text].partition(HARM_SEPARATOR)
                     neutral = self._result_ink(ship, column, None, color, ticked)
-                    shade = score_color("difference", progress.dealt_difference)
+                    shade = result_color(difference, full=difference_scale)
                     gain_ink = self._result_ink(ship, column, shade, color, ticked)
                     self._pieces(((mean, ink), (divider, neutral), (gain, gain_ink)), column, column, row)
                 else:

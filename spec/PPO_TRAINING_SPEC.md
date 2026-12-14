@@ -436,9 +436,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   - From 2026-12-13 the two ship scores and their chart dots use the
     central value alone so that colour consistently shows magnitude and
     direction. Shade from white at zero towards green for positive values
-    and red for negative ones on a square-root curve. Full colour starts at
-    magnitudes of 2.5 for mean harm, 0.5 for the difference from coded and 2.25 for
-    Net vs. Pool, allowing headroom above observed scores in each column.
+    and red for negative ones on a square-root curve. Use fixed full-colour
+    magnitudes of 3.50 for mean harm and 2.25 for Net vs. Pool in both the
+    table and the charts. Trained pilots can exceed 2.50 even on routine
+    50 s checks. To highlight the largest changes from coded on the current
+    table, use the largest absolute displayed difference across all ships,
+    including unticked ships, with a minimum of 0.10. Use this same scale
+    for both signs. Shade differences at the displayed precision, so a
+    difference that rounds to zero is white. Leave colour out of the tooltips.
     Keep the exploiter's existing confidence rule and the red pace warning.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
@@ -465,8 +470,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     deployment and its signed difference from the coded pilot on the same
     starts, for example `0.95 | -0.56`. This makes the comparison visible
     without a separate column. Align each number independently around a
-    neutral separator and shade each by its own value. Omit a missing
-    comparison. Selection still uses the mean. Hover for the latest,
+    neutral separator and shade each by its own value. Line up the separator
+    with the heading's vertical bar. Omit a missing comparison and keep
+    the mean in place. Selection still uses the mean. Hover for the latest,
     selected and coded scores. The single Harm Dealt chart highlights
     the selected iteration and shows 95% margins on the mean. Draw the
     latest coded mean as an orange dashed line behind the trajectory,
