@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 4](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment).
+**Next chat** — Implement [training performance phase 5](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -16,8 +16,8 @@ optimization does not require another chat to undo.
 | 1 | [Resolve dependencies and prepare the upgrade](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade) | Complete | [Tested pins, setup and rollback](TRAINING_PERFORMANCE_SETUP.md) |
 | 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Complete | [E0 measurements and replay inputs](#phase-2--capture-the-original-speed-and-outputs) |
 | 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Complete | [CPU install and E1](#phase-3--upgrade-the-cpu-environment) |
-| 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Ready | Working CUDA stack and E1 comparison |
-| 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Planned | Repeatable fights and mismatch diagnostics |
+| 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Complete | [CUDA install and E1](#phase-4--upgrade-the-cuda-and-development-environment) |
+| 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Ready | Repeatable fights and mismatch diagnostics |
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Planned | Repeatable updates and resume on each device |
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Planned | Profiled Python control R and ranked costs |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Planned | Per-module Cython results and build costs |
@@ -318,3 +318,101 @@ $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").Ful
 **Next** — Phase 4. Check `Get-Process -Name python*,StarAI*` and
 the main freeze before preserving `.venv`. Use the cu132 resolution,
 then run `.\.venv\Scripts\python.exe -B -m work.ppo.probe_environment --device cuda --native --ppo --run-id e1-cuda-verified`.
+
+## Phase 4 — Upgrade the CUDA and development environment
+
+2026-12-14 · Started clean at `365c44c5`. The only production source
+change since E0 is phase 3's learner scalar reporting. No additional
+compatibility edits were needed. Verified the paths, idle processes,
+old inventory and all wheel hashes before moving the intact main
+environment to `.venv.rollback-794a62c7`. Kept the original interpreter
+and GPU driver. Both active environments now depend on the project-local
+`.python-3.15.3` base.
+
+- **Install** — Updated `requirements.txt`, packaging and setup notes and
+  static tests. The shared build file from phase 3 includes the new pins.
+  Its offline dry run selected the correct CUDA wheel. The recorded
+  [setup and rollback commands](TRAINING_PERFORMANCE_SETUP.md#active-environments)
+  use the phase 1 CPU and cu132 resolutions. Install reports are in
+  `e1-install-cpu` and `e1-install-cu132`. The two verified inventories
+  match all 21 pins and differ only in Torch. Each probe directory has
+  `list.txt`, `freeze.txt`, `check.txt`, `pyvenv.cfg` and imported paths.
+- **CUDA** — Torch 2.15.0+cu132 reported CUDA 13.2 available on the RTX
+  3090 (sm_86, 24 GiB, driver 610.88). Verified prefixes, pygame-ce alone,
+  SDL 2.32.10, NumPy round trip, synchronized float32 product and gradients.
+  The same private PPO probe as phase 3 updated policy and critic on
+  `cuda:0`. Exact comparisons passed after reloading the playable model,
+  learner and both optimizers. The standalone extension took 2.36 s to
+  compile and ran in an isolated child.
+
+### E1 main measurements
+
+Used the original E0 fixtures, draws and production worker count with
+Python, float32 policies and float16 samples. Both source diff hashes
+were `d90762d87a904bedf7988bad02e6d8370bd8df55def0ed33ddc6f13ff2930bc0`.
+Compared every ordered input, trajectory hash, frame and sample count,
+plus Quick's raw observations, standardized inputs, logits and actions.
+Both Quick repeats and all 900 Mixed fights matched E0 exactly. The
+timed fights run in NumPy-only CPU workers. The CUDA learner probe was
+separate.
+
+| Panel | Workers | E0 → E1 seconds | Ticks/s | Samples/s | Fights/s | Finish spread (s) | Parent/worker MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quick 1 | 1 | 9.324 → 8.503 | 903 | 844 | 3.76 | 0 | 562/131 |
+| Quick 2 | 1 | 9.330 → 8.519 | 902 | 842 | 3.76 | 0 | 567/131 |
+| Mixed Yehat | 24 | 42.789 → 42.229 | 8,525 | 8,258 | 7.10 | 1.67 | 1,016/438 |
+| Mixed Orz | 24 | 54.768 → 52.306 | 6,883 | 6,561 | 5.74 | 3.15 | 1,016/474 |
+| Mixed Slylandro | 24 | 39.040 → 38.146 | 9,438 | 9,130 | 7.86 | 1.56 | 1,016/484 |
+
+Quick median 8.511 s (Yehat 3.463/3.435, Orz 5.040/5.083).
+Mixed covered 1,080,000 ticks and 1,040,166 samples in 132.681 s,
+down 2.87% from 136.597 s. Cold start including warmup took
+0.819/0.823 s for Quick and 5.909 s for Mixed (E0 Mixed 4.82 s).
+One Mixed pass gives no confidence interval. Use these numbers as
+environment observations only.
+
+The parent peak rose 181 MiB on Mixed (22%). The [fresh-process check](TRAINING_PERFORMANCE_SETUP.md#recheck-the-parent-memory-increase)
+reproduced the difference twice before launching workers. E0/E1 peaked
+at 44/54–55 MiB before importing Torch and 368/549 MiB after import.
+Kept the common tested stack because this cost occurs once per parent
+and the largest worker peak grew 4.3% on a 63.8 GiB host. Include startup
+and parent memory again when measuring full iterations.
+
+| Private run | Manifest SHA-256 | Result prefix |
+| --- | --- | --- |
+| `e1-cuda-verified` | `be95d2aa2c6e58917c3e808682788e66df2d37a0d11c72f1315e8196f714abae` | PPO and native passed |
+| `e1-cuda-quick` | `142e573e90e5502f7ce9cac626e5b233dd8838122bc9f0b25852ef8007ecbd48` | `b1264d8b88f61009` |
+| `e1-cuda-mixed` | `fd3e97a51f392f795ee8b91c1f73593d93f961a6b87b194dc5c743126c6ce1b6` | Yehat `12ceb702d1719304`, Orz `ac3bdf1e2480cdbf`, Slylandro `fc52c0f0ce7d9639` |
+
+### Reproduce the main upgrade checks
+
+Run from the project root after the install, choosing fresh IDs for
+repeats. Use phase 3's targeted command on each interpreter in its own
+fresh shell and output directory. Run full discovery separately with
+the phase 2 isolation settings, using `.\runalltests.cmd` on main and
+`.\.venv-cpuai\Scripts\python.exe -m unittest discover -s tests` on CPU.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.probe_environment --device cuda --native --ppo --run-id e1-cuda-verified
+$f = 'work\measurements\ppo\performance\e0-quick\fixtures'
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e1-cuda-quick --fixtures $f
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --panel mixed --workers 24 --repeats 1 --backend python --run-id e1-cuda-mixed --fixtures $f
+```
+
+**Verification** — Both interpreters passed 68 targeted tests and 2,031
+full source tests each with no skips. Both emitted the existing SQLite
+ResourceWarning from phase 2. Checked both source launcher paths, imported
+`src/main.py` headlessly and verified GPU selection through `torch_backend`.
+The main suite ran via `runalltests.cmd`. The 217 protected files retained
+their paths, sizes and modification times through both upgrades. No
+application packaging or interactive game session ran.
+
+**Next** — Phase 5 adds the untimed verification mode, Coverage and Long.
+Keep E0 and E1 immutable. Start with the existing Quick test cases in a
+fresh isolated shell using the data and SDL settings above, then compare
+the new replay diagnostics against the E1 pilot files and ordered rows.
+The E1 timings alone do not establish worker-order or resume repeatability.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_training_performance.py"
+```

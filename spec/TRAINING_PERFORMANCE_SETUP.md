@@ -10,22 +10,22 @@ See [active environments](#active-environments) for the upgrade procedure.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Original `.venv` | 3.12.2 | 2.5.1+cu121 | 2.0.2 | 2.5.2 | 2.30.8 | 24.3.1 | 6.21.0 |
 | Original `.venv-cpuai` | 3.13.7 | 2.7.0+cpu | 2.5.1 | 2.5.2 | 2.30.8 | 26.1.2 | 6.21.0 |
-| Candidate CPU | 3.15.3 | 2.15.0+cpu | 2.5.5 | 2.5.8 | 2.32.10 | 26.3.1 | 6.22.3 |
-| Candidate CUDA | 3.15.3 | 2.15.0+cu132 | 2.5.5 | 2.5.8 | 2.32.10 | 26.3.1 | 6.22.3 |
+| Active `.venv-cpuai` | 3.15.3 | 2.15.0+cpu | 2.5.5 | 2.5.8 | 2.32.10 | 26.3.1 | 6.22.3 |
+| Active `.venv` | 3.15.3 | 2.15.0+cu132 | 2.5.5 | 2.5.8 | 2.32.10 | 26.3.1 | 6.22.3 |
 
-- The main environment also lists pygame 2.6.1. Both originals report
+- The original main environment also lists pygame 2.6.1. Both originals report
   `IS_CE`. Preserve the entire original directory because a freeze alone
-  cannot reproduce the overlapping files. The main requirements' cu128 and
-  NumPy pins do not describe E0.
+  cannot reproduce the overlapping files. The old main requirements
+  pinned cu128 and NumPy 2.5.1, which differed from E0.
 - Use the [official Torch wheels](https://download.pytorch.org/whl/torch/)
   for `cp315-cp315-win_amd64`. CUDA 13.2 is the
   [Torch 2.15 default](https://pytorch.org/blog/pytorch-2-15-release-blog/)
   and fits the driver's reported CUDA 13.3. The alternative cu134 wheel
   would rely on [minor version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)
   and was not tested. No driver or toolkit installation was needed.
-- For the later upgrades, keep pygame-ce, NumPy and the backend-specific
-  Torch wheel in the respective runtime files. Pin PyInstaller in the
-  build files. Bootstrap pip separately. Install
+- The runtime files pin pygame-ce, NumPy and the backend-specific
+  Torch wheel. Both builds use `requirements-build-tools.txt` for
+  PyInstaller. Bootstrap pip separately. Install
   [Cython 3.3.2, setuptools 84.2.1 and wheel 0.48.0](../requirements-native.txt)
   only for native development. No profiler or JIT is required.
 - This host has an i9-12900K (16 cores, 24 logical CPUs, AVX2 and FMA3),
@@ -42,9 +42,9 @@ See [active environments](#active-environments) for the upgrade procedure.
 
 ## Active environments
 
-Phase 3 installed the CPU candidate at `.venv-cpuai`. The durable base
-is `.python-3.15.3` in the project root. Keep it in place. It comes from
-the same verified Windows x64 archive as the disposable probes below.
+Phases 3 and 4 installed the CPU and CUDA candidates in that order.
+Both depend on `.python-3.15.3` in the project root. Keep it in place.
+It comes from the same verified Windows x64 archive as the probes below.
 Use a fresh PowerShell session in the project root. To prepare the base
 once, with the phase 1 download available, run
 
@@ -66,28 +66,39 @@ Before switching, resolve the absolute project and environment paths,
 exclude links and check `Get-Process` for Python, StarAI and other users
 of the directory. Wait for those processes to exit. Compare the installed
 `pip freeze --all` with the original inventory. Rename the old environment
-on the same volume to an unused ignored sibling such as
-`.venv-cpuai.rollback-794a62c7`. The suffix identifies the E0 checkout.
+on the same volume to an unused ignored sibling. The recorded backups
+are `.venv-cpuai.rollback-794a62c7` and `.venv.rollback-794a62c7`.
+The suffix identifies the E0 checkout.
 Create the replacement directly at the vacated path so its launchers
 embed the correct location.
 
-The recorded install used local wheels. For each entry in
-`deps01/cpu/resolve.json`, match the cached file under `deps01/cache` by
+The recorded installs used local wheels. For each entry in
+`deps01/<tag>/resolve.json`, match the cached file under `deps01/cache` by
 `download_info.archive_info.hashes.sha256`. Copy it to
-`e1-install-cpu/wheels` using the decoded wheel filename from the URL and
+`e1-install-<tag>/wheels` using the decoded wheel filename from the URL and
 verify the hash again. The 21 matching wheels include pip. Alternatively
 use the [online commands](../PACKAGING.md#initial-setup) and install
 `requirements-native.txt` separately for the extension check.
 
 For an offline repeat keep the wheel and constraint paths, choose fresh
 report and probe directories, and run the following after preparing
-`$root`, `$perf`, `$deps` and `$base` as above.
+`$root`, `$perf`, `$deps` and `$base` as above. Choose one backend per run.
 
 ```powershell
-$tag = 'cpu'
-$device = 'cpu'
-$name = '.venv-cpuai'
-$runtime = 'requirements-cpuai.txt'
+$tag = 'cpu' # or 'cu132'
+switch ($tag) {
+    'cpu' {
+        $device = 'cpu'
+        $name = '.venv-cpuai'
+        $runtime = 'requirements-cpuai.txt'
+    }
+    'cu132' {
+        $device = 'cuda'
+        $name = '.venv'
+        $runtime = 'requirements.txt'
+    }
+    default { throw 'Unknown backend' }
+}
 $dir = Join-Path $root $name
 if (Test-Path -LiteralPath $dir) { throw 'Preserve the old environment first' }
 $out = (New-Item -ItemType Directory -Path "$perf/repeat-install-$tag").FullName
@@ -115,6 +126,47 @@ both optimizers. On failure, move the candidate to a unique ignored
 `.failed-<id>` sibling and restore the rollback directory to the original
 name. Revert only the corresponding upgrade changes and rerun the original
 probe without `--native` or `--ppo` using a fresh ID.
+
+### Recheck the parent memory increase
+
+Quick's parent process imports Torch before starting the NumPy workers.
+To measure import overhead alone, use the same new source in four fresh
+processes per backend. The original interpreters were also checked for
+the expected module paths at their rollback locations. Use `-B` to keep
+the preserved environments free of new bytecode. From the project root,
+choose a fresh prefix and run
+
+```powershell
+$prefix = 'repeat-memory'
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$probe = @'
+import sys
+from pathlib import Path
+from work.ppo.performance_records import peak_bytes
+from work.ppo.training_performance import check_paths
+import numpy, pygame
+from src.training import torch_backend
+from src.training.ppo import trainer
+check_paths(Path(sys.argv[1]))
+print(sys.executable, sys.prefix, "before Torch", round(peak_bytes()/1024**2), "MiB")
+torch = torch_backend.require_torch()
+assert Path(torch.__file__).is_relative_to(Path(sys.prefix))
+print(torch.__version__, torch.__file__, "after Torch", round(peak_bytes()/1024**2), "MiB")
+'@
+foreach ($name in '.venv-cpuai','.venv') {
+    $old = "$name.rollback-794a62c7"
+    $index = 0
+    foreach ($folder in $old,$name,$name,$old) {
+        $index++
+        $run = (New-Item -ItemType Directory -Path "work/measurements/ppo/performance/$prefix-$name-$index" -ErrorAction Stop).FullName
+        $env:TEMP = $env:TMP = $env:TMPDIR = $run
+        $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$run/data").FullName
+        $probe | & ".\$folder\Scripts\python.exe" -B - $run
+        if ($LASTEXITCODE) { throw 'Memory probe failed' }
+    }
+}
+```
 
 ## Reproduce in disposable directories
 
@@ -213,21 +265,13 @@ foreach ($tag in '.venv','.venv-cpuai','cpu','cu132') {
 }
 ```
 
-## Space and rollback
+## Disk space
 
 Measured file sizes were 0.73 GiB for the CPU candidate, 3.17 GiB for CUDA,
 0.12 GiB for the extracted interpreter and 2.13 GiB for the shared pip cache.
 Allow about 12 GiB of free space for repeating setup including temporary
-wheel copies. The workspace had about 2 TiB free. The existing CPU and
-CUDA directories use another 1.35 and 6.37 GiB respectively.
-
-Phase 1 needs no switch back. The two original environments, base
-interpreters and launcher selections remain in place. Retain the inventories
-and reports. In phases 3 and 4 use a durable verified base outside the
-disposable runs, confirm the absolute project paths and check for active
-processes before switching one environment at a time. Keep the old directory
-intact at a unique ignored path on the same volume. Create the replacement
-at its final path so launchers point there. If verification fails, set the
-failed directory aside, restore the old name, revert only that upgrade's
-changes, and rerun its original probe with a fresh ID. Never uninstall
-either of the overlapping Pygame distributions in place.
+wheel copies. The workspace had about 2 TiB free. The CPU and CUDA
+rollback directories use another 1.35 and 6.37 GiB respectively.
+Keep both original base interpreters, inventories and reports. Never
+uninstall either overlapping Pygame distribution in place. See
+[active environments](#active-environments) for the rollback steps.

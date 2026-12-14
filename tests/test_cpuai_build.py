@@ -52,7 +52,9 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
                 tree = _spec_tree(name)
                 spec = (PROJECT_ROOT / name).read_text(encoding="utf-8")
                 self.assertIn('"src.training.ppo.service"', spec)
-                self.assertNotIn("numpy", _literal_keyword_from_call(tree, "Analysis", "excludes"))
+                excludes = _literal_keyword_from_call(tree, "Analysis", "excludes")
+                self.assertNotIn("numpy", excludes)
+                self.assertNotIn("torch", excludes)
 
     def test_cpuai_spec_bundles_torch_but_excludes_companion_packages(self):
         excludes = _literal_keyword_from_call(
@@ -92,6 +94,14 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
         self.assertIn(".venv\\Scripts\\python.exe", command)
         self.assertIn("-PythonPath", command)
         self.assertIn("build.ps1", command)
+
+    def test_source_launchers_use_the_main_interpreter(self):
+        for name, entry in (("runGPU.cmd", r"src\main.py"),
+                            ("runalltests.cmd", "-m unittest discover -s tests")):
+            with self.subTest(command=name):
+                command = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn(r'"%~dp0.venv\Scripts\python.exe"', command)
+                self.assertIn(entry, command)
 
     def test_only_canonical_build_commands_are_exposed(self):
         commands = {path.name for path in PROJECT_ROOT.glob("build*.cmd")}
@@ -148,12 +158,14 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
             ["-r requirements.txt", "-r requirements-build-tools.txt"],
         )
 
-    def test_cpuai_requirements_use_cpu_torch_wheel_index(self):
-        self.assertCountEqual(
-            _requirements("requirements-cpuai.txt"),
-            ["--extra-index-url https://download.pytorch.org/whl/cpu",
-             "pygame-ce==2.5.8", "numpy==2.5.5", "torch==2.15.0+cpu"],
-        )
+    def test_runtime_pins_agree_and_select_the_matching_torch_wheels(self):
+        for name, backend in (("requirements-cpuai.txt", "cpu"), ("requirements.txt", "cu132")):
+            with self.subTest(requirements=name):
+                self.assertCountEqual(
+                    _requirements(name),
+                    [f"--extra-index-url https://download.pytorch.org/whl/{backend}",
+                     "pygame-ce==2.5.8", "numpy==2.5.5", f"torch==2.15.0+{backend}"],
+                )
 
 
 if __name__ == "__main__":

@@ -5,18 +5,25 @@ PyInstaller does not cross-compile applications for other operating systems.
 
 ## Initial setup
 
-Use a fresh virtual environment for each backend. From the repository
-root, install the main runtime and shared PyInstaller 6.22.3 pin with
+Use fresh environments with 64-bit CPython 3.15.3 and the GIL. Both use
+pygame-ce 2.5.8, NumPy 2.5.5 and PyInstaller 6.22.3. Install only
+pygame-ce because pygame shares its import name. Preserve existing
+environments for rollback before recreating either path. See the
+[project-local Python and offline setup](spec/TRAINING_PERFORMANCE_SETUP.md#active-environments).
+
+From the repository root, set up the main interpreter for `runGPU.cmd`,
+`runalltests.cmd`, the plain build and GPU training. The main requirements
+select Torch 2.15.0+cu132 from the PyTorch CUDA 13.2 index. The plain
+spec excludes Torch and NumPy.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.python-3.15.3\python.exe -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: pip==26.3.1
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-build.txt
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-For CPU AI use 64-bit CPython 3.15.3 with the GIL. The CPU runtime pins
-pygame-ce 2.5.8, NumPy 2.5.5 and Torch 2.15.0+cpu from the PyTorch CPU
-index. Install only pygame-ce because pygame shares its import name.
-With the [project-local Python](spec/TRAINING_PERFORMANCE_SETUP.md)
-available, use these commands for a new CPU environment.
+For CPU AI use Torch 2.15.0+cpu from the PyTorch CPU index.
 
 ```powershell
 .\.python-3.15.3\python.exe -m venv .venv-cpuai
@@ -25,8 +32,7 @@ available, use these commands for a new CPU environment.
 .\.venv-cpuai\Scripts\python.exe -m pip check
 ```
 
-Keep existing environments intact for rollback before recreating either
-path. The standalone extension probes also use `requirements-native.txt`.
+The standalone extension probes also use `requirements-native.txt`.
 Those tools are optional for the game and the current builds.
 
 ## Build
