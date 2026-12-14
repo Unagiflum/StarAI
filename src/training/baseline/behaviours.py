@@ -727,7 +727,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
     ),
     # Pass 1 at the default perception delay, by the harm ranking: harvest
     # asteroids throughout (a special, flying at the nearest below 10%
-    # battery); lightning seeks its target, so it launches within its 1,152
+    # battery); lightning seeks its target, so it launches within its 1,260
     # reach. A back-off band closes in at full speed to 300 and steers 110
     # degrees off the bearing inside 150, in place of approach_range to the
     # lightning's reach: the lightning lands far more often from close in.

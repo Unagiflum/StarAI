@@ -22,6 +22,8 @@ from src.Objects.Ships.Slylandro.A2.SlylandroA2 import SlylandroA2
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships.registry import create_ship
 from src.resources import AssetManager, HeadlessAssetManager
+from src.toroidal import wrapped_distance
+from src.training.baseline.ship_specs import weapon_spec
 
 
 class SlylandroTests(unittest.TestCase):
@@ -156,7 +158,7 @@ class SlylandroTests(unittest.TestCase):
         bolt.rng = mock.Mock()
         bolt.rng.choice.side_effect = lambda values: values[0]
         bolt.rng.randrange.side_effect = [4, 8]
-        bolt.rng.uniform.return_value = 20
+        bolt.rng.randint.return_value = 5
         self.target.cloaked = True
         self.target.trackable = False
 
@@ -175,6 +177,43 @@ class SlylandroTests(unittest.TestCase):
         self.assertAlmostEqual(first_delta[1], 0)
         self.assertAlmostEqual(second_delta[0], 0)
         self.assertAlmostEqual(second_delta[1], 20)
+
+    def test_lightning_discrete_endpoints_draw_and_collide(self):
+        bolt = SlylandroA1(self.ship)
+        bolt.rng = mock.Mock()
+        bolt.rng.choice.side_effect = lambda values: values[0]
+        bolt.rng.randint.side_effect = [4, 35]
+        bolt.update()
+        bolt.update()
+        self.assertEqual(bolt.rng.randint.call_args_list, [mock.call(4, 35)] * 2)
+        segments = bolt.collision_segments()
+        for segment, length in zip(segments, (16, 140), strict=True):
+            self.assertAlmostEqual(wrapped_distance(*segment), length)
+        with mock.patch.object(bolt, "draw_aa_laser") as draw:
+            bolt.draw(None, 1, [0, 0], 1.0)
+        for call, segment in zip(draw.call_args_list, segments, strict=True):
+            self.assertEqual(call.args[2:4], tuple(
+                (const.SCREEN_LEFT + int(x), int(y)) for x, y in segment
+            ))
+        self.target.position = list(bolt.points[-1])
+        hp = self.target.current_hp
+        collisions._handle_laser_collisions([bolt], [self.ship, self.target], [], [], [], [], [])
+        self.assertEqual(self.target.current_hp, hp - 1)
+        self.assertLess(wrapped_distance(*bolt.collision_segments()[-1]), 140)
+
+    def test_seeded_lightning_bends_inside_total_travel(self):
+        def generate():
+            bolt = SlylandroA1(self.ship)
+            bolt.rng = random.Random(278)
+            bolt._generate_bolt(9)
+            return bolt
+
+        bolt = generate()
+        self.assertEqual(bolt.points, generate().points)
+        lengths = [wrapped_distance(*segment) for segment in bolt.collision_segments()]
+        self.assertTrue(all(math.isclose(n, 4 * round(n / 4)) for n in lengths))
+        self.assertLess(wrapped_distance(bolt.start_position, bolt.end_position), sum(lengths))
+        self.assertEqual(weapon_spec("Slylandro", 1).range, 9 * 140)
 
     def test_lightning_turns_as_close_to_target_as_three_steps_allow(self):
         bolt = self.ship.plan_action1().spawned_objects[0]

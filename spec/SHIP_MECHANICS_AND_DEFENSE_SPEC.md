@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–7 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–8 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -474,4 +474,15 @@ fell inside its longer duration. Retained the player repeat setting,
 thrust block, cone, impact handling and velocity reset. UmgahRunTests,
 controls, Umgah and pilot checks passed (322).
 
-Stages 8–15 are pending.
+### 8. Slylandro lightning
+
+Adopted the slylandr.c draw, 4 plus a value from 0–31, scaled
+by four after the draw. Replaced continuous 16–128 lengths with
+16–140 in four-unit steps. The initial empty tick and the 17-wait
+growth and decay stay intact. Nine segments allow 1,260 of path.
+A bent bolt ends closer and contact still cuts it short. Retained the
+1,000-unit Chmmr matchup margin. Controlled endpoint draws, repeat
+seed 278, rendering, collision, damage, cooldown and pilot checks
+passed in the focused run (311).
+
+Stages 9–15 are pending.

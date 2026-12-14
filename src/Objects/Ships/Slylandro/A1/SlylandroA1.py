@@ -94,9 +94,10 @@ class SlylandroA1(Ability):
             elif segment_index > 0:
                 direction = self._next_direction(direction, point)
 
-            length = self.rng.uniform(
-                self.segment_length_min, self.segment_length_max
-            )
+            # slylandr.c draws an integer in display units before scaling.
+            length = self.rng.randint(
+                self.segment_length_min // 4, self.segment_length_max // 4
+            ) * 4
             angle = math.radians(direction * self.DIRECTION_ANGLE)
             point = [
                 (point[0] + math.sin(angle) * length) % const.ARENA_SIZE,

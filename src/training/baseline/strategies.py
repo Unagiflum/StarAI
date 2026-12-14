@@ -310,7 +310,7 @@ SYREEN_CLOSE_DANGER_SHIPS = frozenset(
 SYREEN_CHMMR_SONG_DISTANCE = 200.0
 # Slylandro against a Chmmr: it isn't tractored, so it holds this band,
 # circling inside it, and fires lightning within the fire distance. The
-# bolt's random segments seldom reach its 1152 maximum.
+# bolt bends within its 1,260-unit maximum path length.
 SLYLANDRO_CHMMR_NEAR = 700.0
 SLYLANDRO_CHMMR_FAR = 850.0
 SLYLANDRO_CHMMR_FIRE = 1000.0

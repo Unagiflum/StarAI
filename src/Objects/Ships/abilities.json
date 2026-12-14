@@ -1098,7 +1098,7 @@
         "number_of_bolts": 1,
         "stroke_width": 6,
         "segment_length_min": 16,
-        "segment_length_max": 128,
+        "segment_length_max": 140,
         "colors": [
             [
                 255,
