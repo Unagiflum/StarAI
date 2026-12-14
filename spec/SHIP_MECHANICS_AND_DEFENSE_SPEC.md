@@ -1104,4 +1104,21 @@ both panels for complete cells, paired differences, bounds, exposure,
 action commitments and unit accounting. No training, promotion or
 packaging.
 
-Stage 15 is pending.
+### 15. Coordinate defense across the fleet (in progress)
+
+Freeze the accepted coded tactics at `aa4a3518`. Use the same game for
+the separate experimental controller. Screen seeds 88100–88101 for all
+625 ordered pairs, four strengths, 50 s, against coded and all 25 local
+User-Trained opponents. Each side of the comparison has 10,000 starts.
+Reserve fresh seeds for 100 s confirmations, cell losses, reciprocal
+opponents and separate challenges. Keep the existing selection rules.
+
+Run `python -m work.ppo.fleet_defense --cache PATH --first 88100
+--variants control --output CONTROL.csv` first. Omit `--variants control`
+and use a fresh output path for the paired panel. The local SQLite cache
+commits completed deployments in batches of 16. Repeat the same command
+after interruption. Keys include the game, trial sources, opponent
+identity, profile, delay, horizon, versions, seed and strength cell.
+The independent control does not depend on the experimental controller.
+Elapsed times include headless battle setup and observation, with time
+inside the evaluated pilot's decision measured separately.
