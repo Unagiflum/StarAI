@@ -1,0 +1,111 @@
+"""Source-only tests for the disposable module and comparison runners."""
+
+import json
+from pathlib import Path
+import pickle
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from work.ppo import performance_compare as compare
+from work.ppo import performance_cython as cython
+from work.ppo.probe_environment import digest
+from work.ppo.training_performance import write_json
+
+
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(cython, "OUTPUT", self.root))
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.manifest = dict(abi=cython.SUFFIX, python=sys.version, extensions={
+            name: dict(source=digest(path), sha256="binary-" + name)
+            for name, path in cython.SOURCES.items()
+        })
+        write_json(self.build / "manifest.json", self.manifest)
+
+    def test_single_and_combined_choices_survive_spawn_serialization(self):
+        for variant in ("python", "world", "collisions", "observation", "toroidal", "all"):
+            config = pickle.loads(pickle.dumps(cython.imports(self.build, variant)))
+            for name, source in cython.SOURCES.items():
+                compiled = variant in ("all", source.stem)
+                path = config.paths[name]
+                if compiled:
+                    self.assertTrue(path.is_relative_to(self.build / "lib"))
+                    self.assertTrue(path.name.endswith(cython.SUFFIX))
+                    self.assertEqual(config.hashes[name], "binary-" + name)
+                else:
+                    self.assertEqual(path, source)
+                    self.assertEqual(config.hashes[name], digest(source))
+                self.assertEqual(config.find_spec(name, None).origin, str(path))
+            self.assertIsNone(config.find_spec("src.const", None))
+
+    def test_rejects_wrong_build_directory_abi_and_source_before_import(self):
+        with self.assertRaisesRegex(ValueError, "private"):
+            cython.imports(self.root, "all")
+        with patch.dict(self.manifest, abi="different"):
+            write_json(self.build / "manifest.json", self.manifest)
+            with self.assertRaisesRegex(ValueError, "interpreter"):
+                cython.imports(self.build, "world")
+        self.manifest["extensions"]["src.toroidal"]["source"] = "changed"
+        write_json(self.build / "manifest.json", self.manifest)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            cython.imports(self.build, "all")
+
+    def test_same_bytes_at_wrong_origin_and_changed_bytes_are_both_rejected(self):
+        path = self.root / "module.py"
+        other = self.root / "other.py"
+        path.write_bytes(b"original")
+        other.write_bytes(path.read_bytes())
+        config = cython.Imports({"example": path}, {"example": digest(path)})
+        modules = {"example": SimpleNamespace(__file__=str(path))}
+        config.check(modules)
+        with self.assertRaisesRegex(RuntimeError, "origin"):
+            config.check({"example": SimpleNamespace(__file__=str(other))})
+        path.write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "before import"):
+            config(self.root)
+        self.assertNotIn(config, sys.meta_path)
+
+    def test_all_warmed_workers_must_match_parent(self):
+        parent = dict(paths={"module": "one"}, sha256={"module": "abc"}, pid=10)
+        write_json(self.root / "imports.json", parent)
+        directory = self.root / "repeat-1"
+        for pid in (12, 13):
+            child = directory / str(pid)
+            child.mkdir(parents=True)
+            write_json(child / "imports.json", dict(parent, pid=pid))
+        write_json(directory / "startup.json", dict(workers=[dict(pid=12), dict(pid=13)], cold_seconds=2))
+        self.assertEqual(compare.verify_workers(self.root, 2), 2)
+        with self.assertRaisesRegex(RuntimeError, "Missing"):
+            compare.verify_workers(self.root, 3)
+        write_json(directory / "13/imports.json", dict(parent, pid=13, sha256={"module": "def"}))
+        with self.assertRaisesRegex(RuntimeError, "Worker 13"):
+            compare.verify_workers(self.root, 2)
+
+    def test_screen_matches_ordered_work_and_replay_independently_of_elapsed_time(self):
+        self.enterContext(patch.object(compare, "verify_workers", return_value=1))
+        manifest = dict(ships=["Yehat", "Orz"], source={}, packages={}, game_and_assets="game",
+                        inputs_sha256="fixture", jobs=[1, 2])
+        write_json(self.root / "manifest.json", manifest)
+        write_json(self.root / "replay.json", "result")
+
+        def collect(ships, seconds):
+            rows = [json.dumps(dict(ship=ship, seconds=seconds)) for ship in ships]
+            (self.root / "runs.jsonl").write_text("\n".join(rows), encoding="utf-8")
+            return compare.collect(self.root, SimpleNamespace(workers=1))
+
+        ships = manifest["ships"]
+        first = collect(ships, 3)
+        self.assertEqual(first["seconds"], 6)
+        self.assertEqual(first["signature"], collect(ships, 4)["signature"])
+        with self.assertRaisesRegex(RuntimeError, "reordered"):
+            collect(ships[::-1], 3)
+        write_json(self.root / "manifest.json", dict(manifest, jobs=[2, 1]))
+        self.assertNotEqual(first["signature"], collect(ships, 3)["signature"])
+        write_json(self.root / "manifest.json", manifest)
+        write_json(self.root / "replay.json", "different")
+        self.assertNotEqual(first["signature"], collect(ships, 3)["signature"])

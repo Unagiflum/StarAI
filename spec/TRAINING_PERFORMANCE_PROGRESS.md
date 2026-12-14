@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 8](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation).
+**Next chat** — Implement [training performance phase 9](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -20,8 +20,8 @@ optimization does not require another chat to undo.
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Complete | [Repeatable fights and mismatch diagnostics](#phase-5--build-the-deterministic-fight-replay-checks) |
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Complete | [CPU and CUDA replay and costs](#phase-6--make-learning-and-resume-repeatable) |
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Complete | [Python control R and ranked costs](#phase-7--profile-the-upgraded-reference) |
-| 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Ready | Per-module Cython results and build costs |
-| 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Planned | Best simple Python control |
+| 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Measured, rejected | [Per-module Cython results and build costs](TRAINING_PERFORMANCE_CYTHON.md) |
+| 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Ready | Best simple Python control |
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Planned | Typed delta benchmark and isolated build command |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Planned | Consistent selection and comparison identities |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Planned | Measured observation loop |
@@ -767,4 +767,37 @@ imports and check their origins in each process.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p8-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 8 — Measure straightforward Cython compilation
+
+2026-12-14 · Started clean at `92864bba`. Keep Python reference R.
+See [the comparison report](TRAINING_PERFORMANCE_CYTHON.md) for the
+commands, private manifests, generated code inspection, per-module
+timings, paired ranges and resource use.
+
+- Added `work/ppo/performance_cython.py` and `performance_compare.py`.
+  The existing fight runner now accepts an optional import check in each
+  process and an untimed validation pass. All four unmodified modules
+  compiled without shims. Clean, unchanged and single-file builds took
+  6.00, 0.49 and 2.26 s. No binaries or generated files in `src`.
+- Three alternating blocks per panel matched the phase 7 Quick and Mixed
+  Yehat digests and the trained-copy replays. Confirmed origins and
+  hashes in the parents and 450 fight workers. Combined median time
+  saved was 2.13% on Quick and 1.84% on Mixed (−0.44 to 9.73%).
+  No median cleared the 5% toolchain guide. The slowest control affected
+  several estimates together. Do not count any speedup from this screen.
+- Both Python installations passed 530 targeted tests each, including
+  five new source-only runner checks. The private combined build passed
+  504 gameplay and training tests. The 217 protected files retained
+  their paths, sizes and timestamps. No full suite, packaging, production
+  or dependency changes. Rollback requires only leaving the runs unused.
+
+**Next** — Implement training performance phase 9. Screen the observation
+numeric helpers suggested in the [reference report](TRAINING_PERFORMANCE_REFERENCE.md#where-one-worker-spends-time)
+on fixed inputs. Preserve D17's existing reuse and compare against R.
+Start with a fresh Python control.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p9-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

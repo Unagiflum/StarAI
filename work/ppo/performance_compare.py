@@ -1,0 +1,163 @@
+"""Screen isolated Cython builds against a shared Python control in alternating blocks."""
+
+import argparse
+from dataclasses import replace
+from functools import partial
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import shutil
+import tempfile
+from unittest.mock import patch
+
+from work.ppo import performance_cython as cython
+from work.ppo import performance_records as records
+from work.ppo import training_performance as runner
+from work.ppo.performance_learning import paired_times
+from work.ppo.performance_profile import INDICES
+from work.ppo.probe_environment import OUTPUT, digest, new_run
+from work.ppo.training_performance import environment, write_json
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def check_copy(profile, pool, directory, frozen):
+    """Replay the three trained Yehat flights from phase 7 after the Quick timer."""
+    from work.ppo import performance_inputs as inputs
+
+    reference = read(profile / "manifest.json")
+    path = directory / "copy.npz"
+    shutil.copyfile(profile / "copy.npz", path)
+    if digest(path) != reference["copy_file"] or inputs.identity(frozen) != reference["inputs_sha256"]:
+        raise ValueError("Changed trained copy or opponents")
+    mixed = frozen["panels"]["mixed"]
+    panel = dict(mixed, rows=[mixed["rows"][i] for i in INDICES[:3]])
+    jobs = [replace(job, pilot_path=str(path)) for job in inputs.replay_jobs(directory.parent / "pilots", panel)]
+    results = pool.fly(runner._fly, enumerate(jobs), lambda: False)
+    reference_rows = (profile / "runs.jsonl").read_text(encoding="utf-8").splitlines()[-3:]
+    rows = []
+    for i, ((index, fight, _), raw) in enumerate(zip(results, reference_rows, strict=True)):
+        row = records.fight_record(jobs[i], fight)
+        expected = json.loads(raw)
+        if (i != index or expected["input"] != dict(panel["rows"][i], trained=True)
+                or row["digest"] != expected["passes"][0]["digest"]):
+            raise RuntimeError(f"Trained replay differs at job {i}")
+        rows.append(dict(input=expected["input"], **row))
+    write_json(directory / "trained.json", dict(copy=reference["copy"], file=digest(path), jobs=rows))
+
+
+def arm(root, args, name, configure):
+    args.backend = "python" if name == "python" else "cython-" + name
+    validate = partial(check_copy, args.profile) if args.panel == "quick" else None
+    with patch.object(tempfile, "tempdir", str(root)):
+        replay = runner.benchmark(root, args, configure=configure, validate=validate)
+    write_json(root / "replay.json", replay)
+
+
+def verify_workers(root, workers):
+    directory = root / "repeat-1"
+    parent = read(root / "imports.json")
+    cold = read(directory / "startup.json")
+    pids = {row["pid"] for row in cold["workers"]}
+    if len(pids) != workers:
+        raise RuntimeError("Missing warmed worker")
+    for pid in pids:
+        if read(directory / str(pid) / "imports.json") != dict(parent, pid=pid):
+            raise RuntimeError(f"Worker {pid} did not load the parent modules")
+    return cold["cold_seconds"]
+
+
+def collect(root, args):
+    from work.ppo.performance_inputs import identity
+
+    cold = verify_workers(root, args.workers)
+    info = read(root / "manifest.json")
+    batches = [json.loads(line) for line in (root / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    if [b["ship"] for b in batches] != info["ships"]:
+        raise RuntimeError("Missing or reordered batches")
+    replay = read(root / "replay.json")
+    signature = identity([info[k] for k in ("source", "packages", "game_and_assets", "inputs_sha256", "jobs")]
+                         + [replay])
+    return dict(signature=signature, replay=replay, cold_seconds=cold,
+                seconds=sum(b["seconds"] for b in batches), batches=batches)
+
+
+def compare(root, args):
+    variants = ["python", *args.variants]
+    configs = {name: cython.imports(args.build, name) for name in variants}
+    configs["python"](root)
+    manifest = records.base_manifest(root)
+    manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, workers=args.workers,
+                    fixtures=str(args.fixtures), profile=str(args.profile), build=str(args.build),
+                    build_sha256=digest(args.build / "manifest.json"))
+    write_json(root / "manifest.json", manifest)
+    expected = None
+    times = []
+    with (root / "runs.jsonl").open("x", encoding="utf-8") as log:
+        for i in range(args.pairs):
+            block = {}
+            for name in (variants if i % 2 == 0 else reversed(variants)):
+                directory = root / f"{i+1}-{name}"
+                print(directory.name, flush=True)
+                with patch.dict(os.environ, environment(directory)):
+                    process = multiprocessing.get_context("spawn").Process(
+                        target=arm, args=(directory, args, name, configs[name]))
+                    process.start()
+                    process.join()
+                if process.exitcode:
+                    raise RuntimeError(f"{directory.name} failed with {process.exitcode}")
+                row = collect(directory, args)
+                log.write(json.dumps(dict(pair=i+1, variant=name, **row)) + "\n")
+                log.flush()
+                if expected is not None and row["signature"] != expected:
+                    raise RuntimeError(f"Source, environment, inputs or replay changed at {directory.name}")
+                expected = row["signature"]
+                block[name] = row["seconds"]
+            times.append(block)
+    timing = {name: paired_times([(b["python"], b[name]) for b in times]) for name in args.variants}
+    write_json(root / "timing.json", timing)
+    lines = [f"# {args.panel} · {args.workers} workers", "", f"Matched signature {expected}.",
+             *[f"- {name} median time ratio {v['median']:.4f}, 95% interval {v['interval']}."
+               for name, v in timing.items()]]
+    (root / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(*lines, sep="\n", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--fixtures", type=Path, required=True)
+    parser.add_argument("--profile", type=Path, help="Phase 7 serial run with the trained copy for Quick")
+    parser.add_argument("--panel", choices=("quick", "mixed"), required=True)
+    parser.add_argument("--pairs", type=int, default=3)
+    parser.add_argument("--workers", type=int)
+    variants = [name for name in cython.VARIANTS if name != "python"]
+    parser.add_argument("--variants", choices=variants, nargs="+", default=variants)
+    parser.set_defaults(repeats=1, verify=False)
+    args = parser.parse_args()
+    quick = args.panel == "quick"
+    args.ship = None if quick else "Yehat"
+    if args.workers is None:
+        args.workers = 1 if quick else os.cpu_count() or 1
+    if args.workers < 1 or args.pairs < 1 or len(set(args.variants)) != len(args.variants):
+        parser.error("Use positive counts and distinct variants")
+    if quick and not args.profile:
+        parser.error("Quick requires --profile")
+    if args.profile:
+        args.profile = args.profile.resolve(strict=True)
+        if args.profile.parent != OUTPUT:
+            parser.error("Expected private profile directory")
+    args.fixtures = args.fixtures.resolve(strict=True)
+    args.build = args.build.resolve(strict=True)
+    root = new_run(args.run_id)
+    with patch.dict(os.environ, environment(root)), patch.object(tempfile, "tempdir", str(root)):
+        compare(root, args)
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    main()

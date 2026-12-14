@@ -42,12 +42,14 @@ def check_paths(root):
         raise RuntimeError("Temporary files would escape the run")
 
 
-def _initialize(root, barrier, *args, pause=None):
+def _initialize(root, barrier, *args, pause=None, configure=None):
     """The spawned interpreter has not imported the game yet."""
     global _ready
     private = root / str(os.getpid())
     os.environ.update(environment(private))
     tempfile.tempdir = str(private)
+    if configure is not None:
+        configure(private)
     check_paths(private)
     from src.training.baseline import arena
 
@@ -120,11 +122,11 @@ def _trace(indexed):
 
 
 @contextmanager
-def workers_for(root, workers, *, barrier=None, pause=None):
+def workers_for(root, workers, *, barrier=None, pause=None, configure=None):
     from src.training.baseline import arena
     from src.training.ppo import trainer
 
-    init = partial(_initialize, root, barrier, pause=pause)
+    init = partial(_initialize, root, barrier, pause=pause, configure=configure)
     # open_pool captures the initializer. Each spawn imports the original arena afresh.
     with patch.object(arena, "_worker_init", init):
         pool = trainer.open_pool(workers)
@@ -133,10 +135,10 @@ def workers_for(root, workers, *, barrier=None, pause=None):
 
 
 @contextmanager
-def pool_for(root, workers, jobs):
+def pool_for(root, workers, jobs, *, configure=None):
     ships = sorted({ship for job in jobs for ship in (job.match.ship, job.match.opponent)})
     start = perf_counter()
-    with workers_for(root, workers, barrier=multiprocessing.Barrier(workers)) as pool:
+    with workers_for(root, workers, barrier=multiprocessing.Barrier(workers), configure=configure) as pool:
         warm = pool.fly(_warm, [(jobs[i % len(jobs)], ships) for i in range(workers)], lambda: False)
         yield pool, dict(startup_seconds=max(w.pop("ready") for w in warm) - start,
                          cold_seconds=perf_counter() - start, workers=warm)
@@ -172,7 +174,9 @@ def write_json(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False), encoding="utf-8")
 
 
-def benchmark(run, args):
+def benchmark(run, args, *, configure=None, validate=None):
+    if configure is not None:
+        configure(run)
     check_paths(run)
     from src.training.ppo import trainer
     from work.ppo import performance_inputs as inputs
@@ -185,6 +189,8 @@ def benchmark(run, args):
     fixtures, frozen, selection = inputs.prepare(run, args.fixtures)
     print(f"Fixtures: {fixtures}", flush=True)
     manifest = records.manifest(run, args, fixtures, frozen, selection, ships)
+    if configure is not None:
+        manifest["extension"] = configure.hashes
     panel = manifest["jobs"]
     jobs = inputs.replay_jobs(run / "pilots", panel)
     if args.verify:
@@ -198,7 +204,7 @@ def benchmark(run, args):
         for repeat in range(1, args.repeats + 1):
             directory = run / f"repeat-{repeat}"
             directory.mkdir()
-            with pool_for(directory, args.workers, jobs) as (pool, cold):
+            with pool_for(directory, args.workers, jobs, configure=configure) as (pool, cold):
                 write_json(directory / "startup.json", cold)
                 batches, traced, trace_inputs = [], [], []
                 for ship in ships:
@@ -219,6 +225,8 @@ def benchmark(run, args):
                         if item["result"]["digest"] != details[item["index"]]["digest"]:
                             raise RuntimeError("Traced Quick replay differs from the timed fight")
                         traced.append(inputs.identity(item["rows"]))
+                if validate is not None:
+                    validate(pool, directory, frozen)
             totals.append(sum(b["seconds"] for b in batches))
             digests.append(inputs.identity([[b["digest"] for b in batches], traced]))
             summary.append(f"- Repeat {repeat} took {totals[-1]:.3f} s after {cold['cold_seconds']:.3f} s "
@@ -227,6 +235,7 @@ def benchmark(run, args):
     (run / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
     if trainer.game_changed() or len(set(digests)) != 1:
         raise RuntimeError("Game files changed or ordered results did not repeat. Inspect per-job records.")
+    return digests[0]
 
 
 def main():
