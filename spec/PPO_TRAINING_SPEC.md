@@ -604,10 +604,9 @@ rules address both:
 3. **Exploiters.** Short-lived pilots trained only to beat a ship's current
    pilot. Each starts from the copy of the baseline, not from the pilot, so it
    can find a different approach. Finished exploiters join the pool.
-4. **Baselines always in the mix.** Start with half the fights against
-   baselines and half against the pool. Baselines never drop out entirely: they
-   anchor sensible play and stop pilots drifting into strategies that only work
-   against other pilots.
+4. **Scripted opponents always in the mix.** Half the fights meet a
+   scripted pilot and half meet the pool when versions exist. Original
+   adds an independent set of tactics to the Coded baseline.
 5. **A fixed panel to measure progress.** Every few turns, fly the pilot
    against every pool member and keep the results (the check that ends every
    turn already meets every baseline). A pilot
@@ -627,11 +626,16 @@ How these are built (`src/training/ppo/league.py`):
   iterations past the last one kept; beyond 2, the oldest kept goes. At
   iteration 200 a ship's pool holds about iterations 50, 100 and 150–200. Kept
   versions are training opponents like any other. Exploiters aren't kept.
-- Each training fight meets the baseline with probability 0.5, or else a pool
-  version of the opponent ship. A quarter of pool picks are uniform; the rest
+- **Revised 2026-12-14 for Original.** A main training fight meets Coded
+  with probability 0.4, Original with probability 0.1, or a pool version
+  of the opponent ship with probability 0.5. With no pool versions use
+  0.8 Coded and 0.2 Original. Keep separate scores by ship and controller.
+  This preserves the share of neural opponents. Coded remains the only
+  copy teacher and scripted reference for promotion and release. Keep
+  fixed panels and exploiter selection unchanged.
+  A quarter of pool picks are uniform and the rest
   are weighted by a softmax of minus the pilot's recent net harm against each
   version (temperature 0.5, an exponential average with weight 0.2 per fight).
-  Ships with no pool versions yet are always met as baselines.
 - An exploiter trains 30 iterations from the main pilot's copy, against the
   newest snapshot of every other ship's main pilot (or the baseline where
   there is none), then joins its ship's pool.

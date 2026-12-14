@@ -1,7 +1,7 @@
 """Fights for PPO training, flown in worker processes with numpy alone.
 
-A pilot flies player 1 against a baseline (or, with ``Opponent``, another
-pilot). While its ship is in play it records each standardized observation
+A pilot flies player 1 against Coded, Original or a saved neural pilot.
+While its ship is in play it records each standardized observation
 and the action it took. Its reward (spec D10) is harm dealt minus harm
 taken, measured as the deployment score measures harm (``harm.py``,
 limpets included), less a small cost for each frame it stays quiet past
@@ -277,12 +277,21 @@ class RecordingPilot(PilotController):
 
 @dataclass(frozen=True)
 class Opponent:
-    """Who flies player 2: its baseline (``pilot_path`` None) or a pilot."""
+    """A serializable opponent choice. The default is always Coded."""
 
     pilot_path: str | None = None
     greedy: bool = False
+    original: bool = False
 
-    def controller(self, seed):
+    def __post_init__(self):
+        if self.original and self.pilot_path is not None:
+            raise ValueError("Original cannot also fly a saved pilot")
+
+    def controller(self, seed, ship):
+        if self.original:
+            from src.training.original import OriginalController
+
+            return OriginalController.for_player(ship, seed, 2)
         pilot = load_pilot(self.pilot_path)
         if pilot is None:
             return None
@@ -290,6 +299,7 @@ class Opponent:
 
 
 BASELINE = Opponent()
+ORIGINAL = Opponent(original=True)
 
 
 @dataclass(frozen=True)
@@ -347,9 +357,10 @@ def rollout(job: RolloutJob) -> Fight:
                            record_taken=job.record_taken)
     controllers = {1: pilot}
     on_step = pilot.on_step
-    opponent = job.opponent.controller(key)
+    opponent = job.opponent.controller(key, match.opponent)
     if opponent is not None:
         controllers[2] = opponent
+    if job.opponent.pilot_path is not None:
         on_step = _with_watch(on_step, deployment.PressureWatch(2))
     arena.run_match(match, frames=job.frames, on_step=on_step, rebirth=True, controllers=controllers)
     return pilot.fight()
@@ -415,9 +426,10 @@ def evaluate_with_weights(job: EvaluationJob, pilot: PilotWeights | None) -> Eva
     # The deployment's watch keeps the pilot's quiet clock.
     measured = deployment.Deployment()
     on_step = measured.on_step
-    opponent = job.opponent.controller(key)
+    opponent = job.opponent.controller(key, match.opponent)
     if opponent is not None:
         controllers[2] = opponent
+    if job.opponent.pilot_path is not None:
         on_step = _with_watch(on_step, deployment.PressureWatch(2))
     stop = lambda: measured.lost  # noqa: E731
     arena.run_match(

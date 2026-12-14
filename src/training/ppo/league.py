@@ -5,8 +5,8 @@ main pilot taken after its turns, and finished exploiters. It also keeps up
 to ``KEPT_VERSIONS`` older main snapshots, spaced at least ``KEPT_SPACING``
 iterations apart, so its pool reaches back through its history and later
 pilots can't forget how to beat what it used to do. A pilot's training
-fights are about half against baselines and half against pool versions of
-the opponent ship, drawn with harder ones (where the pilot has been doing
+fights are about half against scripted opponents and half against pool
+versions of the opponent ship, drawn with harder ones (where the pilot has been doing
 worst) more often. Every few turns (``schedule.PANEL_EVERY``) the pilot
 also flies a fixed panel: every newest version, and in every few panels the
 kept older versions too, so going in circles shows up as beating recent
@@ -34,7 +34,7 @@ from src.persistence import atomic_write_json
 from src.training.baseline import arena, deployment
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.pilot_network import PilotWeights
-from src.training.ppo.rollout import BASELINE, Fight, Opponent
+from src.training.ppo.rollout import BASELINE, ORIGINAL, Fight, Opponent
 
 
 POOL_DIRECTORY_NAME = "pilot_pool"
@@ -46,9 +46,10 @@ POOL_VERSIONS = 5
 # kept, and the oldest kept goes beyond KEPT_VERSIONS.
 KEPT_VERSIONS = 2
 KEPT_SPACING = 50
-# Share of training fights against baselines; the rest meet pool versions
-# when the opponent ship has any.
+# Half of main training is scripted when pool versions exist. Within
+# scripted fights, replace one fifth of Coded opponents with Original.
 BASELINE_SHARE = 0.5
+ORIGINAL_FRACTION = 0.2
 # Pool picks: a share drawn evenly, the rest weighted towards opponents the
 # pilot does worst against (softmax of minus its recent net harm).
 EVEN_SHARE = 0.25
@@ -86,6 +87,10 @@ class PoolEntry:
 
 def baseline_name(ship: str) -> str:
     return f"{ship}:{BASELINE_NAME}"
+
+
+def original_name(ship: str) -> str:
+    return f"{ship}:original"
 
 
 class OpponentPool:
@@ -176,7 +181,8 @@ def choose_opponents(
 ) -> list[tuple[Opponent, str]]:
     """Each match's opponent and its name.
 
-    With ``only`` (an exploiter's training), each opponent ship flies the
+    ``baseline_share`` includes both scripted families. With ``only``
+    (an exploiter's training), each opponent ship flies the
     given entry, or its baseline if it has none.
     """
 
@@ -188,16 +194,17 @@ def choose_opponents(
             entry = only.get(ship)
             chosen.append(_entry_opponent(entry, pool) if entry else (BASELINE, baseline_name(ship)))
             continue
-        if pool is None:
-            chosen.append((BASELINE, baseline_name(ship)))
-            continue
         if ship not in entries_by_ship:
-            entries_by_ship[ship] = pool.entries(ship)
+            entries_by_ship[ship] = pool.entries(ship) if pool is not None else []
         entries = entries_by_ship[ship]
-        if not entries or rng.random() < baseline_share:
+        scripted = baseline_share if entries else 1.0
+        draw = rng.random()
+        if draw < scripted * ORIGINAL_FRACTION:
+            chosen.append((ORIGINAL, original_name(ship)))
+        elif draw < scripted:
             chosen.append((BASELINE, baseline_name(ship)))
-            continue
-        chosen.append(_entry_opponent(_pick(entries, scores, rng), pool))
+        else:
+            chosen.append(_entry_opponent(_pick(entries, scores, rng), pool))
     return chosen
 
 

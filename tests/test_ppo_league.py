@@ -19,6 +19,7 @@ from src.training import torch_backend
 from src.training.baseline import arena
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import PilotRepository
+from src.training.original import OriginalController
 from src.training.ppo import league, rollout
 from src.training.ppo.rollout import BASELINE, Evaluation
 from src.training.ppo.schedule import (
@@ -65,7 +66,7 @@ class PoolTests(unittest.TestCase):
             len(list(self.pool.ship_directory("Vux").glob("*.npz"))), league.KEPT_VERSIONS + league.POOL_VERSIONS
         )
 
-    def test_about_half_the_fights_meet_baselines_and_the_hardest_version_most(self):
+    def test_scripted_mix_and_weighted_pool_versions(self):
         pilot = random_pilot(width=8)
         easy = self.pool.add("Vux", pilot, kind=league.MAIN, iteration=1)
         hard = self.pool.add("Vux", pilot, kind=league.MAIN, iteration=2)
@@ -76,13 +77,59 @@ class PoolTests(unittest.TestCase):
 
         names = [name for _opponent, name in chosen]
         baselines = names.count(league.baseline_name("Vux"))
-        self.assertAlmostEqual(baselines / len(names), league.BASELINE_SHARE, delta=0.05)
+        originals = names.count(league.original_name("Vux"))
+        self.assertAlmostEqual(baselines / len(names), 0.4, delta=0.04)
+        self.assertAlmostEqual(originals / len(names), 0.1, delta=0.03)
+        self.assertAlmostEqual((baselines + originals) / len(names), 0.5, delta=0.04)
         self.assertGreater(names.count(hard.name), 3 * names.count(easy.name))
         self.assertGreater(names.count(easy.name), 0)
         for opponent, name in chosen:
+            self.assertEqual(opponent.original, name == league.original_name("Vux"))
             if name == hard.name:
                 self.assertEqual(opponent.pilot_path, str(hard.path(self.pool)))
                 self.assertFalse(opponent.greedy)
+
+    def test_no_versions_uses_both_scripts_but_exploiter_fallback_stays_coded(self):
+        matches = [arena.ArenaMatch("Spathi", "Orz", i) for i in range(2000)]
+        actual = league.choose_opponents(matches, self.pool, {}, random.Random(7))
+        self.assertEqual(actual, league.choose_opponents(matches, None, {}, random.Random(7)))
+        original = (rollout.ORIGINAL, league.original_name("Orz"))
+        coded = (BASELINE, league.baseline_name("Orz"))
+        self.assertEqual(set(actual), {coded, original})
+        self.assertAlmostEqual(actual.count(original) / len(actual), 0.2, delta=0.03)
+        exploiters = league.choose_opponents(matches, self.pool, {}, random.Random(7), only={})
+        self.assertEqual(set(exploiters), {coded})
+
+    def test_original_rollout_and_evaluation_fly_the_selected_hull_at_zero_delay(self):
+        match = arena.ArenaMatch("Yehat", "Orz", 172)
+        path = self.pool.directory.parent / "sample.npz"
+        random_pilot(width=8).save(path)
+        job = rollout.RolloutJob(match, str(path), opponent=rollout.ORIGINAL, frames=64)
+        pilot = job.opponent.controller(rollout.battle_key(match), match.opponent)
+        self.assertIsInstance(pilot, OriginalController)
+        self.assertEqual(pilot.ship_name, "Orz")
+        self.assertEqual(rollout.EvaluationJob(match, str(path)).opponent, BASELINE)
+        with self.assertRaises(ValueError):
+            rollout.Opponent(pilot_path=str(path), original=True)
+        # Only the Original opponent's delay changes. Both the resulting
+        # trajectory and the trainee's own sampled delay should be identical.
+        sampled = rollout.with_training_delays(match)
+
+        def run(delay):
+            fixed = replace(sampled, opponent_perception_delay=delay)
+            with mock.patch.object(rollout, "with_training_delays", return_value=fixed):
+                return rollout.rollout(job)
+
+        with mock.patch.object(OriginalController, "observe", wraps=OriginalController.observe) as observe:
+            first, second = run(0), run(10)
+            self.assertEqual(observe.call_count, 128)
+            check = rollout.evaluate(rollout.EvaluationJob(
+                match, str(path), opponent=rollout.ORIGINAL, frame_limit=12))
+            self.assertEqual(observe.call_count, 128 + check.frames)
+        self.assertEqual(len(first), 64)
+        np.testing.assert_array_equal(first.observations, second.observations)
+        np.testing.assert_array_equal(first.actions, second.actions)
+        np.testing.assert_array_equal(first.rewards, second.rewards)
 
     def test_ships_without_versions_meet_their_baseline_and_exploiters_meet_given_pilots(self):
         entry = self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=1)
@@ -465,6 +512,7 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertEqual(training.iteration, 1)
         names = set(training.state["opponent_scores"])
         self.assertIn(league.baseline_name("Vux"), names)
+        self.assertTrue(any(league.original_name(ship) in names for ship in SHIP_TYPE_CATALOG_ORDER))
         self.assertIn(self.pool.newest("Vux").name, names)
         vux_pilots = {job.opponent.pilot_path for job in workers.jobs if job.match.opponent == "Vux"}
         self.assertEqual(vux_pilots, {None, str(self.pool.newest("Vux").path(self.pool))})

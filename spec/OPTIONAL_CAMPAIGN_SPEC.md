@@ -1,6 +1,6 @@
 # Optional HD campaign and Original pilots
 
-**Status ? Standalone Original pilots active, 2026-12-14.** The campaign,
+**Status — Standalone Original pilots implemented, 2026-12-14.** The campaign,
 flagship and full comparison panel remain deferred. Track implementation
 and verification in [Progress](#progress).
 
@@ -280,3 +280,17 @@ the existing scripted matchup table. No Original ranking table was fitted.
 Verified the rendered picker and legend, keyboard navigation, saved choices,
 fallback and matched live/arena actions on both sides over 100 frames.
 Battle, picker, configuration and Original suites passed (244 tests).
+
+### 2026-12-14. Main PPO opponents
+
+The league draws Coded, Original and existing neural pool entries. Each
+Original opponent uses the match key and player number for its private
+draws. A new life clears ship memory while continuing the random stream.
+Original scores use `Ship:original` and the Coded keys are unchanged.
+All 65 league tests passed, including sampling with and without pool
+entries and identical training trajectories when only Original's delay
+varies. Tested a temporary CPU learner with two real simulation workers,
+25 temporary neural opponents and 300 short fights of 64 ticks. The draw
+gave 114 Coded, 26 Original and 160 neural opponents. The policy updated
+on 19,054 decisions. Learning gains remain unmeasured.
+Full source suite passed (2,012 tests).
