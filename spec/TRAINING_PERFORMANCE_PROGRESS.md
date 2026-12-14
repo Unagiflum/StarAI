@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 2](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs).
+**Next chat** — Implement [training performance phase 3](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -13,8 +13,8 @@ optimization does not require another chat to undo.
 | Phase | Scope | Status | Evidence to leave |
 | ---: | --- | --- | --- |
 | 1 | [Resolve dependencies and prepare the upgrade](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade) | Complete | [Tested pins, setup and rollback](TRAINING_PERFORMANCE_SETUP.md) |
-| 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Ready | Original E0 measurements and replay inputs |
-| 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Planned | Working CPU stack and E1 CPU result |
+| 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Complete | [E0 measurements and replay inputs](#phase-2--capture-the-original-speed-and-outputs) |
+| 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Ready | Working CPU stack and E1 CPU result |
 | 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Planned | Working CUDA stack and E1 comparison |
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Planned | Repeatable fights and mismatch diagnostics |
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Planned | Repeatable updates and resume on each device |
@@ -109,4 +109,134 @@ configuration or requirement in the spec changed.
 
 ```powershell
 .\.venv\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e0-quick
+```
+
+## Phase 2 — Capture the original speed and outputs
+
+2026-12-14 · Started clean at `7d9b0831`. Kept both [original stacks](TRAINING_PERFORMANCE_SETUP.md)
+intact. No game, training, requirements or packaging changes. Added the
+[runner](../work/ppo/training_performance.py), [fixture generator](../work/ppo/performance_inputs.py),
+[records](../work/ppo/performance_records.py) and source tests.
+
+### Reproduce E0
+
+From the project root in PowerShell, use new run IDs on a repeat. To
+reuse E0 directly, skip the first command and keep the original fixture
+path. Each run has its own pilots, sampler repository, pools and scratch
+data. The workers load compact source assets and use the production
+priority and QoS requests. All fight computation is on CPU, including
+in the CUDA environment. There is no learner or GPU timing in E0.
+
+```powershell
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e0-quick
+$f = 'work\measurements\ppo\performance\e0-quick\fixtures'
+.\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e0-cpu-quick --fixtures $f
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --panel mixed --workers 24 --repeats 1 --backend python --run-id e0-mixed --fixtures $f
+.\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel mixed --ship Yehat --workers 24 --repeats 1 --backend python --run-id e0-cpu-mixed --fixtures $f
+```
+
+- **Inputs** — Private `e0-quick/fixtures/inputs.json` and 25 synthetic
+  float32 pilots (682 → 512 → 512 → 24, schema 15/1). Canonical input
+  SHA-256 `0f7d29c6744181db3ab05e978ba8cd14791bd76f72cfe10ebc2991b416a1f44d`.
+  Harm 4, 64 headings, 24 ticks/s, five asteroids, normal training
+  openings, delays, pace and float16 recording. The per-ship fixture
+  supplies both roles. Main iteration 0 uses seed base 131700, fresh scores
+  and a single snapshot per hull for Mixed. Each invocation checked the
+  seeded draws against the complete frozen plan before dispatch. An
+  independent CPU regeneration in `e0-regenerate` reproduced all 25
+  pilot files byte for byte and the same plan and input digest.
+- **Panels** — Quick rotates Coded, Original and neural in that order
+  (11/11/10) at seed 131700. Mixed uses seeds 131700–131702 and drew
+  105/44/151 for Yehat, 112/33/155 for Orz, 115/48/137 for Slylandro.
+  Empty regenerated 212/88/0 for Yehat. Its sampler was tested without
+  timing another batch.
+- **Startup** — The initial CPU invocation stopped before creating a run.
+  Python 3.13 had already selected spawn, so setting it again raised
+  `RuntimeError: context has already been set`. The runner now checks the
+  selected method first. This guard is the only runner change since main
+  Quick. Each private manifest records the command, Git revision, diff
+  digest, individual file hashes and environment. The first runner was
+  untracked at capture. Its exact sources are saved alongside the manifest.
+
+### E0 measurements
+
+One fresh pool per repeat, one untimed fight per worker after preloading
+the panel's ship sprites. Timed from dispatch through ordered return,
+excluding hashing and diagnostic replays. Totals sum per-ship times.
+Each Quick repeat covered 7,680 ticks and 7,175 trainable decisions.
+Each Mixed row covered 360,000 ticks in 300 fights. Worker memory is the
+largest individual peak working set, parent memory is the process peak.
+
+| Stack and workload | Workers | Seconds | Ticks/s | Samples | Samples/s | Fights/s | Worker finish spread (s) | Parent/worker MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main Quick 1 | 1 | 9.324 | 824 | 7,175 | 770 | 3.43 | 0 | 380/130 |
+| Main Quick 2 | 1 | 9.330 | 823 | 7,175 | 769 | 3.43 | 0 | 389/130 |
+| CPU Quick 1 | 1 | 9.499 | 809 | 7,175 | 755 | 3.37 | 0 | 198/130 |
+| CPU Quick 2 | 1 | 9.333 | 823 | 7,175 | 769 | 3.43 | 0 | 204/130 |
+| Main Mixed Yehat | 24 | 42.789 | 8,413 | 348,727 | 8,150 | 7.01 | 1.90 | 835/434 |
+| Main Mixed Orz | 24 | 54.768 | 6,573 | 343,171 | 6,266 | 5.48 | 4.42 | 835/460 |
+| Main Mixed Slylandro | 24 | 39.040 | 9,221 | 348,268 | 8,921 | 7.68 | 1.71 | 835/464 |
+| CPU Mixed Yehat | 24 | 42.949 | 8,382 | 348,727 | 8,120 | 6.98 | 2.05 | 653/445 |
+
+Quick medians were 9.327 s on main and 9.416 s on CPU. The ranges were
+0.063% and 1.76% of the respective medians. Two repeats give a rough
+noise estimate.
+Main Mixed finished in 136.597 s. One pass per full batch gives no
+confidence interval or evidence of a speedup. Pool startup including
+assets and warmup took 0.61–0.88 s for Quick and 4.82/5.12 s for
+main/CPU Mixed. All workers reported OMP, MKL and OpenBLAS limits of 1.
+
+The ordered Quick digest, including the first 16 raw inputs, standardized
+vectors, logits and actions for three fights per trainee, matched on all
+four runs. Those 96 decisions covered all 24 actions. Each diagnostic
+replay also matched the timed trajectory. The 300 ordered Yehat Mixed
+results matched across stacks. Remaining Mixed ships have only a main
+baseline. The protected data and release trees had identical inventories
+of file paths, sizes and modification times before and after
+the runs (217 files).
+
+| Private run ID | Manifest SHA-256 | Ordered result SHA-256 prefix |
+| --- | --- | --- |
+| `e0-quick` | `e8ed09f48356a0ba3cc6a71fd62cbacf86f43bc9158973111434cbd2ab86748c` | `b1264d8b88f61009` |
+| `e0-cpu-quick` | `6712818b9d704dfd6420b0b678232cfcaa3e5ec7fcd5933d668e2895350372a6` | `b1264d8b88f61009` |
+| `e0-mixed` | `d7f48e3d64193bcfa16aad58cffb6c309bd9e8f9e74ec70ac55f6797b26e8764` | Yehat `12ceb702d1719304`, Orz `ac3bdf1e2480cdbf`, Slylandro `fc52c0f0ce7d9639` |
+| `e0-cpu-mixed` | `264699728bad8b4d4a4f06b4e259dec264b5d7eb688f39e6043c6af5a99a6ec3` | Yehat `12ceb702d1719304` |
+
+### Verification and handoff
+
+From the root in a fresh PowerShell session, use distinct output names for
+retests. Both original environments passed the five targeted tests and
+2,029 full source tests each, with no skips or failures. The tests cover
+isolation, restoration, pilot generation, ordered draws, rejected changes
+to pilot bytes and job order, and trajectory validation. The CPU
+suite emitted an existing SQLite ResourceWarning. Running the ten
+`test_fleet_defense.py` tests alone with `-W always::ResourceWarning -X tracemalloc=3`
+reproduced it and traced the connection to that file's line 73. All ten
+passed. No packaging or environment changes were made.
+
+```powershell
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+foreach ($tag in '.venv','.venv-cpuai') {
+    foreach ($kind in 'targeted','suite') {
+        $root = (New-Item -ItemType Directory -Path "work/measurements/ppo/performance/e0-$kind-$tag" -ErrorAction Stop).FullName
+        $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$root/data").FullName
+        $env:TEMP = $env:TMP = $env:TMPDIR = $root
+        $pattern = if ($kind -eq 'targeted') { 'test_training_performance.py' } else { 'test*.py' }
+        & ".\$tag\Scripts\python.exe" -m unittest discover -s tests -p $pattern
+        if ($LASTEXITCODE) { throw "Failed $kind on $tag" }
+    }
+}
+```
+
+**Next chat** — Implement phase 3 only. Use the [phase 1 pins and rollback
+plan](TRAINING_PERFORMANCE_SETUP.md). Check the absolute paths and running
+processes before replacing `.venv-cpuai`. Preserve both original interpreters
+and E0 fixtures. After upgrading, compare the CPU runs above with these
+commands. Recheck the `fit_copy` warning from phase 1.
+
+```powershell
+$f = 'work\measurements\ppo\performance\e0-quick\fixtures'
+.\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e1-cpu-quick --fixtures $f
+.\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel mixed --ship Yehat --workers 24 --repeats 1 --backend python --run-id e1-cpu-mixed --fixtures $f
 ```
