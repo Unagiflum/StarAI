@@ -1,0 +1,387 @@
+# Ship mechanics and damage avoidance
+
+2026-12-13 · Reference checkout `a7b1b19c` · **Planned, no stages implemented**
+
+The goal is to correct nine differences from The Ur-Quan Masters (UQM)
+and help ships avoid preventable losses while retaining their ability to
+fight. Stages 1–9 use the audit's numbering. Stages 10–15 follow the
+defense review's priority order. Each stage can be requested separately.
+The proposed order puts mechanics first so pilots learn and evaluate the
+rules they will fly under.
+
+| Stages | Deliverable | Completion criterion |
+|---|---|---|
+| 1–9 | Battle rules and matching predictions | Reproducible agreement with the specified behavior |
+| 10–14 | Individual defensive decisions | Reproduce the failure, compare alternatives and record the decision per matchup |
+| 15 | Coordinated defense across all 25 ships | Verify interactions, fleet results, regressions and decision cost |
+
+## Scope and existing requirements
+
+- The nine explicit corrections below revise the earlier scope of
+  [Coded pilots](CODED_PILOTS_SPEC.md) that kept battle rules fixed.
+  The audit found unintended differences that also affect range, pursuit
+  and defensive timing. Preserve unrelated StarAI behavior, including
+  gun placement, heading resolution and [deployed unit rules](BATTLE_AND_TRAINING_REVIEW_SPEC.md#deployed-units-2026-12-13).
+  Use the local reference under `uqm_src/sc2/src/uqm/ships/`. Reference
+  paths below are relative to that directory.
+- Keep [PPO D15](PPO_TRAINING_SPEC.md#d15-shields-and-units-heading-home)
+  as the control for unit readiness, bypass effects and paid protection.
+  Stages 11 and 14 explicitly test an exception to Utwig's restriction on
+  evasion while charged. A safe interception may conserve its last charge
+  or let it fire during a gap. Preserve the current default until measured.
+- Follow [Pilot effectiveness](PILOT_EFFECTIVENESS_SPEC.md) for the
+  teacher freeze, harm 4, paired comparisons, schema 15, warp-in and
+  high-speed starts. Keep frozen experiments reproducible. Evaluate new
+  tactics separately before adopting them. Retain the existing gravity
+  assist decisions. Preserve the action space, scoring, saved pilots and
+  training state. This plan schedules no training, promotion or packaging.
+
+## Mechanics verification for stages 1–9
+
+For each correction, first capture the current behavior in a focused
+source-level case. Record UQM's constants, unit conversion and update
+order. Use simulation ticks at 24 Hz and StarAI world units throughout.
+Exercise actual movement, hit detection and expiry, including the last
+tick available for a hit. Distinguish path length, straight-line reach,
+gun offset and any conservative firing margin the pilot chooses.
+
+Keep Fight mode and the headless arena consistent. Check the relevant
+catalog entries, launch geometry, observations, coded range and lead
+calculations, threat paths, shot outcomes and pressure predictions.
+For changing speeds, check remaining travel at multiple ages. Review
+hard-coded ranges and waits, including matchup overrides, separately
+from intentional tactical margins. Update affected characterization tests
+and document any change to an earlier requirement. Keep unrelated ships
+and abilities as controls. Mechanics acceptance depends on fidelity even
+when a corrected ship performs worse.
+
+### Stage 1. Earthling nuke acceleration
+
+The current `EarthlingA1` stays at 40 throughout its 60-tick life, giving
+2,400 units of nominal travel. Follow `human/human.c` (`nuke_preprocess`).
+Launch at 40, increase speed by 4 each tick to 80 and hold that cap.
+Accelerate between tracking turns as well as on a turn. Preserve the
+tracking cadence, lifetime, lack of inherited velocity and ability to
+hit the launching ship.
+
+Check the speed trace from launch through the cap, a straight flight
+of about 4,500 units, a turning pursuit, a receding target and a launch
+from a fast cruiser. Record exactly which movement segments can collide.
+Use the speed curve for interception and evasion. Recheck the cruiser's
+launch restraint and point-defense reserve at the corrected reach.
+
+### Stage 2. Orz howitzer velocity
+
+In `abilities.json`, `OrzA1` currently has `parent_vel = 1.0`. Match
+`orz/orz.c` by giving the round zero inherited velocity. Fire from the
+moving turret at the correct bearing. With identical muzzle position and
+bearing, compare stationary, forward, reverse and transverse motion.
+The initial world velocity must agree in all four cases. Check a rotated
+turret, lead while drifting and the existing marine controls.
+
+### Stage 3. Melnorme confusion pulse velocity
+
+Apply the same zero-inheritance rule to `MelnormeA2` only. Its current
+`parent_vel` is 1.0. Compare the pulse launch in `melnorme/melnorme.c`.
+Repeat the moving-launch checks from stage 2 and verify pulse arrival,
+shield bypass, confusion duration and follow-up timing. Retain the
+charged primary's own attachment and release behavior.
+
+### Stage 4. Laser reach from the existing guns
+
+**Keep measuring each beam from its configured gun point.** Match the
+final unobstructed tip relative to the ship center. Account for the
+gun's actual offset and beam direction when deriving the segment length.
+Adding the full target distance to an already forward muzzle would count
+the offset twice. Keep visual trimming at the hull separate from collision
+geometry.
+
+| Laser | Audited current reach | Required final reach | Reference |
+|---|---:|---:|---|
+| Arilou | 400 | 436 | `arilou/arilou.c` |
+| VUX | ≈689 | 648 | `vux/vux.c` |
+| Mmrnmhrm X-form (`MmrnmrhmXFormA1`) | 564 | 580 | `mmrnmhrm/mmrnmhrm.c` |
+| Chmmr | ≈674 | Keep existing match to ≈672 | `chmmr/chmmr.c` |
+| Earthling point defense | 400 | Keep 400 | `human/human.c` |
+
+Verify Arilou auto-aim off the nose, VUX's forward muzzle and both
+X-form wing guns converging at the same tip. UQM's X-form includes a
+16-unit forward offset in addition to 564. Keep the Y-wing unchanged.
+Test axial and diagonal headings, wraparound, obstacles and targets
+just inside and outside reach. Check rendered endpoints, collision
+segments and pilot range estimates against the same geometry.
+
+### Stage 5. VUX limpets on low-increment ships
+
+Replace the flat 8 in the low-increment branch of `SpaceShip.attach_limpet`
+with twice the thrust increment, as in `vux/vux.c`. With a limpet attached
+and an increment of 4 or less, preserve that increment. The top thrust
+rating becomes 6 for Earthling, normal Androsynth and Chenjesu, 4 for
+Druuge, and 8 for an increment of 4. Keep the existing higher-increment
+branch and wait penalties outside this correction.
+
+Check zero, one and repeated attachments, reset, and transitions into
+and out of forms. Cover the separate penalty calculations in Androsynth
+and Mmrnmrhm. Retain each form's limpet state. Verify observed speed
+ratings and predicted movement. Keep external impulses, including
+Druuge recoil, distinct from the engine's thrust rating.
+
+### Stage 6. Zoq-Fot-Pik spit deceleration
+
+Follow `zoqfot/zoqfot.c` (`spit_preprocess`). The wait of 2 produces
+three ticks per speed stage. Replace the current two-tick cadence.
+For ten movement ticks the nominal trace is 96 × 3, 88 × 3, 80 × 3,
+then 72 × 1. Straight travel should be 864 units instead of 816.
+Keep the single randomized deflection at the first speed change,
+the selected visual variant and zero inherited velocity. Test the
+straight trace and both deflection directions, expiry and the farthest
+collidable segment. Recheck aiming and distance choices in stage 13.
+
+### Stage 7. Umgah consecutive reverse zips
+
+The current `a2_wait = 1` spaces zips two ticks apart. In `umgah/umgah.c`,
+postprocessing clears the special counter in the activation tick.
+Allow one zip on every consecutive eligible tick with held special
+input. Preserve the thrust-wait check, energy cost per zip, ordinary
+input rules, collision handling and velocity reset after each zip.
+
+Test consecutive held inputs, release, blocked thrust, insufficient
+energy, simultaneous cone use and a collision during a run. Compare
+the pilot's predicted zip count, distance and timing with live movement.
+Check both the shared evasion projection and Umgah's approach rules.
+
+### Stage 8. Slylandro lightning segment length
+
+Match `slylandr/slylandr.c`. Each segment spans 16–140 units inclusive,
+up from 16–128. Check the UQM draw in display units (4 through 35)
+and its conversion to world units. Preserve segment count, direction
+logic, damage and interruption on contact. Exercise both endpoints with
+controlled draws, repeat a seeded bolt and check collision and drawing.
+Distinguish the total possible length from a bent bolt's actual reach.
+
+### Stage 9. Chmmr tractor pull point
+
+The current `ChmmrA2` pulls toward the muzzle. Follow `chmmr/chmmr.c` by
+aiming the pull at a point 272 units ahead of the ship center along its
+heading (600 / 3 + 72). Compute the wrapped vector from the target to
+that point. Keep pulse timing, mass scaling, visibility and inertia
+checks. Leave the primary laser geometry alone.
+
+Test a lateral target, a target between the muzzle and the new point,
+one beyond the point, exact coincidence, rotation and wraparound.
+Verify the impulse direction and magnitude, safe zero distance and
+visual direction. Recheck tractor use and escape predictions on both
+sides of the matchup.
+
+## Defensive decisions
+
+The following stages are experiments except where a deterministic test
+demonstrates an error in prediction or control timing. Keep simulator
+rules fixed within each comparison. The [review evidence](#review-evidence)
+predates the nine corrections. Refresh affected baselines before drawing
+conclusions from new trials.
+
+### Stage 10. Yehat shield timing
+
+The coded trigger looks ahead 0.2 seconds plus one decision tick.
+The fighter estimate assumes stationary ships. A retreating Yehat can
+spend three energy while still outside laser reach. A second problem
+occurs when the current shield expires during object updates, before
+collision resolution.
+
+- Reproduce the stationary case with fighter shots on ticks 3 and 11.
+  Activation on tick 1 misses the second hit. Activation on tick 2 should
+  cover both with one ten-tick shield. Check the final protected tick,
+  refresh when contact is unavoidable and no repeated payment while safe.
+- Compare the control, a two-tick fighter trigger, motion-aware reach,
+  and renewal only when needed. Estimate the next volley using visible
+  readiness, relative motion, flank approach, the off-station wait and
+  the eight-tick cooldown. Include return fire and multiple fighters.
+- Keep incoming cannon shots, boarders and other shieldable threats
+  independent of the fighter trigger. Protect the necessary shield
+  energy even when evasion has already requested primary fire. Verify
+  actual action order when both buttons are pressed.
+- Record unused activations, energy, hits on expiry, crew lost to
+  fighters and cannon separately, interceptions and useful firing time.
+
+### Stage 11. Utwig battery management and trained pilot diagnosis
+
+Utwig cannot fire while shielding. A volley is free, a shield costs
+energy to raise and sustain, and absorbed damage replenishes energy.
+Losing the last charge with the shield down can permanently disarm it.
+
+- Compare normal, intermediate, one-point and depleted starts. Track
+  the six-tick drain, twelve-tick cycle, pending absorption and the
+  remaining protection at zero. Preserve a paid last chance to absorb
+  a shot. Test release and immediate reactivation around a firing gap.
+- Compare the existing rule with later fighter protection at low energy,
+  safe free volleys and deliberate absorption of valuable hits. Include
+  overlapping fighters and cannon fire, Chmmr lasers and threats that
+  bypass shields. Check whether the planned shot actually launches.
+- Compare the coded teacher and installed User-Trained pilot on matched
+  observations and deployments. Classify hits by available and pending
+  charge, shield release, missed timing, positioning and competing fire.
+  Measure permanent shield losses, absorbed energy, firing opportunities
+  and damage by source. Diagnose whether the teacher can demonstrate a
+  better action. A forced shield override is a diagnostic only.
+
+### Stage 12. Druuge recoil as a movement choice
+
+Preserve the current special and interception planner as controls. The
+special normally requires closing objects within 500 and every nearby
+danger ahead. Only selected matchups include a closing hull within 300.
+The existing interception path already includes recoil when aiming at a
+threat. Test firing purely for displacement, including a lateral escape
+where the round is unlikely to hit.
+
+Compare coasting, thrust, ordinary aimed fire, interception and firing
+now or after a feasible turn. Start with a 15-tick comparison of coasting
+and immediate recoil. Project the actual impulse (24, capped at 96),
+current drift, cooldown, planet clearance, wraparound, follow-up threats
+and time to regain aim. Account for four battery per shot and subsequent
+crew spent in the furnace. Preserve computer-control restrictions.
+
+Test fighters, DOGIs, limpets, homing and straight projectiles, closing
+hulls and mixed bearings. Include Kzer-Za, Chenjesu, VUX, Mycon, Druuge,
+Earthling, Androsynth and the existing close-escape matchups. Report
+contacts, drain, fighter hits, direct crew damage, furnace losses,
+planet impacts, survival and return to useful fire separately.
+
+### Stage 13. Shofixti blast avoidance
+
+Predict the lethal radius from current crew and the full 720-unit blast
+reach. Allow for closing speed, turn time, blast origin, protection and
+the possibility of detonation when Shofixti itself is about to die.
+Do not rely on observing a projectile before an instant attack.
+
+| Defender | Compare against its current approach |
+|---|---|
+| Arilou | Reserve teleport energy and escape a lethal detonation. Test a follow-up attack and measure prolonged fights without output. |
+| Zoq-Fot-Pik | Try a 740–865 standoff, disable the tongue lunge and free the primary's seven-energy reserve. Separate the effects of distance, lunge and reserve. |
+| Syreen | Test the same standoff and choose when closing to sing is worth the risk. |
+| Pkunk | Test an earlier turn across the approach and side-gun fire. Include rebirth and repeated contacts. |
+| Umgah | Test an earlier reverse zip, cone coverage and disengagement before committing. Use stage 7 timing. |
+| Other ships | Screen lethal approaches across the fleet, including weak starts, shield timing, firing from outside reach and recoil escapes. |
+
+Count blast damage, early losses with no output, survival, harm dealt,
+quiet time and successful follow-ups. Keep the existing attribution of
+self-destruction. Surviving an enemy sacrifice can be valuable even
+when it awards no harm. Report that trade-off explicitly.
+
+### Stage 14. Intercept fighters with real gun geometry
+
+The shared planner approximates an interception with a shot from the
+ship center and treats entering fighter laser range as a hit. A fighter
+inside range may still be reloading. Model the earliest actual attack
+and compare it with the first feasible interception from each gun.
+
+- Start with Yehat's twin guns and Utwig's six parallel bolts. Use
+  actual muzzle offsets, heading steps, turn credits, readiness, flight
+  time, expiry, collision size and projectiles already in flight.
+  Account for obstacles, changes in formation and simultaneous threats.
+- Reproduce a visible fighter 260 units directly ahead of a stationary
+  defender. In the review's fixed-heading case, a shot on tick 1 killed
+  it on tick 3 for Yehat and tick 2 for Utwig. Test misses between guns,
+  off-axis crossings, a fighter already in range, a returning fighter
+  with and without a shot, and a late interception on the firing tick.
+- Compare shooting, shielding, combined actions where legal and a
+  fallback if the projected kill fails. Preserve carrier recovery and
+  crew accounting. Separate credited interceptions, friendly fire,
+  expiration and recovery. Check transfer to marines, DOGIs, limpets
+  and destroyable projectiles, including Earthling point defense.
+
+### Stage 15. Coordinate defense across the fleet
+
+The controller currently claims movement and firing controls in order.
+One rule can commit to a dodge before another pays for protection.
+Compare legal combinations before committing controls. Evaluate staying
+on course, maneuvering, shooting down a threat, using a defensive ability,
+using an attack for movement, and accepting a limited hit when prevention
+would cost more. Include combinations such as moving while firing.
+
+Consider expected crew loss, lasting impairments, battery recovery,
+furnace cost, future exposure, lost firing opportunities and the next
+useful attack. Preserve protection against planet collisions. Cover
+teleport, slides, zips, afterburner trails, point defense, shields and
+recoil. Respect ship-specific exclusions, held actions and conflicting
+inputs. Check that the chosen actions execute as predicted.
+
+Screen all 25 ships against the full roster, including mirrors. Compare
+the shared change with the accepted individual tactics. Review losses
+by matchup and starting strength, repeat meaningful regressions on fresh
+seeds, and measure per-decision cost and headless throughput. Record
+which behaviors generalize and which remain matchup-specific.
+
+## Evidence and acceptance for pilot work
+
+1. Use only pilot-visible state and history. Preserve perception delay,
+   cloak, warp-in, confusion, off-slot summaries and both player slots.
+   Use the battle ledger for evaluation only. Keep the same behavior
+   in battle, training opponents and coded demonstrations.
+2. Use the [existing selection rules](PILOT_EFFECTIVENESS_SPEC.md#3-coded-selection-and-confirmation).
+   Pair geometry, delay, resources and opponent policy. Screen at 50 s
+   and confirm at 100 s on fresh seeds across all four strong/weak crew
+   combinations with equal cell weights. Keep every start through
+   permanent loss or the cap. Separate low-battery challenges, varied
+   delays, impairments, high-speed starts and rotating successors.
+3. Freeze compared pilots and rosters. Record revisions, settings,
+   pilot identities, fallbacks and seed ranges. Test fixed coded and
+   available User-Trained opponents, reciprocal changes and mirrors.
+   Verify stale results are excluded after gameplay changes. Keep
+   measurements from different mechanics, horizons or score versions
+   separate.
+4. Report harm dealt and taken, paired 95% intervals, kills, survival,
+   active time, pressure, quiet and progress gap P90, empty survivors
+   and early empty losses within 15 active seconds. Include the stage's
+   direct damage and resource measures. Show totals with exposure time.
+   A drop in one damage source may hide an increase in another.
+5. Require the existing positive lower bound on paired harm dealt for
+   automatic tactical promotion. Flag cell regressions, increased early
+   empty losses and inadequate samples for review. Record defensive
+   gains with uncertain offensive outcomes separately. Retain a
+   reproducible timing correction on its correctness evidence and
+   evaluate any accompanying tactical change independently.
+
+## Review evidence
+
+These are exploratory, in-memory trials at `a7b1b19c`, before this plan.
+They motivate future comparisons. They are neither acceptance thresholds
+nor completed implementation stages. Each row uses 100-second caps and
+four crew combinations. Counts are totals across starts. Harm and active
+seconds are means per deployment. Arrows run from control to trial.
+
+| Matchup and trial | Seeds | Starts | Observation |
+|---|---|---:|---|
+| Yehat vs coded Kzer-Za, later motion-aware shielding and renewal | 79300–79311 | 48 | Fighter crew losses 238 → 133, cannon losses 362 → 458, active seconds 25.2 → 36.0, harm dealt 0.344 → 0.557 |
+| Utwig vs coded Kzer-Za, one battery point and later fighter shielding | 78900–78909 | 40 | Permanent shield losses 13 → 4, survivors 15 → 20, harm dealt 2.679 → 3.753 |
+| Utwig vs coded Kzer-Za, normal energy, coded → User-Trained defender | 78200–78211 | 48 | Fighter crew losses 3 → 152, permanent shield losses 1 → 9, survivors 35 → 6 |
+| Druuge vs coded Mycon, immediate recoil option | 79000–79011 | 48 | Survivors 12 → 23, harm taken 0.779 → 0.560 |
+| Druuge vs coded Chenjesu, same option | 79000–79011 | 48 | Harm dealt 0.435 → 0.808, furnace crew 32 → 76, DOGI contacts 32 → 36 |
+| Druuge vs coded Kzer-Za, same option | 79000–79011 | 48 | Survivors 22 → 28, fighter crew losses 126 → 104 |
+| Arilou vs coded Shofixti, teleport | 78600–78611 | 48 | Survivors 0 → 45, no credited harm either way |
+| Zoq-Fot-Pik vs coded Shofixti, ranged attack | 78600–78611 | 48 | Early empty losses 38 → 4, harm dealt 0.017 → 1.133 |
+| Syreen vs coded Shofixti, standoff | 78600–78611 | 48 | Survivors 0 → 15, early empty losses 30 → 11 |
+
+At normal energy, delaying Utwig's fighter response reduced survival
+from 35 to 32 on 78200–78211. Of the trained defender's 152 fighter hits,
+144 came with charge available or pending. Adding the coded shield request
+cut those hits to 31 while cannon crew losses rose from 377 to 488.
+Pkunk and Umgah each suffered 24 early empty losses against coded
+Shofixti in the separate 50-second screen (78400–78405), with both
+coded and User-Trained defenders.
+
+Against User-Trained Kzer-Za on 79400–79407 (32 starts), Yehat's
+motion-aware trial reduced fighter losses from 194 to 96 and low-energy
+Utwig's later trigger reduced permanent shield losses from eight to two.
+On 79100–79105 (24 starts per matchup), the Druuge improvement against
+User-Trained Chenjesu repeated. The benefit against User-Trained Mycon
+was uncertain. Use fresh seeds for future confirmations.
+
+## Progress
+
+All 15 stages are pending. Record each requested stage here as it is
+completed, including changed requirements, relevant source tests,
+measurement conditions, results, regressions and the decision to adopt,
+retain or revisit. Run focused source tests for each stage and the
+source suite for integrated changes. Packaging remains on its separate
+schedule.
