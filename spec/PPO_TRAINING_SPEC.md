@@ -823,19 +823,21 @@ Decided 2026-12-06.
   game, and the player's **User-Trained** pilot. Slots 2 to 4 are gone; the
   file names keep `-01` (`<Ship>-01.pth` and `.json`). The Monte Carlo value
   network code is gone too: a file that isn't a pilot doesn't load.
-- **Each player picks who flies**, on a four-stop selector on the fleet
-  screen: Default, User-Trained, Coded (the baseline) and Human. A pilot stop
+- **Each player picks who flies** on the fleet screen. The choices are
+  Default, User-Trained, Coded (the baseline), Original and Human. Original
+  was added 2026-12-14 for independent play against UQM Awesome. It is
+  always available alongside Coded, including without PyTorch. A pilot stop
   is offered if even one ship has such a pilot the game can fly; otherwise it
   is greyed out, keeping the layout. Ship by ship, User-Trained falls back to
   Default and then Coded, and Default to Coded. A saved choice
   (`"controller"` in `fleets.json`) is kept while greyed out; the knob shows
   the stop it falls back to. Older files' `"ai": true` read as User-Trained
   and `"baseline"` as Coded.
-- **The battle badge says who is flying**: D, U or C, or the human icon. A
+- **The battle badge says who is flying** with D, U, C, O or the human icon. A
   pilot that fails mid-battle hands over to the coded AI, which shows C; if
   that fails too the ship idles.
-- **The ship picker marks pilots** with dots: green for a Default pilot,
-  amber for the player's.
+- **The ship picker marks pilots** with green dots for Default, amber for
+  the player's, blue for Coded and violet for Original.
 - **Default pilots live in `pilots/release`** beside `src` (git-ignored):
   source runs fly them, and the AI builds package them at the same place in
   the bundle (`const.DEFAULT_PILOTS_PATH`). The plain build has no PyTorch to

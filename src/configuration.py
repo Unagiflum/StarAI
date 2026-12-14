@@ -252,14 +252,15 @@ class DisplaySettingsRepository:
 
 
 # Who flies a player's fleet (spec D12): the pilot released with the game,
-# the player's own trained pilot, the coded (scripted baseline) AI, or the
+# the player's own trained pilot, Coded, Original (UQM Awesome), or the
 # player. A pilot choice falls back, ship by ship, when the ship has no such
 # pilot: the player's pilot to the Default one, the Default one to Coded.
 CONTROLLER_DEFAULT = "default"
 CONTROLLER_USER = "user"
 CONTROLLER_CODED = "coded"
+CONTROLLER_ORIGINAL = "original"
 CONTROLLER_HUMAN = "human"
-CONTROLLERS = (CONTROLLER_DEFAULT, CONTROLLER_USER, CONTROLLER_CODED, CONTROLLER_HUMAN)
+CONTROLLERS = (CONTROLLER_DEFAULT, CONTROLLER_USER, CONTROLLER_CODED, CONTROLLER_ORIGINAL, CONTROLLER_HUMAN)
 PILOT_CONTROLLERS = (CONTROLLER_DEFAULT, CONTROLLER_USER)
 CONTROLLER_FALLBACK = {
     CONTROLLER_USER: CONTROLLER_DEFAULT,

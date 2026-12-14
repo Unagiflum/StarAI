@@ -269,3 +269,14 @@ A source sweep flew Original against Original in all 625 ordered pairings,
 full and weak starts by opposing ship, player two started full. All fights
 completed. Every pilot requested both abilities somewhere in this sweep.
 These short checks exercise the code and do not rank pilot strength.
+
+### 2026-12-14. Battle integration
+
+Both fleet selectors and saved fleets support Original, including when
+neural inference is unavailable. The picker explains Awesome's zero delay
+and shows a violet availability dot. The battle HUD shows the O robot
+until a failure hands control to Coded. Automatic ship selection keeps
+the existing scripted matchup table. No Original ranking table was fitted.
+Verified the rendered picker and legend, keyboard navigation, saved choices,
+fallback and matched live/arena actions on both sides over 100 frames.
+Battle, picker, configuration and Original suites passed (244 tests).

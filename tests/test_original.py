@@ -2,9 +2,14 @@
 
 import random
 import unittest
+from unittest import mock
 
 import src.const as const
+from src.Battle.battle import _controller_hud_badges, prepare_battle_ai
+from src.Battle.battle_ai import controls_for_action_index
+from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.Objects.Ships.registry import get_ability_class
+from src.configuration import Fleets, FleetsCodec, PlayerFleet, controller_chain
 from src.training.baseline.observation_view import ObservationView, wrap_degrees
 from src.training.baseline import arena
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER, action_for_index
@@ -199,3 +204,42 @@ class OriginalTests(unittest.TestCase):
         actions = [self.action() for _ in range(32)]
         self.assertIn(16, {a.mask for a in actions})
         self.assertTrue(any(a.thrust for a in actions))
+
+
+class OriginalBattleTests(unittest.TestCase):
+    def test_choice_round_trip_and_fallbacks(self):
+        codec = FleetsCodec(SHIP_DEFINITIONS)
+        fleets = Fleets(PlayerFleet(("Orz",), "original"), PlayerFleet(("Utwig",), "original"))
+        self.assertEqual(codec.decode(codec.encode(fleets)), fleets)
+        self.assertEqual(controller_chain("original"), ("original",))
+        self.assertEqual(controller_chain("user"), ("user", "default", "coded"))
+
+    def test_both_sides_without_inference_match_seeded_arena_decisions(self):
+        match = arena.ArenaMatch("Utwig", "Arilou", 321, ship_perception_delay=10)
+        sim, _ = arena.new_arena_battle(match)
+        manager = prepare_battle_ai({1: "original", 2: "original"}, model_inference_available=False)
+        manager.bind_round(sim)
+        self.assertEqual(manager.pilot_sources(), ())
+        pilots = {i: OriginalController.for_player(ship, arena._battle_key(match), i)
+                  for i, ship in enumerate((match.ship, match.opponent), 1)}
+        for _ in range(100):
+            state = sim.rng.getstate()
+            actions = manager.actions_for_frame(sim)
+            self.assertEqual(state, sim.rng.getstate())
+            for i, me, other in ((1, sim.player1, sim.player2), (2, sim.player2, sim.player1)):
+                pilot = pilots[i]
+                sample = pilot.observe(me, other, game_objects=sim.world, frame_id=sim.frame_id)
+                self.assertEqual(actions[i], controls_for_action_index(pilot.decide(sample)))
+                self.assertEqual(_controller_hud_badges(manager)[i].kind, "original")
+            sim.step(actions=actions)
+
+    def test_original_failure_shows_coded_and_restores_normal_delay(self):
+        sim = _simulation("Yehat", "Mycon")
+        sim.player1.perception_delay_frames = 9
+        manager = prepare_battle_ai({1: "original"}, model_inference_available=False)
+        manager.bind_round(sim)
+        self.assertEqual(manager.label_for_player(1), "Original")
+        with mock.patch.object(OriginalController, "decide", side_effect=ValueError):
+            manager.actions_for_frame(sim)
+        self.assertEqual(_controller_hud_badges(manager)[1].kind, "coded")
+        self.assertEqual(const.perception_delay_for(sim.player1), 9)

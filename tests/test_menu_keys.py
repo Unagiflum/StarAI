@@ -425,8 +425,8 @@ class FleetScreenKeyboardTests(unittest.TestCase):
             # Player 1 opens the player types and, while they are open,
             # player 2 a ship picker for their first slot.
             P1[SELECT], P2[DOWN], P2[SELECT],
-            # Player 1 chooses Coded, and player 2 the catalog's first ship.
-            P1[UP], P1[SELECT], P2[SELECT],
+            # Player 1 passes Original to choose Coded, player 2 the first ship.
+            P1[UP], P1[UP], P1[SELECT], P2[SELECT],
             # Player 1 puts the catalog's second ship in a slot.
             P1[DOWN], P1[SELECT], P1[RIGHT], P1[SELECT],
             # Player 2 puts another in the next slot, and takes it out.

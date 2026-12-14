@@ -11,6 +11,7 @@ from src.configuration import (
     CONTROLLER_CODED,
     CONTROLLER_DEFAULT,
     CONTROLLER_HUMAN,
+    CONTROLLER_ORIGINAL,
     CONTROLLER_USER,
     PILOT_CONTROLLERS,
     controller_chain,
@@ -22,13 +23,16 @@ PLAYER_TYPES = (
     (CONTROLLER_DEFAULT, "AI, Default", "Trained pilots that come with the game"),
     (CONTROLLER_USER, "AI, User", "Pilots you trained; other ships fly Default"),
     (CONTROLLER_CODED, "AI, Coded", "Hand-written rules, no trained pilot"),
+    (CONTROLLER_ORIGINAL, "AI, Original", "UQM Awesome, no perception delay"),
     (CONTROLLER_HUMAN, "Human", "You fly the ships yourself"),
 )
 PLAYER_TYPE_CONTROLLERS = tuple(controller for controller, _label, _text in PLAYER_TYPES)
 PLAYER_TYPE_LABELS = {controller: label for controller, label, _text in PLAYER_TYPES}
 PLAYER_TYPE_DESCRIPTIONS = {controller: text for controller, _label, text in PLAYER_TYPES}
 # The letter on an AI's robot: whose pilot flies.
-CONTROLLER_LETTERS = {CONTROLLER_DEFAULT: "D", CONTROLLER_USER: "U", CONTROLLER_CODED: "C"}
+CONTROLLER_LETTERS = {
+    CONTROLLER_DEFAULT: "D", CONTROLLER_USER: "U", CONTROLLER_CODED: "C", CONTROLLER_ORIGINAL: "O",
+}
 
 
 def player_type_label(controller) -> str:
@@ -85,6 +89,10 @@ _LETTER_PATHS = {
         "M62.5 72.5 H55.5 Q55 68.4 50.4 68.4 Q44.6 68.4 44.6 77.8 "
         "Q44.6 87.5 50.4 87.5 Q55 87.5 55.6 82.6 H62.6 Q62 94 50.4 94 "
         "Q37.2 94 37.2 77.8 Q37.2 62 50.4 62 Q61.5 62 62.5 72.5 Z"
+    ),
+    "O": (
+        "M50 62 Q63 62 63 78 Q63 94 50 94 Q37 94 37 78 Q37 62 50 62 Z "
+        "M50 68.5 Q44 68.5 44 78 Q44 87.5 50 87.5 Q56 87.5 56 78 Q56 68.5 50 68.5 Z"
     ),
 }
 
@@ -174,9 +182,11 @@ class PlayerTypeButton(ui_button.Button):
         self.choice = normalize_controller(setting)
 
     def set_available(self, pilot_controllers) -> None:
-        """The pilots some ship can fly; Coded and Human always can."""
+        """Human and both scripted controllers are always available."""
 
-        self.available = frozenset(pilot_controllers) | {CONTROLLER_CODED, CONTROLLER_HUMAN}
+        self.available = frozenset(pilot_controllers) | {
+            CONTROLLER_CODED, CONTROLLER_ORIGINAL, CONTROLLER_HUMAN,
+        }
 
     def is_available(self, controller) -> bool:
         return controller in self.available
@@ -280,7 +290,7 @@ PICKER_HOVER_ALPHA = 60
 
 
 class PlayerTypePicker:
-    """The four player types, over one player's fleet: a click on one picks
+    """The player types, over one player's fleet: a click on one picks
     it; one no ship can fly is greyed out."""
 
     def __init__(self, player, anchor_rect, shown, available):

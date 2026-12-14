@@ -14,6 +14,7 @@ from src.Battle.computer_control import (
 from src.configuration import (
     CONTROLLER_CODED,
     CONTROLLER_HUMAN,
+    CONTROLLER_ORIGINAL,
     PILOT_CONTROLLERS,
     controller_chain,
     normalize_controller,
@@ -27,11 +28,12 @@ if TYPE_CHECKING:
 
 
 # What flies each AI player's ship this round, as its HUD badge shows it:
-# the controller ("default", "user" or "coded") after any fallback.
+# the controller after any fallback.
 CONTROLLER_LABELS = {
     "default": "Default",
     "user": "User-Trained",
     CONTROLLER_CODED: "Coded",
+    CONTROLLER_ORIGINAL: "Original",
 }
 
 
@@ -193,6 +195,37 @@ class BaselineBattleController:
         return controls_for_action_index(int(self._controller.decide(observation)))
 
 
+class OriginalBattleController:
+    """An Awesome pilot with immediate perception and private randomness."""
+
+    def __init__(self, player, simulation):
+        self.player = player
+        self._ship = None
+        self._controller = None
+        self._seed = getattr(simulation, "pilot_seed", None)
+        if self._seed is None:
+            # A live round can supply an RNG instead of a seed. Snapshot it
+            # once without changing subsequent physics or spawn draws.
+            import random
+
+            rng = getattr(simulation, "rng", random)
+            self._seed = rng.getstate() if hasattr(rng, "getstate") else random.getstate()
+
+    def actions_for_frame(self, simulation):
+        from src.training.original import OriginalController
+
+        ship, enemy = _ships_for_player(simulation, self.player)
+        if self._controller is None or self._controller.ship_name != ship.name:
+            self._controller = OriginalController.for_player(ship.name, self._seed, self.player)
+        elif self._ship is not ship:
+            self._controller.reset()
+        self._ship = ship
+        observation = self._controller.observe(
+            ship, enemy, frame_id=simulation.frame_id, game_objects=simulation.world,
+        )
+        return controls_for_action_index(self._controller.decide(observation))
+
+
 class BattleAIManager:
     """Flies the AI players' ships (spec D12). Each player's controller picks
     who flies, falling back ship by ship: the player's own pilot to the
@@ -251,6 +284,11 @@ class BattleAIManager:
                 continue
             ship, _ = _ships_for_player(simulation, player)
             prepare_computer_controlled_ship(ship)
+            if self.controllers[player] == CONTROLLER_ORIGINAL:
+                self._controllers[player] = OriginalBattleController(player, simulation)
+                self._statuses[player] = BattleControllerStatus(CONTROLLER_ORIGINAL)
+                self.load_failures[player] = ()
+                continue
             loaded, failures = self.resolve_pilot(player, str(getattr(ship, "name", "")))
             self.load_failures[player] = tuple(failures)
             if loaded is None:

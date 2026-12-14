@@ -412,6 +412,7 @@ def _arena_simulation_class():
             self._starts = match.challenge_starts
             self._lineup = (match.opponent, *match.opponent_successors)
             super().__init__(*args, **kwargs)
+            self.pilot_seed = spawn_key
 
         def _training_replacement_name(self, previous):
             if previous.player == 2:

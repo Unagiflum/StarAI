@@ -34,6 +34,7 @@ class PlayerTypeButtonTests(unittest.TestCase):
                 "Player: AI, Default",
                 "Player: AI, User",
                 "Player: AI, Coded",
+                "Player: AI, Original",
                 "Player: Human",
             ],
         )
@@ -65,6 +66,7 @@ class PlayerTypeButtonTests(unittest.TestCase):
             ("default", "default", "Player: AI, Default"),
             ("user", "user", "Player: AI, User"),
             ("coded", "coded", "Player: AI, Coded"),
+            ("original", "original", "Player: AI, Original"),
             ("human", "human", "Player: Human"),
             (True, "user", "Player: AI, User"),
             ("baseline", "coded", "Player: AI, Coded"),
@@ -108,11 +110,11 @@ class PlayerTypeButtonTests(unittest.TestCase):
 
 
 class PlayerTypePickerTests(unittest.TestCase):
-    def _picker(self, available=("default", "coded", "human")):
+    def _picker(self, available=("default", "coded", "original", "human")):
         anchor = pygame.Rect(50, FLEET_TOP, ui.SELECTION_WIDTH, ui.FLEET_HEIGHT)
         return anchor, PlayerTypePicker(1, anchor, "default", available)
 
-    def test_it_lists_the_four_types_centred_over_the_fleet(self):
+    def test_it_lists_the_five_types_centred_over_the_fleet(self):
         anchor, picker = self._picker()
 
         self.assertEqual(tuple(picker.row_rects), PLAYER_TYPE_CONTROLLERS)
@@ -160,16 +162,22 @@ class ControllerIconTests(unittest.TestCase):
     def test_only_the_chest_letter_changes_between_ais(self):
         for size in (34, 42, 54):  # HUD, selector button and picker
             with self.subTest(size=size):
-                robots = [controller_icon(c, size).copy() for c in ("default", "user", "coded")]
+                robots = [controller_icon(c, size).copy() for c in ("default", "user", "coded", "original")]
                 letters = pygame.Rect(0, 0, round(0.32 * size), round(0.36 * size))
                 letters.center = (size // 2, round(0.78 * size))
                 self.assertEqual(
                     len({pygame.image.tobytes(r.subsurface(letters), "RGBA") for r in robots}),
-                    3,
+                    4,
                 )
                 for robot in robots:
                     robot.fill((0, 0, 0, 0), letters)
                 self.assertEqual(len({pygame.image.tobytes(r, "RGBA") for r in robots}), 1)
+
+    def test_original_has_a_closed_o_on_its_chest(self):
+        robot = controller_icon("original", 100)
+        self.assertGreater(robot.get_at((50, 78)).a, 240)
+        for point in ((39, 78), (60, 78), (50, 65), (50, 90)):
+            self.assertLess(robot.get_at(point).a, 10)
 
     def test_robot_has_sloping_eyes_and_a_letter_cut_out_of_its_chest(self):
         robot = controller_icon("coded", 100)

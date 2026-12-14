@@ -265,6 +265,7 @@ class BattleSimulation:
     ):
         if seed is not None and rng is not None:
             raise ValueError("Pass either seed or rng, not both")
+        self.pilot_seed = seed
         self.rng = (
             rng
             if rng is not None

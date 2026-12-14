@@ -17,6 +17,11 @@ class OriginalController:
         self.random = random.Random(seed)
         self.reset()
 
+    @classmethod
+    def for_player(cls, ship_name, seed, player):
+        """Use the same side-specific stream in live and headless play."""
+        return cls(ship_name, f"original|{seed}|{player}")
+
     def reset(self):
         # New hull in the same fight. Continue the stream across replacements.
         self.memory = Memory()

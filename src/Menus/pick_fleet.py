@@ -16,6 +16,7 @@ from src.configuration import (
     CONTROLLER_CODED,
     CONTROLLER_DEFAULT,
     CONTROLLER_HUMAN,
+    CONTROLLER_ORIGINAL,
     CONTROLLER_USER,
     PILOT_CONTROLLERS,
     Fleets,
@@ -44,21 +45,23 @@ PICKER_BORDER_WIDTH = 5
 PICKER_AI_DOT_DIAMETER = 4
 PICKER_AI_DOT_GAP = 2
 # A ship's AI pilots, a dot each, in the picker: its Default pilot, the
-# player's own, then its hand-written Coded one. Each has its own place in
+# player's own, then Coded and Original. Each has its own place in
 # the row, kept when a ship lacks one before it.
 PICKER_PILOT_DOT_COLORS = {
     CONTROLLER_DEFAULT: (0, 255, 0),
     CONTROLLER_USER: (255, 190, 0),
     CONTROLLER_CODED: (60, 150, 255),
+    CONTROLLER_ORIGINAL: (235, 124, 255),
 }
 # A row under the catalog says what the dots mean, for the pilots any ship
 # has: "Has AI Pilot:", then each dot and its player type's name for it, as
-# in "AI, Default", "AI, User" and "AI, Coded".
+# on the player selector.
 PICKER_LEGEND_LABEL = "Has AI Pilot:"
 PICKER_PILOT_NAMES = {
     CONTROLLER_DEFAULT: "Default",
     CONTROLLER_USER: "User",
     CONTROLLER_CODED: "Coded",
+    CONTROLLER_ORIGINAL: "Original",
 }
 PICKER_LEGEND_HEIGHT = int(const.SCREEN_HEIGHT * 0.021)
 PICKER_LEGEND_FONT_SIZE = int(const.SCREEN_HEIGHT * 0.027)
@@ -499,13 +502,15 @@ def load_ship_pilot_sources(ships_data, repository=None, *, inference_available=
 
 
 def with_coded_pilots(pilot_sources):
-    """``pilot_sources`` with Coded added for each ship that has hand-written
-    rules to fly it, which need no PyTorch: every ship, as it is."""
+    """Add both families of scripted pilots, including in the plain game."""
 
     from src.training.baseline.strategies import STRATEGIES
+    from src.training.original import TACTICS
 
     return {
-        ship: frozenset(sources) | ({CONTROLLER_CODED} if ship in STRATEGIES else frozenset())
+        ship: frozenset(sources)
+        | ({CONTROLLER_CODED} if ship in STRATEGIES else set())
+        | ({CONTROLLER_ORIGINAL} if ship in TACTICS else set())
         for ship, sources in pilot_sources.items()
     }
 
@@ -584,7 +589,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     ships_data = load_ships()
     ship_pilot_sources = load_ship_pilot_sources(ships_data)
     pilot_controllers = available_pilot_controllers(ship_pilot_sources)
-    # The pickers' dots show the Coded pilots too.
+    # The pickers' dots show the scripted pilots too.
     picker_pilot_sources = with_coded_pilots(ship_pilot_sources)
 
     # Scale sprites for selection and fleet views, maintaining proportions

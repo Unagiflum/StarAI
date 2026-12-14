@@ -520,7 +520,7 @@ class BattleHudLayoutTests(unittest.TestCase):
     def test_every_player_type_gets_its_pictogram(self):
         from src.Battle.battle_draw import controller_badge_rect, draw_hud_badge
 
-        for kind in ("default", "user", "coded", "human"):
+        for kind in ("default", "user", "coded", "original", "human"):
             with self.subTest(kind=kind):
                 screen = pygame.Surface((300, 100))
                 hud_rect = pygame.Rect(0, 0, 300, 100)

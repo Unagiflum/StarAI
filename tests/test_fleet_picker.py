@@ -669,7 +669,7 @@ class ShipPickerModalTests(unittest.TestCase):
         cost_surface = picker.cost_font.render("11", True, Const.SHIP_CATALOG_COST_COLOR)
         dot_top = cell_rect.top + 2 + cost_surface.get_height() + 2
         colors = []
-        for left in (cell_rect.left + 2, cell_rect.left + 8, cell_rect.left + 14):
+        for left in (cell_rect.left + 2, cell_rect.left + 8, cell_rect.left + 14, cell_rect.left + 20):
             dot = pygame.Rect(left, dot_top, 4, 4)
             found = {
                 screen.get_at((x, y))[:3]
@@ -680,28 +680,28 @@ class ShipPickerModalTests(unittest.TestCase):
         return colors
 
     def test_catalog_draws_a_dot_per_pilot_below_the_cost_each_in_its_place(self):
-        default, user, coded = (
-            PICKER_PILOT_DOT_COLORS[source] for source in ("default", "user", "coded")
+        default, user, coded, original = (
+            PICKER_PILOT_DOT_COLORS[source] for source in ("default", "user", "coded", "original")
         )
 
         self.assertEqual(
-            self._dot_colors({"default", "user", "coded"}), [default, user, coded]
+            self._dot_colors({"default", "user", "coded", "original"}), [default, user, coded, original]
         )
-        self.assertEqual(self._dot_colors({"default", "user"}), [default, user, None])
+        self.assertEqual(self._dot_colors({"default", "user"}), [default, user, None, None])
         # A pilot missing leaves its place empty: the others stay put.
-        self.assertEqual(self._dot_colors({"user", "coded"}), [None, user, coded])
-        self.assertEqual(self._dot_colors({"default", "coded"}), [default, None, coded])
-        self.assertEqual(self._dot_colors({"coded"}), [None, None, coded])
-        self.assertEqual(self._dot_colors(set()), [None, None, None])
+        self.assertEqual(self._dot_colors({"user", "coded"}), [None, user, coded, None])
+        self.assertEqual(self._dot_colors({"default", "coded"}), [default, None, coded, None])
+        self.assertEqual(self._dot_colors({"coded", "original"}), [None, None, coded, original])
+        self.assertEqual(self._dot_colors(set()), [None, None, None, None])
 
     def test_every_ship_has_a_coded_pilot_in_the_picker(self):
         sources = pick_fleet.with_coded_pilots(
             {name: frozenset() for name in SHIP_DEFINITIONS}
         )
         self.assertEqual(set(sources), set(SHIP_DEFINITIONS))
-        self.assertTrue(all(found == {"coded"} for found in sources.values()))
+        self.assertTrue(all(found == {"coded", "original"} for found in sources.values()))
         kept = pick_fleet.with_coded_pilots({"Earthling": frozenset({"default"})})
-        self.assertEqual(kept, {"Earthling": {"default", "coded"}})
+        self.assertEqual(kept, {"Earthling": {"default", "coded", "original"}})
 
     def test_a_legend_under_the_catalog_names_the_pilots_its_dots_show(self):
         catalog = {
@@ -723,9 +723,9 @@ class ShipPickerModalTests(unittest.TestCase):
             return picker, rendered, screen
 
         picker, rendered, screen = legend(
-            {"Earthling": {"default", "coded"}, "Shofixti": {"default", "user", "coded"}}
+            {"Earthling": {"default", "coded"}, "Shofixti": {"default", "user", "coded", "original"}}
         )
-        self.assertEqual(rendered, ["Has AI Pilot:", "Default", "User", "Coded"])
+        self.assertEqual(rendered, ["Has AI Pilot:", "Default", "User", "Coded", "Original"])
         self.assertLess(picker.cell_rects[-1].bottom, picker.legend_rect.top)
         self.assertLessEqual(picker.legend_rect.bottom, picker.content_rect.bottom)
         row = {
