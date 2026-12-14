@@ -1220,3 +1220,44 @@ policy for both sides of a paired comparison.
   Thraddash/KohrAh had positive intervals. Arilou/Melnorme,
   Druuge/Thraddash, Supox/Chenjesu and Umgah/Spathi had negative ones.
   Hold the accepted individual tactics fixed for further tests.
+
+#### Independent repeats, challenges and timing
+
+The [challenge table](SHIP_DEFENSE_CHALLENGES_STAGE15.csv) keeps its
+panels separate. The name in the first column selects `--panel`. In
+all, 3,168 deployments include 400 uncached timing replays.
+
+- `extended100` uses 88300–88307 against fixed coded, trained and
+  changed opponents for Chmmr/Mmrnmrhm, Druuge/Melnorme, Orz/KzerZa,
+  Orz/Orz and Thraddash/Spathi. None of the 15 paired output intervals
+  excluded zero. Orz/Orz was −0.072 coded, +0.091 trained and −0.036
+  against the replacement. Orz against coded Kzer-Za reversed to
+  −0.312 [−0.918, +0.295].
+- `repeat50` and `changed50` repeat the losses on 88400–88401 at the
+  original horizon. Supox against Chenjesu lost SS against both coded
+  policies. The pooled result was −0.668 [−2.117, +0.782] against each.
+  `damage100` uses 88200–88203 to check the seven additional matchups
+  flagged by intervals on harm taken. Against trained VUX, the change
+  in Supox harm taken was −0.223 [−0.390, −0.057], with 80 → 20 limpets over 973 → 993
+  active seconds. The dealt change of +0.484 [−0.845, +1.814] was
+  uncertain. The direction of the defensive result reversed from the
+  screen.
+- Use seeds 88500–88501 for `low` (quarter battery), `one` (one point),
+  `limpet` (one attachment), `delay0`, `delay10`, `fast` (high speed)
+  and `rotate` (successive coded replacements). Each row names its own
+  first opponent. The five rotating pairs reached 50 additional types
+  summed over starts on each policy. None had a clear gain.
+- Recheck flagged challenges on 88600–88603 at 100 s. Flag more early
+  empty losses for low Arilou against trained Kohr-Ah and one-point
+  Yehat against coded Kzer-Za. Chmmr with one limpet failed to gain
+  against either Mmrnmrhm. For Orz/KzerZa, a zero-delay coded gain and
+  high-speed loss in the screen became +0.940 [−0.118, +1.999] and
+  −0.010 [−0.548, +0.528]. Do not mix these conditions.
+- For `cost`, take each ship's coded matchup with the most changes
+  of command (first alphabetically on ties). Replay the 50 s starts
+  in a fresh cache with 16 workers and no concurrent evaluations.
+  All 400 deployments reproduced every non-timing result and counter.
+  The control used 1,261 µs per decision over 107,375 decisions and
+  the trial 1,300 µs over 115,405. Per-worker throughput was 324 and
+  328 frames/s. These are particularly busy matchups and the pilots
+  fly different trajectories. The replay is only timing evidence.
