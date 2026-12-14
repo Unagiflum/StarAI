@@ -123,6 +123,7 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         requested_backend=getattr(args, "requested_backend", args.backend),
         fallback_reason=getattr(args, "fallback_reason", None),
         precision={"cython-geometry": "float64 wrapped geometry",
+                   "cython-masks": "float64 swept bounds, uint64 cell masks",
                    "cython-slots": "float64 observation slots"}.get(args.backend, "Python")
                   + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},

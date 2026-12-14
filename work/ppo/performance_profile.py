@@ -8,6 +8,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from time import perf_counter
 from unittest.mock import patch
@@ -241,6 +242,20 @@ def select(rows):
     return selected
 
 
+def reuse_copy(profile, destination, inputs_hash):
+    """Use frozen pilot bytes across state versions without loading an old learner."""
+    from src.training.pilot_network import PilotWeights
+
+    source = json.loads((profile / "manifest.json").read_text(encoding="utf-8"))
+    if source["inputs_sha256"] != inputs_hash:
+        raise ValueError("Different profile opponents")
+    shutil.copyfile(profile / "copy.npz", destination)
+    if (digest(destination) != source["copy_file"]
+            or PilotWeights.load(destination).matchup_key(SHIP) != source["copy"]):
+        raise ValueError("Changed trained copy")
+    return source["copy"], source["checkpoint"]
+
+
 def benchmark(run, args):
     configure = None
     if args.observation:
@@ -261,20 +276,25 @@ def benchmark(run, args):
     panel["rows"] = select(panel["rows"])
     jobs = inputs.replay_jobs(run / "pilots", panel)
     # Keep all E0 opponent bytes. Change only the player for the three extra flights.
-    checkpoint = json.loads((args.input / "checkpoint.json").read_text(encoding="utf-8"))
-    tree = run / "training"
-    restore(args.input / "checkpoint", tree, checkpoint["files"])
-    model, _ = trainer.model_paths(tree / "models", SHIP)
-    state = trainer._read_state(trainer.pilot_training_state_path(model))
-    copy = trainer.pilot_from_arrays(state["copy"])
-    if copy.matchup_key(SHIP) != checkpoint["ready"]["policy"]:
-        raise RuntimeError("Unexpected trained copy")
     path = run / "copy.npz"
-    copy.save(path)
+    if args.copy_from:
+        policy, checkpoint_hash = reuse_copy(args.copy_from, path, manifest["inputs_sha256"])
+    else:
+        checkpoint = json.loads((args.input / "checkpoint.json").read_text(encoding="utf-8"))
+        tree = run / "training"
+        restore(args.input / "checkpoint", tree, checkpoint["files"])
+        model, _ = trainer.model_paths(tree / "models", SHIP)
+        state = trainer._read_state(trainer.pilot_training_state_path(model))
+        copy = trainer.pilot_from_arrays(state["copy"])
+        policy = copy.matchup_key(SHIP)
+        if policy != checkpoint["ready"]["policy"]:
+            raise RuntimeError("Unexpected trained copy")
+        copy.save(path)
+        checkpoint_hash = digest(args.input / "checkpoint.json")
     jobs.extend(replace(job, pilot_path=str(path)) for job in jobs[:3])
     panel["rows"].extend({**row, "trained": True} for row in panel["rows"][:3])
-    manifest.update(panel="profile", indices=INDICES, copy=copy.matchup_key(SHIP), copy_file=digest(path),
-                    checkpoint=digest(args.input / "checkpoint.json"), mask_limit=collisions._CELL_MASK_MAX_OBJECTS)
+    manifest.update(panel="profile", indices=INDICES, copy=policy, copy_file=digest(path),
+                    checkpoint=checkpoint_hash, mask_limit=collisions._CELL_MASK_MAX_OBJECTS)
     write_json(run / "manifest.json", manifest)
     all_rows, results = [], []
     by_group = {}
@@ -317,14 +337,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--fixtures", type=Path, required=True)
-    parser.add_argument("--input", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path)
+    source.add_argument("--copy-from", type=Path, help="Private serial profile with an exported trained copy")
     parser.add_argument("--observation", type=Path, help="Private Python encoder source to profile")
     parser.set_defaults(panel="mixed", backend="python", repeats=1, workers=1)
     args = parser.parse_args()
     args.fixtures = args.fixtures.resolve(strict=True)
-    args.input = args.input.resolve(strict=True)
-    if not args.input.is_relative_to(OUTPUT):
-        parser.error("Expected private Learn input directory")
+    if not (args.copy_from or args.input).resolve(strict=True).is_relative_to(OUTPUT):
+        parser.error("Expected a private profile or Learn input directory")
     run = new_run(args.run_id)
     with patch.dict(os.environ, environment(run)), patch.object(tempfile, "tempdir", str(run)):
         benchmark(run, args)

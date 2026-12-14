@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 15](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection).
+**Next chat** — Implement [training performance phase 16](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -27,8 +27,8 @@ optimization does not require another chat to undo.
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Measured, rejected | [Slot projection, conversion and flight comparisons](TRAINING_PERFORMANCE_SLOTS.md) |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Measured, rejected | [Array costs, break-even sizes and worker starts](TRAINING_PERFORMANCE_ARRAYS.md) |
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Measured, rejected | [Precision, error, timing and decision changes](TRAINING_PERFORMANCE_PRECISION.md) |
-| 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Ready | Ordered candidate selection and timing |
-| 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Planned | Exact geometry comparison |
+| 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Measured, rejected | [Typed masks, ordered contacts and full batch costs](TRAINING_PERFORMANCE_MASKS.md) |
+| 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Ready | Exact geometry comparison |
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Planned | World lifetime and allocation results |
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Planned | Coded prediction and copy costs |
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Planned | Original and residual simulation costs |
@@ -1188,4 +1188,46 @@ from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p15-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 15 — Optimize collision candidate selection
+
+2026-12-14 · Started clean at `0963974e`. Kept Python for the small-frame
+collision path, PPO version 4 and game key `549571831a086b11`.
+The [collision report](TRAINING_PERFORMANCE_MASKS.md) has timings,
+commands, manifests, full-frame P95s and dispatch counts.
+
+- Added a private typed index and ordered loop in
+  `work/ppo/_native/_masks.pyx`, a fixed-frame and fight comparison in
+  `performance_masks.py` and private runner support. The serial profiler
+  can now check and reuse the phase 7 exported copy without loading its
+  obsolete version 3 learner checkpoint.
+- Checked both sides of the 22-object cutoff, negative and wrapped
+  indices, full coverage, animated masks, repeated and moved objects,
+  stop rules, area damage and lasers. Across nine Mixed fights, both
+  builds matched Python's 44,098 ordered physical candidates. All 188
+  handled contacts and all nine training payloads matched brute force.
+  Quick, trained copies, 300-job Mixed and 236 verification records
+  including a pause and retry matched exactly in every configuration.
+- The final build saved 28.81% on isolated sparse selection and 32.58%
+  on dense selection at 22 objects. The initial build saved a paired median
+  1.27% on Mixed Yehat. The second kept the range check entirely in C
+  and saved 1.32% on Quick and 2.39% on Mixed (95% interval 2.10–4.41%).
+  Neither screen justified a new toolchain. No production or dependency
+  changes and no rollback needed.
+- Passed 413 targeted tests on each source installation, 414 with each
+  private mask build and 22 each with the earlier geometry and slot
+  builds. No skips. All 217 protected files retained names, sizes and
+  modification times. No application builds or packaging.
+
+**Next** — Implement training performance phase 16. Keep the Python
+control. The refreshed `p15-serial/functions.json` recorded 3,649
+`swept_overlap_positions` calls (0.01465 s exclusive), 3,649
+`swept_paths_can_overlap` calls (0.00715 s) and 224
+`sample_laser_mask_hit` calls (0.00995 s). Start with a direct geometry
+comparison on frozen inputs. The brute-force path shares these tests.
+Use a fresh Quick control from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p16-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

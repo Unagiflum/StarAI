@@ -137,6 +137,19 @@ class GeometryRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Stale slots"):
                     native.imports(build, True, kernel)
 
+    def test_mask_build_binds_spatial_index_and_exact_geometry(self):
+        kernel = native.MASKS
+        build, info, binary = self.build_fixture(kernel)
+        config = pickle.loads(pickle.dumps(native.imports(build, True, kernel)))
+        self.assertEqual(config.paths[kernel.name], binary)
+        for field in ("spatial", "exact", "geometry"):
+            with patch.dict(info["toolchain"], {field: "changed"}):
+                row = info["rebuilds"]["clean"]
+                row["key"] = native.cache_key(info["toolchain"], row["sources"])
+                write_json(build / "manifest.json", info)
+                with self.assertRaisesRegex(ValueError, "Stale masks"):
+                    native.imports(build, True, kernel)
+
     def test_missing_damaged_or_stale_build_falls_back_only_in_auto(self):
         build, info, binary = self.build_fixture()
 
@@ -179,6 +192,21 @@ class GeometryRunnerTests(unittest.TestCase):
 
 
 # Additional checks only in a process explicitly configured by the private runner.
+if native.MASKS.name in sys.modules:
+    class NativeMaskTests(unittest.TestCase):
+        def test_selected_both_bindings_and_decline_unsupported_grid_sizes(self):
+            from src.Battle import collision_spatial_index as grid, collisions
+            from src.training.ppo import identity
+
+            ext = sys.modules[native.MASKS.name]
+            self.assertIs(collisions._PhysicalCellMasks, ext.PhysicalCellMasks)
+            self.assertIs(collisions._dispatch_masked_pairs, ext.dispatch_masked_pairs)
+            self.assertIn(native.MASKS.name, identity._overrides())
+            for count in (0, 1, 62, 64, 65):
+                with patch.object(grid, "_AXIS_COUNT", count):
+                    self.assertIsNone(ext.PhysicalCellMasks.from_groups({}, {}))
+
+
 if native.GEOMETRY.name in sys.modules:
     extension = sys.modules[native.GEOMETRY.name]
 

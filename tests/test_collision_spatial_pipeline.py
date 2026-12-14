@@ -326,6 +326,62 @@ class CollisionSpatialPipelineTests(CollisionTestCase):
         self.assertEqual(ship.current_hp, 6)
         self.assertFalse(shot.currently_alive)
 
+    def test_mask_cutoff_preserves_ordered_contacts_and_final_state(self):
+        def replay(size, dense, mode, shadow=False, cell_size=128):
+            rng = random.Random(131700 + size)
+            parents = [self.make_ship(), self.make_ship()]
+            parents[0].player = 1
+            target = self.make_ship()
+            target.position = target.previous_position = [200, 100]
+            laser = self.make_laser(parents[0])
+            laser.calculate_end_position = lambda: None
+            area = self.make_area_damage([210, 100], lambda d: 1 if d <= 30 else 0)
+            area.maximum_area_damage_radius = lambda: 30
+            area.player = 1
+            objects = [target, laser, area]
+            for i in range(size - len(objects)):
+                parent = parents[i % 2]
+                shot = self.make_projectile(parent)
+                shot.player = parent.player
+                point = (rng.uniform(-50, 50) if dense else 300 * (i // 2)) + (i % 2) * 5
+                shot.position = [point % const.ARENA_SIZE, 1100]
+                shot.previous_position = [(point - rng.uniform(0, 35)) % const.ARENA_SIZE, 1100]
+                objects.append(shot)
+            initial = tuple(objects)
+            ids = {id(obj): i for i, obj in enumerate(initial)}
+            contacts = []
+            original = collisions._dispatch_collision_pair
+
+            def contact(first, second, context):
+                outcome = original(first, second, context)
+                if outcome.handled:
+                    contacts.append((ids[id(first)], ids[id(second)], outcome))
+                return outcome
+
+            with (mock.patch.object(collisions, "_dispatch_collision_pair", contact),
+                  mock.patch.object(collisions, "_dispatch_masked_pairs",
+                                    wraps=collisions._dispatch_masked_pairs) as masked):
+                blast, boom = self.run_without_effect_assets(
+                    objects, broad_phase=mode, shadow_validate=shadow, cell_size=cell_size,
+                )
+            self.assertEqual(masked.called, mode == "spatial" and not shadow and size <= 22 and cell_size == 128)
+            self.assertTrue(contacts)
+            self.assertEqual(target.current_hp, 7)
+            self.assertTrue(laser.intercepted)
+            self.assertFalse(area.area_damage_pending)
+            states = [(obj.currently_alive, obj.current_hp, tuple(obj.position),
+                       tuple(getattr(obj, "velocity", ()))) for obj in initial]
+            survivors = [ids[id(obj)] for obj in objects if id(obj) in ids]
+            return contacts, survivors, states, blast.call_count, boom.call_args_list
+
+        for count in (21, 22, 23):
+            for dense in (False, True):
+                with self.subTest(count=count, dense=dense):
+                    expected = replay(count, dense, "brute_force")
+                    self.assertEqual(replay(count, dense, "spatial", shadow=True), expected)
+                    self.assertEqual(replay(count, dense, "spatial", cell_size=64), expected)
+                    self.assertEqual(replay(count, dense, "spatial"), expected)
+
     def test_small_frame_refreshes_moved_bodies_and_preserves_duplicate_order(self):
         ship = self.make_ship()
         rock = self.make_asteroid(ship.position)

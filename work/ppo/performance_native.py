@@ -54,7 +54,8 @@ setup(name="{self.label}", packages=[], ext_modules=cythonize(
 GEOMETRY = Kernel("geometry", "src.toroidal")
 SLOTS = Kernel("slots", "src.training.observation")
 PRECISION = Kernel("precision", "src.training.observation", headers=())
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION)}
+MASKS = Kernel("masks", "src.Battle.collisions")
+KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS)}
 
 
 def toolchain(kernel):
@@ -88,6 +89,10 @@ def dependencies(kernel):
                     observation=digest(cython.SOURCES[SLOTS.reference]))
     if kernel == PRECISION:
         deps.update(motion=digest(cython.ROOT / "src/Objects/object.py"))
+    if kernel == MASKS:
+        deps.update(spatial=digest(cython.ROOT / "src/Battle/collision_spatial_index.py"),
+                    exact=digest(cython.ROOT / "src/Battle/collision_geometry.py"),
+                    geometry=digest(cython.SOURCES[GEOMETRY.reference]))
     return deps
 
 
@@ -145,19 +150,23 @@ class NativeImports(cython.Imports):
                 raise ImportError("Incomplete geometry extension")
             reference.wrapped_delta = native.wrapped_delta
             reference.wrapped_distance = native.wrapped_distance
-        if SLOTS.name in self.paths:
+        if SLOTS.name in self.paths or MASKS.name in self.paths:
             from src.training.ppo import identity
 
-            native = sys.modules[SLOTS.name]
-            if not callable(getattr(native, "write_object_slots", None)):
-                raise ImportError("Incomplete observation extension")
+            kernel = MASKS if MASKS.name in self.paths else SLOTS
+            native = sys.modules[kernel.name]
+            names = (("PhysicalCellMasks", "dispatch_masked_pairs") if kernel == MASKS
+                     else ("write_object_slots",))
+            if not all(callable(getattr(native, name, None)) for name in names):
+                raise ImportError(f"Incomplete {kernel.label} extension")
             # The game tracks geometry bindings itself. Register this research-only
             # binding in the private process before the first game fingerprint.
             if identity.loaded.cache_info().currsize:
-                raise RuntimeError("Game identified before slot selection")
+                raise RuntimeError(f"Game identified before {kernel.label} selection")
             overrides = identity._overrides
-            identity._overrides = lambda: {**overrides(), SLOTS.name: self.paths[SLOTS.name]}
-            sys.modules[SLOTS.reference]._write_object_slots = native.write_object_slots
+            identity._overrides = lambda: {**overrides(), kernel.name: self.paths[kernel.name]}
+            for name in names:
+                setattr(sys.modules[kernel.reference], "_" + name, getattr(native, name))
 
 
 def imports(root, native, kernel=GEOMETRY):

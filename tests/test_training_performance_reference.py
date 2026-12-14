@@ -14,6 +14,7 @@ from src.training.ppo import league, rollout
 from work.ppo import performance_checkpoint as checkpoint
 from work.ppo import performance_inputs as inputs
 from work.ppo import performance_learn as learn
+from work.ppo import performance_masks as masks
 from work.ppo import performance_numbers as numbers
 from work.ppo import performance_profile as profile
 from work.ppo import performance_records as records
@@ -23,6 +24,39 @@ from work.ppo import performance_stages as stages
 class ReferenceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_reuse_exported_copy_checks_inputs_file_and_policy_without_learner_state(self):
+        pilot = inputs.fixture_pilot(profile.SHIP)
+        source = self.root / "copy.npz"
+        pilot.save(source)
+        policy = pilot.matchup_key(profile.SHIP)
+        manifest = dict(copy=policy, checkpoint="old", inputs_sha256="fixed", copy_file=profile.digest(source))
+        path = self.root / "manifest.json"
+        path.write_text(json.dumps(manifest))
+        target = self.root / "replay.npz"
+        self.assertEqual(profile.reuse_copy(self.root, target, "fixed"), (policy, "old"))
+        self.assertEqual(source.read_bytes(), target.read_bytes())
+        with self.assertRaisesRegex(ValueError, "opponents"):
+            profile.reuse_copy(self.root, target, "other")
+        for key in ("copy", "copy_file"):
+            path.write_text(json.dumps({**manifest, key: "changed"}))
+            with self.assertRaisesRegex(ValueError, "trained copy"):
+                profile.reuse_copy(self.root, target, "fixed")
+
+    def test_mask_audit_counts_real_dispatches_and_checks_order_independently_of_fight(self):
+        job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Earthling", 131700), "player", frames=3)
+        pilot = inputs.fixture_pilot("Yehat")
+        with patch.object(rollout, "load_pilot", side_effect=lambda p: pilot if p else None):
+            actual = masks.audit((job, "bucket"))
+            brute = masks.audit((job, "brute"))
+        self.assertEqual(actual["counts"]["masked"], 3)
+        self.assertGreater(brute["counts"]["candidates"], actual["counts"]["candidates"])
+        rows = dict(python=[actual], masks=[actual], brute=[brute])
+        masks.validate(rows)
+        with self.assertRaisesRegex(RuntimeError, "order"):
+            masks.validate(dict(rows, masks=[dict(actual, ordered_pairs="changed")]))
+        with self.assertRaisesRegex(RuntimeError, "Brute-force"):
+            masks.validate(dict(rows, brute=[dict(brute, contacts=[["unexpected"]])]))
 
     def test_numeric_trace_preserves_mutable_values_and_missing_attributes(self):
         from src.training import observation

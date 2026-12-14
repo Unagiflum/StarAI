@@ -1,9 +1,10 @@
+import math
 import random
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from src.Battle import collisions
+from src.Battle import collision_spatial_index as spatial, collisions
 from src.Battle.collision_contract import CollisionOutcome
 from src.Battle.collision_geometry import objects_overlap_during_frame
 from src.Battle.collision_spatial_index import ToroidalSpatialIndex, swept_cell_masks
@@ -34,6 +35,49 @@ def index_for(objects, *, category="objects", cell_size=128):
 
 
 class ToroidalSpatialIndexTests(unittest.TestCase):
+    def test_small_index_matches_python_at_cell_edges_full_spans_and_wrapped_upper_bits(self):
+        step, count = spatial._AXIS_STEP, spatial._AXIS_COUNT
+        self.assertEqual(count, 63)
+        obj = body((0, 0), size=(0, 0))
+        key = id(obj)
+        index = collisions._PhysicalCellMasks.from_groups({"ships": [obj, obj]}, {key: ("ships",)})
+        self.assertEqual(len(index.bodies), 1)
+        entry = index.bodies[key]
+        for start in range(-count, count):
+            edge = start * step
+            for x in (math.nextafter(edge, -math.inf), edge, math.nextafter(edge, math.inf)):
+                for width in (0, step * 2, step * 5, step * 61, const.ARENA_SIZE, 2 * const.ARENA_SIZE):
+                    obj.size = [width, 0]
+                    obj.position = obj.previous_position = [x, -x]
+                    before = entry.columns, entry.rows
+                    expected = swept_cell_masks(obj)
+                    self.assertEqual(index.update(obj), before != expected)
+                    self.assertEqual((entry.columns, entry.rows), expected, (x, width))
+        obj.size = [0, 0]
+        obj.previous_position = [const.ARENA_SIZE - 1, 1]
+        obj.position = [3.5 * step, const.ARENA_SIZE - 3.5 * step]
+        index.update(obj)
+        self.assertEqual(entry.columns, (1 << 62) | 15)
+        self.assertEqual(entry.rows, swept_cell_masks(obj)[1])
+        # Outside the signed conversion range, use Python's arbitrary-width indices.
+        obj.position = obj.previous_position = [1e25, -1e25]
+        index.update(obj)
+        self.assertEqual((entry.columns, entry.rows), swept_cell_masks(obj))
+
+    def test_mask_index_uses_current_canvas_and_rejects_incomplete_members(self):
+        obj = body((500, 500))
+        groups, categories = {"ships": [obj]}, {id(obj): ("ships",)}
+        make = collisions._PhysicalCellMasks.from_groups
+        self.assertIsNone(make(groups, {}))
+        with mock.patch.object(obj, "position", [0]):
+            self.assertIsNone(make(groups, categories))
+        index = make(groups, categories)
+        obj.get_collision_mask = lambda: SimpleNamespace(get_size=lambda: (500, 2))
+        self.assertTrue(index.update(obj))
+        entry = index.bodies[id(obj)]
+        self.assertEqual((entry.columns, entry.rows), swept_cell_masks(obj))
+        self.assertFalse(index.update(body((0, 0))))
+
     def test_axis_masks_cover_exactly_the_same_cells_as_the_default_grid(self):
         grid = ToroidalSpatialIndex()
         rng = random.Random(87105)
@@ -49,6 +93,9 @@ class ToroidalSpatialIndexTests(unittest.TestCase):
             cases.append(body(end, previous=start, size=(rng.randrange(1, 350), 10)))
         for obj in cases:
             columns, rows = swept_cell_masks(obj)
+            index = collisions._PhysicalCellMasks.from_groups({"ships": [obj]}, {id(obj): ("ships",)})
+            entry = index.bodies[id(obj)]
+            self.assertEqual((entry.columns, entry.rows), (columns, rows))
             cells = grid._object_cells(obj)
             self.assertEqual(columns, sum(1 << x for x in {x for x, _ in cells}))
             self.assertEqual(rows, sum(1 << y for y in {y for _, y in cells}))

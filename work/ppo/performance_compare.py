@@ -114,14 +114,15 @@ def collect(root, args):
 
 def compare(root, args):
     variants = ["python", *args.variants]
+    label, private = runner.kernel_build(args)
     if args.observation:
         configs = {name: observation_config(root / f"source-{name}", path)
                    for name, path in zip(variants, args.observation, strict=True)}
-    elif args.geometry or args.slots:
+    elif private:
         from work.ppo import performance_native
 
-        kernel = performance_native.SLOTS if args.slots else performance_native.GEOMETRY
-        configs = {name: performance_native.imports(args.slots or args.geometry, name == kernel.label, kernel)
+        kernel = performance_native.KERNELS[label]
+        configs = {name: performance_native.imports(private, name == kernel.label, kernel)
                    for name in variants}
     else:
         configs = {name: cython.imports(args.build, name) for name in variants}
@@ -130,7 +131,7 @@ def compare(root, args):
     manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, workers=args.workers,
                     fixtures=str(args.fixtures), profile=str(args.profile),
                     module_hashes={k: v.hashes for k, v in configs.items()})
-    build = args.build or args.geometry or args.slots
+    build = args.build or private
     if build:
         manifest.update(build=str(build), build_sha256=digest(build / "manifest.json"))
     write_json(root / "manifest.json", manifest)
@@ -165,8 +166,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", type=Path)
-    mode.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
-    mode.add_argument("--slots", type=Path, help="Private observation build from performance_native")
+    runner.kernel_options(mode)
     mode.add_argument("--observation", type=Path, nargs=2, metavar=("CONTROL", "CANDIDATE"))
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--profile", type=Path, help="Phase 7 serial run with the trained copy for Quick")
@@ -181,7 +181,7 @@ def main():
         parser.error("--variants requires --build")
     args.variants = args.variants or variants
     if not args.build:
-        args.variants = ["candidate" if args.observation else "slots" if args.slots else "geometry"]
+        args.variants = ["candidate" if args.observation else runner.kernel_build(args)[0]]
     quick = args.panel == "quick"
     args.ship = None if quick else "Yehat"
     if args.workers is None:
@@ -197,10 +197,6 @@ def main():
     args.fixtures = args.fixtures.resolve(strict=True)
     if args.build:
         args.build = args.build.resolve(strict=True)
-    if args.geometry:
-        args.geometry = args.geometry.resolve(strict=True)
-    if args.slots:
-        args.slots = args.slots.resolve(strict=True)
     root = new_run(args.run_id)
     with patch.dict(os.environ, environment(root)), patch.object(tempfile, "tempdir", str(root)):
         compare(root, args)

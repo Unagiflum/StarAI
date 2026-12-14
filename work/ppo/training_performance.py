@@ -19,6 +19,20 @@ from work.ppo.probe_environment import new_run
 
 
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+FLIGHT_KERNELS = ("geometry", "slots", "masks")
+
+
+def kernel_options(group):
+    for label in FLIGHT_KERNELS:
+        group.add_argument("--" + label, type=Path, help=f"Private {label} build from performance_native")
+
+
+def kernel_build(args):
+    for label in FLIGHT_KERNELS:
+        path = getattr(args, label, None)
+        if path is not None:
+            return label, path.absolute()
+    return "geometry", None
 
 
 def environment(root):
@@ -185,8 +199,9 @@ def benchmark(run, args, *, configure=None, validate=None):
     elif args.backend in ("auto", "native"):
         from work.ppo import performance_native
 
-        kernel = performance_native.SLOTS if args.slots else performance_native.GEOMETRY
-        configure, args.fallback_reason = performance_native.select(run, args.backend, args.slots or args.geometry, kernel)
+        label, build = kernel_build(args)
+        kernel = performance_native.KERNELS[label]
+        configure, args.fallback_reason = performance_native.select(run, args.backend, build, kernel)
         args.backend = "cython-" + kernel.label if configure else "python"
         if args.fallback_reason:
             print(f"Using Python. {args.fallback_reason}", flush=True)
@@ -266,9 +281,7 @@ def main():
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--backend", choices=("python", "native", "auto"),
                         help="Default python, or forced native when a private build is given alone")
-    kernel = parser.add_mutually_exclusive_group()
-    kernel.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
-    kernel.add_argument("--slots", type=Path, help="Private observation build from performance_native")
+    kernel_options(parser.add_mutually_exclusive_group())
     args = parser.parse_args()
     if args.workers < 1 or args.repeats < 1:
         parser.error("Use positive workers and repeats")
@@ -276,11 +289,7 @@ def main():
         parser.error("--resume is for untimed --verify only")
     if args.fixtures:
         args.fixtures = args.fixtures.resolve(strict=True)
-    args.requested_backend = args.backend = args.backend or ("native" if args.geometry or args.slots else "python")
-    if args.geometry is not None:
-        args.geometry = args.geometry.absolute()
-    if args.slots is not None:
-        args.slots = args.slots.absolute()
+    args.requested_backend = args.backend = args.backend or ("native" if kernel_build(args)[1] else "python")
     run = new_run(args.run_id)
     with patch.dict(os.environ, environment(run)), patch.object(tempfile, "tempdir", str(run)):
         benchmark(run, args)
