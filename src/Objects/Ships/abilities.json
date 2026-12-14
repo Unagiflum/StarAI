@@ -909,7 +909,7 @@
         "damage": [
             3
         ],
-        "parent_vel": 1.0,
+        "parent_vel": 0.0,
         "speed": 120,
         "life_time": 12,
         "file_path": "Objects/Ships/Orz/A1/",

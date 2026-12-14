@@ -79,7 +79,7 @@ from typing import Iterable, Mapping, Sequence
 
 import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
-from src.Objects.Ships.projectile_motion import SPEED_CURVES, remaining_speeds
+from src.Objects.Ships.projectile_motion import SPEED_CURVES, collision_ticks, remaining_speeds
 from src.toroidal import wrapped_delta
 from src.training.baseline import arena
 from src.training.event_ledger import EVENT_BATTERY_CHANGED, EVENT_CREW_CHANGED
@@ -241,7 +241,9 @@ def flight_frames(obj) -> int:
     arena at its speed."""
 
     life = getattr(obj, "expiration_timer", math.inf)
-    if not math.isfinite(life):
+    if math.isfinite(life):
+        life = collision_ticks(getattr(obj, "name", None), life)
+    else:
         speed = max(math.hypot(*obj.velocity), float(getattr(obj, "speed", 0.0) or 0.0))
         life = (const.ARENA_SIZE / 2) / speed if speed > 0 else 0
     return int(max(0, min(MAX_PREDICTION_FRAMES, life)))

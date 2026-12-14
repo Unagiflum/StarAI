@@ -21,7 +21,7 @@ from typing import Callable, Sequence
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
-from src.Objects.Ships.projectile_motion import SPEED_CURVES, remaining_speeds
+from src.Objects.Ships.projectile_motion import SPEED_CURVES, collision_ticks, remaining_speeds
 from src.training.baseline.flight import FlightTiming, ShipFlight, planet_gravity, turn_step_degrees
 from src.training.baseline.observation_view import ObservedObject, bearing_of
 from src.training.baseline.ship_specs import (
@@ -61,7 +61,8 @@ def contact_soon(obj: ObservedObject, enemy_name: str | None, hull: float, windo
                  own_velocity=(0.0, 0.0)) -> bool:
     """Sweep through the time window, clipped to the shot's remaining life."""
     if obj.expires:
-        window = min(window, obj.remaining_seconds * const.FPS)
+        name = f"{enemy_name}A1" if obj.group == "enemy_a1" else None
+        window = min(window, collision_ticks(name, obj.remaining_seconds * const.FPS))
         if window <= 0:
             return False
     # A large plasma may already overlap the hull long before its centre
@@ -210,9 +211,10 @@ def threat_tracks(
         )
         life = obj.remaining_seconds * const.FPS if obj.expires else math.inf
         speeds = ()
-        if obj.expires and weapon and weapon.speeds:
-            speeds = remaining_speeds(weapon.speeds, life)
-            life = len(speeds)
+        if obj.expires:
+            if weapon and weapon.speeds:
+                speeds = remaining_speeds(weapon.speeds, life)
+            life = collision_ticks(name, life)
         tracks.append(
             ThreatTrack(
                 source=obj,
@@ -529,7 +531,7 @@ def shot_meets(
     carry = weapon.parent_velocity
     vx = ux * weapon.speed + carry * path.vxs[fire_frame]
     vy = uy * weapon.speed + carry * path.vys[fire_frame]
-    life = weapon.life_frames if weapon.life_frames > 0.0 else math.inf
+    life = collision_ticks(weapon.ability_name, weapon.life_frames) if weapon.life_frames > 0.0 else math.inf
     previous_x = txs[fire_frame] - sx
     previous_y = tys[fire_frame] - sy
     for frame in range(fire_frame + 1, len(txs)):

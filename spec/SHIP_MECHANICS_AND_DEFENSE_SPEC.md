@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stage 1 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–2 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -396,4 +396,15 @@ pilot, shot and deployment runs passed 426 tests. These mechanical
 corrections supersede the fixed battle rules in Coded pilots. The frozen
 teacher revision, score and observation format remain unchanged.
 
-Stages 2–15 are pending.
+### 2. Orz howitzer
+
+Adopted zero inheritance from orz.c. The turret sets facing before
+launch at 30 × 4 = 120 per tick. A forward drift of 30 previously
+produced 150. Stationary, forward, reverse and sideways launches now
+agree at the rotated gun. Travel is 1,440, with 1,320 through tick 11
+and a pilot margin to 1,296. The live hit test exposed a pressure
+prediction on the discarded twelfth sweep. Clipped that horizon and
+the corresponding threat checks. IndependentLaunchTests, turret,
+marine, geometry, catalog, pilot and deployment tests passed (146).
+
+Stages 3–15 are pending.

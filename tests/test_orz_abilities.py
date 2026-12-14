@@ -239,7 +239,7 @@ class OrzAbilityTests(unittest.TestCase):
         self.assertEqual(self.ship.heading, initial_heading)
         self.assertEqual(self.ship.turret.relative_heading, 1)
 
-    def test_a1_fires_along_current_turret_heading_with_parent_velocity(self):
+    def test_a1_fires_along_current_turret_heading_without_parent_velocity(self):
         self.ship.turret.relative_heading = 3
         self.ship.velocity = [5, -7]
 
@@ -253,11 +253,11 @@ class OrzAbilityTests(unittest.TestCase):
         self.assertEqual(projectile.rotation, expected_heading * const.TURN_ANGLE)
         self.assertAlmostEqual(
             projectile.velocity[0],
-            math.sin(angle) * projectile.speed + 5,
+            math.sin(angle) * projectile.speed,
         )
         self.assertAlmostEqual(
             projectile.velocity[1],
-            -math.cos(angle) * projectile.speed - 7,
+            -math.cos(angle) * projectile.speed,
         )
 
     def test_turret_sprite_is_centered_over_ship_and_not_a_collision_mask(self):

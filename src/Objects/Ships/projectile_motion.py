@@ -12,6 +12,13 @@ def _nuke_speeds():
 SPEED_CURVES = {"EarthlingA1": _nuke_speeds()}
 
 
+def collision_ticks(name, timer):
+    """Preserve legacy prediction horizons outside the audited projectiles."""
+    if name in SPEED_CURVES or name == "OrzA1":
+        return max(0, round(timer) - 1)
+    return timer
+
+
 def remaining_speeds(curve, timer):
     """Segments still eligible for collision, starting with the next update.
 

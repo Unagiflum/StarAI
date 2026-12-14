@@ -6,6 +6,7 @@ import unittest
 
 import src.const as const
 from src.Objects.Ships.Earthling.A1.EarthlingA1 import EarthlingA1
+from src.Objects.Ships.registry import create_ability
 from src.toroidal import wrapped_delta
 from src.training.baseline import deployment, threats
 from src.training.baseline.ship_specs import ship_spec, weapon_spec
@@ -18,6 +19,52 @@ def stationary_path(frames):
     return threats.fly_move(
         ship_spec("Supox"), (0, 0), frames, lambda _: (0, False, False), planet=None
     )[0]
+
+
+class IndependentLaunchTests(unittest.TestCase):
+    def check_launch(self, ship, action, bearing, speed, life):
+        angle = math.radians(bearing)
+        dx, dy = math.sin(angle), -math.cos(angle)
+        start = None
+        for along, across in ((0, 0), (30, 0), (-30, 0), (0, 30)):
+            ship.velocity = [along * dx - across * dy, along * dy + across * dx]
+            shot = create_ability(f"{ship.name}A{action}", ship)
+            if start is None:
+                start = shot.position.copy()
+            self.assertEqual(shot.position, start)
+            self.assertAlmostEqual(shot.velocity[0], dx * speed)
+            self.assertAlmostEqual(shot.velocity[1], dy * speed)
+            for tick in range(1, life + 1):
+                self.assertEqual(shot.update(), tick < life)
+                self.assertAlmostEqual(math.hypot(*wrapped_delta(start, shot.position)), speed * tick)
+
+        # Target stationary in world space, sliding left in the pilot's frame.
+        ctx = _rule_context(ship.name, enemy=replace(_seen(0, 800), velocity_right=-30))
+        ctx.me.velocity_right = 30
+        self.assertEqual(weapon_spec(ship.name, action).parent_velocity, 0)
+        self.assertAlmostEqual(ctx.aim_bearing(action), 0)
+
+    def test_rotated_howitzer(self):
+        ship = _duel("Orz", "Supox").player1
+        ship.turret.relative_heading = 4
+        self.check_launch(ship, 1, 90, 120, 12)
+
+    def test_howitzer_last_sweep(self):
+        for tick in (11, 12):
+            sim = _duel("Orz", "Supox")
+            ship, target = sim.player1, sim.player2
+            ship.velocity = [30, 0]
+            shot = create_ability("OrzA1", ship)
+            target.position = [shot.position[0], shot.position[1] - tick * 120]
+            due = deployment.attack_frames(shot, ship, target, sim.world)
+            sim.world.add(shot)
+            for _ in range(10):
+                sim.step(actions={})
+            hp = target.current_hp
+            for _ in range(2):
+                sim.step(actions={})
+            self.assertEqual(hp - target.current_hp, 3 if tick == 11 else 0)
+            self.assertEqual(due, 11 if tick == 11 else None)
 
 
 class EarthlingFlightTests(unittest.TestCase):
