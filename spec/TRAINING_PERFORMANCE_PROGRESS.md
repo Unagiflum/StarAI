@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 12](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding).
+**Next chat** — Implement [training performance phase 13](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -24,8 +24,8 @@ optimization does not require another chat to undo.
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Measured, kept | [Observation reads and new Python control](TRAINING_PERFORMANCE_PYTHON.md) |
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry, conversion costs and replay](TRAINING_PERFORMANCE_GEOMETRY.md) |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Complete | [Selection, identities and replay](#phase-11--select-one-backend-safely-and-identify-the-game) |
-| 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Ready | Measured observation loop |
-| 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Planned | NumPy and Numba comparison |
+| 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Measured, rejected | [Slot projection, conversion and flight comparisons](TRAINING_PERFORMANCE_SLOTS.md) |
+| 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Ready | NumPy and Numba comparison |
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Planned | Precision and error table |
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Planned | Ordered candidate selection and timing |
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Planned | Exact geometry comparison |
@@ -1054,4 +1054,50 @@ outweighed the arithmetic savings. Keep the prototype private.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p12-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 12 — Accelerate observation encoding
+
+2026-12-14 · Started clean at `2d728bf7`. Kept the phase 9 Python
+encoder and phase 11 game identity. No changes to production, packages
+or requirements. See [the slot report](TRAINING_PERFORMANCE_SLOTS.md)
+for commands, source and manifest hashes, timing, memory and tests.
+
+- Added the private `_native/_slots.pyx` writer and `performance_slots.py`
+  trace runner under `work/ppo`. Extended the standalone builder, geometry,
+  comparison, manifest and fight runners to distinguish the two private
+  extensions. Only the slot experiment changes the writer. The first
+  trial spent the arithmetic savings converting empty slots back to
+  Python. The second copied only occupied rows into the fresh list.
+- Matched all 1,408 observations from both viewers before storage,
+  including the 38,149 empty slots. Both exports matched Python down to
+  signed zero. Raw float64 digest `bc111b5a5a1fa5fb`, standardized float32
+  `996c80faa22c3918`. All Quick, trained-copy and Mixed job results matched.
+  Both implementations reproduced all 236 worker verification records,
+  including a real pause and retry.
+- Three pairs saved a median 9.13% on fixed slot encoding with conversion
+  and standardization, 1.98% on one-worker Quick and **−0.89%** on the
+  24-worker Yehat batch (95% interval −1.26 to +2.17%). The candidate
+  lost two of three full batches. No evidence of a gain beyond noise
+  or of meeting the 5% toolchain guide. Leave the private build unused
+  for ordinary play and training. No rollback or state changes needed.
+- Passed 734 targeted source tests on each Python installation and
+  736 with the private slot build. The phase 11 geometry build passed
+  17 binding and comparison tests. No tests skipped. Ran targeted tests
+  only, with no application builds or packaging. All 217 files in the
+  user and release trees had
+  modification times earlier than the first phase 12 run.
+
+**Next** — Implement training performance phase 13. Reuse the filtered
+groups in `p12-fixed3/python/trace.json` (SHA-256 `fa26113d3e7ea253`)
+and `performance_slots.frames`. Compare Python, typed Cython, preallocated
+NumPy and serial Numba on identical inputs, including packing and export.
+Typical occupancy here was 6–16 of 38 slots. Include dense cases too.
+Check Numba support in a disposable environment. Keep both pinned
+installations intact. To regenerate the trace using the phase 12 build
+from the repository root, run
+
+```powershell
+$base = 'work\measurements\ppo\performance'
+.\.venv\Scripts\python.exe -B -m work.ppo.performance_slots --run-id p13-control --build "$base\p12-occupied" --fixtures "$base\e0-quick\fixtures"
 ```

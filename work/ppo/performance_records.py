@@ -122,7 +122,8 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         device="cpu", backend=args.backend, extension=None,
         requested_backend=getattr(args, "requested_backend", args.backend),
         fallback_reason=getattr(args, "fallback_reason", None),
-        precision=("float64 wrapped geometry" if args.backend == "cython-geometry" else "Python")
+        precision={"cython-geometry": "float64 wrapped geometry",
+                   "cython-slots": "float64 observation slots"}.get(args.backend, "Python")
                   + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},
         fixtures=str(fixtures), inputs_sha256=identity(frozen), pilots=frozen["pilots"],

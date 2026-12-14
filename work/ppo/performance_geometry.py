@@ -87,7 +87,7 @@ def measure(run, name, configure, trace, checksum):
     nearest = observation._nearest_objects
     results = {}
     if name == "batch":
-        batch = sys.modules[native.NAME].batch
+        batch = sys.modules[native.GEOMETRY.name].batch
 
         def pack():
             return np.asarray([a + b for a, b in pairs], dtype=np.float64)

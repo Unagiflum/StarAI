@@ -79,20 +79,21 @@ class GeometryRunnerTests(unittest.TestCase):
         self.assertEqual(delta, [1, 2])
         self.assertIs(observation._nearest_objects, original)
 
-    def build_fixture(self):
+    def build_fixture(self, kernel=native.GEOMETRY):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(native, "OUTPUT", root))
         build = root / "private"
         build.mkdir()
-        tools = dict(**native.dependencies(), python=sys.version, abi=native.cython.SUFFIX, platform=sysconfig.get_platform(),
-                     compile_flags=native.FLAGS, recipe=hashlib.sha256(native.COMPILE.encode()).hexdigest())
-        sources = {p.name: digest(p) for p in native.SOURCES}
+        tools = dict(**native.dependencies(kernel), python=sys.version, abi=native.cython.SUFFIX,
+                     platform=sysconfig.get_platform(), compile_flags=native.FLAGS,
+                     recipe=hashlib.sha256(kernel.recipe.encode()).hexdigest())
+        sources = {p.name: digest(p) for p in kernel.sources}
         key = native.cache_key(tools, sources)
-        binary = native.cython.binary(build / key, native.NAME)
+        binary = native.cython.binary(build / key, kernel.name)
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"test bytes only")
         row = dict(sources=sources, key=key, sha256=digest(binary))
-        info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(native.cython.SOURCES[native.REFERENCE]))
+        info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(native.cython.SOURCES[kernel.reference]))
         write_json(build / "manifest.json", info)
         return build, info, binary
 
@@ -102,10 +103,10 @@ class GeometryRunnerTests(unittest.TestCase):
         row = info["rebuilds"]["clean"]
         sources, key = row["sources"], row["key"]
         control = native.imports(build, False)
-        self.assertEqual(set(control.paths), {native.REFERENCE})
+        self.assertEqual(set(control.paths), {native.GEOMETRY.reference})
         config = pickle.loads(pickle.dumps(native.imports(build, True)))
-        self.assertEqual(config.paths[native.NAME], native.cython.binary(build / key, native.NAME))
-        self.assertEqual(config.hashes[native.NAME], digest(binary))
+        self.assertEqual(config.paths[native.GEOMETRY.name], binary)
+        self.assertEqual(config.hashes[native.GEOMETRY.name], digest(binary))
         with self.assertRaisesRegex(ValueError, "isolated"):
             config(build.parent.parent)
         for field in ("platform", "abi", "compile_flags", "binaries", "backend", "numpy", "constants"):
@@ -121,6 +122,21 @@ class GeometryRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Stale"):
                     native.imports(build, True)
 
+    def test_slot_build_checks_schema_dependencies_and_cannot_substitute_for_geometry(self):
+        kernel = native.SLOTS
+        build, info, binary = self.build_fixture(kernel)
+        config = pickle.loads(pickle.dumps(native.imports(build, True, kernel)))
+        self.assertEqual(config.paths, {kernel.name: binary, kernel.reference: native.cython.SOURCES[kernel.reference]})
+        with self.assertRaisesRegex(ValueError, "Stale geometry"):
+            native.imports(build, True)
+        for field in ("contracts", "observation", "geometry"):
+            with patch.dict(info["toolchain"], {field: "changed"}):
+                row = info["rebuilds"]["clean"]
+                row["key"] = native.cache_key(info["toolchain"], row["sources"])
+                write_json(build / "manifest.json", info)
+                with self.assertRaisesRegex(ValueError, "Stale slots"):
+                    native.imports(build, True, kernel)
+
     def test_missing_damaged_or_stale_build_falls_back_only_in_auto(self):
         build, info, binary = self.build_fixture()
 
@@ -131,7 +147,7 @@ class GeometryRunnerTests(unittest.TestCase):
             self.assertIsNone(selection)
             self.assertIn(reason, why)
 
-        with patch.object(native.GeometryImports, "__call__") as activate:
+        with patch.object(native.NativeImports, "__call__") as activate:
             binary.write_bytes(b"changed")
             unavailable("Wrong geometry binary")
             binary.unlink()
@@ -155,7 +171,7 @@ class GeometryRunnerTests(unittest.TestCase):
             config.side_effect = RuntimeError("changed in child")
             with self.assertRaisesRegex(RuntimeError, "changed in child"):
                 selected("worker")
-            find.assert_called_once_with("build", True)
+            find.assert_called_once_with("build", True, native.GEOMETRY)
             config.side_effect = ImportError("cannot load DLL")
             self.assertIn("cannot load DLL", native.select("parent", "auto", "build")[1])
             with self.assertRaisesRegex(RuntimeError, "cannot load DLL"):
@@ -163,8 +179,8 @@ class GeometryRunnerTests(unittest.TestCase):
 
 
 # Additional checks only in a process explicitly configured by the private runner.
-if native.NAME in sys.modules:
-    extension = sys.modules[native.NAME]
+if native.GEOMETRY.name in sys.modules:
+    extension = sys.modules[native.GEOMETRY.name]
 
     class NativeGeometryTests(unittest.TestCase):
         def test_bindings_and_read_only_batch_against_python_arithmetic(self):
