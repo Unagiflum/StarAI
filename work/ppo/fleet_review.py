@@ -66,11 +66,13 @@ class Pair:
             raise ValueError("Inconsistent promotion gate")
 
 
-def read_pairs(path, *, full=False):
+def read_pairs(path, *, full=False, panel=None):
     groups = defaultdict(dict)
     panels, pilots, sources = set(), defaultdict(set), defaultdict(set)
     with path.open(encoding="utf-8", newline="") as stream:
         for row in csv.DictReader(stream):
+            if row.get("panel") != panel:
+                continue
             ship, enemy, roster, rule = (row[k] for k in ("ship", "opponent", "roster", "rule"))
             panels.add(tuple(row[k] for k in IDENTITY))
             pilots[enemy, roster].add(row["pilot"])
@@ -79,6 +81,8 @@ def read_pairs(path, *, full=False):
             if rule in group:
                 raise ValueError(f"Duplicate row for {ship}/{enemy} {roster} {rule}")
             group[rule] = row
+    if not panels:
+        raise ValueError("No matching comparisons. Select a single --panel from a combined file.")
     if len(panels) != 1 or any(len(keys) != 1 for keys in (*pilots.values(), *sources.values())):
         raise ValueError("Mixed settings, pilots or trial sources")
     if full:
@@ -114,10 +118,11 @@ def repeat(pairs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panel", type=Path)
+    parser.add_argument("--panel", dest="label", help="Select one named panel from a combined file")
     parser.add_argument("--full", action="store_true", help="Require both fixed 25 by 25 rosters")
     parser.add_argument("--repeat", action="store_true", help="Print just the --pairs arguments")
     args = parser.parse_args()
-    pairs = read_pairs(args.panel, full=args.full)
+    pairs = read_pairs(args.panel, full=args.full, panel=args.label)
     if args.repeat:
         print(" ".join(f"{s}/{o}" for s, o in repeat(pairs)))
         return

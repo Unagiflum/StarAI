@@ -1184,3 +1184,39 @@ Headless throughput per worker was 462 → 416 and 520 → 462 frames/s
 respectively. Divide total decision time by decisions and total frames
 by summed worker elapsed time. These wall times include different CPU
 loads as tests and follow-up trials overlapped the candidate.
+
+#### Confirmation and reciprocal checks
+
+The [confirmation table](SHIP_DEFENSE_CONFIRM_STAGE15.csv) contains
+2,928 deployments. Select a single group in `work.ppo.fleet_review`
+with `--panel confirm`, `--panel mirror` or `--panel reciprocal`. Each
+row gives the exact opponents and seeds for `work.ppo.fleet_defense`.
+Use `--pairs Ship/Opponent ...` and `--rosters coded user` for fixed
+opponents. The `joint` roster fixes the **opposing** pilot at the trial
+policy for both sides of a paired comparison.
+
+- Screen review selected 22 pairings. Add the large single-roster
+  changes Arilou/Mycon, KzerZa/Supox and Yehat/Supox and the Druuge
+  mirror. For 25 pairs use 88200–88203 at 100 s, 16 starts per policy
+  per fixed roster. For the Kzer-Za mirror use 88200–88207 at 100 s
+  against all three opponents. No positive screen interval repeated
+  on its original roster.
+- At 100 s, Arilou against coded Kohr-Ah fell −0.956 [−1.581, −0.331].
+  Teleports dropped 109 → 10, primary fire 626 → 334 and exposure
+  671 → 238 s. Flag SS, WS and three additional early empty losses.
+  Trained Kohr-Ah also flagged WS. Against Mycon, harm fell −1.710
+  [−2.819, −0.601] coded and −1.884 [−3.166, −0.602] trained.
+  Survivors fell 8 → 2 and 6 → 2. A short projected miss was inadequate
+  evidence for cancelling a teleport. Also reject the Arilou change
+  against coded Orz, −0.474 [−0.862, −0.086]. Review Chmmr SW against
+  trained Mmrnmhrm despite the positive overall estimate.
+- In the Kzer-Za mirror the paired change was +0.267 [−0.100, +0.634]
+  coded, −0.150 [−0.603, +0.303] trained and +0.026 [−0.309, +0.361]
+  against the replacement, with a loss in SW. The Orz mirror improved
+  against trained Orz by +0.804 [+0.002, +1.606] but declined against
+  coded Orz by −0.359 [−0.773, +0.055]. Neither qualified.
+- On the opening 50 s seeds, test all 25 mirrors and both directions
+  of the 23 non-mirrors against `joint`. Druuge/Orz, Orz/KzerZa and
+  Thraddash/KohrAh had positive intervals. Arilou/Melnorme,
+  Druuge/Thraddash, Supox/Chenjesu and Umgah/Spathi had negative ones.
+  Hold the accepted individual tactics fixed for further tests.
