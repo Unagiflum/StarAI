@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–11 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–12 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -702,4 +702,86 @@ The source-level pilot, arena, shield, action, observation, warp-in,
 deployment, harm and cache checks passed 632 tests. No training,
 packaging or pilot promotion was run.
 
-Stages 12–15 are pending.
+### 12. Druuge recoil as movement
+
+At `89563295`, with a shell 600 to starboard crossing at 120, the
+controller turned and thrust. Coasting and the controller each lost
+six crew. A shot on tick 1 perpendicular to the incoming path missed
+both targets but saved all six. Repeated across the wrap in slot 2.
+With the shell 1,500 astern, five ticks of turning reached 22.5°.
+Firing on tick 6 saved six where the immediate-only rule lost them.
+
+The catalog gives a 24 impulse and 96 recoil limit. Actual thrust
+also applies the shared 72 gravity-whip limit and bounds the velocity
+change by 24. Starting with backward speeds 0, 48, 72 and 96 gave
+24, 72, 72 and 72. Use the live rule for projection. This clarifies
+the nominal cap in the stage plan and leaves battle physics intact.
+
+#### Experiment
+
+Run `python -m work.ppo.recoil_trials` with `--first`, `--seeds` per
+cell, `--seconds` and a new CSV `--output`. The [recoil panel](SHIP_RECOIL_STAGE12.csv)
+contains the settings, game, trial and installed pilot hash prefixes.
+Same deployment and interval protocol as stage 10. No cached results
+or substitutions. Each group starts with the unchanged coded pilot,
+including its close escape, interception and furnace decisions.
+
+- `now` compares 15 ticks of coasting with one immediate shot.
+  Require strictly less predicted loss. Count all visible threats
+  together, including a closing hull. Use swept paths, nearest wrapped
+  offsets, observed drift, homing, expiry and a planet clearance veto.
+  Leave forced turns and urgent omitted attacks to the control.
+- `choice` also checks straight thrust, ordinary aim, interception and
+  feasible turns before firing. Charge a quarter crew per round
+  (4 of 16 furnace energy), an extra point for spending the last
+  round without spare crew, and time to reload or turn back toward
+  lead. Recheck the absolute escape heading every decision. Both
+  variants intervene only for a winning displacement. Otherwise the
+  regular pilot still chooses its action. Fighter reach and interception
+  retain the shared approximations due for review in stage 14.
+- The 50 s screen uses 85100–85102 and 100 s confirmation uses
+  85200–85203. Each includes mirrors against each fixed replacement
+  (`--opponents Druuge --rosters now choice`). Separate 50 s checks
+  against coded Chenjesu and Earthling use 85300–85301 for each
+  `--profile` of low (quarter battery), fast, limpet, delay0 and delay10.
+  The limpet column includes the initial attachment in that profile.
+  There were no new attachments in the VUX deployments. A controlled
+  contact verified the count and a DOGI contact drained ten.
+- Direct crew excludes fighter lasers, planet and furnace losses.
+  Hull contacts count physical bounces. Drain excludes cannon payments.
+  Escapes start with a committed displacement and end at the next
+  credible launch. Returns and return ticks count completed intervals
+  only, in active time. Several displacements can precede one return.
+
+#### Decisions
+
+On the 16 confirmation starts against each coded opponent, immediate
+recoil reduced Kzer-Za fighter hits 77 → 67 over 791 → 930 active
+seconds. Direct crew rose 27 → 39 and furnace losses 12 → 19.
+Against Chenjesu the DOGI contacts fell 21 → 18, drain 188 → 158
+and direct losses 126 → 118, but furnace losses rose 16 → 24.
+Of 32 escapes, 23 returned to useful fire after a mean 7.5 active
+seconds. Neither pilot survived. Against Mycon survivors rose 6 → 8
+and harm taken fell 0.650 → 0.504, while output fell 0.361 → 0.246.
+
+Keep the incumbent against VUX (little exposure), Earthling and
+Androsynth (no coded survivors), Pkunk and Spathi (lower mean output),
+Slylandro and Chmmr (uncertain gains). The trained Slylandro SS and
+Spathi WW regressions in the choice screen were inconclusive on fresh
+starts. The mirror and Orz screen gains also failed confirmation.
+Against a fixed immediate-recoil mirror the immediate change was
+−0.218 [−1.065, 0.628]. No turned option passed confirmation.
+
+Immediate recoil against coded Zoq-Fot-Pik gained +0.679
+[0.024, 1.334] with 5 → 10 survivors. Rechecked `control now` at 100 s
+on 85400–85405 against both rosters for Zoq-Fot-Pik, Kzer-Za, Chenjesu
+and Orz. The Zoq-Fot-Pik gain was +0.510 [−0.512, 1.532]. Only trained
+Kzer-Za passed on recheck, +0.657 [0.199, 1.114], fighter hits 97 → 74.
+Against coded Kzer-Za they rose 50 → 56. Coded Chenjesu contacts
+rose 9 → 28. Keep the experiments separate from the frozen teacher.
+The lower bounds did not repeat and 2–6 seeds per cell leave substantial
+uncertainty. All 3,553 displacement requests launched across 2,976
+deployments. The focused pilot, arena, observation, control, deployment,
+warp, opening and cache checks passed 471 tests.
+
+Stages 13–15 are pending.
