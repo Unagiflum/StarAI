@@ -8,19 +8,22 @@ iteration, and the extra time for checks, copies and startup. Compare the
 CUDA trainer and CPU trainer separately. Measure compilation and packaging
 costs separately too. There is no promised speedup.
 
-## Running one phase per chat
+## Running phases
 
 Ask for **“Implement training performance phase 1”** or give the next
-number in the [progress log](TRAINING_PERFORMANCE_PROGRESS.md). Each
-number is one chat. Start with `AGENTS.md`, this document's shared rules,
+number in the [progress log](TRAINING_PERFORMANCE_PROGRESS.md). Smaller
+consecutive phases may be combined in one chat at the implementer's
+discretion, unless the request limits the scope. This lets related work
+share setup while keeping a separate result for each phase.
+Start with `AGENTS.md`, this document's shared rules,
 the requested section and its predecessor's handoff. Check the current
 revision, local edits and relevant active specs. Reconcile intervening
 changes before comparing results. Read the actual code at the named entry
 points. The paths and counts below describe the reference checkout.
 
-- Work through the requested phase, including its tests and measurements.
-  Keep the scope to the named experiment. Do not start the next phase,
-  a fleet run or a release. Phase 25 has a separate packaging requirement.
+- Complete each phase's tests, measurements and handoff before moving on.
+  Keep the scope to the named experiments. Do not start a fleet run or
+  a release. Phase 25 still requires an explicit packaging request.
 - Follow the numbers in order. Phases 9–22 compare against the best accepted
   implementation so far. Test candidates privately before enabling one
   for users. Reprofile the affected area after a win. If a

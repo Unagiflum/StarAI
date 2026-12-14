@@ -4,8 +4,9 @@
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
-Run one requested phase. Update the row, add its handoff below and move
-the next-chat link. Use **Measured, kept**, **Measured, rejected**,
+Smaller consecutive phases may share a chat at your discretion. For each
+phase, update its row, add its handoff below and move the next-chat link.
+Use **Measured, kept**, **Measured, rejected**,
 **Inconclusive**, **Complete** or **Blocked** as appropriate. Explain
 incompatibilities, deferred work and changes of direction. A rejected
 optimization does not require another chat to undo.
@@ -229,7 +230,7 @@ foreach ($tag in '.venv','.venv-cpuai') {
 }
 ```
 
-**Next chat** — Implement phase 3 only. Use the [phase 1 pins and rollback
+**Next chat** — Start with phase 3. Use the [phase 1 pins and rollback
 plan](TRAINING_PERFORMANCE_SETUP.md). Check the absolute paths and running
 processes before replacing `.venv-cpuai`. Preserve both original interpreters
 and E0 fixtures. After upgrading, compare the CPU runs above with these
