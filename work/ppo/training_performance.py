@@ -42,7 +42,7 @@ def check_paths(root):
         raise RuntimeError("Temporary files would escape the run")
 
 
-def _initialize(root, barrier, *args):
+def _initialize(root, barrier, *args, pause=None):
     """The spawned interpreter has not imported the game yet."""
     global _ready
     private = root / str(os.getpid())
@@ -53,6 +53,9 @@ def _initialize(root, barrier, *args):
 
     arena._worker_init(*args)
     _ready = barrier
+    if pause is not None:
+        from work.ppo import performance_verify
+        performance_verify.pause_events = pause
 
 
 def _warm(args):
@@ -117,17 +120,23 @@ def _trace(indexed):
 
 
 @contextmanager
-def pool_for(root, workers, jobs):
+def workers_for(root, workers, *, barrier=None, pause=None):
     from src.training.baseline import arena
     from src.training.ppo import trainer
 
-    ships = sorted({ship for job in jobs for ship in (job.match.ship, job.match.opponent)})
-    init = partial(_initialize, root, multiprocessing.Barrier(workers))
-    start = perf_counter()
+    init = partial(_initialize, root, barrier, pause=pause)
     # open_pool captures the initializer. Each spawn imports the original arena afresh.
     with patch.object(arena, "_worker_init", init):
         pool = trainer.open_pool(workers)
     with pool:
+        yield pool
+
+
+@contextmanager
+def pool_for(root, workers, jobs):
+    ships = sorted({ship for job in jobs for ship in (job.match.ship, job.match.opponent)})
+    start = perf_counter()
+    with workers_for(root, workers, barrier=multiprocessing.Barrier(workers)) as pool:
         warm = pool.fly(_warm, [(jobs[i % len(jobs)], ships) for i in range(workers)], lambda: False)
         yield pool, dict(startup_seconds=max(w.pop("ready") for w in warm) - start,
                          cold_seconds=perf_counter() - start, workers=warm)
@@ -168,7 +177,7 @@ def benchmark(run, args):
     from src.training.ppo import trainer
     from work.ppo import performance_inputs as inputs
 
-    ships = inputs.PANELS[args.panel]
+    ships = inputs.SHIPS[args.panel]
     if args.ship:
         if args.ship not in ships:
             raise ValueError(f"Choose a ship from {ships}")
@@ -177,8 +186,12 @@ def benchmark(run, args):
     print(f"Fixtures: {fixtures}", flush=True)
     manifest = records.manifest(run, args, fixtures, frozen, selection, ships)
     panel = manifest["jobs"]
-    write_json(run / "manifest.json", manifest)
     jobs = inputs.replay_jobs(run / "pilots", panel)
+    if args.verify:
+        from work.ppo.performance_verify import verify
+        verify(run, manifest, jobs, args)
+        return
+    write_json(run / "manifest.json", manifest)
     summary = [f"# {args.panel} · workers {args.workers}", ""]
     totals, digests = [], []
     with (run / "runs.jsonl").open("x", encoding="utf-8") as log:
@@ -218,7 +231,9 @@ def benchmark(run, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--panel", choices=("quick", "mixed", "empty"), required=True)
+    parser.add_argument("--panel", choices=("quick", "mixed", "empty", "coverage", "long"), required=True)
+    parser.add_argument("--verify", action="store_true", help="Compare untimed fresh, warm, reversed and paused replays")
+    parser.add_argument("--resume", type=Path, help="Reuse matching completed verification jobs from a private run")
     parser.add_argument("--ship")
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--repeats", type=int, default=1)
@@ -228,6 +243,8 @@ def main():
     args = parser.parse_args()
     if args.workers < 1 or args.repeats < 1:
         parser.error("Use positive workers and repeats")
+    if args.resume and not args.verify:
+        parser.error("--resume is for untimed --verify only")
     if args.fixtures:
         args.fixtures = args.fixtures.resolve(strict=True)
     run = new_run(args.run_id)

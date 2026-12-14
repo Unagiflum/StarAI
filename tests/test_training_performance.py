@@ -1,21 +1,26 @@
 """Small source-only checks for the PPO benchmark. Never launch a panel here."""
 
+from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from src.training import contracts, pilot_network, torch_backend
 from src.training.baseline import arena
-from src.training.ppo import rollout
+from src.training.ppo import league, rollout
 from work.ppo import performance_inputs as inputs
 from work.ppo import performance_records as records
+from work.ppo import performance_replay as replay
+from work.ppo import performance_verify as verify
 from work.ppo import probe_environment, training_performance as runner
 
 
@@ -116,6 +121,29 @@ class PerformanceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "job order"):
             runner.measure(ReversedPool(), [None, None], [{}, {}])
 
+    def test_extended_panels_keep_global_order_when_filtered(self):
+        quick = {"rows": [{"ship": ship} for ship in inputs.SHIPS["quick"]], "frames": 240}
+        frozen = {"panels": {"quick": quick, "mixed": {"pool": ["fixture"]}}}
+        before = inputs.identity(frozen)
+        long = inputs.panel_for(frozen, "long", inputs.SHIPS["long"])
+        self.assertEqual(long, {**quick, "frames": 4800})
+        panel = inputs.panel_for(frozen, "coverage", inputs.CATALOG)
+        self.assertEqual(inputs.identity(frozen), before)
+        self.assertEqual(panel["frames"], 1200)
+        rows = panel["rows"]
+        self.assertEqual(len(rows), 675)
+        self.assertEqual({r["seed"] for r in rows}, {112345})
+        coded = [r for r in rows if r["controller"] == "coded"]
+        self.assertEqual([(r["ship"], r["opponent"]) for r in coded],
+                         [(s, o) for s in inputs.CATALOG for o in inputs.CATALOG])
+        self.assertEqual([tuple(r["cell"]) for r in coded], [arena.CELLS[i % 4] for i in range(625)])
+        for controller in ("original", "neural"):
+            subset = [r for r in rows if r["controller"] == controller]
+            for field in ("ship", "opponent"):
+                self.assertCountEqual([r[field] for r in subset], inputs.CATALOG)
+        one = inputs.panel_for(frozen, "coverage", ["Orz"])
+        self.assertEqual(one["rows"], [r for r in rows if r["ship"] == "Orz"])
+
     def test_digest_covers_samples_and_rejects_invalid_shapes(self):
         job = rollout.RolloutJob(arena.ArenaMatch("Orz", "Orz", 131700), "private")
         fight = rollout.Fight(
@@ -127,8 +155,133 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(before["samples"], 2)
         self.assertNotEqual(before, records.fight_record(job, replace(fight, actions=fight.actions[::-1])))
         self.assertNotEqual(before, records.fight_record(job, replace(fight, quiet_cost=0.125)))
+        taken = replace(fight, taken=np.zeros(2, np.float32))
+        self.assertNotEqual(before, records.fight_record(replace(job, record_taken=True), taken))
+        bootstrap = replace(fight, ends=np.zeros(2, np.float32), final_observation=fight.observations[0])
+        altered = replace(bootstrap, final_observation=bootstrap.final_observation + 1)
+        self.assertNotEqual(records.fight_record(job, bootstrap), records.fight_record(job, altered))
+        original = records.copy_record(fight.observations, fight.actions)
+        self.assertNotEqual(original, records.copy_record(fight.observations, fight.actions[::-1]))
+        self.assertEqual(original, records.copy_record(np.asfortranarray(fight.observations), fight.actions))
         for bad in (replace(fight, observations=fight.observations[:, :-1]),
                     replace(fight, rewards=fight.rewards.astype(np.float64)),
                     replace(fight, ends=np.zeros(2, np.float32))):
             with self.assertRaises(ValueError):
                 records.fight_record(job, bad)
+
+    def test_job_signatures_follow_content_and_draws_across_private_directories(self):
+        job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Orz", 131700), "a/Yehat.npz",
+                                 rollout.Opponent("a/Orz.npz"))
+        manifest = dict(pilots={"Yehat": {"arrays": "mine"}, "Orz": {"arrays": "theirs"}},
+                        jobs={"rows": [dict(opponent_id="original draw")]})
+
+        def signature(job):
+            return inputs.identity(verify.Case("fight", 0, job).inputs(manifest))
+
+        expected = signature(job)
+        relocated = replace(job, pilot_path="b/Yehat.npz", opponent=rollout.Opponent("b/Orz.npz"))
+        self.assertEqual(signature(relocated), expected)
+        self.assertNotEqual(signature(replace(job, record_taken=True)), expected)
+        self.assertNotEqual(signature(replace(job, match=replace(job.match, seed=1))), expected)
+        manifest["pilots"]["Orz"]["arrays"] = "changed"
+        self.assertNotEqual(signature(job), expected)
+        manifest["pilots"]["Orz"]["arrays"] = "theirs"
+        manifest["jobs"]["rows"][0]["opponent_id"] = "different draw"
+        self.assertNotEqual(signature(job), expected)
+
+    def test_deployment_digest_covers_every_returned_field(self):
+        match = arena.ArenaMatch("Yehat", "Earthling", 131700)
+        case = verify.Case("deployment", 0, rollout.EvaluationJob(match, "Yehat.npz"))
+        row = rollout.Evaluation("Earthling", match.seed, "SS", 1., 0., 5, 0)
+        with patch.object(rollout, "evaluate", side_effect=[row, replace(row, pressure_frames=1)]):
+            first, _ = verify.fly(case)
+            second, _ = verify.fly(case)
+        self.assertNotEqual(first["digest"], second["digest"])
+        delta = replay.first_difference([first], [second])
+        self.assertEqual(delta["field"], "deployment.pressure_frames")
+
+    def test_reverse_dispatch_restores_order_before_score_smoothing(self):
+        pool = Mock()
+        pool.fly.return_value = [dict(index=i, net_harm=float(i)) for i in (1, 0)]
+        tasks = [(i, None, "input", self.root / f"{i}.json", "manifest") for i in (1, 0)]
+        results, reused = verify.dispatch(pool, tasks, None)
+        self.assertEqual(reused, 0)
+        self.assertEqual([row["index"] for row in results], [0, 1])
+        rows = [dict(ship="Yehat", opponent_id="bot")] * 2
+        table = verify.ordered_scores(rows, results)
+        self.assertEqual(table["Yehat"]["bot"], league.SCORE_SMOOTHING)
+        self.assertEqual(results[0]["score"], ["bot", 0.0])
+        pool.fly.return_value.reverse()
+        with self.assertRaisesRegex(RuntimeError, "job order"):
+            verify.dispatch(pool, tasks, None)
+
+    def test_resume_rejects_different_manifest_and_corrupt_records(self):
+        manifest = dict(command=["python"], selection_seconds=1, jobs={"seed": 7}, workers=4)
+        key = verify.manifest_key(manifest)
+        self.assertEqual(key, verify.manifest_key(dict(manifest, selection_seconds=2)))
+        for change in (dict(jobs={"seed": 8}), dict(workers=1), dict(source={"hash": "other"})):
+            self.assertNotEqual(key, verify.manifest_key({**manifest, **change}))
+        saved = self.root / "0.json"
+        task = (0, None, "signature", self.root / "new" / saved.name, key)
+        task[3].parent.mkdir()
+        row = dict(index=0, case="signature", digest="original")
+        checksum = inputs.identity([key, row])
+        runner.write_json(saved, dict(record=row, sha256=checksum))
+        pool = Mock()
+        pool.fly.return_value = []
+        self.assertEqual(verify.dispatch(pool, [task], self.root), ([row], 1))
+        runner.write_json(saved, dict(record=dict(row, digest="edited"), sha256=checksum))
+        with self.assertRaisesRegex(ValueError, "record for job 0"):
+            verify.dispatch(pool, [task], self.root)
+
+    def test_object_references_are_per_occurrence_including_ledger_metadata(self):
+        from src.training.event_ledger import TrainingBattleEvent
+        refs = replay.Occurrences()
+        a, b = SimpleNamespace(name="same"), SimpleNamespace(name="same")
+        self.assertEqual([refs.ref(obj)[0] for obj in (a, b, a)], [0, 1, 0])
+        event = TrainingBattleEvent(5, "release", actor=b, metadata={"affected_objects": (a, b)})
+        row = refs.event(event)
+        self.assertEqual(row["metadata"]["affected_objects"], [refs.ref(a), row["actor"]])
+        self.assertNotIn(str(id(a)), json.dumps(row))
+
+    def test_first_difference_and_saved_replay_for_value_order_and_extra_draw(self):
+        # Three real decision ticks only, without a pool, checkpoint or benchmark.
+        job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Earthling", 131700),
+                                 "Yehat.npz", rollout.ORIGINAL, frames=3)
+        case = verify.Case("fight", 0, job)
+        pilot = inputs.fixture_pilot("Yehat")
+        with patch.object(rollout, "load_pilot", return_value=pilot):
+            clean = verify.replay(case)
+            self.assertEqual(clean["digest"], verify.fly(case)[0]["digest"])
+            step = rollout.RecordingPilot.on_step
+
+            def draw(pilot, sim):
+                step(pilot, sim)
+                if sim.frame_id == 2:
+                    sim.rng.random()
+
+            with patch.object(rollout.RecordingPilot, "on_step", draw):
+                changed = verify.replay(case)
+        first = clean["trace"][1]
+        self.assertEqual(len(first["raw"]["1"]), contracts.OBSERVATION_INPUT_SIZE)
+        self.assertEqual(set(first["rng"]), {"battle", "1", "2"})
+        self.assertEqual(first["visible_progress"]["1"], first["raw"]["1"][-2:])
+        edited = deepcopy(clean)
+        edited["trace"][2]["raw"]["1"][9] += 1e-10
+        delta = replay.first_difference([clean, clean], [clean, edited])
+        self.assertEqual((delta["job"], delta["frame"], delta["field"]), (1, 2, "raw.1[9]"))
+        edited["trace"][1]["state"].reverse()
+        delta = replay.first_difference([clean], [edited])
+        self.assertEqual((delta["frame"], delta["field"]), (1, "state[0].ref[0]"))
+        delta = replay.first_difference([clean], [changed])
+        self.assertEqual((delta["frame"], delta["field"]), (2, "rng.battle"))
+        pool = Mock()
+        pool.fly.side_effect = [[clean], [changed]]
+        manifest = dict(pilots={"Yehat": {"arrays": "pilot"}}, jobs={"rows": [{}]})
+        with patch.object(verify, "workers_for", side_effect=lambda *_: nullcontext(pool)):
+            with self.assertRaisesRegex(RuntimeError, "rng.battle"):
+                verify.mismatch(self.root, [case], manifest, delta, [clean], [changed], verify.HASH_SEEDS)
+        failure = json.loads((self.root / "mismatch.json").read_text(encoding="utf-8"))
+        self.assertEqual(failure["replay"], delta)
+        for name in ("expected", "actual"):
+            self.assertTrue((self.root / f"{name}.json").is_file())

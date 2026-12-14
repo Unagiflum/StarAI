@@ -70,7 +70,8 @@ def sources(run):
     diff = git("diff", "--binary", "HEAD")
     (run / "changes.diff").write_bytes(diff)
     files = [Path(__file__).with_name(name + ".py") for name in
-             ("performance_inputs", "performance_records", "training_performance", "probe_environment")]
+             ("performance_inputs", "performance_records", "performance_replay", "performance_verify",
+              "training_performance", "probe_environment")]
     files.extend((ROOT / "src").rglob("*.py"))
     hashes = {}
     for path in files:
@@ -91,7 +92,7 @@ def manifest(run, args, fixtures, frozen, selection, ships):
     from src.training import contracts, harm, pilot_network, torch_backend
     from src.training.baseline import arena
     from src.training.ppo import trainer
-    from work.ppo.performance_inputs import identity
+    from work.ppo.performance_inputs import identity, panel_for
 
     torch = torch_backend.require_torch()
     return dict(
@@ -113,12 +114,47 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         fixtures=str(fixtures), inputs_sha256=identity(frozen), pilots=frozen["pilots"],
         selection_seconds=selection, panel=args.panel, ships=ships, workers=args.workers, repeats=args.repeats,
         workload={k: v for k, v in frozen.items() if k not in ("panels", "pilots")},
-        jobs={**frozen["panels"][args.panel],
-              "rows": [r for r in frozen["panels"][args.panel]["rows"] if r["ship"] in ships]},
+        jobs=panel_for(frozen, args.panel, ships),
     )
 
 
-def fight_record(job, fight):
+def array_digest(values, expected, *, details=False):
+    """Keep the E0 wire format, optionally identifying each field independently."""
+    h = hashlib.sha256()
+    parts = {}
+    for name, value in values.items():
+        prefix = b""
+        if value is None:
+            data = b"absent"
+        elif name == "quiet_cost":
+            data = value.hex().encode()
+        else:
+            shape, dtype = expected[name]
+            if value.shape != shape or value.dtype != dtype:
+                raise ValueError(f"Invalid {name} shape or dtype")
+            prefix = json.dumps([value.shape, value.dtype.str]).encode()
+            data = value.tobytes(order="C")
+        h.update(name.encode() + b"\0")
+        h.update(prefix)
+        h.update(data)
+        if details:
+            field_hash = hashlib.sha256(prefix)
+            field_hash.update(data)
+            parts[name] = field_hash.hexdigest() if value is not None else None
+    return dict(fields=parts, digest=h.hexdigest()) if details else dict(digest=h.hexdigest())
+
+
+def copy_record(observations, labels):
+    import numpy as np
+    from src.training import contracts
+
+    n = len(labels)
+    expected = dict(observations=((n, contracts.OBSERVATION_INPUT_SIZE if n else 0), np.float16),
+                    labels=((n,), np.int64))
+    return dict(samples=n, **array_digest(dict(observations=observations, labels=labels), expected, details=True))
+
+
+def fight_record(job, fight, *, details=False):
     """Validate the learner-facing shapes and hash named arrays before discarding them."""
     import numpy as np
     from src.training import contracts
@@ -132,18 +168,5 @@ def fight_record(job, fight):
         raise ValueError("Unexpected trajectory length or taken harm")
     if (fight.final_observation is not None) != bool(n and not fight.ends[-1]):
         raise ValueError("Missing or unexpected bootstrap observation")
-    h = hashlib.sha256()
-    for field in fields(fight):
-        value = getattr(fight, field.name)
-        h.update(field.name.encode() + b"\0")
-        if value is None:
-            h.update(b"absent")
-        elif field.name == "quiet_cost":
-            h.update(value.hex().encode())
-        else:
-            shape, dtype = expected[field.name]
-            if value.shape != shape or value.dtype != dtype:
-                raise ValueError(f"Invalid {field.name} shape or dtype")
-            h.update(json.dumps([value.shape, value.dtype.str]).encode())
-            h.update(value.tobytes())
-    return dict(samples=n, frames=job.frames, digest=h.hexdigest())
+    values = {f.name: getattr(fight, f.name) for f in fields(fight)}
+    return dict(samples=n, frames=job.frames, **array_digest(values, expected, details=details))

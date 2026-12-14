@@ -93,7 +93,7 @@ class TrainingGameplayTests(unittest.TestCase):
         ):
             training, _ = arena.new_arena_battle(match)
             expected = replay(training)
-        for rate in (48, 120):
+        for rate in (24, 48, 72, 96, 120):
             with self.subTest(rate=rate):
                 display(rate)
                 resources = AssetManager()

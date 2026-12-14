@@ -20,6 +20,7 @@ from work.ppo.probe_environment import digest
 CATALOG = contracts.SHIP_TYPE_CATALOG_ORDER
 QUICK_OPPONENTS = ("Earthling", "Chmmr", "KzerZa", "Orz")
 PANELS = {"quick": ("Yehat", "Orz"), "mixed": ("Yehat", "Orz", "Slylandro"), "empty": ("Yehat",)}
+SHIPS = {**PANELS, "long": PANELS["quick"], "coverage": CATALOG}
 SEED_BASE = 131700
 ITERATION = 0
 
@@ -69,6 +70,45 @@ def _rotation(index, ship, pool):
     return rollout.Opponent(str(entry.path(pool))), entry.name
 
 
+def _row(match, opponent, name):
+    delayed = rollout.with_training_delays(match)
+    return dict(
+        ship=match.ship, opponent=match.opponent, seed=match.seed,
+        cell=[match.ship_condition, match.opponent_condition],
+        delays=[delayed.ship_perception_delay, delayed.opponent_perception_delay],
+        opponent_id=name, greedy=opponent.greedy,
+        controller="original" if opponent.original else "neural" if opponent.pilot_path else "coded",
+    )
+
+
+def panel_for(frozen, name, ships):
+    """Derive the extra panels without rewriting or changing the E0 input digest."""
+    if name == "coverage":
+        rows = []
+        for i, ship in enumerate(CATALOG):
+            if ship not in ships:
+                continue
+            matches = rollout.training_matches(ship, CATALOG, [112345])
+            for j, enemy in enumerate(CATALOG):
+                index = i * len(CATALOG) + j
+                cell = index % len(arena.CELLS)
+                match = matches[j * len(arena.CELLS) + cell]
+                rows.append(_row(match, rollout.BASELINE, league.baseline_name(enemy)))
+            # Two separate cyclic pairings cover every hull on both sides.
+            for offset in (1, 2):
+                j = (i + offset) % len(CATALOG)
+                match = matches[j * len(arena.CELLS) + i % len(arena.CELLS)]
+                if offset == 1:
+                    rows.append(_row(match, rollout.ORIGINAL, league.original_name(match.opponent)))
+                else:
+                    entry = f"{match.opponent}:main:fixture"
+                    rows.append(_row(match, rollout.Opponent(entry), entry))
+        return dict(rows=rows, frames=arena.DEFAULT_FRAMES, pool=frozen["panels"]["mixed"]["pool"])
+    panel = frozen["panels"]["quick" if name == "long" else name]
+    return {**panel, "frames": 4800 if name == "long" else panel["frames"],
+            "rows": [row for row in panel["rows"] if row["ship"] in ships]}
+
+
 def sample(root, pilots):
     """Regenerate the entire ordered plan even when replaying a single batch."""
     plan, selection = {}, {}
@@ -92,14 +132,7 @@ def sample(root, pilots):
                     choices = training.opponents_for(matches)
                 selection[f"{panel}/{ship}"] = perf_counter() - start
             for match, (opponent, name) in zip(matches, choices, strict=True):
-                delayed = rollout.with_training_delays(match)
-                rows.append(dict(
-                    ship=ship, opponent=match.opponent, seed=match.seed,
-                    cell=[match.ship_condition, match.opponent_condition],
-                    delays=[delayed.ship_perception_delay, delayed.opponent_perception_delay],
-                    opponent_id=name, greedy=opponent.greedy,
-                    controller="original" if opponent.original else "neural" if opponent.pilot_path else "coded",
-                ))
+                rows.append(_row(match, opponent, name))
         plan[panel] = dict(rows=rows, frames=240 if quick else arena.DEFAULT_FRAMES,
                            pool=[entry.name for entry in pool.all_entries()])
     return dict(panels=plan, role=trainer.ROLE_MAIN, iteration=ITERATION, seed_base=SEED_BASE,

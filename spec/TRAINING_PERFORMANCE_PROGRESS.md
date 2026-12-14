@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 5](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks).
+**Next chat** — Implement [training performance phase 6](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -17,8 +17,8 @@ optimization does not require another chat to undo.
 | 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Complete | [E0 measurements and replay inputs](#phase-2--capture-the-original-speed-and-outputs) |
 | 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Complete | [CPU install and E1](#phase-3--upgrade-the-cpu-environment) |
 | 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Complete | [CUDA install and E1](#phase-4--upgrade-the-cuda-and-development-environment) |
-| 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Ready | Repeatable fights and mismatch diagnostics |
-| 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Planned | Repeatable updates and resume on each device |
+| 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Complete | [Repeatable fights and mismatch diagnostics](#phase-5--build-the-deterministic-fight-replay-checks) |
+| 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Ready | Repeatable updates and resume on each device |
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Planned | Profiled Python control R and ranked costs |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Planned | Per-module Cython results and build costs |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Planned | Best simple Python control |
@@ -416,3 +416,125 @@ The E1 timings alone do not establish worker-order or resume repeatability.
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_training_performance.py"
 ```
+
+## Phase 5 — Build the deterministic fight replay checks
+
+2026-12-14 · Started clean at `099b7410`. Used the phase 4 installations,
+the original `fixture-v1` pilots and the [E0 input digest](#reproduce-e0).
+The effective runner sources in all five runs had SHA-256
+`7a616083e275a3a2b9704e6aa0fdefb6877560c7c4fd590161744d521dfdd0b3`
+(`performance_inputs.identity` of the manifest's `source.files` entries
+under `work/`). The working diff changed as tests were added. Each run
+saved its own diff and runner files. No changes to the simulator,
+training, dependencies or requirements.
+
+- **Workloads** — Extended `work/ppo/training_performance.py`,
+  `performance_inputs.py` and `performance_records.py`. Long reuses
+  Quick's 32 fights for 4,800 ticks. Coverage cycles the strength cell
+  by the global pair index at seed 112345. Its 625 Coded jobs and two
+  extra sets of 25 Original and neural pairings keep their cells when
+  filtered by trainee. Each new manifest records the selected jobs. E0 and E1 fixtures stay unchanged.
+- **Verification** — `performance_verify.py` runs the selected jobs
+  fresh, warm, then reversed on the same pool, back in input order
+  before D8 score updates. A new pool changes `PYTHONHASHSEED` from 17
+  to 83. A single worker at 17 repeats the batch, pauses inside an
+  active fight and retries job zero after confirming `FightAbandoned`.
+  Pass more than one worker for the worker-count comparison. The
+  diagnostic also checks optional taken harm, teacher labels and observations
+  with and without a student, deployment rows and traced replays.
+  NumPy workers use the Python backend, float32 policy and float16
+  samples on CPU in both installations.
+- **Diagnostics** — `performance_replay.py` records initial state, the
+  first 32 ticks and the first handled contact if later. A tick includes
+  both viewers' raw inputs when available, visible progress, chosen and
+  applied control masks, resulting ordered world, contact pairs, ledger
+  events and RNG state digests. Objects get first-seen numbers per fight.
+  Tick 1 uses the decision at frame 0. A difference saves
+  `mismatch.json` and two expanded replays. When a difference outside
+  the short traces does not recur in isolation, the original field
+  hashes remain available but the exact tick may be unknown.
+
+### Reproduce phase 5
+
+From the root in PowerShell, use new IDs for repeats. A fresh run can
+generate the same inputs by omitting `--fixtures`. For an interrupted
+verification, add `--resume <prior-run-directory>` with a new run ID.
+Reuse requires matching source, environment, workload, all case inputs
+and individual record checksums. Invocation spelling, output and fixture
+locations and sampler time are excluded from the comparison. Timed runs
+reject this option.
+
+```powershell
+$f = 'work\measurements\ppo\performance\e0-quick\fixtures'
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --verify --fixtures $f --panel quick --workers 4 --run-id p5-quick
+.\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --verify --fixtures $f --panel quick --workers 4 --run-id p5-cpu-quick
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --verify --fixtures $f --panel mixed --ship Yehat --workers 24 --run-id p5-mixed
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --verify --fixtures $f --panel long --workers 12 --run-id p5-long
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --verify --fixtures $f --panel coverage --ship Slylandro --workers 6 --run-id p5-coverage
+```
+
+### Replay evidence
+
+Each run matched across all five passes and the interrupted job retried
+exactly. Counts cover the primary fights per pass. The digest includes
+all extra checks, ordered score updates and traces. These runs were
+untimed, with no reused jobs. They provide no speed estimate.
+
+| Run | Fights + checks | Ticks | Samples | Verification digest prefix | Manifest SHA-256 |
+| --- | ---: | ---: | ---: | --- | --- |
+| `p5-quick` | 32 + 15 | 7,680 | 7,175 | `ee83a3643d4ae2e8` | `80c7a206524ed835e89b31a1ad4e65176d15b0354948624d942a2977bd1c7c28` |
+| `p5-cpu-quick` | 32 + 15 | 7,680 | 7,175 | `ee83a3643d4ae2e8` | `5659aef8d5ba97cc2875921aa32782b6895c1e7cd33d902ff00b6ce398ab99a8` |
+| `p5-mixed` | 300 + 9 | 360,000 | 348,727 | `35ff41b11762dd7b` | `531a1bc365a4a634892966800a73e2245bb47277b1693b14f221159a4ab1800b` |
+| `p5-long` | 32 + 15 | 153,600 | 141,660 | `b9d5c59bc7955d75` | `9d121c4a88a5156487895bff346c549daba34e8ea329d4284437e87e340192ef` |
+| `p5-coverage` | 27 + 9 | 32,400 | 31,019 | `d23853c097f9ee50` | `4a25c90558c4a073acf930236f68ebe2515ba4e54b8e2d98c0c8e4c256c4278e` |
+
+Both Quick runs matched every E1 input and trajectory digest plus the 96
+raw trainee observations per stack. All 300 Mixed input and fight hashes
+matched E1 (`12ceb702d1719304`). Coverage flew the Slylandro slice here.
+The tests checked all 675 planned jobs. The full sweep belongs to phase 23.
+On Long, sampling the serial worker's peak working set with `Get-Process`
+every two seconds showed 97 MiB after one job, 191 MiB after 16 and
+192 MiB after 32 and 47. This short run establishes exact replay through
+4,800 ticks, with no claim about longer-term memory use.
+
+Also exercised the ordinary timer path with the phase 4 main Quick command
+using `--run-id p5-dispatch`. Both fresh pools reproduced the E1 digest
+`b1264d8b88f61009` including standardized inputs, logits and actions.
+The runs overlapped other verification work, so exclude their timings
+from comparisons.
+
+For a negative control, changed one raw value in a private copy of a
+completed Quick record and recomputed its checksum. The resumed comparison
+in `p5-negative` stopped at job 36, tick 2, `raw.1[9]` (0 to 1e-10).
+Both expanded replays matched each other, as expected for an edit to the
+saved result. `tests/test_training_performance.py` also reproduces a state
+order change at tick 1 and an extra battle draw at tick 2. The D18 sample
+in `tests/test_training_gameplay.py` compared 72 ticks of Slylandro versus
+Yehat with the compact arena and full game at 24/48/72/96/120 Hz.
+
+### Source checks and handoff
+
+Both interpreters passed 365 targeted source tests with no skips.
+The 217 protected user and release files retained their names, sizes
+and modification times. No full suite, environment changes or packaging
+in this runner-only phase. Run the checks from the root in a fresh
+PowerShell session.
+
+```powershell
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+foreach ($tag in '.venv','.venv-cpuai') {
+    $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/measurements/ppo/performance/p5-tests-" + [Guid]::NewGuid().ToString('N'))).FullName
+    $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
+    & ".\$tag\Scripts\python.exe" -m unittest test_training_performance test_training_gameplay test_baseline_arena test_battle_entry test_warp_visibility test_original test_deployment test_deployment_pilot test_ppo_training test_ppo_league test_ppo_stage6 test_ppo_stage6_transfer test_training_observation test_perception_delay test_visible_progress test_collision_pipeline test_training_session
+    if ($LASTEXITCODE) { throw "Failed on $tag" }
+}
+```
+
+**Next** — Implement training performance phase 6. Keep these fixtures
+and the phase 4 environments. Start with the same isolated test settings
+and `.\.venv-cpuai\Scripts\python.exe -m unittest test_ppo_training test_ppo_league test_training_session`.
+Trace copy initialization, learner RNG, optimizer saves, opponent scoring
+and exploiter identity before changing training. Reliable fight retries
+alone provide no evidence for CPU or CUDA learner resume.
