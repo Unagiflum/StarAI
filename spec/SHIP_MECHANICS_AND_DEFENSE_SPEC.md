@@ -1122,3 +1122,22 @@ identity, profile, delay, horizon, versions, seed and strength cell.
 The independent control does not depend on the experimental controller.
 Elapsed times include headless battle setup and observation, with time
 inside the evaluated pilot's decision measured separately.
+
+The `joint` trial in `work/ppo/coordination.py` compares complete masks
+before issuing a command. It keeps the accepted proposal on ties, near
+the well, during entry or confusion and when an imminent omitted strike
+makes the geometry incomplete. It prices ten ticks of swept exposure,
+crew and impairments, reload, battery recovery, a share of the next
+furnace payment, lost aim and lethal hits. The horizon and prices are
+experimental. Holding a turn toward its existing goal matters. Against
+a cannon approaching from 350 units behind, extrapolating one Arilou
+tap spent three points on an unnecessary teleport. Continuing the turn
+kept all six crew and the attack.
+
+The live fixtures in `tests/test_fleet_defense.py` compare the predicted
+first step with both player slots, including diagonal slide, zip, burn,
+recoil, reversal, shields and point defense with fire. They also exercise
+paid protection, held shots, turret conflicts, impairment bypass and
+delayed visibility. The projection estimates shot contact from the hull
+centre and the trail from a stationary patch. It cannot know future
+commands, the teleport destination or exact mask contacts.
