@@ -99,6 +99,10 @@ Remove the Ship Directions setting. 64 becomes the only value.
 
 ### D2. AI perception delay is a difficulty slider from 0 to 10 frames
 
+- **Original exception, 2026-12-14.** The [Original controller](OPTIONAL_CAMPAIGN_SPEC.md#original-pilots)
+  flies UQM Awesome at zero delay in battle and training. This keeps its
+  immediate reactions independent of the slider and sampled delays. Keep
+  normal warp-in visibility, other controllers' delays and all saved inputs.
 - The slider currently goes to 24. Saved values above 10 become 10. The default
   stays 5.
 - Training draws a delay from 0 to 10 for each fight.

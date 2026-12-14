@@ -175,6 +175,7 @@ def _context_for_viewer(
     enemy_ship,
     *,
     frame_id: int | None,
+    delay: int,
 ) -> ObservationFrameContext:
     """Leave out enemy objects ``self_ship`` hasn't yet had time to see.
 
@@ -185,7 +186,6 @@ def _context_for_viewer(
     returned as is.
     """
 
-    delay = const.perception_delay_for(self_ship)
     now = context.frame_id if context.frame_id is not None else frame_id
     if delay <= 0 or now is None:
         return context
@@ -283,6 +283,7 @@ def encode_observation(
     game_objects=None,
     context: ObservationFrameContext | None = None,
     validate: bool = True,
+    perception_delay: int | None = None,
 ) -> list[float]:
     """Return the canonical observation for ``self_ship``.
 
@@ -297,7 +298,10 @@ def encode_observation(
         enemy_ship,
         game_objects,
     )
-    context = _context_for_viewer(context, self_ship, enemy_ship, frame_id=frame_id)
+    # Original requests immediate perception for this sample alone. A fallback
+    # controller on the same hull must still get the ship's configured delay.
+    delay = const.perception_delay_for(self_ship) if perception_delay is None else perception_delay
+    context = _context_for_viewer(context, self_ship, enemy_ship, frame_id=frame_id, delay=delay)
     # Hide the whole target until its first silhouette at the destination.
     # This also masks our own bearing to it and the relative object slot.
     hidden = getattr(enemy_ship, "entry_frames_left", 0) > const.ENTRY_REVEAL_FRAMES_LEFT
@@ -320,9 +324,7 @@ def encode_observation(
         )
     )
     _write_object_slots(self_ship, observed_enemy, context, values)
-    values[PERCEPTION_DELAY_INDEX] = perception_delay_input(
-        const.perception_delay_for(self_ship)
-    )
+    values[PERCEPTION_DELAY_INDEX] = perception_delay_input(delay)
     values[QUIET_CLOCK_INDEX] = quiet_clock_input(
         getattr(self_ship, QUIET_CLOCK_ATTRIBUTE, 0)
     )

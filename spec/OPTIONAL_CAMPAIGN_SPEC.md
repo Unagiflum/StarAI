@@ -1,9 +1,8 @@
-# Optional HD campaign and Classic pilots
+# Optional HD campaign and Original pilots
 
-**Status — Deferred stretch goal, 2026-12-13.** This document records a
-possible future expansion. No phase is scheduled or required for current
-battle, training or release work. Record future implementation and verification
-in [Progress](#progress).
+**Status ? Standalone Original pilots active, 2026-12-14.** The campaign,
+flagship and full comparison panel remain deferred. Track implementation
+and verification in [Progress](#progress).
 
 ## Player experience
 
@@ -15,7 +14,7 @@ in the same application.
 
 The player can command the fleet without flying every ship. For example,
 choose an Earthling Cruiser to defend the starbase, let a User-Trained
-pilot fly it against a Classic Ilwrath, and take the helm personally if
+pilot fly it against an Original Ilwrath, and take the helm personally if
 the flagship enters battle. The player still controls navigation, diplomacy,
 spending and the decision to retreat.
 
@@ -32,33 +31,33 @@ spending and the decision to retreat.
   [pilot effectiveness spec](PILOT_EFFECTIVENESS_SPEC.md) and
   [battle and training review](BATTLE_AND_TRAINING_REVIEW_SPEC.md) retain
   authority. Reconcile any changes to those requirements in the phase that
-  implements them. This proposal changes no current defaults or experiments.
+  implements them. PPO D2, D8 and D12 cover integration of Original.
 
 ## Proposed phases
 
 Each of the first five phases has value in standalone battles or training.
-The order is a suggestion. Once Classic pilots and the flagship are playable,
-the Sol sequence can proceed with Human and Classic flagship control while
+The order is a suggestion. Once Original pilots and the flagship are playable,
+the Sol sequence can proceed with Human and Original flagship control while
 neural training is still experimental.
 
 | Phase | Deliverable | Evidence for completion |
 | --- | --- | --- |
-| 1 | Classic pilots for the 25 regular ships | Both sides can select and fly them under StarAI rules. |
-| 2 | Classic comparison panel | Repeatable comparisons against Coded and available trained pilots identify who actually flew. |
-| 3 | Configurable flagship in standalone battles | Human and Classic can fly legal early and late configurations. |
+| 1 | Original pilots for the 25 regular ships | Both sides can select and fly them under StarAI rules. |
+| 2 | Original comparison panel | Repeatable comparisons against Coded and available trained pilots identify who actually flew. |
+| 3 | Configurable flagship in standalone battles | Human and Original can fly legal early and late configurations. |
 | 4 | Dedicated flagship training screen | A saved pilot can fly equipment combinations withheld from training. |
 | 5 | Optional practice against the flagship | Regular pilots can face varied flagships and still play existing matchups. |
 | 6 | HD campaign support | Load the chosen content, play a voiced conversation and resume a saved campaign. |
 | 7 | Opening Sol sequence | Complete the starbase encounter and resume play with the correct consequences. |
 | 8 | Full campaign | Verify story branches, timed events, losses and a complete run through the finale. |
 
-## Classic pilots
+## Original pilots
 
 Translate UQM's tactical algorithms into Python. Start with the shared
 threat assessment and steering in `uqm_src/sc2/src/uqm/cyborg.c` and the
 individual tactics in the adjacent `ships/` directory. Preserve how each
 pilot chooses to pursue, evade, fire and use special abilities. Use
-**Classic** to distinguish this adaptation from StarAI's **Coded** teachers.
+**Original** to distinguish this adaptation from StarAI's **Coded** teachers.
 Matching the original frame sequences or win rates is unnecessary.
 
 - Run at 24 simulation frames per second. Use 64 hull headings, turn credits,
@@ -67,10 +66,12 @@ Matching the original frame sequences or win rates is unnecessary.
 - Account for StarAI's Orz marine pursuit and boarding behaviour, shield
   protection against planetary impacts and incoming marines, and Arilou
   teleport destinations that avoid fatal placement inside the planet.
-- Use the same perception delay, visibility, computer input rules and
-  [warp-in timing](PILOT_EFFECTIVENESS_SPEC.md#warp-in-gate) as other
-  pilots. A Classic pilot cannot read a hidden arrival point or future
-  campaign events. Keep tactical adaptations separate from changes to physics.
+- Use UQM Awesome only. Original sees enemy objects immediately, independent
+  of both the slider and training delays. Keep the usual computer controls and
+  [warp-in timing](PILOT_EFFECTIVENESS_SPEC.md#warp-in-gate).
+  An Original pilot cannot read a hidden arrival point or future
+  campaign events. Use private seeded random draws for UQM decisions. No neural
+  pilot needs to reproduce them. Keep the simulator and pilot schemas unchanged.
 - Test representative decisions under the changed rules, both player slots
   and all 25 ships. Check that identical visible situations give equivalent
   decisions in live play and headless evaluation with the same random seed.
@@ -83,9 +84,18 @@ separate from teacher selection, PPO rewards, promotion and release checks.
 
 ## Who flies
 
-Extend the existing controller picker with Classic for either side of Play
+Extend the existing controller picker with Original for either side of Play
 Game. Preserve existing fleet choices and the fallback order in PPO D12.
-Classic is an explicit choice and works without a neural inference runtime.
+Original is an explicit choice and works without a neural inference runtime.
+Show O on the selector and battle robot and remember the choice in saved
+fleets. Keep existing standalone fleet selection rules.
+
+Use Original as an additional opponent for main PPO training. Initially
+allocate one fifth of scripted opponents to Original. With pool entries the
+expected mix is 40% Coded, 10% Original and 50% neural. Without entries
+use 80% Coded and 20% Original. Record opponent scores separately. Leave
+copying, exploiters, promotion, release and fixed checks unchanged. This
+adds an independent style while keeping the existing amount of pool play.
 
 In **Campaign Settings**, choose independently who deploys a ship and who
 flies it. Save the choices with the campaign. The following defaults are
@@ -93,9 +103,9 @@ proposed for a first playthrough.
 
 | Setting | Choices | Proposed default |
 | --- | --- | --- |
-| Escort pilot | Human, Classic, Coded, Default, User-Trained | Human |
-| Flagship pilot | Human, Classic, then Coded, Default and User-Trained as supported | Human |
-| Enemy pilot | Classic, Coded, Default, User-Trained | Classic |
+| Escort pilot | Human, Original, Coded, Default, User-Trained | Human |
+| Flagship pilot | Human, Original, then Coded, Default and User-Trained as supported | Human |
+| Enemy pilot | Original, Coded, Default, User-Trained | Original |
 | Player ship selection | Manual or automatic | Manual |
 
 Manual selection stays available with AI flight in the campaign. Keep the
@@ -117,7 +127,7 @@ Use one equipment model for outfitting, battles and training. Derive flight,
 crew capacity, firing arcs, battery costs, recharge, tracking and point
 defence from installed equipment and placement. Track actual crew separately
 from capacity. Use `ships/sis_ship/sis_ship.c` in the UQM source as the
-reference for configuration and Classic flagship tactics.
+reference for configuration and Original flagship tactics.
 
 Offer **Fleet Pilots** and **Flagship Pilot** under Train AI where training
 is available. Keep flagship progress, checkpoints and evaluation results
@@ -208,7 +218,7 @@ separately. Offer manual control when a pilot cannot handle the objective.
    the HD portraits, original voices and selectable responses.
 2. Obtain and deliver radioactives, explore the Moon and report back.
    Check the commander's responses before and after each discovery.
-3. Deploy the starting Cruiser against the weakened Classic Ilwrath. Fly
+3. Deploy the starting Cruiser against the weakened Original Ilwrath. Fly
    manually, then repeat with a trained pilot. Confirm that victory skips
    the usual salvage tally. In separate runs, lose the Cruiser and continue
    with the flagship, then verify the consequence of losing the flagship.
@@ -234,3 +244,14 @@ verification.
 
 2026-12-13 — Recorded the proposed scope and verification goals. All phases
 remain deferred. No game, content, pilot or training changes were made.
+
+### 2026-12-14. Shared tactics and first five ships
+
+Started the standalone game integration under the name Original. The user
+chose Awesome with immediate perception to preserve the UQM reactions.
+The new controller draws from its own seeded stream and uses the existing
+observation with a viewer-local delay override. Ported the priority of
+concerns, pursuit, enticement, avoidance and firing checks. Swept circles
+and current gun coordinates approximate UQM's speculative sprite collisions.
+Earthling, Orz, Spathi, Utwig and Yehat flew 250 ticks each in source trials.
+Original, perception, observation, warp and turn suites passed (69 tests).
