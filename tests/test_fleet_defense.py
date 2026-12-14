@@ -18,7 +18,7 @@ from src.training.contracts import (
 from src.training.ppo.rollout import observe
 from tests.test_shield_timing import battle, step
 from tests.test_utwig_decisions import cannon, command
-from work.ppo import coordination as joint, defense_trials, fleet_defense, fleet_review
+from work.ppo import coordination as joint, defense_trials, fleet_defense, fleet_review, limpet_coordination
 
 
 class PanelTests(unittest.TestCase):
@@ -197,6 +197,43 @@ class CoordinationTests(unittest.TestCase):
                 self.assertGreater(options[16].loss, 0)
             step(sim, selected.mask)
             self.assertEqual(actions(ledger, me), ["A2" if name == "Earthling" else "A1"])
+
+    def test_parallel_guns_resolve_the_gap_and_verify_actual_interception(self):
+        from src.Objects.Ships.registry import get_ability_class
+
+        def run(pilot, player, offset):
+            sim, me, enemy, ledger = battle(pilot.ship_name, player=player, opponent="Vux")
+            me.planet.position = [6000., 6000.]
+            limpet = get_ability_class("VuxA2")(enemy)
+            limpet.position = [3000. + offset, 2770.]
+            limpet.velocity, limpet.rotation = [0., 25.], 180.
+            sim.world.add(limpet)
+            sim._update_tracking_lists()
+            masks = []
+            for _ in range(10):
+                masks.append(command(pilot, sim, player).mask)
+                step(sim, masks[-1], player)
+                if not limpet.currently_alive:
+                    break
+            self.assertFalse(limpet.currently_alive)
+            self.assertIn("A1", actions(ledger, me))
+            attached = any(e.event_type == events.EVENT_DEBUFF_APPLIED and e.target is me
+                           for e in ledger.events)
+            return masks, attached
+
+        for name in ("Utwig", "Yehat"):
+            for player in (1, 2):
+                masks, attached = run(joint.Coordinated(name), player, 0)
+                self.assertEqual(masks[0], 8)
+                self.assertTrue(attached)
+                for offset in (0, -16, 16, 24, 32):
+                    with self.subTest(name=name, player=player, offset=offset):
+                        pilot = limpet_coordination.Parallel(name)
+                        masks, attached = run(pilot, player, offset)
+                        self.assertFalse(attached)
+                        if not offset and name == "Yehat":
+                            self.assertFalse(masks[0] & 8)
+                            self.assertTrue(masks[1] & 8)
 
     def test_held_weapons_and_conflicting_inputs(self):
         for name in ("Melnorme", "Chenjesu", "KohrAh", "Orz", "Utwig", "Yehat", "Umgah"):

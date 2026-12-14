@@ -1261,3 +1261,29 @@ all, 3,168 deployments include 400 uncached timing replays.
   the trial 1,300 µs over 115,405. Per-worker throughput was 324 and
   328 frames/s. These are particularly busy matchups and the pilots
   fly different trajectories. The replay is only timing evidence.
+
+#### Parallel fire at VUX limpets
+
+The centre-line estimate failed a live check. From 230 units ahead,
+the incoming limpet passed between the parallel shots of both Utwig
+and Yehat and attached. Keep the original fleet trial frozen. The
+separate `lanes` option in `work.ppo.limpet_coordination` rechecks each
+legal move against the Stage 14 muzzle positions, swept masks and bolts
+in flight. When no immediate option avoids the hit, it can wait one
+tick and check the shot again. At lateral offsets 0, −16, 16, 24 and
+32 the new decisions stopped the limpet with both ships in both slots.
+On centre, Utwig fired after turning and Yehat waited until tick two.
+
+The [VUX comparison](SHIP_DEFENSE_LIMPETS_STAGE15.csv), trial
+`28ef5952ba31`, has 672 deployments. Use `--first 88700 --seeds 2`
+for 50 s, then `--first 88800 --seeds 8 --seconds 100 --rosters coded
+user joint`. All differences use the accepted control as reference.
+At 100 s the Utwig attachment counts for control, joint and lanes were
+474 → 420 → 262 over 2,389 → 2,342 → 2,213 active seconds against coded
+VUX. Trained counts were 462 → 409 → 290 over 2,475 → 2,430 → 2,421 s.
+Against the changed opponent they were 484 → 430 → 273. Keep the
+interception finding. Output remained uncertain at +0.113
+[−0.246, +0.471] coded and +0.141 [−0.141, +0.422] trained. Survival
+went 22 → 19 and 20 → 22. Yehat changed 62 → 56 and 76 → 72
+attachments, with harm changes of −0.094 and +0.061 respectively.
+Keep the correction available for experiments. Neither tactic passed.
