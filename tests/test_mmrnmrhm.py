@@ -50,8 +50,8 @@ class MmrnmrhmTests(unittest.TestCase):
         left, right = plan.spawned_objects
         self.assertEqual(left.start_position, [951.0, 985.0])
         self.assertEqual(right.start_position, [1048.0, 985.0])
-        self.assertEqual(left.end_position, [1000.0, 436.0])
-        self.assertEqual(right.end_position, [1000.0, 436.0])
+        self.assertEqual(left.end_position, [1000.0, 420.0])
+        self.assertEqual(right.end_position, [1000.0, 420.0])
         self.assertEqual((left.current_damage, right.current_damage), (1, 1))
         self.assertFalse(hasattr(left, "volley"))
         self.assertFalse(hasattr(right, "volley"))

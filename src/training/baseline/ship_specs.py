@@ -156,6 +156,10 @@ def _ability_name(ship_name: str, action: int, form: str) -> str:
 
 def _weapon_range(ship_name: str, definition) -> float:
     if definition.range is not None:
+        if ship_name == "Chmmr" and definition.action == "A1" and definition.gun_locations:
+            # The Avatar still configures a segment from the gun. Its heading
+            # zero gun sits 74 units forward on the battle sprite.
+            return float(definition.range) + 74.0
         return float(definition.range)
     if definition.area_length is not None:
         return float(definition.area_length)

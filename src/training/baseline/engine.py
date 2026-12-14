@@ -224,7 +224,7 @@ STANDOFF_TURN_MARGIN = 0.5
 STANDOFF_ACCEL_SMOOTHING = 0.1
 STANDOFF_APPROACH_SPEED = 15.0
 SATELLITE_LASER_RANGE = float(ABILITY_DEFINITIONS["ChmmrSatelliteLaser"].range)
-CHMMR_LASER_RANGE = float(ABILITY_DEFINITIONS["ChmmrA1"].range)
+CHMMR_LASER_RANGE = weapon_spec("Chmmr", 1).range
 DRUUGE_RECOIL = (
     float(ABILITY_DEFINITIONS["DruugeA1"].recoil_increment or 0.0),
     float(ABILITY_DEFINITIONS["DruugeA1"].max_recoil or 0.0),

@@ -299,7 +299,7 @@ class StrategyTests(unittest.TestCase):
 
     def test_weapon_ranges_use_fixed_range_or_projectile_reach(self):
         self.assertEqual(weapon_spec("ZoqFotPik", 2).range, 140.0)
-        self.assertEqual(weapon_spec("Vux", 1).range, 644.0)
+        self.assertEqual(weapon_spec("Vux", 1).range, 648.0)
         spathi = weapon_spec("Spathi", 1)
         self.assertAlmostEqual(spathi.range, 120 * 10 * 0.9)
         self.assertEqual(weapon_spec("Mmrnmrhm", 1, "ywing").ability_name, "MmrnmrhmYWingA1")
@@ -2894,7 +2894,7 @@ class ChmmrSatelliteHelperTests(unittest.TestCase):
     def test_satellite_ring_lies_beyond_both_lasers_within_reach(self):
         context = _rule_context("Thraddash", enemy=_seen(0.0, 1200.0), enemy_name="Chmmr")
 
-        self.assertEqual(context.satellite_ring(1620.0), (600.0, 1876.0))
+        self.assertEqual(context.satellite_ring(1620.0), (674.0, 1876.0))
         self.assertIsNone(context.satellite_ring(300.0))
 
 

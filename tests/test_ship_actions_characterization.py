@@ -616,7 +616,7 @@ class ShipActionCharacterizationTests(unittest.TestCase):
         laser.calculate_end_position()
 
         angle = math.radians(ship.rotation)
-        origin = laser.configured_gun_position()
+        origin = ship.position
         self.assertAlmostEqual(
             laser.end_position[0], origin[0] + math.sin(angle) * laser.LASER_RANGE
         )
@@ -639,7 +639,7 @@ class ShipActionCharacterizationTests(unittest.TestCase):
         laser.calculate_end_position()
 
         angle = math.radians(ship.rotation)
-        origin = laser.configured_gun_position()
+        origin = ship.position
         self.assertAlmostEqual(
             laser.end_position[0], origin[0] + math.sin(angle) * laser.LASER_RANGE
         )

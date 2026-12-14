@@ -222,7 +222,7 @@ def apply_vux_starting_conditions(
             anchor = opponent
             mover = p
 
-            laser_range = ABILITIES_DATA.get("VuxA1", {}).get("range", 644)
+            laser_range = ABILITIES_DATA["VuxA1"]["range"]
             min_dist = laser_range * 0.75
             preferred_max_dist = laser_range * 1.2
             new_pos = None

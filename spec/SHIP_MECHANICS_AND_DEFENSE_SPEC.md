@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–3 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–4 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -419,4 +419,21 @@ charged primary attachment, release and shield-aware follow-up.
 IndependentLaunchTests and Melnorme, pilot, unit, shield and special
 object checks passed (61).
 
-Stages 4–15 are pending.
+### 4. Laser reach
+
+Adopted Arilou (100 + 9) × 4 = 436, VUX (150 + 12) × 4 = 648 and
+X-form (125 + 16) × 4 + 16 = 580. The old VUX tip was 689 and X-form
+ended at 564. Arilou now supplies the gun as its collision start. The
+gun ray intersects the ship's reach circle before any visual trimming.
+Both wing guns retain their separate starts and common tip. VUX's
+45-unit offset leaves 603. Chmmr retains 600 from its gun, 674 from
+center, now also used by pilots. Point defence stays at 400. Kept
+measured pursuit bands and the Y-wing.
+
+BeamReachTests covers axial and diagonal headings, off-axis tracking,
+wrap, drawing, a blocking planet and tiny targets four units inside
+and outside. Beam, pilot and collision rerun passed 330 tests after
+correcting the satellite ring expectation. The separate form, action
+and beam run passed 79.
+
+Stages 5–15 are pending.

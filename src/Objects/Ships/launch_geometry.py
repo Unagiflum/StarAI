@@ -4,6 +4,17 @@ from functools import lru_cache
 import math
 
 import src.const as const
+from src.toroidal import wrapped_delta
+
+
+def laser_tip(center, gun, angle, reach):
+    """Intersect the gun ray (radians clockwise from up) with the reach circle."""
+    ux, uy = math.sin(angle), -math.cos(angle)
+    dx, dy = wrapped_delta(center, gun)
+    along = dx * ux + dy * uy
+    across = dx * uy - dy * ux
+    length = math.sqrt(max(0.0, reach * reach - across * across)) - along
+    return [gun[0] + ux * length, gun[1] + uy * length]
 
 
 def _first_surface(sprites):

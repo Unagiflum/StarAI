@@ -310,7 +310,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         },
     ),
     # Pass 1 at the default perception delay, by the harm ranking: close in
-    # at full speed beyond the laser's 400 reach and, inside 200, steer 110
+    # at full speed beyond the settled band of 400 and, inside 200, steer 110
     # degrees off the bearing (a back-off band, as approach_range did); the
     # laser aims itself, so it launches keeping a teleport's 3 battery; the
     # teleport defends against hits due within 0.1 s. Against a Chmmr it
@@ -347,7 +347,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
             # +1.144 [+1.134, +1.154], P90 6.8 s against 50 s).
             **dict.fromkeys(("Slylandro", "Spathi", "Syreen", "Thraddash"), {"band": None}),
             # Recheck after the user notes: against the Zoq-Fot-Pik, which no
-            # longer lunges, a back-off band at 0.7-1 of the laser's reach.
+            # longer lunges, retain the measured 280–400 back-off band.
             "ZoqFotPik": {"band": Band(280.0, 400.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},
         },
     ),
@@ -569,7 +569,7 @@ SHIP_BEHAVIOURS: dict[str, ShipBehaviour] = {
         form_switch="mmrnmrhm_forms",
         specials=("mmrnmrhm_attack",),
         late_specials=("face_opponent",),
-        # Pass 2: a back-off band at 0.7-1 of the X-form laser's 564 reach.
+        # Pass 2: retain the measured back-off band inside the new 580 reach.
         opponents=dict.fromkeys(
             ("Androsynth", "Chenjesu", "KohrAh", "Mmrnmrhm", "Mycon"),
             {"band": Band(394.8, 564.0, approach_speed=math.inf, run_offset=110.0, back_off=True)},

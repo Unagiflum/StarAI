@@ -1,8 +1,8 @@
 from src.Objects.Ships.ability import (
     Ability,
     outward_visual_laser_start,
-    wrapped_endpoint,
 )
+from src.Objects.Ships.launch_geometry import laser_tip
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 import pygame
 import math
@@ -17,11 +17,11 @@ class ArilouA1(Ability):
         self.LASER_RANGE = definition.range
         self.configure_laser_colors(definition.colors)
         self.LASER_WIDTH = definition.stroke_width
-        self.end_position = [0, 0]
         self.calculate_end_position()
 
     def calculate_end_position(self):
         self.position = self.configured_gun_position()
+        self.start_position = self.position.copy()
         opponent = self._live_trackable_opponent()
         if opponent is not None:
             # Calculate direction to opponent
@@ -42,9 +42,7 @@ class ArilouA1(Ability):
 
         angle = direction * (2 * math.pi / const.SHIP_DIRECTIONS)
 
-        # Calculate end position using sin/cos flipped to match coordinate system
-        self.end_position[0] = self.position[0] + math.sin(angle) * self.LASER_RANGE
-        self.end_position[1] = self.position[1] - math.cos(angle) * self.LASER_RANGE
+        self.end_position = laser_tip(self.parent.position, self.position, angle, self.LASER_RANGE)
 
     def update_physics(self):
         self.position = self.configured_gun_position()
@@ -91,10 +89,7 @@ class ArilouA1(Ability):
                 )
 
             angle = direction * (2 * math.pi / const.SHIP_DIRECTIONS)
-            draw_end_position = [
-                pos[0] + math.sin(angle) * self.LASER_RANGE,
-                pos[1] - math.cos(angle) * self.LASER_RANGE,
-            ]
+            draw_end_position = laser_tip(parent_pos, pos, angle, self.LASER_RANGE)
         else:
             end_offset = wrapped_delta(self.position, self.end_position)
             draw_end_position = [pos[0] + end_offset[0], pos[1] + end_offset[1]]

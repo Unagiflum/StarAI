@@ -1,4 +1,5 @@
-from src.Objects.Ships.ability import Ability, wrapped_endpoint
+from src.Objects.Ships.ability import Ability
+from src.Objects.Ships.launch_geometry import laser_tip
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
 from src.toroidal import wrapped_delta
 import pygame
@@ -14,7 +15,6 @@ class VuxA1(Ability):
         self.configure_laser_colors(definition.colors)
         self.LASER_WIDTH = definition.stroke_width
 
-        self.end_position = [0, 0]
         self.place_self()
         self.calculate_end_position()
 
@@ -31,8 +31,7 @@ class VuxA1(Ability):
         angle_rad = math.radians(self.rotation)
         self.start_position = self.configured_gun_position()
         self.position = self.start_position.copy()
-        self.end_position[0] = self.start_position[0] + math.sin(angle_rad) * self.LASER_RANGE
-        self.end_position[1] = self.start_position[1] - math.cos(angle_rad) * self.LASER_RANGE
+        self.end_position = laser_tip(self.parent.position, self.start_position, angle_rad, self.LASER_RANGE)
 
     def update(self):
         if not self.currently_alive:
@@ -45,7 +44,6 @@ class VuxA1(Ability):
             interpolated_position,
             interpolated_sprite_index,
         )
-        from src.toroidal import wrapped_delta
 
         parent_pos = interpolated_position(self.parent, interp_t)
         visual_idx = interpolated_sprite_index(self.parent, interp_t)
@@ -74,10 +72,7 @@ class VuxA1(Ability):
                 visual_pos[1] + end_offset[1],
             ]
         else:
-            draw_end_position = [
-                visual_pos[0] + math.sin(angle_rad) * self.LASER_RANGE,
-                visual_pos[1] - math.cos(angle_rad) * self.LASER_RANGE,
-            ]
+            draw_end_position = laser_tip(parent_pos, visual_pos, angle_rad, self.LASER_RANGE)
 
         screen_start_x = int((visual_pos[0] + translation[0]) * scale_factor)
         screen_start_y = int((visual_pos[1] + translation[1]) * scale_factor)

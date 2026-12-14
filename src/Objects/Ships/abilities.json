@@ -63,7 +63,7 @@
         "omnidirectional": true,
         "file_path": "Objects/Ships/Arilou/A1/",
         "has_sprites": false,
-        "range": 400,
+        "range": 436,
         "colors": [
             [
                 255,
@@ -763,7 +763,7 @@
         "omnidirectional": true,
         "file_path": "Objects/Ships/Mmrnmrhm/A1/",
         "has_sprites": false,
-        "range": 564,
+        "range": 580,
         "colors": [
             [
                 255,
@@ -1540,7 +1540,7 @@
         "omnidirectional": true,
         "file_path": "Objects/Ships/Vux/A1/",
         "has_sprites": false,
-        "range": 644,
+        "range": 648,
         "colors": [
             [
                 0,
