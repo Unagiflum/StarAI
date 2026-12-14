@@ -22,20 +22,19 @@ import src.const as const
 from src.resources import TINY_FONT, default_assets
 from src.UI import ui
 from src.UI import defeated_ship
-from src.UI.menu_keys import FOCUS_EDGE_WIDTH, FOCUS_WIDTH, draw_focus
+from src.UI.menu_keys import FOCUS_COLOR
 
 CAPACITY = const.SHIP_COLS * const.SHIP_ROWS
-# The plate's raised edge, as wide as the HUD's other plates'. Inside it,
-# the tally's row, then the grid, its slots this far apart, as on the fleet
-# screen.
+# Keep the raised edge as wide as on the other HUD plates. The battle
+# grid has narrower separators and a thinner highlight than the menus.
 PLATE_BEVEL = 4
 TALLY_HEIGHT = 20
 TALLY_SCALE = 1.5
-SLOT_SPACING = 3
+SLOT_SPACING = 1
 SLOT_COLOR = const.SHIP_PANEL_BACKGROUND_COLOR
-# A ship keeps clear of its slot's edge by the ring's width, and a little
-# more, so the flying ship's ring sits in its slot round it.
-SHIP_INSET = FOCUS_WIDTH + FOCUS_EDGE_WIDTH
+RING_WIDTH = 2
+RING_MARGIN = 1
+SHIP_INSET = RING_WIDTH + RING_MARGIN
 TEXT_OUTLINE = (0, 0, 0)
 
 
@@ -218,6 +217,6 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
         if sprite is not None:
             surface.blit(sprite, sprite.get_rect(center=slot.center))
         if alive and ship is current:
-            ring = ship_room
+            ring = slot.inflate(-2 * RING_MARGIN, -2 * RING_MARGIN)
     if ring is not None:
-        draw_focus(surface, ring)
+        pygame.draw.rect(surface, FOCUS_COLOR, ring, RING_WIDTH)

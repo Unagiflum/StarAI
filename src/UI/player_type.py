@@ -1,6 +1,8 @@
 """Who plays a fleet (spec D12): its pictograms, the selector button that
 names the choice, and the overlay that changes it."""
 
+from io import BytesIO
+
 import pygame
 
 from src.UI import menu_keys, ui, ui_button
@@ -39,14 +41,56 @@ def player_type_label(controller) -> str:
 
 # Drawn this many times larger, then scaled down, for smooth edges.
 ICON_SUPERSAMPLE = 4
-# The robot's letter, as a share of the icon's height.
-ICON_LETTER_HEIGHT = 0.36
 _icons = {}
+
+# Flight crew pictograms on a 100 by 100 grid. The even-odd fill leaves
+# the details transparent on both the HUD and the tinted menu buttons.
+# Head, ears and neck, then the collar and the jacket with shoulder tabs.
+_HUMAN_PATH = """
+    M29 25 C28 11 35 1 50 1 S72 11 71 25
+    C78 21 77 29 74 35 Q72 39 69 38 Q66 46 61 50 V54 Q61 57 65 59
+    L50 71 35 59 Q39 57 39 54 V50 Q34 46 31 38 Q28 39 26 35 C23 29 22 21 29 25 Z
+
+    M35 64 L50 77 65 64 68 68 50 86 32 68 Z
+    M27 65 L50 93 73 65 87 72 Q96 76 96 88 V96 Q96 99 93 99 H7
+    Q4 99 4 96 V88 Q4 76 13 72 Z
+    M14 77 L26 71 29 75 16 81 Z M86 77 L74 71 71 75 84 81 Z
+"""
+
+# One robot for every AI. The visor surrounds two inward-sloping eyes.
+# The last path is the chest, which takes the pilot's letter below.
+_ROBOT_PATH = """
+    M31 12 H47.5 V10.4 A5.5 5.5 0 1 1 52.5 10.4 V12 H69
+    Q79 12 79 22 V42 Q79 52 69 52 H31 Q21 52 21 42 V22 Q21 12 31 12 Z
+    M36 20 H64 A10 10 0 0 1 64 40 H36 A10 10 0 0 1 36 20 Z
+    M35 24.5 L46 28 V30 Q46 35.5 41 35.5 Q35 35.5 35 28 Z
+    M65 24.5 L54 28 V30 Q54 35.5 59 35.5 Q65 35.5 65 28 Z
+    M43 44 H57 V48 H43 Z
+
+    M17 23 V41 H14 Q10 41 10 37 V27 Q10 23 14 23 Z
+    M83 23 V41 H86 Q90 41 90 37 V27 Q90 23 86 23 Z
+    M21 59 L16 87 H4 V78 Q4 64 21 59 Z M79 59 L84 87 H96 V78 Q96 64 79 59 Z
+    M27 57 H73 L80 94 Q81 99 75 99 H25 Q19 99 20 94 Z
+"""
+_LETTER_PATHS = {
+    "D": (
+        "M38 63 H49 Q62 63 62 76 V80 Q62 93 49 93 H38 Z "
+        "M45 69 V87 H49 Q55 87 55 80 V76 Q55 69 49 69 Z"
+    ),
+    "U": (
+        "M38 63 H45 V82 Q45 87.5 50 87.5 T55 82 V63 H62 V82 "
+        "Q62 94 50 94 T38 82 Z"
+    ),
+    "C": (
+        "M62.5 72.5 H55.5 Q55 68.4 50.4 68.4 Q44.6 68.4 44.6 77.8 "
+        "Q44.6 87.5 50.4 87.5 Q55 87.5 55.6 82.6 H62.6 Q62 94 50.4 94 "
+        "Q37.2 94 37.2 77.8 Q37.2 62 50.4 62 Q61.5 62 62.5 72.5 Z"
+    ),
+}
 
 
 def controller_icon(controller, size, color=ui.WHITE) -> pygame.Surface:
-    """A ``size``-pixel square pictogram of who plays: a person for a human,
-    a robot with its pilot's letter cut into its body for an AI."""
+    """A person for a human, or a robot with its pilot's letter cut out."""
 
     controller = normalize_controller(controller)
     size = max(1, int(size))
@@ -54,14 +98,24 @@ def controller_icon(controller, size, color=ui.WHITE) -> pygame.Surface:
     key = (controller, size, color)
     icon = _icons.get(key)
     if icon is None:
-        big = pygame.Surface(
-            (size * ICON_SUPERSAMPLE, size * ICON_SUPERSAMPLE), pygame.SRCALPHA
-        )
         if controller == CONTROLLER_HUMAN:
-            _paint_person(big, color)
+            path = _HUMAN_PATH
         else:
-            _paint_robot(big, color, CONTROLLER_LETTERS[controller])
+            path = _ROBOT_PATH + _LETTER_PATHS[CONTROLLER_LETTERS[controller]]
+        # Give the SVG exact dimensions so the rasterizer doesn't round
+        # the picker icon up from 216 to 217 pixels before downscaling.
+        side = size * ICON_SUPERSAMPLE
+        svg = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{side}" height="{side}" '
+            'viewBox="0 0 100 100">'
+            f'<path fill-rule="evenodd" d="{path}"/></svg>'
+        )
+        big = pygame.image.load(BytesIO(svg.encode("ascii")), "player.svg")
         icon = pygame.transform.smoothscale(big, (size, size))
+        # The vector supplies coverage. Tint every pixel equally so the
+        # edges stay bright against the player's colour.
+        icon.fill(ui.WHITE, special_flags=pygame.BLEND_RGB_MAX)
+        icon.fill(color, special_flags=pygame.BLEND_RGBA_MULT)
         _icons[key] = icon
     return icon
 
@@ -72,82 +126,6 @@ def draw_controller_icon(surface, rect, controller, color=ui.WHITE) -> None:
     rect = pygame.Rect(rect)
     icon = controller_icon(controller, min(rect.width, rect.height), color)
     surface.blit(icon, icon.get_rect(center=rect.center))
-
-
-def _box(side, left, top, right, bottom) -> pygame.Rect:
-    """A rect given in shares of a ``side``-pixel square."""
-
-    x, y = round(left * side), round(top * side)
-    return pygame.Rect(x, y, round(right * side) - x, round(bottom * side) - y)
-
-
-def _paint_person(surface, color) -> None:
-    # A head on a neck, and a torso as wide as the robot's body: shoulders
-    # rounded over the top, straight sides, and a flat bottom with slightly
-    # rounded corners.
-    side = surface.get_width()
-    pygame.draw.circle(surface, color, (side / 2, 0.215 * side), 0.2 * side)
-    pygame.draw.rect(surface, color, _box(side, 0.405, 0.38, 0.595, 0.56))
-    pygame.draw.ellipse(surface, color, _box(side, 0.07, 0.51, 0.93, 0.87))
-    pygame.draw.rect(
-        surface,
-        color,
-        _box(side, 0.07, 0.69, 0.93, 1.0),
-        border_bottom_left_radius=round(0.06 * side),
-        border_bottom_right_radius=round(0.06 * side),
-    )
-
-
-def _paint_robot(surface, color, letter) -> None:
-    side = surface.get_width()
-    clear = (0, 0, 0, 0)
-    # Antenna, a square head with ear bolts, a neck, and a body as wide as
-    # the person's shoulders.
-    pygame.draw.circle(surface, color, (side / 2, 0.04 * side), 0.04 * side)
-    pygame.draw.rect(surface, color, _box(side, 0.475, 0.05, 0.525, 0.10))
-    pygame.draw.rect(
-        surface,
-        color,
-        _box(side, 0.29, 0.09, 0.71, 0.48),
-        border_radius=round(0.035 * side),
-    )
-    for left in (0.23, 0.71):
-        pygame.draw.rect(surface, color, _box(side, left, 0.22, left + 0.06, 0.35))
-    pygame.draw.rect(surface, color, _box(side, 0.43, 0.47, 0.57, 0.52))
-    pygame.draw.rect(
-        surface,
-        color,
-        _box(side, 0.07, 0.51, 1 - 0.07, 1.0),
-        border_radius=round(0.06 * side),
-    )
-    # Eyes, mouth and the letter are cut out, so the background shows
-    # through.
-    for left in (0.36, 0.55):
-        pygame.draw.rect(surface, clear, _box(side, left, 0.19, left + 0.09, 0.29))
-    pygame.draw.rect(surface, clear, _box(side, 0.39, 0.36, 0.61, 0.40))
-    glyph = _letter_glyph(letter, ICON_LETTER_HEIGHT * side)
-    cut = pygame.mask.from_surface(glyph).to_surface(
-        setcolor=(255, 255, 255, 0), unsetcolor=(255, 255, 255, 255)
-    )
-    bounds = glyph.get_bounding_rect()
-    centre = (side / 2, 0.755 * side)
-    surface.blit(
-        cut,
-        (round(centre[0] - bounds.centerx), round(centre[1] - bounds.centery)),
-        special_flags=pygame.BLEND_RGBA_MULT,
-    )
-
-
-def _letter_glyph(letter, height) -> pygame.Surface:
-    """``letter`` in the bundled bold font, its glyph ``height`` pixels tall."""
-
-    size = max(1, round(height / 0.73))
-    glyph = ui.monospace_font(size, bold=True).render(letter, True, ui.WHITE)
-    painted = glyph.get_bounding_rect().height
-    if painted and painted != round(height):
-        size = max(1, round(size * height / painted))
-        glyph = ui.monospace_font(size, bold=True).render(letter, True, ui.WHITE)
-    return glyph
 
 
 # ------------------------------------------------------------ selector button

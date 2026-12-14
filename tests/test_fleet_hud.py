@@ -14,7 +14,7 @@ import src.const as const
 from src.Battle import fleet_hud
 from src.UI import defeated_ship
 from src.Battle.battle_draw import HUD_PANEL_BEVEL, hud_panel_rect, hud_panel_fill
-from src.UI.menu_keys import FOCUS_COLOR, FOCUS_EDGE_WIDTH
+from src.UI.menu_keys import FOCUS_COLOR
 
 
 def ship(name="Orz", slot=None, alive=True, cost=23):
@@ -78,8 +78,9 @@ class FleetPlateLayoutTests(unittest.TestCase):
             self.assertGreaterEqual(slot.top, tally.bottom)
             for other in slots[index + 1 :]:
                 self.assertFalse(slot.colliderect(other))
-        # Big enough to make out a ship.
-        self.assertGreaterEqual(slots[0].width, 32)
+        self.assertEqual(slots[1].left - slots[0].right, 1)
+        self.assertEqual(slots[const.SHIP_COLS].top - slots[0].bottom, 1)
+        self.assertEqual(slots[0].width - 2 * fleet_hud.SHIP_INSET, 29)
 
     def test_no_room_no_plate(self):
         self.assertIsNone(fleet_hud.plate_rect(SIDEBAR, SIDEBAR.bottom))
@@ -108,11 +109,12 @@ class FleetPlateDrawingTests(unittest.TestCase):
         self.assertTrue(colour_in(surface, slots[3], ring_colour))
         self.assertFalse(colour_in(surface, slots[0], ring_colour))
         self.assertEqual(surface.get_at(slots[10].topleft)[:3], (128, 32, 32))
-        self.assertTrue(colour_in(surface, slots[10], defeated_ship.OUTLINE))
         self.assertFalse(colour_in(surface, slots[10], (255, 255, 255)))
         # Check the sprite before the tinted background shows through its edges.
         size = slots[10].width - 2 * fleet_hud.SHIP_INSET
         sprite = fleet_hud.ship_sprite(dead.name, size, defeated=True)
+        self.assertTrue(colour_in(sprite, sprite.get_rect(), defeated_ship.OUTLINE))
+        self.assertTrue(slots[10].contains(sprite.get_rect(center=slots[10].center)))
         pixels = pygame.image.tobytes(sprite, "RGB")
         self.assertEqual(pixels[0::3], pixels[1::3])
         self.assertEqual(pixels[1::3], pixels[2::3])
@@ -125,8 +127,11 @@ class FleetPlateDrawingTests(unittest.TestCase):
         surface, slots = draw([flying], flying)
         neighbour = slots[9]
         self.assertFalse(colour_in(surface, neighbour, FOCUS_COLOR))
-        edge = slots[8].left + FOCUS_EDGE_WIDTH
-        self.assertEqual(surface.get_at((edge, slots[8].centery))[:3], FOCUS_COLOR)
+        slot = slots[8]
+        for x, step in ((slot.left, 1), (slot.right - 1, -1)):
+            edge = [surface.get_at((x + i * step, slot.centery))[:3] for i in range(4)]
+            self.assertEqual(edge[:3], [fleet_hud.SLOT_COLOR, FOCUS_COLOR, FOCUS_COLOR])
+            self.assertNotEqual(edge[3], FOCUS_COLOR)
 
     def test_the_ring_is_yellow_not_the_players_colour(self):
         flying = ship("Orz", slot=0)
@@ -152,7 +157,8 @@ class FleetPlateDrawingTests(unittest.TestCase):
         fill = hud_panel_fill(1)
         fleet_hud.draw_fleet_plate(surface, rect, [], None, fill)
         gap = fleet_hud.slot_rects(rect)[0]
-        self.assertEqual(surface.get_at((gap.right + 1, gap.centery))[:3], fill)
+        self.assertEqual(surface.get_at((gap.right, gap.centery))[:3], fill)
+        self.assertEqual(surface.get_at((gap.right + 1, gap.centery))[:3], fleet_hud.SLOT_COLOR)
 
 
 if __name__ == "__main__":

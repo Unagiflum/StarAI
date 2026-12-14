@@ -1,4 +1,5 @@
 import math
+from functools import lru_cache
 
 import pygame
 import pygame.gfxdraw
@@ -9,6 +10,7 @@ import src.const as const
 SPECIAL_INDICATOR_BORDER_COLOR = (0, 0, 0)
 SPECIAL_INDICATOR_NEGATIVE_COLOR = (0, 0, 0)
 SPECIAL_INDICATOR_SEGMENTS = 128
+INDICATOR_SCALE = 4
 SPECIAL_INDICATOR_RING_WIDTH = 5
 SPECIAL_INDICATOR_HEART_COLOR = (255, 0, 0)
 SPECIAL_INDICATOR_BATTERY_COLOR = const.HUD_ENERGY_COLOR
@@ -24,7 +26,14 @@ def _draw_indicator_fraction(surface, center, radius, fraction, color):
         pygame.gfxdraw.aacircle(surface, center, center, radius, color)
         return
 
-    # Keep completed arc vertices fixed as the endpoint advances.
+    points = _sector_points(center, radius, fraction)
+    if len(points) >= 3:
+        pygame.gfxdraw.filled_polygon(surface, points, color)
+        pygame.gfxdraw.aapolygon(surface, points, color)
+
+
+def _sector_points(center, radius, fraction):
+    """Keep completed arc vertices fixed as the endpoint advances."""
     step_position = SPECIAL_INDICATOR_SEGMENTS * fraction
     whole_steps = math.floor(step_position)
     points = [(center, center)]
@@ -46,101 +55,24 @@ def _draw_indicator_fraction(surface, center, radius, fraction, color):
         if end_point != points[-1]:
             points.append(end_point)
 
-    if len(points) < 3:
-        return
-
-    pygame.gfxdraw.filled_polygon(surface, points, color)
-    pygame.gfxdraw.aapolygon(surface, points, color)
-
-
-def _draw_indicator_ring_fraction(
-    surface,
-    center,
-    outer_radius,
-    inner_radius,
-    fraction,
-    color,
-):
-    """Draw a clockwise annular slice starting at twelve o'clock."""
-    fraction = max(0.0, min(1.0, fraction))
-    if fraction <= 0.0:
-        return
-    if fraction >= 1.0:
-        pygame.gfxdraw.filled_circle(
-            surface,
-            center,
-            center,
-            outer_radius,
-            color,
-        )
-        pygame.gfxdraw.aacircle(
-            surface,
-            center,
-            center,
-            outer_radius,
-            color,
-        )
-        return
-
-    step_position = SPECIAL_INDICATOR_SEGMENTS * fraction
-    whole_steps = math.floor(step_position)
-    angles = [
-        -math.pi / 2 + math.tau * index / SPECIAL_INDICATOR_SEGMENTS
-        for index in range(whole_steps + 1)
-    ]
-    if not math.isclose(step_position, whole_steps, abs_tol=1e-12):
-        angles.append(-math.pi / 2 + math.tau * fraction)
-
-    outer_points = [
-        (
-            round(center + outer_radius * math.cos(angle)),
-            round(center + outer_radius * math.sin(angle)),
-        )
-        for angle in angles
-    ]
-    inner_points = [
-        (
-            round(center + inner_radius * math.cos(angle)),
-            round(center + inner_radius * math.sin(angle)),
-        )
-        for angle in reversed(angles)
-    ]
-    points = []
-    for point in outer_points + inner_points:
-        if not points or point != points[-1]:
-            points.append(point)
-    if len(points) < 3:
-        return
-
-    pygame.gfxdraw.filled_polygon(surface, points, color)
-    pygame.gfxdraw.aapolygon(surface, points, color)
+    return points
 
 
 def _draw_indicator_x(surface, center, inner_radius, color):
-    inset = max(2, inner_radius // 3)
-    extent = inner_radius - inset
-    width = max(2, inner_radius // 4)
-    pygame.draw.line(
-        surface,
-        color,
-        (center - extent, center - extent),
-        (center + extent, center + extent),
-        width,
-    )
-    pygame.draw.line(
-        surface,
-        color,
-        (center + extent, center - extent),
-        (center - extent, center + extent),
-        width,
-    )
+    # A diagonal pygame line's width is measured horizontally. Leave a
+    # little black between the tips of the X and the inside of the ring.
+    extent = round(inner_radius * 0.55)
+    width = round(2 * INDICATOR_SCALE * math.sqrt(2))
+    low, high = center - extent, center + extent - 1
+    pygame.draw.line(surface, color, (low, low), (high, high), width)
+    pygame.draw.line(surface, color, (low, high), (high, low), width)
 
 
 def _draw_indicator_heart(surface, center, inner_radius):
-    scale = max(1.0, inner_radius / 11)
+    scale = inner_radius / 24
     points = []
-    for index in range(32):
-        angle = math.tau * index / 32
+    for index in range(SPECIAL_INDICATOR_SEGMENTS):
+        angle = math.tau * index / SPECIAL_INDICATOR_SEGMENTS
         x = 16 * math.sin(angle) ** 3
         y = (
             13 * math.cos(angle)
@@ -150,20 +82,11 @@ def _draw_indicator_heart(surface, center, inner_radius):
         )
         points.append(
             (
-                round(center + x * 0.48 * scale),
-                round(center - y * 0.48 * scale),
+                round(center - 0.5 + x * scale),
+                round(center - 0.5 - y * scale),
             )
         )
-    pygame.gfxdraw.filled_polygon(
-        surface,
-        points,
-        SPECIAL_INDICATOR_HEART_COLOR,
-    )
-    pygame.gfxdraw.aapolygon(
-        surface,
-        points,
-        SPECIAL_INDICATOR_HEART_COLOR,
-    )
+    pygame.draw.polygon(surface, SPECIAL_INDICATOR_HEART_COLOR, points)
 
 
 def _draw_indicator_battery(surface, center, inner_radius):
@@ -188,62 +111,37 @@ def _draw_indicator_battery(surface, center, inner_radius):
             )
 
 
-def _draw_ring_indicator(screen, ship, center, radius, color, style):
-    outer_radius = radius - 1
-    ring_width = min(
-        SPECIAL_INDICATOR_RING_WIDTH,
-        max(2, outer_radius - 2),
-    )
-    inner_radius = outer_radius - ring_width
-    negative_color = getattr(
-        ship,
-        "hud_indicator_negative_color",
-        SPECIAL_INDICATOR_NEGATIVE_COLOR,
-    )
-    pygame.gfxdraw.filled_circle(
-        screen,
-        center,
-        center,
-        outer_radius,
-        negative_color,
-    )
-    pygame.gfxdraw.aacircle(
-        screen,
-        center,
-        center,
-        outer_radius,
-        negative_color,
-    )
-    fraction = getattr(ship, "hud_indicator_fraction", 1.0)
-    _draw_indicator_ring_fraction(
-        screen,
-        center,
-        outer_radius,
-        inner_radius,
-        fraction,
-        color,
-    )
-    pygame.gfxdraw.filled_circle(
-        screen,
-        center,
-        center,
-        inner_radius,
-        SPECIAL_INDICATOR_NEGATIVE_COLOR,
-    )
-    pygame.gfxdraw.aacircle(
-        screen,
-        center,
-        center,
-        inner_radius,
-        SPECIAL_INDICATOR_NEGATIVE_COLOR,
-    )
+@lru_cache(maxsize=256)
+def _ring_indicator(size, style, color, negative_color, fraction):
+    """Cache final-size lights, including the Umgah's changing charge."""
+    side = size * INDICATOR_SCALE
+    center = side // 2
+    origin = (center, center)
+    light = pygame.Surface((side, side), pygame.SRCALPHA)
+    border = INDICATOR_SCALE
+    ring_width = SPECIAL_INDICATOR_RING_WIDTH * INDICATOR_SCALE
+    inner_radius = max(INDICATOR_SCALE, center - border - ring_width)
 
+    pygame.draw.circle(light, color if fraction >= 1 else negative_color, origin, center)
+    if 0 < fraction < 1:
+        # On the even-sized surface the disk is centred between pixels.
+        # Extend the opaque sector under the outline, then let the
+        # downscale blend its edge with the rest of the ring.
+        points = _sector_points(center - 0.5, center - border // 2, fraction)
+        if len(points) >= 3:
+            pygame.draw.polygon(light, color, points)
+    pygame.draw.circle(light, SPECIAL_INDICATOR_BORDER_COLOR, origin, center, border)
+    pygame.draw.circle(light, SPECIAL_INDICATOR_NEGATIVE_COLOR, origin, inner_radius)
     if style == "x":
-        _draw_indicator_x(screen, center, inner_radius, color)
+        _draw_indicator_x(light, center, inner_radius, color)
     elif style == "heart":
-        _draw_indicator_heart(screen, center, inner_radius)
-    elif style == "battery":
-        _draw_indicator_battery(screen, center, inner_radius)
+        _draw_indicator_heart(light, center, inner_radius)
+
+    icon = pygame.transform.smoothscale(light, (size, size))
+    if style == "battery":
+        # Keep the four rectangular dashes aligned to the pixel grid.
+        _draw_indicator_battery(icon, size // 2, inner_radius // INDICATOR_SCALE)
+    return icon
 
 
 def draw_special_indicator(screen, ship):
@@ -252,6 +150,17 @@ def draw_special_indicator(screen, ship):
     size = getattr(ship, "hud_indicator_size", None)
     gap = getattr(ship, "hud_indicator_gap", None)
     if color is None or size is None or gap is None:
+        return
+
+    style = getattr(ship, "hud_indicator_style", None)
+    if style in {"x", "heart", "battery"}:
+        negative = getattr(
+            ship, "hud_indicator_negative_color", SPECIAL_INDICATOR_NEGATIVE_COLOR
+        )
+        # The Shofixti changes colour, with a full ring at every stage.
+        fraction = 1.0 if style == "x" else getattr(ship, "hud_indicator_fraction", 1.0)
+        icon = _ring_indicator(size, style, tuple(color), tuple(negative), fraction)
+        screen.blit(icon, (gap, gap))
         return
 
     radius = size // 2
@@ -270,11 +179,6 @@ def draw_special_indicator(screen, ship):
         radius,
         SPECIAL_INDICATOR_BORDER_COLOR,
     )
-    style = getattr(ship, "hud_indicator_style", None)
-    if style in {"x", "heart", "battery"}:
-        _draw_ring_indicator(screen, ship, center, radius, color, style)
-        return
-
     inner_radius = radius - 1
     fraction = getattr(ship, "hud_indicator_fraction", None)
     if fraction is None:

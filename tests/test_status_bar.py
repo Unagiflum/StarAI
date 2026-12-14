@@ -243,23 +243,40 @@ class SpecialIndicatorTests(unittest.TestCase):
         self.assertEqual(panel.get_at((9, 14))[:3], (0, 255, 0))
         self.assertEqual(panel.get_at((2, 9))[:3], (0, 0, 0))
 
+    def test_rings_blend_into_the_panel_but_keep_a_black_outline(self):
+        for style in ("x", "battery", "heart"):
+            with self.subTest(style=style):
+                panel = pygame.Surface((41, 41), pygame.SRCALPHA)
+                ship = SimpleNamespace(
+                    hud_indicator_color=(0, 255, 0),
+                    hud_indicator_style=style,
+                    hud_indicator_size=35,
+                    hud_indicator_gap=3,
+                )
+                draw_special_indicator(panel, ship)
+                self.assertEqual(panel.get_bounding_rect(), pygame.Rect(3, 3, 35, 35))
+                self.assertEqual(panel.get_at((20, 3)), (0, 0, 0, 255))
+                self.assertTrue(any(0 < panel.get_at((x, 3)).a < 255 for x in range(20)))
+                self.assertTrue(any(0 < panel.get_at((x, 4)).g < 255 for x in range(20)))
+
     def test_shofixti_style_draws_colored_ring_and_x_in_black_center(self):
         panel = pygame.Surface((44, 44))
         panel.fill((12, 34, 56))
         ship = SimpleNamespace(
-            hud_indicator_color=(255, 255, 0),
             hud_indicator_style="x",
             hud_indicator_size=35,
             hud_indicator_gap=3,
         )
 
-        draw_special_indicator(panel, ship)
-
-        self.assertEqual(panel.get_at((20, 3))[:3], (0, 0, 0))
-        self.assertEqual(panel.get_at((20, 4))[:3], (255, 255, 0))
-        self.assertEqual(panel.get_at((20, 13))[:3], (0, 0, 0))
-        self.assertEqual(panel.get_at((20, 20))[:3], (255, 255, 0))
-        self.assertEqual(panel.get_at((2, 20))[:3], (12, 34, 56))
+        for color in ((0, 255, 0), (255, 255, 0), (255, 0, 0)):
+            ship.hud_indicator_color = color
+            draw_special_indicator(panel, ship)
+            for point in ((20, 4), (34, 20), (20, 36), (6, 20), (20, 20)):
+                self.assertEqual(panel.get_at(point)[:3], color)
+            self.assertEqual(panel.get_at((20, 13))[:3], (0, 0, 0))
+            self.assertEqual(panel.get_at((2, 20))[:3], (12, 34, 56))
+            diagonal = [panel.get_at((x, 16))[:3] for x in range(13, 20)]
+            self.assertTrue(any(0 < max(pixel) < 255 for pixel in diagonal))
 
     def test_pkunk_style_draws_fractional_ring_around_red_heart(self):
         panel = pygame.Surface((44, 44))
@@ -274,11 +291,16 @@ class SpecialIndicatorTests(unittest.TestCase):
 
         draw_special_indicator(panel, ship)
 
-        self.assertEqual(panel.get_at((20, 4))[:3], (0, 255, 0))
-        self.assertEqual(panel.get_at((34, 20))[:3], (0, 255, 0))
+        # The start and end of the arc now cut through the middle of a pixel.
+        self.assertTrue(0 < panel.get_at((20, 4)).g < 255)
+        self.assertEqual(panel.get_at((21, 4))[:3], (0, 255, 0))
+        self.assertEqual(panel.get_at((34, 19))[:3], (0, 255, 0))
+        self.assertTrue(0 < panel.get_at((34, 20)).g < 255)
+        self.assertEqual(panel.get_at((34, 21))[:3], (0, 0, 0))
         self.assertEqual(panel.get_at((20, 36))[:3], (0, 0, 0))
         self.assertEqual(panel.get_at((20, 20))[:3], (255, 0, 0))
         self.assertEqual(panel.get_at((20, 13))[:3], (0, 0, 0))
+        self.assertTrue(any(0 < panel.get_at((x, 16)).r < 255 for x in range(12, 29)))
 
     def test_umgah_style_draws_two_color_ring_and_four_battery_dashes(self):
         panel = pygame.Surface((44, 44))
@@ -294,13 +316,35 @@ class SpecialIndicatorTests(unittest.TestCase):
 
         draw_special_indicator(panel, ship)
 
-        self.assertEqual(panel.get_at((20, 4))[:3], (255, 0, 0))
-        self.assertEqual(panel.get_at((20, 36))[:3], (255, 0, 0))
+        for y in (4, 36):
+            self.assertEqual(panel.get_at((19, y))[:3], (0, 255, 0))
+            edge = panel.get_at((20, y))
+            self.assertTrue(0 < edge.r < 255 and 0 < edge.g < 255)
+            self.assertEqual(panel.get_at((21, y))[:3], (255, 0, 0))
         self.assertEqual(panel.get_at((6, 20))[:3], (0, 255, 0))
         self.assertEqual(panel.get_at((34, 20))[:3], (255, 0, 0))
         for point in ((15, 16), (22, 16), (15, 22), (22, 22)):
             self.assertEqual(panel.get_at(point)[:3], (255, 0, 0))
         self.assertEqual(panel.get_at((20, 20))[:3], (0, 0, 0))
+
+    def test_moving_arc_never_exposes_the_panel_or_crosses_the_rim(self):
+        ship = SimpleNamespace(
+            hud_indicator_color=(255, 0, 0),
+            hud_indicator_negative_color=(0, 255, 0),
+            hud_indicator_style="battery",
+            hud_indicator_size=35,
+            hud_indicator_gap=3,
+        )
+        panel = pygame.Surface((41, 41), pygame.SRCALPHA)
+        for fraction in (0, 0.1, 0.35, 0.61, 0.97, 1):
+            panel.fill((0, 0, 0, 0))
+            ship.hud_indicator_fraction = fraction
+            draw_special_indicator(panel, ship)
+            alpha = pygame.image.tobytes(panel, "RGBA")[3::4]
+            if fraction == 0:
+                silhouette = alpha
+            else:
+                self.assertEqual(alpha, silhouette, fraction)
 
     def test_omits_light_for_ships_without_an_indicator(self):
         screen = mock.Mock()

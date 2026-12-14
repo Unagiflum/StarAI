@@ -252,3 +252,30 @@ the matchup rows against them, and exercised the picker for each of the
 25 possible survivors on both sides. With one of each ship on both sides
 the median time for both opening picks over 100 runs was 3.25 ms on this
 machine, excluding the menu delay. No packaging checks were run.
+
+## Battle HUD, 2026-12-14
+
+The three 35 px ship indicators now render at four times their display
+size and scale down with a one-pixel black rim. The Shofixti's full ring
+and X change colour together at each A2 stage. Only Umgah's energy wait
+and Pkunk's rebirth chance draw partial rings. The heart scales with its
+ring, while the battery dashes stay on whole pixels. The survivor panel
+shares the same Shofixti and Pkunk indicators.
+
+The battle fleet grid keeps its 4 px outer bevel and 7 by 7 layout.
+Reducing the inner gaps to 1 px and the yellow highlight to 2 px gives
+ships 29 px on their longer side, up from 25 px. A 1 px dark margin
+still separates the highlight from neighbouring slots. The menu focus
+and fleet picker spacing are unchanged.
+
+Battle, the fleet selector and the player picker share the Flight crew
+pictograms. The human has visible ears and a filled neck with a gap
+above the suit collar. The robot has inward-sloping eyes. Only the
+letter cut out of its chest changes between Default, User and Coded.
+Pygame renders the vector paths once per size, colour and controller.
+
+Checked headless renders on both player colours. All 151 Umgah charge
+states keep the same silhouette and black rim. All 25 living sprites and
+their outlined defeated versions fit their slots. Verified identical
+robot pixels outside the letter at 34, 42 and 54 px.
+All 1,993 source tests passed with dummy SDL video and audio.

@@ -157,43 +157,53 @@ class ControllerIconTests(unittest.TestCase):
         pixels = [pygame.image.tobytes(icon, "RGBA") for icon in icons]
         self.assertEqual(len(set(pixels)), len(pixels))
 
-    def test_the_letter_is_cut_out_of_the_robots_body(self):
-        size = 80
-        icon = controller_icon("coded", size)
-        body = pygame.Rect(int(0.12 * size), int(0.55 * size), int(0.76 * size), int(0.4 * size))
-        clear = sum(
-            icon.get_at((x, y)).a < 128
-            for x in range(body.left, body.right)
-            for y in range(body.top, body.bottom)
-        )
-        self.assertGreater(clear, 0)
-        # Outside the letter the body is solid.
-        self.assertEqual(icon.get_at((int(0.1 * size), int(0.9 * size))).a, 255)
+    def test_only_the_chest_letter_changes_between_ais(self):
+        for size in (34, 42, 54):  # HUD, selector button and picker
+            with self.subTest(size=size):
+                robots = [controller_icon(c, size).copy() for c in ("default", "user", "coded")]
+                letters = pygame.Rect(0, 0, round(0.32 * size), round(0.36 * size))
+                letters.center = (size // 2, round(0.78 * size))
+                self.assertEqual(
+                    len({pygame.image.tobytes(r.subsurface(letters), "RGBA") for r in robots}),
+                    3,
+                )
+                for robot in robots:
+                    robot.fill((0, 0, 0, 0), letters)
+                self.assertEqual(len({pygame.image.tobytes(r, "RGBA") for r in robots}), 1)
 
-    def test_the_person_has_a_neck_and_stands_flat_like_the_robot(self):
-        size = 100
-        person = controller_icon("human", size)
-        robot = controller_icon("default", size)
+    def test_robot_has_sloping_eyes_and_a_letter_cut_out_of_its_chest(self):
+        robot = controller_icon("coded", 100)
+        for outer, inner in ((36, 44), (63, 55)):
+            self.assertGreater(robot.get_at((outer, 26)).a, 128)
+            self.assertLess(robot.get_at((inner, 26)).a, 128)
+            self.assertEqual(robot.get_at((inner, 31)).a, 255)
+        # The left stroke of C is clear, with solid chest on both sides.
+        self.assertEqual(robot.get_at((32, 78)).a, 255)
+        self.assertEqual(robot.get_at((41, 78)).a, 0)
+        self.assertEqual(robot.get_at((50, 78)).a, 255)
 
-        def width(icon, y):
-            return sum(icon.get_at((x, y)).a >= 128 for x in range(size))
+    def test_human_has_ears_and_a_filled_neck_separated_from_the_suit(self):
+        person = controller_icon("human", 100)
 
-        head, neck, chest = width(person, 22), width(person, 46), width(person, 80)
+        def width(y):
+            return sum(person.get_at((x, y)).a >= 128 for x in range(100))
+
+        head, ears, neck = width(22), width(30), width(52)
+        self.assertGreater(ears, head)
         self.assertLess(neck, head)
-        self.assertGreater(neck, 0.15 * size)
-        self.assertLess(neck, 0.25 * size)
-        self.assertGreater(chest, 0.8 * size)
-        # A flat bottom as wide as the robot's, its corners a little round.
-        bottom = size - 1
-        self.assertGreater(width(person, bottom), 0.75 * size)
-        self.assertLessEqual(abs(width(person, bottom) - width(robot, bottom)), 1)
-        self.assertLess(person.get_at((int(0.07 * size), bottom)).a, 128)
-        self.assertEqual(person.get_at((int(0.15 * size), bottom)).a, 255)
+        self.assertTrue(15 < neck < 25)
+        for x in (26, 73):
+            self.assertEqual(person.get_at((x, 30)).a, 255)
+            self.assertEqual(person.get_at((x, 42)).a, 0)
+        self.assertTrue(all(person.get_at((50, y)).a == 255 for y in range(40, 70)))
+        self.assertEqual(person.get_at((50, 74)).a, 0)
+        self.assertEqual(person.get_at((50, 81)).a, 255)
+        self.assertGreater(width(97), 80)
 
     def test_icons_take_the_ink_colour(self):
-        icon = controller_icon("human", 40, ui.GREY)
-
-        self.assertEqual(icon.get_at((20, 30))[:3], ui.GREY)
+        for size in (34, 42, 54):
+            icon = controller_icon("human", size, ui.GREY)
+            self.assertEqual(icon.get_at((size // 2, size // 4)), (*ui.GREY, 255))
 
 
 if __name__ == "__main__":
