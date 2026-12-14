@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–8 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–9 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -485,4 +485,17 @@ A bent bolt ends closer and contact still cuts it short. Retained the
 seed 278, rendering, collision, damage, cooldown and pilot checks
 passed in the focused run (311).
 
-Stages 9–15 are pending.
+### 9. Chmmr tractor
+
+Adopted the chmmr.c pull point 600 / 3 + 18 × 4 = 272 along the
+heading. The old pull toward the gun at 74 moved an intervening ship
+in the opposite direction. Impulse and silhouettes now use the same
+wrapped target-to-point direction. Coincidence produces neither.
+Visibility, inertia, the first-update impulse of 12 / mass and the
+primary remain intact. The pilot checks for an inward component
+before pulling a nearby escaping ship. A lateral Spathi received its
+impulse on the next movement and its one-tick escape projection
+matched within 0.001. Focused tractor, beam and pilot checks passed
+(50), including rotated and wrapped cases.
+
+Stages 10–15 are pending.

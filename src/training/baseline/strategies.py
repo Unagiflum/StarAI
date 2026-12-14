@@ -51,6 +51,7 @@ from src.training.baseline.ship_specs import (
     weapon_spec,
 )
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
+from src.Objects.Ships.launch_geometry import CHMMR_TRACTOR_OFFSET
 
 # Collision windows from the specification, in seconds. The engine adds one
 # action span to each so a reaction is never a decision late. The Arilou's
@@ -510,7 +511,10 @@ def _chmmr_tractor_helps(ctx: BaselineContext) -> bool:
     ):
         return False
     if ctx.distance <= ctx.weapon(1).range + CHMMR_TRACTOR_ESCAPE_MARGIN:
-        return enemy.closing_speed < 0.0
+        # A receding target between the muzzle and the pull point can be
+        # pushed farther away. Check the pull's inward radial component.
+        inward = enemy.distance**2 - CHMMR_TRACTOR_OFFSET * enemy.forward
+        return enemy.closing_speed < 0.0 and inward > 0.0
     if ctx.enemy_name == "Thraddash" and ctx.enemy_block.battery < 5:
         # Start pulling earlier when it can only sustain a short burn.
         return ctx.distance < 2000

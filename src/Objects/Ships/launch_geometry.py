@@ -6,6 +6,23 @@ import math
 import src.const as const
 from src.toroidal import wrapped_delta
 
+# chmmr.c uses one third of the 600-unit beam plus 18 display units.
+CHMMR_TRACTOR_OFFSET = 600 / 3 + 18 * 4
+
+
+def tractor_direction(center, rotation, target):
+    """Unit vector from the target to the Chmmr pull point, or None there."""
+    ux, uy = direction_vector(rotation)
+    point = (
+        (center[0] + ux * CHMMR_TRACTOR_OFFSET) % const.ARENA_SIZE,
+        (center[1] + uy * CHMMR_TRACTOR_OFFSET) % const.ARENA_SIZE,
+    )
+    dx, dy = wrapped_delta(target, point)
+    distance = math.hypot(dx, dy)
+    if distance < 1e-9:
+        return None
+    return dx / distance, dy / distance
+
 
 def laser_tip(center, gun, angle, reach):
     """Intersect the gun ray (radians clockwise from up) with the reach circle."""

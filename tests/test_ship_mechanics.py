@@ -27,6 +27,25 @@ def stationary_path(frames):
     )[0]
 
 
+class TractorObservationTests(unittest.TestCase):
+    def test_spathi_escape_uses_motion_after_pulse(self):
+        sim = _duel("Spathi", "Chmmr")
+        ship = sim.player1
+        sim.player2.position = [3000, 2000]
+        sim.step(actions={2: _A2})
+        self.assertEqual(ship.velocity, [0, 0])
+        idle = TrainingAction.from_mask(0)
+        sim.step(actions={2: idle})
+        scale = 12 / ship.mass / math.hypot(1000, 272)
+        ctx = BaselineContext(ship_name="Spathi", view=ObservationView(_observation(sim)), memory=BaselineMemory())
+        self.assertAlmostEqual(ctx.me.velocity_forward, 272 * scale, places=5)
+        self.assertAlmostEqual(ctx.me.velocity_right, 1000 * scale, places=5)
+        predicted = ctx.closing_reach("spathi_chmmr", 1 / const.FPS)
+        sim.step(actions={2: idle})
+        actual = ObservationView(_observation(sim)).enemy.distance
+        self.assertAlmostEqual(predicted, actual, delta=0.001)
+
+
 class UmgahRunTests(unittest.TestCase):
     def duel(self, gap=2000):
         sim = _duel("Umgah", "Supox", gap=gap)

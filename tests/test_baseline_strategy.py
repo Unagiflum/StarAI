@@ -3665,6 +3665,10 @@ class ChmmrTractorTests(unittest.TestCase):
     def test_holds_a_close_opponent_getting_away_but_not_one_closing(self):
         self.assertTrue(self._tractor(_seen(0.0, 400.0, closing=-10.0)))
         self.assertFalse(self._tractor(_seen(0.0, 400.0, closing=10.0)))
+        # Inside the focal point the same pulse would accelerate its escape.
+        self.assertFalse(self._tractor(_seen(0.0, 150.0, closing=-10.0)))
+        self.assertFalse(self._tractor(_seen(0.0, 272.0, closing=-10.0)))
+        self.assertTrue(self._tractor(_seen(90.0, 150.0, closing=-10.0)))
 
     def test_no_pull_on_ships_it_cannot_hold_or_see_or_without_battery(self):
         mid = _seen(0.0, 1000.0)

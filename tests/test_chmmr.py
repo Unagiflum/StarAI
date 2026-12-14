@@ -294,7 +294,7 @@ class ChmmrTests(unittest.TestCase):
         self.chmmr.heading = 4
         tractor = self.chmmr.plan_action2().spawned_objects[0]
         tractor.update()
-        delta = wrapped_delta(self.target.position, tractor.position)
+        delta = wrapped_delta(self.target.position, [1272, 1000])
         distance = math.hypot(*delta)
         expected = 12 / self.target.mass
         self.assertAlmostEqual(self.target.accumulated_impulses[0], delta[0] / distance * expected)
@@ -312,6 +312,40 @@ class ChmmrTests(unittest.TestCase):
                 tractor = self.chmmr.plan_action2().spawned_objects[0]
                 tractor.update()
                 self.assertEqual(self.target.accumulated_impulses, [0.0, 0.0])
+
+    def test_tractor_aims_beyond_muzzle_and_wraps_from_target(self):
+        for center, rotation, target, direction in (
+            ([1000, 1000], 0, [1000, 850], (0, -1)),
+            ([1000, 1000], 0, [1000, 600], (0, 1)),
+            ([1000, 1000], 0, [1000, 728], (0, 0)),
+            ([1000, 1000], 90, [1272, 1000], (0, 0)),
+            ([7950, 1000], 90, [7990, 1000], (1, 0)),
+            ([1000, 100], 0, [1000, 7770], (0, 1)),
+            ([1000, 1000], 45, [1000, 1000], (math.sqrt(.5), -math.sqrt(.5))),
+        ):
+            with self.subTest(rotation=rotation, target=target):
+                self.chmmr.position = center
+                self.chmmr.rotation = rotation
+                self.target.position = target
+                self.target.accumulated_impulses = [0, 0]
+                tractor = ChmmrA2(self.chmmr)
+                tractor.update()
+                for actual, unit in zip(self.target.accumulated_impulses, direction):
+                    self.assertAlmostEqual(actual, unit * 12 / self.target.mass)
+
+    def test_silhouettes_follow_pull_direction_and_stop_at_coincidence(self):
+        self.target.position = [1000, 850]
+        tractor = ChmmrA2(self.chmmr)
+        screen = mock.Mock()
+        tractor.draw(screen, 1, [-500, -500], interp_t=1)
+        self.assertEqual(screen.blit.call_count, 5)
+        for call, offset in zip(screen.blit.call_args_list, reversed(tractor.SILHOUETTE_DIST)):
+            sprite, (_, top) = call.args
+            self.assertEqual(top + sprite.get_height() // 2, 350 - offset)
+        self.target.position = [1000, 728]
+        screen.reset_mock()
+        tractor.draw(screen, 1, [-500, -500], interp_t=1)
+        screen.blit.assert_not_called()
 
     def test_satellite_chases_orbit_target_at_capped_speed(self):
         satellite = ChmmrSatellite(self.chmmr)

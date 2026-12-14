@@ -1,11 +1,9 @@
-import math
-
 import pygame
 
 import src.const as const
 from src.Objects.Ships.ability import Ability
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
-from src.toroidal import wrapped_delta
+from src.Objects.Ships.launch_geometry import tractor_direction
 
 
 class ChmmrA2(Ability):
@@ -40,14 +38,13 @@ class ChmmrA2(Ability):
             and self._target_is_visible()
             and getattr(target, "inertia", False)
         ):
-            delta = wrapped_delta(target.position, self.position)
-            distance = math.hypot(*delta)
+            direction = tractor_direction(self.parent.position, self.parent.rotation, target.position)
             mass = getattr(target, "mass", 0)
-            if distance > 0 and mass > 0:
+            if direction is not None and mass > 0:
                 impulse = self.BASE_SPEED / mass
                 target.add_impulse(
-                    delta[0] / distance * impulse,
-                    delta[1] / distance * impulse,
+                    direction[0] * impulse,
+                    direction[1] * impulse,
                 )
         self.expiration_timer -= 1
         return self.expiration_timer >= 0
@@ -83,15 +80,9 @@ class ChmmrA2(Ability):
             / const.VIDEO_FPS_MULTIPLIER
             * const.TURN_ANGLE
         )
-        gun_position = self.configured_gun_position(
-            rotation=visual_rotation,
-            position=parent_position,
-        )
-        delta = wrapped_delta(target_position, gun_position)
-        distance = math.hypot(*delta)
-        if distance == 0:
+        direction = tractor_direction(parent_position, visual_rotation, target_position)
+        if direction is None:
             return
-        direction = (delta[0] / distance, delta[1] / distance)
         sprite = self.target.set_sprite(interp_t)
 
         entries = zip(self.SILHOUETTE_COLORS, self.SILHOUETTE_DIST)
