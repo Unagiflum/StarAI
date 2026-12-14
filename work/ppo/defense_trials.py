@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src import const
+from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.training import event_ledger as events
 from src.training.baseline import arena, deployment
 from src.training.baseline.controller import BaselineController
@@ -108,7 +109,7 @@ def parser(description):
     p.add_argument("--workers", type=int, default=arena.DEFAULT_WORKERS)
     p.add_argument("--rosters", nargs="+", default=["coded", "user"])
     p.add_argument("--variants", nargs="+", help="First rule is the reference")
-    p.add_argument("--profile", choices=("standard", "fast", "low", "limpet", "delay0", "delay10"),
+    p.add_argument("--profile", choices=("standard", "fast", "low", "one", "limpet", "delay0", "delay10"),
                    default="standard")
     p.add_argument("--output", type=Path, required=True)
     return p
@@ -116,11 +117,13 @@ def parser(description):
 
 def match_for(args, ship, opponent, seed, variant, mine, theirs):
     starts = None
-    if args.profile in ("low", "limpet"):
+    if args.profile in ("low", "one", "limpet"):
         def crew(cell):
             return 1 if cell == arena.STRONG else arena.WEAK_CREW_FRACTION
-        starts = (arena.ChallengeStart(crew(mine), .25 if args.profile == "low" else 1,
-                                       int(args.profile == "limpet")),
+        battery = .25 if args.profile == "low" else 1
+        if args.profile == "one":
+            battery = 1 / SHIP_DEFINITIONS[ship].start_energy
+        starts = (arena.ChallengeStart(crew(mine), battery, int(args.profile == "limpet")),
                   arena.ChallengeStart(crew(theirs), 1))
     return arena.ArenaMatch(ship, opponent, seed, variant, mine, theirs, challenge_starts=starts,
                             speed_start="ship" if args.profile == "fast" else "standard")

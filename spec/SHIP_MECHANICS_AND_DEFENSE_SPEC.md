@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–13 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–14 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -926,4 +926,182 @@ runner reproduced the stage 12 Chenjesu and changed-mirror screens.
 Checked all three panels for complete cells, interval bounds, exposure
 and consistent event totals. There was no training, promotion or packaging.
 
-Stages 14–15 are pending.
+### 14. Intercept fighters with real gun geometry
+
+Keep the gun and attack forecasts for experiments. Keep Utwig's
+anti-limpet tactic available separately against VUX. Leave the frozen
+pilots unchanged. More fighter kills sometimes came at the cost of
+more cannon damage, and no change passed repeated comparisons across
+both rosters.
+
+#### What a volley can stop
+
+At `626d4fef` both teachers requested a shield against the visible
+fighter 260 ahead, coming straight in at 32 with three ticks of reload.
+Use `approach` in `tests/test_fighter_interception.py`, seed 83000,
+zero delay and a stationary defender in either slot. The centre shot
+missed the opportunity for Yehat. With no defence the fighter fired
+on tick 6. Firing on tick 1 and holding course killed it on tick 3 for
+Yehat and tick 2 for Utwig. Neither lost crew. Yehat spent one of ten
+energy and Utwig kept its last point.
+
+At heading zero Yehat launches 29.5 forward at lateral offsets −35
+and +32. Utwig launches at 92.5 (−19, +16), 55.5 (−47, +45) and 41.5
+(−64, +62). A returning fighter flew through the central gap on both
+ships. At 190 ahead and 16 right it died to Utwig on tick 1 and still
+took one crew. The laser precedes projectile collisions. Only an
+earlier kill prevents it.
+
+`work/ppo/interception.py` projects ten ticks from the visible state.
+Use actual mounts after the turn and before hull translation, swept
+projectile masks, readiness, turn credits, gravity and live flight
+segments. Check other shots, the opposing hull, asteroids and planet.
+Bolts can pass through fighters and limpets. Resolve other hits in
+time order and track remaining health across guns. Include visible
+friendly shots. Infer Utwig's sixth bolt only on the first step after
+launch when the five visible siblings fit and the missing one would
+be farthest away.
+
+Estimate launch, reload and the off-station wait from D15, adjust
+the flank for motion and turns, and follow a homeward fighter toward
+its carrier. Recompute every decision. The observation hides exact
+formation, jitter and tie breaks. Obstacles use approximate radii
+and unit steering can change. A moved fighter in the failed-kill
+test brought shielding back in time for the next laser.
+
+Run `accuracy("Yehat")` and `accuracy("Utwig")` from the test module.
+Pair a stationary replay with a single tick 1 volley at each of 204
+placements per ship. Vary distance ahead from 140 to 320 by 60, across
+from −160 to 160 by 20, reload over 0, 3 and 8, and formation over
+13 slots. Exclude one Yehat case and two Utwig cases with no laser
+within ten ticks. Compare range entry and the old centre shot with
+the new forecasts. Arrows run from old to new.
+
+| Defender | Exact laser tick | New within one tick | Actual kills before laser | Correct kill forecasts | False kill forecasts |
+|---|---:|---:|---:|---:|---:|
+| Yehat | 0 → 134 of 203 | 180 | 16 | 2 → 8 | 7 → 1 |
+| Utwig | 0 → 126 of 202 | 185 | 54 | 14 → 51 | 4 → 9 |
+
+The new forecast got the kill tick exactly right on five Yehat and
+51 Utwig interceptions. A predicted kill still carries risk.
+
+#### Decisions and measurement
+
+`control` uses the coded pilot. After planet avoidance, `guns` holds
+course for an immediate shot or coverage in flight and keeps normal
+shielding. `cover` also defers payment for a fighter projected to die
+before firing. Retain the next-tick guard and check other fighters,
+cannon fire and omitted threats separately. `turn` adds up to four
+heading steps either way and launch through tick 3. Prefer more kills,
+then earlier kills and more hits. `window` lets Utwig fire by shortening
+the other fighter warning to two ticks for that decision. Utwig's
+shield still vetoes fire. With a second imminent threat Yehat executed
+both actions at four energy and shield alone at three. Earthling's
+`point` tries point defence against eligible passing and returning
+objects while reserving its cost before firing a nuke.
+
+Use `python -m work.ppo.intercept_trials` with `--ships`, `--opponents`,
+`--variants` in row order, `--rosters`, `--profile`, `--seconds`,
+`--first`, `--seeds` per cell and a fresh CSV `--output`. Same paired
+protocol and columns as stage 10. Use 24 Hz, delay 5 unless marked,
+schema 15, harm 4, game `a4f76feeb916`, no cached rows or fallbacks.
+Freeze greedy Kzer-Za `ea9ac41f80ce`, Orz `4ec8554287be`, Chenjesu
+`779af0fb0fe0`, VUX `660a6f505d59`, Earthling `e28ac6d86ec1`,
+Yehat `72fa05abd6fe` and Utwig `e0c37f296014`. Adding the opt-in
+`limpets` selection changed the trial hash from `fa368caa2f7c` to
+`01438f287d54`. Runs including stage 13 rotation also hash the lineup
+code, giving `4711e86f0508` and `6739721209b9` respectively.
+
+`planned` counts immediate requests before conflicts, `volleys` their
+actual launches, `combined` frames with both abilities used, `preparing`
+future launches and `in_flight` decisions relying on existing shots.
+Count actual interceptions by defender weapons, including ordinary
+fire, from the ledger alone. Balance each launched fighter or marine
+against interception, friendly fire, expiry, recovery, carrier death,
+other loss or still away. Count recovery even without a crew refund
+event. `destroyed_*` counts other objects destroyed by the defender's
+weapons. `crew_*` gives losses by source. `limpet` includes the initial
+attachment in the impaired profile.
+
+#### Kzer-Za
+
+The [fighter panel](SHIP_INTERCEPT_STAGE14.csv) covers 1,880 deployments.
+Use 87100–87101 for the 50 s screen and 87200–87204 for 100 s. Utwig
+with one point uses 87110–87111 and 87210–87213. Repeat at 100 s on
+87500–87505 and 87510–87514 respectively. Separate 50 s checks on
+87600–87601 cover quarter charge, high speed, one limpet, delays 0
+and 10 and rotating successors. Recheck rotation at 100 s on
+87610–87611. Four fresh seeds each starting at 87700, 87710, 87720
+and 87730 check one point, impairment, trained opposition and rotation.
+
+- In 20 starts against coded Kzer-Za at 87200, Yehat `cover` raised
+  interceptions 2 → 6. Fighter crew losses fell 115 → 111, cannon
+  losses rose 135 → 139 and active seconds rose 457 → 485. Harm dealt
+  changed +0.056 [−0.045, 0.157] and +0.003 [−0.003, 0.009] against
+  the trained pilot. Neither roster left survivors. Turning lost
+  −0.114 [−0.255, 0.028] against the trained pilot. No clear gain
+  emerged on recheck. Neither Kzer-Za roster deployed fighters against
+  Earthling in the standard panels.
+- Coded Kzer-Za launched 574 fighters against control Utwig. Of these,
+  17 were intercepted, 282 lost to friendly fire, 19 expired, 66
+  recovered, 70 died with the carrier, 73 had other losses and 47
+  remained away. `cover` launched 27 of 325 immediate requests.
+  Interceptions rose to 53, fighter losses 1 → 6, cannon losses
+  82 → 68, survivors 15 → 16 and active seconds 1,298 → 1,399.
+- Against trained Kzer-Za, `window` raised interceptions 24 → 141
+  and cannon losses 78 → 111. Survivors fell 15 → 13 and active
+  seconds 1,437 → 1,349. Harm changed −0.677 [−1.950, 0.597].
+  At 87500 `turn` raised interceptions 29 → 90 and cannon losses
+  93 → 167. Survivors fell 16 → 13. `cover` regressed in SW.
+- At one point every rule lost the shield permanently in seven of
+  16 starts per roster at 87210. At 87510 `turn` raised permanent
+  losses 3 → 5 coded and 4 → 6 trained. Coded harm changed −1.263
+  [−2.288, −0.239] for `turn` and −0.883 [−1.665, −0.100] for `guns`.
+  The earlier SW flags, these losses and the impairment and rotation
+  regressions did not repeat consistently on fresh seeds. Keep normal
+  shielding and targeting for both ships.
+
+#### Transfer and selection
+
+The [transfer panel](SHIP_INTERCEPT_TRANSFER_STAGE14.csv) covers 3,128
+deployments. Check Orz, Chenjesu, VUX and Earthling on 87120–87121
+at 50 s and 87220–87222 at 100 s. Include Earthling `point` as a fixed
+opponent. Test reciprocal and mirror changes against Yehat and Utwig
+on 87300–87301 and 87400–87401, including fixed `turn`. Recheck VUX
+and Earthling on 87520–87525 and Orz on 87530–87533 and 87740–87743.
+
+- A controlled Utwig volley took one of three marine hits and two of
+  three DOGI hits even though the forecast expected all three on the
+  DOGI. It destroyed the limpet and nuke. Earthling point defence hit
+  all five object types in separate fixtures. Utwig `turn` flagged WS
+  against coded Orz. `guns` against trained Orz lost −0.429
+  [−0.691, −0.167] and then −0.414 [−0.975, 0.147].
+- At 87220, Yehat `turn` cut trained Chenjesu drains 85 → 67 over
+  206 → 209 seconds with no survivors. Earthling `point` took 12 → 29
+  coded drains over 157 → 181 seconds with six DOGI kills both ways.
+  Utwig `turn` destroyed 7 → 33 coded nukes but survivors fell 9 → 7.
+  Harm on recheck was −0.409 [−0.932, 0.115]. Reject broader use.
+  No reciprocal or mirror benefit held up.
+- Utwig `turn` cut attachments against VUX at 87520 from 325 to 184
+  coded and 280 to 140 trained. At 87800–87809, 40 starts per roster,
+  coded harm improved +0.530 [0.225, 0.835] with 428 → 230 attachments.
+  Trained harm changed +0.371 [−0.034, 0.777] with 509 → 293.
+- Isolate this choice with `--ships Utwig --variants control limpets`.
+  It applies `turn` only while facing VUX. Screen on 87820–87821.
+  On 87900–87911, 48 starts per roster, coded attachments fell
+  619 → 253 over 3,055 → 2,769 active seconds. Trained attachments
+  fell 546 → 287 over 3,596 → 3,307 seconds. Survivors fell 28 → 25
+  and 38 → 32. Harm changed +0.262 [−0.077, 0.601] and +0.121
+  [−0.207, 0.450] respectively. Keep the defensive finding separate.
+- Rotation after VUX on 87810–87812 and 87920–87924 gave uncertain
+  changes of −0.284 and +0.040. With one point and high speed tested
+  separately on 87930–87932, coded harm rose +0.273 [0.062, 0.484]
+  and +0.564 [0.052, 1.076]. High-speed survivors fell 8 → 6.
+  These small samples do not establish a general gain.
+
+The focused source run passed 851 tests and 2,487 subtests. Checked
+both panels for complete cells, paired differences, bounds, exposure,
+action commitments and unit accounting. No training, promotion or
+packaging.
+
+Stage 15 is pending.
