@@ -75,6 +75,26 @@ class UnitsHeadingHomeTests(unittest.TestCase):
         fighter.position = [3500.0, 3000.0]
         self.assertEqual(fields()["context.omitted_attack_delay"], 0)
 
+    def test_omitted_shot_uses_remaining_speed_curve_and_last_live_sweep(self):
+        for name, velocity, age, travel, ticks in (
+            ("Earthling", -40, 1, 44 + 48 + 52, 3),
+            ("ZoqFotPik", -96, 3, 88 * 3 + 80 * 3, 6),
+        ):
+            with self.subTest(name=name):
+                self.fight("Spathi", name)
+                ability = name + "A1"
+                for _ in range(8):
+                    self.add(self.enemy, ability, "active", position=(3100, 3000))
+                shot = self.add(self.enemy, ability, "active", velocity=(velocity, 0))
+                shot.expiration_timer -= age
+                reach = (max(self.ship.size) + max(shot.size)) / 2
+                shot.position = [3000 + travel + reach, 3000]
+                index = OBSERVATION_FIELD_NAMES.index("context.omitted_attack_delay")
+                self.assertAlmostEqual(self.view().values[index], (ticks + 1) / const.FPS)
+                shot.expiration_timer = 1
+                shot.position = [3000 + reach + 30, 3000]
+                self.assertEqual(self.view().values[index], 0)
+
     def test_held_charge_is_only_visible_after_delay_and_until_release(self):
         self.fight("Utwig", "Melnorme")
         self.ship.perception_delay_frames = 2

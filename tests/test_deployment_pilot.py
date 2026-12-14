@@ -8,6 +8,16 @@ from src.training.harm import HARM_DAMAGE_ENEMY, HARM_KILL_ENEMY
 
 
 class DeploymentPilotTests(unittest.TestCase):
+    def test_intercept_uses_acceleration_and_clips_discarded_sweep(self):
+        target = SimpleNamespace(position=(600, 0), velocity=(0, 0), size=(2, 2))
+        shot = SimpleNamespace(name="EarthlingA1", position=(0, 0), velocity=(40, 0),
+                               size=(2, 2), expiration_timer=59)
+        self.assertTrue(pilot.on_intercept(shot, target))
+        shot.name = "ZoqFotPikA1"
+        shot.velocity = (96, 0)
+        shot.expiration_timer = 7
+        self.assertFalse(pilot.on_intercept(shot, target))
+
     def test_intercept_uses_wrap_relative_motion_and_remaining_life(self):
         shot = SimpleNamespace(position=(const.ARENA_SIZE - 20, 100), velocity=(10, 0),
                                size=(2, 2), expiration_timer=3)

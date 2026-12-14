@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+from src.Objects.Ships.projectile_motion import (
+    SPEED_CURVES, coasting_contact, collision_ticks, remaining_speeds,
+)
 from src.toroidal import wrapped_delta
 from src.turn_credits import turn_readiness
 from src.training.contracts import (
@@ -740,14 +743,22 @@ def _consider_omitted_attack(values, observed, viewer, position, velocity, rotat
         reach = (max(_vector(viewer, "size")) + max(_vector(obj, "size"))) / 2
         outside = dx * dx + dy * dy - reach * reach
         frames = 0.0
-        if outside > 0:
+        timer = _number(obj, "expiration_timer") if _object_expires(obj) else math.inf
+        curve = SPEED_CURVES.get(observed.name)
+        if curve and math.isfinite(timer):
+            frames = coasting_contact(
+                (dx, dy), observed.velocity, velocity, remaining_speeds(curve, timer), reach, timer
+            )
+            if frames is None:
+                return
+        elif outside > 0:
             closing = -(dx * vx + dy * vy)
             speed_squared = vx * vx + vy * vy
             discriminant = closing * closing - speed_squared * outside
             if closing <= 0 or discriminant < 0:
                 return
             frames = outside / (closing + math.sqrt(discriminant))
-        if _object_expires(obj) and frames > _number(obj, "expiration_timer"):
+        if math.isfinite(timer) and frames > collision_ticks(observed.name, timer):
             return
         delay = (1 + frames) / const.FPS
     previous = values[OMITTED_ATTACK_INDEX]

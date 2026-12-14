@@ -498,4 +498,31 @@ impulse on the next movement and its one-tick escape projection
 matched within 0.001. Focused tractor, beam and pilot checks passed
 (50), including rotated and wrapped cases.
 
+### Integrated verification for stages 1–9
+
+The first source suite found an outdated lightning draw mock in the
+16-direction test. Updated it to request five display units for a
+20-unit segment. Additional regression cases caught stale constant-speed
+estimates in the off-slot attack summary and deployment helper. Both now
+use fractional swept contact times on the remaining live segments.
+The Earthling evasion projection follows the live fine turn each tick
+over a 20-tick pursuit. A cruiser moving at 70 overran its own launch
+and lost four crew. A ready point defence keeps four energy even with
+one tick on its timer, since controls run after the decrement.
+
+At 24 Hz with seed 31821, compared 24 ticks each with full and headless
+assets against Supox for Earthling, Orz, Melnorme, Arilou, VUX, Mmrnmrhm,
+Druuge, Chenjesu, Androsynth, Zoq-Fot-Pik, Umgah, Slylandro and Chmmr.
+All 312 observation rows and the shot outcomes matched. With five ticks
+of perception delay, repeated ten coded pairs in both slot orders for
+240 ticks each. Seeds 31830–31839 in order covered Earthling/Umgah,
+Orz/Arilou, Melnorme/Yehat, VUX/Androsynth, Mmrnmrhm/VUX,
+Zoq-Fot-Pik/Earthling, Slylandro/Chmmr, Chmmr/Spathi, Druuge/VUX and
+Chenjesu/VUX. Both passes reproduced the same results and 337 outcomes
+over 4,800 ticks per pass. These checks establish repeatability only.
+The earlier pilot experiments remain tied to their original revisions.
+
+The final `runalltests.cmd` source suite passed all 1,919 tests in
+104 seconds. No packaging, pilot promotion or fleet training was run.
+
 Stages 10–15 are pending.

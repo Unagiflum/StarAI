@@ -79,7 +79,9 @@ from typing import Iterable, Mapping, Sequence
 
 import src.const as const
 from src.Battle.collision_geometry import distance_from_segment_to_point, radius
-from src.Objects.Ships.projectile_motion import SPEED_CURVES, collision_ticks, remaining_speeds
+from src.Objects.Ships.projectile_motion import (
+    SPEED_CURVES, coasting_contact, collision_ticks, remaining_speeds,
+)
 from src.toroidal import wrapped_delta
 from src.training.baseline import arena
 from src.training.event_ledger import EVENT_BATTERY_CHANGED, EVENT_CREW_CHANGED
@@ -195,7 +197,17 @@ def _closes(position, velocity, reach_radius, target, frames) -> bool:
 def on_intercept(shot, target) -> bool:
     """Could these moving collision circles touch within the lookahead?"""
 
-    frames = min(PRESSURE_LOOKAHEAD, max(0.0, shot.expiration_timer))
+    name = getattr(shot, "name", None)
+    life = max(0.0, shot.expiration_timer)
+    if math.isfinite(life):
+        life = collision_ticks(name, life)
+    frames = min(PRESSURE_LOOKAHEAD, life)
+    if name in SPEED_CURVES:
+        return coasting_contact(
+            wrapped_delta(target.position, shot.position), shot.velocity,
+            getattr(target, "velocity", (0, 0)), remaining_speeds(SPEED_CURVES[name], shot.expiration_timer),
+            radius(shot) + radius(target), frames,
+        ) is not None
     return _closes(shot.position, shot.velocity, radius(shot), target, frames)
 
 
@@ -288,7 +300,10 @@ def predicted_contact(obj, enemy, targets, frames, turn=0.0) -> int | None:
             dx, dy = wrapped_delta((x, y), enemy_path(t))
             heading = _bearing(vx, vy) if (vx or vy) else _bearing(dx, dy)
             diff = (_bearing(dx, dy) - heading + 180.0) % 360.0 - 180.0
-            angle = math.radians(heading + max(-turn, min(turn, diff)))
+            change = max(-turn, min(turn, diff))
+            if curve and turn:
+                change = round(change / const.TURN_ANGLE) * const.TURN_ANGLE
+            angle = math.radians(heading + change)
             vx, vy = math.sin(angle) * speed, -math.cos(angle) * speed
         for target, path in targets:
             start, end = path(t), path(t + 1)

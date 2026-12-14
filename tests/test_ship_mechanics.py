@@ -18,7 +18,7 @@ from src.training.baseline.shot_outcomes import ShotTracker
 from src.training.baseline.strategies import STRATEGIES, _melnorme_pulse_bearing
 from src.training.contracts import TrainingAction
 from tests.test_baseline_strategy import _duel, _observation, _rule_context, _seen, _simulation
-from tests.test_shot_outcomes import _A2
+from tests.test_shot_outcomes import _A1, _A2
 
 
 def stationary_path(frames):
@@ -277,6 +277,31 @@ class EarthlingFlightTests(unittest.TestCase):
         self.assertGreater(shot.rotation, 0)
         self.assertLess(shot.rotation, 90)
 
+    def test_projected_pursuit_follows_fine_heading_steps(self):
+        sim = _duel("Supox", "Earthling")
+        ship, enemy = sim.player1, sim.player2
+        ship.position = [3600, 2000]
+        enemy.position = [2000, 2000]
+        ship.perception_delay_frames = 0
+        shot = EarthlingA1(enemy)
+        sim.world.add(shot)
+        view = ObservationView(_observation(sim))
+        track, = threats.threat_tracks(view.enemy_objects, (0, 0), enemy_name="Earthling", enemy_form="base")
+        xs, ys = threats.threat_path(track, stationary_path(20), planet=None)
+        for tick in range(1, 21):
+            shot.update()
+            right, down = wrapped_delta(ship.position, shot.position)
+            self.assertAlmostEqual(xs[tick], -down, places=3)
+            self.assertAlmostEqual(ys[tick], right, places=3)
+
+    def test_fast_cruiser_can_overrun_its_own_launch(self):
+        sim = _duel("Earthling", "Supox")
+        ship = sim.player1
+        ship.velocity = [0, -70]
+        hp = ship.current_hp
+        sim.step(actions={1: _A1})
+        self.assertEqual(hp - ship.current_hp, 4)
+
     def test_final_hit_and_first_unreachable_segment(self):
         for extra, outcome in ((0, "hit"), (80, "missed")):
             sim = _duel("Earthling", "Supox")
@@ -335,3 +360,25 @@ class EarthlingFlightTests(unittest.TestCase):
             STRATEGIES["Earthling"](ctx)
             self.assertTrue(ctx.plan.a2)
             self.assertEqual(bool(ctx.plan.a1), fires)
+
+    def test_defence_reserve_on_final_cooldown_tick(self):
+        for timer in (1, 2):
+            sim = _duel("Earthling", "Supox")
+            ship, enemy = sim.player1, sim.player2
+            ship.perception_delay_frames = 0
+            ship.current_energy = 9
+            ship.action2_timer = timer
+            enemy.position = [2000, 7000]
+            incoming = create_ability("SupoxA1", enemy)
+            incoming.position = [2000, 1740]
+            incoming.velocity = [0, 120]
+            sim.world.add(incoming)
+            sim._update_tracking_lists()
+            ctx = BaselineContext(
+                ship_name="Earthling", view=ObservationView(_observation(sim)), memory=BaselineMemory()
+            )
+            STRATEGIES["Earthling"](ctx)
+            self.assertTrue(ctx.plan.a2)
+            self.assertEqual(bool(ctx.plan.a1), timer == 2)
+            sim.step(actions={1: TrainingAction.from_mask(24 if ctx.plan.a1 else 16)})
+            self.assertEqual(ship.current_energy, 5 if timer == 1 else 0)

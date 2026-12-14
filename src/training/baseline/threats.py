@@ -21,7 +21,9 @@ from typing import Callable, Sequence
 
 import src.const as const
 from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
-from src.Objects.Ships.projectile_motion import SPEED_CURVES, collision_ticks, remaining_speeds
+from src.Objects.Ships.projectile_motion import (
+    SPEED_CURVES, coasting_contact, collision_ticks, remaining_speeds,
+)
 from src.training.baseline.flight import FlightTiming, ShipFlight, planet_gravity, turn_step_degrees
 from src.training.baseline.observation_view import ObservedObject, bearing_of
 from src.training.baseline.ship_specs import (
@@ -239,10 +241,6 @@ def _curved_pass(obj, own_velocity, speeds, contact, limit, other=None):
     """Sweep a changing-speed shot along its current bearing in world space."""
     vx = obj.velocity_forward + own_velocity[0]
     vy = obj.velocity_right + own_velocity[1]
-    length = math.hypot(vx, vy)
-    if not length:
-        return None
-    ux, uy = vx / length, vy / length
     x, y = obj.forward, obj.right
     tx, ty = own_velocity
     if other is not None:
@@ -250,15 +248,7 @@ def _curved_pass(obj, own_velocity, speeds, contact, limit, other=None):
         y -= other.right
         tx += other.velocity_forward
         ty += other.velocity_right
-    for frame, speed in enumerate(speeds):
-        if frame >= limit:
-            break
-        dt = min(1.0, limit - frame)
-        nx, ny = x + (ux * speed - tx) * dt, y + (uy * speed - ty) * dt
-        if _segment_closest(x, y, nx, ny) <= contact:
-            return frame + dt
-        x, y = nx, ny
-    return None
+    return coasting_contact((x, y), (vx, vy), (tx, ty), speeds, contact, limit)
 
 
 def pass_frames(
@@ -417,6 +407,11 @@ def threat_path(
     # are bound locally, and bearing_of is inlined with the same arithmetic,
     # so paths are bit-identical to the plain form.
     turn_period = track.turn_period
+    if homing and track.speeds:
+        # The nuke earns one fine turn per tick at 64 headings. Distribute
+        # the coarse turn across the wait just as the live turn credits do.
+        step = step / turn_period
+        turn_period = 1
     steers = homing and speed > 0.0
     path_xs, path_ys = path.xs, path.ys
     atan2, degrees, radians_of = math.atan2, math.degrees, math.radians
@@ -436,7 +431,10 @@ def threat_path(
             error = (target - heading + 180.0) % 360.0 - 180.0
             size = abs(error)
             if size >= half_fine_step:
-                heading += copysign(min(step, size), error)
+                change = min(step, size)
+                if track.speeds:
+                    change = round(change / const.TURN_ANGLE) * const.TURN_ANGLE
+                heading += copysign(change, error)
                 next_turn = frame + turn_period
         if track.speeds or (steers and (pull > 0.0 or heading != velocity_heading)):
             if track.speeds:

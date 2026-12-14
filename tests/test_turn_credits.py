@@ -168,7 +168,7 @@ class TurnCreditTests(unittest.TestCase):
         bolt.rng = mock.Mock()
         bolt.rng.choice.side_effect = lambda values: values[0]
         bolt.rng.randrange.side_effect = [1, 15]
-        bolt.rng.uniform.return_value = 20
+        bolt.rng.randint.return_value = 5
 
         bolt._generate_bolt(2)
 

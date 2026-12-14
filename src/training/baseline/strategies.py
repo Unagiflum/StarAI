@@ -649,7 +649,7 @@ def _earthling_whip(ctx: BaselineContext) -> bool:
 def _can_launch_nuke(ctx: BaselineContext) -> bool:
     # Primary executes first. Keep enough charge for a requested, ready
     # point defence in this tick, including at the extended nuke reach.
-    reserve = ctx.spec.a2_cost if ctx.plan.a2 and ctx.me.a2_ready else 0
+    reserve = ctx.spec.a2_cost if ctx.plan.a2 and ctx._ready_frame(2) == 0 else 0
     return (
         ctx.me.battery >= ctx.spec.a1_cost + reserve
         and ctx.me.a1_ready
