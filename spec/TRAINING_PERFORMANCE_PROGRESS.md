@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 9](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization).
+**Next chat** — Implement [training performance phase 10](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -21,8 +21,8 @@ optimization does not require another chat to undo.
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Complete | [CPU and CUDA replay and costs](#phase-6--make-learning-and-resume-repeatable) |
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Complete | [Python control R and ranked costs](#phase-7--profile-the-upgraded-reference) |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Measured, rejected | [Per-module Cython results and build costs](TRAINING_PERFORMANCE_CYTHON.md) |
-| 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Ready | Best simple Python control |
-| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Planned | Typed delta benchmark and isolated build command |
+| 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Measured, kept | [Observation reads and new Python control](TRAINING_PERFORMANCE_PYTHON.md) |
+| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Ready | Typed delta benchmark and isolated build command |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Planned | Consistent selection and comparison identities |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Planned | Measured observation loop |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Planned | NumPy and Numba comparison |
@@ -800,4 +800,42 @@ Start with a fresh Python control.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p9-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 9 — Test a Python-only optimization
+
+2026-12-14 · Started clean at `f9719fea`. Adopted the optimized Python
+observation reader as the next control. See [the phase 9 report](TRAINING_PERFORMANCE_PYTHON.md)
+for commands, timings, profiles, allocations and manifests.
+
+- Avoided repeated sequence and numeric conversions for common built-in
+  types in `src/training/observation.py`. Preserved general inputs,
+  finite checks, defaults and D17's existing frame-local reuse.
+  No new cache, dependency, precision or schema change.
+- Added `work/ppo/performance_numbers.py` for fixed reads and extended
+  the phase 7 and 8 runners to select private Python encoders. The
+  candidate matched 137,074 recorded reads, the serial profile, Quick,
+  all trained-copy replays and every Mixed job. The 47-case verification
+  repeated phase 5's digest across worker schedules and a pause/retry.
+- Median time saved was 4.39% on Quick and 1.58% on Mixed Yehat
+  (95% interval 0.85–2.33%). Accepted below the 2% planning guide
+  given ten wins in ten full batches, 0.643 s median saved per batch
+  and a small local change with stable memory. Keep these CPU fight
+  results separate from complete iteration and fleet estimates.
+- Passed 315 tests with the private candidate. With the final code both
+  installations passed 534 targeted tests each using the phase 8 source
+  loop with `p9-tests-` paths. Full primary source discovery passed 2,067
+  tests with no skips in a separate private data and temporary directory.
+  The previously recorded SQLite ResourceWarning recurred. All 217
+  protected files kept their names, sizes and timestamps. No packaging.
+  For rollback use the encoder at `f9719fea` and recheck cached results.
+
+**Next** — Implement training performance phase 10. Start with this
+control, then compare a private typed wrapped delta and distance
+against the unchanged `src/toroidal.py`. Include boundary conversion
+cost. Wrapped geometry took 1.89% of the new serial profile, so a
+standalone wrapper has limited room to save fight time.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p10-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

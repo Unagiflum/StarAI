@@ -14,6 +14,7 @@ from src.training.ppo import league, rollout
 from work.ppo import performance_checkpoint as checkpoint
 from work.ppo import performance_inputs as inputs
 from work.ppo import performance_learn as learn
+from work.ppo import performance_numbers as numbers
 from work.ppo import performance_profile as profile
 from work.ppo import performance_records as records
 from work.ppo import performance_stages as stages
@@ -22,6 +23,27 @@ from work.ppo import performance_stages as stages
 class ReferenceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_numeric_trace_preserves_mutable_values_and_missing_attributes(self):
+        from src.training import observation
+
+        original = observation._vector
+
+        def read_fields(obj):
+            present = observation._has_position(obj)
+            position = observation._vector(obj, "position")
+            obj.position[0] = 8.0
+            return present, position, observation._number(obj, "hp", 3.0)
+
+        with (patch.object(rollout, "rollout", read_fields),
+              patch.object(records, "fight_record", side_effect=lambda job, fight: fight)):
+            calls, expected = numbers.capture(SimpleNamespace(position=[1.0, 2.0]))
+        self.assertIs(original, observation._vector)
+        self.assertEqual(calls[-1][1], {})
+        replay = tuple(getattr(observation, numbers.HELPERS[i])(SimpleNamespace(**fields), *args)
+                       for i, fields, args in calls)
+        self.assertEqual(replay, expected)
+        self.assertEqual(replay, (True, (1.0, 2.0), 3.0))
 
     def test_restore_verifies_every_source_and_gives_arms_independent_files(self):
         tree = self.root / "source"

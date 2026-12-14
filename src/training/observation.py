@@ -916,9 +916,13 @@ def _object_slot_own(obj) -> tuple[float, float, float, float, float]:
     )
 
 
+def _is_vector(value) -> bool:
+    # Avoid the abstract base class check for the game's usual lists and tuples.
+    return (type(value) is list or type(value) is tuple or isinstance(value, Sequence)) and len(value) >= 2
+
+
 def _has_position(obj) -> bool:
-    position = getattr(obj, "position", None)
-    return isinstance(position, Sequence) and len(position) >= 2
+    return _is_vector(getattr(obj, "position", None))
 
 
 def _object_alive(obj) -> bool:
@@ -1089,7 +1093,9 @@ def _owned_live_count(objects: tuple, ship, name: str, predicate=None) -> float:
 
 def _number(obj, attribute: str, default: float = 0.0) -> float:
     value = getattr(obj, attribute, default)
-    if isinstance(value, bool):
+    if type(value) is float:
+        return value if math.isfinite(value) else float(default)
+    if type(value) is int or isinstance(value, bool):
         return float(value)
     if isinstance(value, (int, float)) and math.isfinite(value):
         return float(value)
@@ -1098,9 +1104,11 @@ def _number(obj, attribute: str, default: float = 0.0) -> float:
 
 def _vector(obj, attribute: str) -> tuple[float, float]:
     value = getattr(obj, attribute, (0.0, 0.0))
-    if not isinstance(value, Sequence) or len(value) < 2:
+    if not _is_vector(value):
         return 0.0, 0.0
     x, y = value[0], value[1]
+    if type(x) is float and type(y) is float and math.isfinite(x) and math.isfinite(y):
+        return x, y
     return _finite_float(x), _finite_float(y)
 
 

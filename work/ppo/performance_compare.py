@@ -1,4 +1,4 @@
-"""Screen isolated Cython builds against a shared Python control in alternating blocks."""
+"""Screen isolated modules against a shared Python control in alternating blocks."""
 
 import argparse
 from dataclasses import replace
@@ -22,6 +22,20 @@ from work.ppo.training_performance import environment, write_json
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def observation_config(root, source):
+    """Snapshot just the encoder. Both processes use the same real assets and other modules."""
+    name = "src.training.observation"
+    source = source.resolve(strict=True)
+    if source.suffix != ".py" or not (source.is_relative_to(OUTPUT) or source == cython.SOURCES[name]):
+        raise ValueError("Expected the source encoder or a private Python file")
+    root.mkdir(exist_ok=True)
+    copy = root / "observation.py"
+    shutil.copyfile(source, copy)
+    paths = dict(cython.SOURCES)
+    paths[name] = copy
+    return cython.Imports(paths, {k: digest(path) for k, path in paths.items()})
 
 
 def check_copy(profile, pool, directory, frozen):
@@ -50,7 +64,7 @@ def check_copy(profile, pool, directory, frozen):
 
 
 def arm(root, args, name, configure):
-    args.backend = "python" if name == "python" else "cython-" + name
+    args.backend = "python" if name == "python" or args.observation else "cython-" + name
     validate = partial(check_copy, args.profile) if args.panel == "quick" else None
     with patch.object(tempfile, "tempdir", str(root)):
         replay = runner.benchmark(root, args, configure=configure, validate=validate)
@@ -87,12 +101,18 @@ def collect(root, args):
 
 def compare(root, args):
     variants = ["python", *args.variants]
-    configs = {name: cython.imports(args.build, name) for name in variants}
+    if args.observation:
+        configs = {name: observation_config(root / f"source-{name}", path)
+                   for name, path in zip(variants, args.observation, strict=True)}
+    else:
+        configs = {name: cython.imports(args.build, name) for name in variants}
     configs["python"](root)
     manifest = records.base_manifest(root)
     manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, workers=args.workers,
-                    fixtures=str(args.fixtures), profile=str(args.profile), build=str(args.build),
-                    build_sha256=digest(args.build / "manifest.json"))
+                    fixtures=str(args.fixtures), profile=str(args.profile),
+                    module_hashes={k: v.hashes for k, v in configs.items()})
+    if args.build:
+        manifest.update(build=str(args.build), build_sha256=digest(args.build / "manifest.json"))
     write_json(root / "manifest.json", manifest)
     expected = None
     times = []
@@ -129,16 +149,21 @@ def compare(root, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True)
-    parser.add_argument("--build", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--build", type=Path)
+    mode.add_argument("--observation", type=Path, nargs=2, metavar=("CONTROL", "CANDIDATE"))
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--profile", type=Path, help="Phase 7 serial run with the trained copy for Quick")
     parser.add_argument("--panel", choices=("quick", "mixed"), required=True)
     parser.add_argument("--pairs", type=int, default=3)
     parser.add_argument("--workers", type=int)
     variants = [name for name in cython.VARIANTS if name != "python"]
-    parser.add_argument("--variants", choices=variants, nargs="+", default=variants)
+    parser.add_argument("--variants", choices=variants, nargs="+")
     parser.set_defaults(repeats=1, verify=False)
     args = parser.parse_args()
+    if args.observation and args.variants:
+        parser.error("--variants requires --build")
+    args.variants = ["candidate"] if args.observation else args.variants or variants
     quick = args.panel == "quick"
     args.ship = None if quick else "Yehat"
     if args.workers is None:
@@ -152,7 +177,8 @@ def main():
         if args.profile.parent != OUTPUT:
             parser.error("Expected private profile directory")
     args.fixtures = args.fixtures.resolve(strict=True)
-    args.build = args.build.resolve(strict=True)
+    if args.build:
+        args.build = args.build.resolve(strict=True)
     root = new_run(args.run_id)
     with patch.dict(os.environ, environment(root)), patch.object(tempfile, "tempdir", str(root)):
         compare(root, args)

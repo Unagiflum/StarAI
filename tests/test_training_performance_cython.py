@@ -55,6 +55,19 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Stale"):
             cython.imports(self.build, "all")
 
+    def test_python_comparison_snapshots_only_the_private_encoder(self):
+        source = self.root / "candidate.py"
+        source.write_bytes(b"original")
+        with patch.object(compare, "OUTPUT", self.build), self.assertRaisesRegex(ValueError, "private"):
+            compare.observation_config(self.build, source)
+        with patch.object(compare, "OUTPUT", self.root):
+            config = compare.observation_config(self.build, source)
+        source.write_bytes(b"modified")
+        name = "src.training.observation"
+        self.assertEqual(config.paths[name].read_bytes(), b"original")
+        self.assertEqual(config.hashes[name], digest(config.paths[name]))
+        self.assertEqual(config.paths, {**cython.SOURCES, name: self.build / "observation.py"})
+
     def test_same_bytes_at_wrong_origin_and_changed_bytes_are_both_rejected(self):
         path = self.root / "module.py"
         other = self.root / "other.py"

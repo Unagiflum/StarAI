@@ -190,7 +190,9 @@ def benchmark(run, args, *, configure=None, validate=None):
     print(f"Fixtures: {fixtures}", flush=True)
     manifest = records.manifest(run, args, fixtures, frozen, selection, ships)
     if configure is not None:
-        manifest["extension"] = configure.hashes
+        manifest["module_hashes"] = configure.hashes
+        manifest["extension"] = {name: configure.hashes[name] for name, path in configure.paths.items()
+                                 if path.suffix != ".py"} or None
     panel = manifest["jobs"]
     jobs = inputs.replay_jobs(run / "pilots", panel)
     if args.verify:

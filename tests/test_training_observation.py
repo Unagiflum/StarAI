@@ -1,10 +1,12 @@
 import math
 import unittest
+from collections import UserList
 from unittest import mock
 from types import SimpleNamespace
 
 
 import src.const as const
+from src.training import observation
 from src.training.contracts import (
     ENEMY_SHIP_BLOCK_OFFSET,
     OBJECT_SLOT_FIELDS,
@@ -83,6 +85,41 @@ def _obj(name, **overrides):
 
 
 class TrainingObservationTests(unittest.TestCase):
+    def test_numeric_fields_keep_float_values_and_defaults(self):
+        class Score(float):
+            pass
+
+        for value, expected in ((-0.0, -0.0), (2**54 + 1, float(2**54 + 1)), (False, 0.0),
+                                (True, 1.0), (Score(2.5), 2.5), (math.nan, -3.0),
+                                (math.inf, -3.0), ("4", -3.0), (None, -3.0)):
+            with self.subTest(value=value):
+                result = observation._number(SimpleNamespace(hp=value), "hp", -3)
+                self.assertIs(type(result), float)
+                self.assertEqual(result.hex(), expected.hex())
+        self.assertEqual(observation._number(None, "hp", 2), 2.0)
+        with self.assertRaises(OverflowError):
+            observation._number(SimpleNamespace(hp=10**500), "hp")
+
+    def test_vector_reads_do_not_cache_mutable_positions_or_skip_component_checks(self):
+        for value, present, expected in (
+            ([1.5, -0.0], True, (1.5, -0.0)), ((2.0, 3.0, 4.0), True, (2.0, 3.0)),
+            ([math.inf, -2.5], True, (0.0, -2.5)), ((3.5, math.nan), True, (3.5, 0.0)),
+            (UserList([True, 4]), True, (1.0, 4.0)), (range(2), True, (0.0, 1.0)),
+            (["1", None], True, (0.0, 0.0)), (None, False, (0.0, 0.0)),
+            ([1.0], False, (0.0, 0.0)), ({0: 2, 1: 3}, False, (0.0, 0.0)),
+        ):
+            with self.subTest(value=value):
+                obj = SimpleNamespace(position=value)
+                self.assertIs(observation._has_position(obj), present)
+                vector = observation._vector(obj, "position")
+                self.assertIs(type(vector), tuple)
+                self.assertEqual(tuple(map(float.hex, vector)), tuple(map(float.hex, expected)))
+        obj = SimpleNamespace(position=[1.0, 2.0])
+        saved = observation._vector(obj, "position")
+        obj.position[0] = 4.0
+        self.assertEqual(saved, (1.0, 2.0))
+        self.assertEqual(observation._vector(obj, "position"), (4.0, 2.0))
+
     def test_the_ships_are_in_alphabetical_order(self):
         # The enemy ship type inputs follow this order: changing it needs a
         # new observation schema (contracts.OBSERVATION_SCHEMA_VERSION).

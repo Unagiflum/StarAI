@@ -65,10 +65,13 @@ def category(path, name):
 
 def exclusive(stats):
     """Assign every self time once. Never sum inclusive times across the call graph."""
+    from src.training import observation
+
     prefix = ROOT.as_posix() + "/"
     rows = []
     for (filename, line, name), (_, calls, seconds, _, _) in stats.items():
-        path = filename.replace("\\", "/").removeprefix(prefix)
+        path = ("src/training/observation.py" if filename == observation.__file__
+                else filename.replace("\\", "/").removeprefix(prefix))
         rows.append(dict(path=path, line=line, name=name, group=category(path, name),
                          calls=calls, seconds=seconds))
     return sorted(rows, key=lambda r: -r["seconds"])
@@ -239,6 +242,12 @@ def select(rows):
 
 
 def benchmark(run, args):
+    configure = None
+    if args.observation:
+        from work.ppo.performance_compare import observation_config
+
+        configure = observation_config(run, args.observation)
+        configure(run)
     check_paths(run)
     from src.Battle import collisions
     from src.training.ppo import trainer
@@ -246,6 +255,8 @@ def benchmark(run, args):
 
     fixtures, frozen, selection = inputs.prepare(run, args.fixtures)
     manifest = records.manifest(run, args, fixtures, frozen, selection, inputs.SHIPS["mixed"])
+    if configure is not None:
+        manifest["module_hashes"] = configure.hashes
     panel = manifest["jobs"]
     panel["rows"] = select(panel["rows"])
     jobs = inputs.replay_jobs(run / "pilots", panel)
@@ -268,7 +279,7 @@ def benchmark(run, args):
     all_rows, results = [], []
     by_group = {}
     with (
-        pool_for(run / "workers", 1, jobs) as (pool, cold),
+        pool_for(run / "workers", 1, jobs, configure=configure) as (pool, cold),
         (run / "runs.jsonl").open("x", encoding="utf-8") as log,
     ):
         write_json(run / "startup.json", cold)
@@ -307,6 +318,7 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--observation", type=Path, help="Private Python encoder source to profile")
     parser.set_defaults(panel="mixed", backend="python", repeats=1, workers=1)
     args = parser.parse_args()
     args.fixtures = args.fixtures.resolve(strict=True)
