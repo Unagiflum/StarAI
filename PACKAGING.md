@@ -72,6 +72,14 @@ Coded. `pilots\release` is git-ignored: the pilots come from this machine,
 not from the commit. Pause training first, or a pilot saved mid-copy is
 copied again. The packaged smoke test loads every Default pilot.
 
+The two AI builds embed a digest of the source, assets and simulation
+settings recorded at selection. If they change before analysis, repeat
+selection on the same installation. A check made in a bundle counts
+toward release from source only when the embedded digest, manifest and
+running simulation agree. Missing proof keeps the check local to that
+executable. Training saves, opponent pools and baseline caches always
+use the local identity. See [PPO D20](spec/PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
+
 The same step runs on its own, without a build (it replaces `pilots\release`
 too):
 

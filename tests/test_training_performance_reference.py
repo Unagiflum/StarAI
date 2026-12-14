@@ -131,20 +131,34 @@ class ReferenceTests(unittest.TestCase):
         self.assertIsNone(ranking[2]["speed_for_2pct"])
 
     def test_instruments_preserve_a_short_flight_and_cover_all_four_modules(self):
+        from src.training import observation
+
         job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Earthling", 131700), "player", frames=3)
         pilot = inputs.fixture_pilot("Yehat")
+        delta = observation.wrapped_delta
         with (
             patch.object(rollout, "load_pilot", side_effect=lambda p: pilot if p else None),
             patch.object(profile, "SAMPLE_CALLS", (1,)),
+            patch.object(observation, "wrapped_delta", wraps=delta) as geometry,
         ):
             expected = records.fight_record(job, rollout.rollout(job))
             for mode in ("density", "profile", "calls"):
+                geometry.reset_mock()
                 row = profile.observe((job, self.root, mode))
+                geometry.assert_called()
                 self.assertEqual(row["digest"], expected["digest"])
                 if mode == "density":
                     self.assertEqual(sum(x["frames"] for x in row["objects"] if x["path"] == "mask"), 3)
         functions = json.loads((self.root / "functions.json").read_text(encoding="utf-8"))
-        self.assertTrue({"src/" + path for path in profile.MODULES} <= {r["path"] for r in functions})
-        groups = {r["group"] for r in functions}
-        self.assertTrue({"observation context", "observation encoding", "wrapped geometry",
-                         "world bookkeeping", "collision candidates and phases", "neural inference"} <= groups)
+        paths = {"src/" + path for path in profile.MODULES}
+        groups = {"observation context", "observation encoding", "wrapped geometry",
+                  "world bookkeeping", "collision candidates and phases", "neural inference"}
+        if delta.__module__ == "work.ppo._native._geometry":
+            # cProfile has no Python frame for the private Cython call.
+            # Check the executed binding directly, keeping all source checks in Python.
+            import sys
+            self.assertIs(delta, sys.modules[delta.__module__].wrapped_delta)
+            paths.remove("src/toroidal.py")
+            groups.remove("wrapped geometry")
+        self.assertLessEqual(paths, {r["path"] for r in functions})
+        self.assertLessEqual(groups, {r["group"] for r in functions})

@@ -173,6 +173,7 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
                 schedule = load_schedule(schedule_file)
                 if schedule.ships != validated_ships:
                     raise RuntimeError("The scheduled ships changed during training")
+                pilot_files.check_schedule(schedule)
                 done = iterations(schedule)
                 if not schedule.in_run:
                     schedule = schedule.start_run(done)

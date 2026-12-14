@@ -9,7 +9,7 @@ import sysconfig
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -79,26 +79,36 @@ class GeometryRunnerTests(unittest.TestCase):
         self.assertEqual(delta, [1, 2])
         self.assertIs(observation._nearest_objects, original)
 
-    def test_build_identity_and_spawn_configuration_without_a_compiler(self):
+    def build_fixture(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(native, "OUTPUT", root))
         build = root / "private"
         build.mkdir()
-        tools = dict(python=sys.version, abi=native.cython.SUFFIX, platform=sysconfig.get_platform(),
+        tools = dict(**native.dependencies(), python=sys.version, abi=native.cython.SUFFIX, platform=sysconfig.get_platform(),
                      compile_flags=native.FLAGS, recipe=hashlib.sha256(native.COMPILE.encode()).hexdigest())
         sources = {p.name: digest(p) for p in native.SOURCES}
         key = native.cache_key(tools, sources)
-        row = dict(sources=sources, key=key, sha256="binary")
+        binary = native.cython.binary(build / key, native.NAME)
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"test bytes only")
+        row = dict(sources=sources, key=key, sha256=digest(binary))
         info = dict(toolchain=tools, rebuilds=dict(clean=row), reference=digest(native.cython.SOURCES[native.REFERENCE]))
         write_json(build / "manifest.json", info)
+        return build, info, binary
+
+    def test_build_identity_and_spawn_configuration_without_a_compiler(self):
+        build, info, binary = self.build_fixture()
+        tools = info["toolchain"]
+        row = info["rebuilds"]["clean"]
+        sources, key = row["sources"], row["key"]
         control = native.imports(build, False)
         self.assertEqual(set(control.paths), {native.REFERENCE})
         config = pickle.loads(pickle.dumps(native.imports(build, True)))
         self.assertEqual(config.paths[native.NAME], native.cython.binary(build / key, native.NAME))
-        self.assertEqual(config.hashes[native.NAME], "binary")
+        self.assertEqual(config.hashes[native.NAME], digest(binary))
         with self.assertRaisesRegex(ValueError, "isolated"):
-            config(root.parent)
-        for field in ("platform", "abi", "compile_flags", "binaries"):
+            config(build.parent.parent)
+        for field in ("platform", "abi", "compile_flags", "binaries", "backend", "numpy", "constants"):
             with patch.dict(tools, {field: ["changed"]}):
                 self.assertNotEqual(native.cache_key(tools, sources), key)
                 write_json(build / "manifest.json", info)
@@ -110,6 +120,46 @@ class GeometryRunnerTests(unittest.TestCase):
                 write_json(build / "manifest.json", info)
                 with self.assertRaisesRegex(ValueError, "Stale"):
                     native.imports(build, True)
+
+    def test_missing_damaged_or_stale_build_falls_back_only_in_auto(self):
+        build, info, binary = self.build_fixture()
+
+        def unavailable(reason):
+            with self.assertRaisesRegex(RuntimeError, "Forced native backend unavailable"):
+                native.select(build.parent, "native", build)
+            selection, why = native.select(build.parent, "auto", build)
+            self.assertIsNone(selection)
+            self.assertIn(reason, why)
+
+        with patch.object(native.GeometryImports, "__call__") as activate:
+            binary.write_bytes(b"changed")
+            unavailable("Wrong geometry binary")
+            binary.unlink()
+            unavailable(binary.name)
+            info["reference"] = "stale"
+            write_json(build / "manifest.json", info)
+            unavailable("Stale")
+            (build / "manifest.json").write_text("{}")
+            unavailable("toolchain")
+            self.assertEqual(native.select(build.parent, "python", build), (None, None))
+            self.assertIn("No private", native.select(build.parent, "auto", None)[1])
+            activate.assert_not_called()
+
+    def test_auto_resolves_once_and_does_not_hide_selected_failures(self):
+        config = Mock()
+        with patch.object(native, "imports", return_value=config) as find:
+            selected, reason = native.select("parent", "auto", "build")
+            self.assertIsNone(reason)
+            self.assertIs(selected, config)
+            config.assert_called_once_with("parent")
+            config.side_effect = RuntimeError("changed in child")
+            with self.assertRaisesRegex(RuntimeError, "changed in child"):
+                selected("worker")
+            find.assert_called_once_with("build", True)
+            config.side_effect = ImportError("cannot load DLL")
+            self.assertIn("cannot load DLL", native.select("parent", "auto", "build")[1])
+            with self.assertRaisesRegex(RuntimeError, "cannot load DLL"):
+                native.select("parent", "native", "build")
 
 
 # Additional checks only in a process explicitly configured by the private runner.

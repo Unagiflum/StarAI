@@ -57,6 +57,8 @@ from src.training.model_registry import (
     pilot_training_state_path,
 )
 from src.training.pilot_network import PilotWeights, is_pilot_architecture
+from src.training.ppo import identity
+from src.training.ppo.identity import fingerprint_files, game_fingerprint
 from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
 # An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
@@ -121,10 +123,8 @@ LONGEST_SHOWN = 5
 # file per ship, under a fingerprint of the game (``game_fingerprint``): a
 # check then flies only the pilot.
 BASELINE_CHECKS_DIRECTORY = "baseline_checks"
-BASELINE_CHECKS_FORMAT = 2
+BASELINE_CHECKS_FORMAT = 3
 CHECK_OBJECTIVE = "deployment_harm"
-# Files are hashed in pieces of this many bytes.
-FINGERPRINT_CHUNK = 1 << 20
 
 
 def iteration_seeds(base, iteration, role):
@@ -320,7 +320,8 @@ class FightPool:
         return False
 
     def map(self, function, jobs, chunksize: int = 1):
-        return self.executor.map(function, jobs, chunksize=chunksize)
+        yield from self.executor.map(function, jobs, chunksize=chunksize)
+        identity.require_current()
 
     def fly(self, function, jobs, should_abort: Callable[[], bool], each=None) -> list:
         """``function`` over ``jobs`` in the workers, results in ``jobs``
@@ -358,6 +359,7 @@ class FightPool:
             wait(running)
             self.abandon.clear()
             raise
+        identity.require_current()
         return results
 
 
@@ -367,12 +369,13 @@ def open_pool(workers: int | None = None) -> FightPool:
     # Load torch first: it sizes its thread pool from OMP_NUM_THREADS when it
     # loads, and the learner in this process should keep every core.
     torch_backend.require_torch()
-    for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    for name in identity.WORKER_THREADS:
         # One thread per worker: they share the CPUs.
         os.environ.setdefault(name, "1")
     # Hash the game before the workers start and load it, so the baseline's
     # kept results are filed under the code they fly (``game_changed``).
-    _game_as_loaded()
+    identity.require_current()
+    expected = game_fingerprint()
     count = int(workers or arena.DEFAULT_WORKERS)
     context = multiprocessing.get_context()
     abandon = context.Event()
@@ -380,7 +383,7 @@ def open_pool(workers: int | None = None) -> FightPool:
         max_workers=count,
         mp_context=context,
         initializer=arena._worker_init,
-        initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon, True),
+        initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon, True, expected),
     )
     return FightPool(executor, count, abandon)
 
@@ -467,88 +470,26 @@ def summarize(rows) -> dict[str, float]:
     }
 
 
-def fingerprint_files(root: Path, extra: Sequence[Path] = ()) -> str:
-    """A hash of every file under ``root`` (compiled Python left out), by
-    its path from ``root`` and its bytes, and of each ``extra`` file."""
-
-    root = Path(root)
-    digest = hashlib.sha256()
-
-    def add(name: str, path: Path) -> None:
-        digest.update(name.encode("utf-8") + b"\0")
-        with open(path, "rb") as handle:
-            while chunk := handle.read(FINGERPRINT_CHUNK):
-                digest.update(chunk)
-        digest.update(b"\0")
-
-    for path in _fingerprinted_files(root):
-        add(path.relative_to(root).as_posix(), path)
-    for path in extra:
-        add(f"extra:{Path(path).name}", Path(path))
-    return digest.hexdigest()
-
-
-def _fingerprinted_files(root: Path) -> list[Path]:
-    """Every file under ``root`` but compiled Python, in a fixed order."""
-
-    return sorted(
-        path for path in Path(root).rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
-    )
-
-
-def _game_files_stamp() -> tuple:
-    """Each game file's path, size and modification time: a quick look
-    (a quarter of a second, where hashing takes one and a half) at whether
-    the game on disk has changed. A file saved unchanged reads as a change,
-    which costs only flying the baseline again."""
-
-    root = Path(const.SOURCE_ROOT)
-    stamp = []
-    for path in _fingerprinted_files(root):
-        try:
-            status = path.stat()
-        except OSError:
-            continue
-        stamp.append((path.relative_to(root).as_posix(), status.st_size, status.st_mtime_ns))
-    return tuple(stamp)
-
-
-@functools.cache
-def _game_as_loaded() -> tuple[str, tuple]:
-    """The game as this process loaded it: its fingerprint (``fingerprint_files``
-    of the game's code and data under ``const.SOURCE_ROOT``, and in the
-    packaged game the executable, which holds the code) and its files' stamp
-    (``_game_files_stamp``), taken first so an edit while hashing reads as a
-    change. ``open_pool`` takes it before the workers start, so it is the
-    code they fly."""
-
-    stamp = _game_files_stamp()
-    extra = [Path(sys.executable)] if getattr(sys, "frozen", False) else []
-    return fingerprint_files(Path(const.SOURCE_ROOT), extra), stamp
-
-
-def game_fingerprint() -> str:
-    """The fingerprint the baseline's kept results are filed under: the game
-    this process and its workers loaded (``_game_as_loaded``)."""
-
-    return _game_as_loaded()[0]
-
-
 @functools.cache
 def _bundled_source_fingerprint() -> str:
-    """The source tree used to build this executable, for portable checks."""
+    """Only a build-time stamp and a matching simulation permit portable checks."""
     from src.training.release_pilots import MANIFEST_FILE
 
     try:
         manifest = read_json(Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE)
     except EXPECTED_READ_ERRORS:
         manifest = None
-    if isinstance(manifest, Mapping):
-        digest = manifest.get("source_fingerprint")
-        if isinstance(digest, str) and len(digest) == 64:
-            return digest
-    # Older bundles cannot prove equivalence with a source checkout.
+    game = identity.loaded()
+    source = manifest.get("source_fingerprint") if isinstance(manifest, Mapping) else None
+    if (
+        isinstance(source, str) and len(source) == 64
+        and manifest.get("assets") == game.assets
+        and manifest.get("simulation") == game.simulation
+        and getattr(sys, "_starai_release_identity", None) == identity.digest(
+            dict(source_fingerprint=source, assets=game.assets, simulation=game.simulation)
+        )
+    ):
+        return source
     return game_fingerprint()
 
 
@@ -561,9 +502,8 @@ def check_frames(ship, seeds):
 def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) -> str:
     """Identity of a check, including the game and the ordered fight panel.
 
-    AI builds ship the source fingerprint in the existing release manifest.
-    This lets a pilot checked in that build qualify in the matching source
-    tree, whose local baseline cache has a different executable hash.
+    Verified AI builds can share a check with the matching source tree.
+    The baseline cache remains local to the executable.
     """
     source = _bundled_source_fingerprint() if getattr(sys, "frozen", False) else game_fingerprint()
     seeds = tuple(seeds)
@@ -575,15 +515,8 @@ def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) ->
 
 
 def game_changed() -> bool:
-    """Whether the game on disk has changed since this process loaded it
-    (``_game_as_loaded``), as when ``src`` is edited during a run. Its
-    workers still fly the code they loaded, so their results must not be
-    filed under the edited game, nor checked against results kept for it.
-    The packaged game can't change under a running process."""
-
-    if getattr(sys, "frozen", False):
-        return False
-    return _game_files_stamp() != _game_as_loaded()[1]
+    """Also monitor dependencies, the executable and bundled proof during a run."""
+    return identity.game_changed()
 
 
 def baseline_checks_directory(repository: PilotRepository) -> Path:
@@ -709,6 +642,7 @@ class PilotChecks:
         if (
             not isinstance(found, Mapping)
             or found.get("format") != BASELINE_CHECKS_FORMAT
+            or found.get("ship") != self.ship
             or found.get("fingerprint") != game_fingerprint()
             or not isinstance(found.get("checks"), Mapping)
         ):
@@ -1055,6 +989,7 @@ class ShipTraining:
         self.on_update = on_update
         self.pool = pool
         self.role = role
+        identity.require_current()
         if pool is not None:
             pool.check_compatible()
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
@@ -1107,6 +1042,7 @@ class ShipTraining:
         return {
             "format": STATE_FORMAT,
             "version": STATE_VERSION,
+            "game": game_fingerprint(),
             "ship": self.ship,
             "role": self.role,
             "runtime": self.runtime,
@@ -1139,6 +1075,7 @@ class ShipTraining:
         (``playable_pilot``), which is ``pilot`` until a check has chosen
         one."""
 
+        identity.require_current()
         if self.role == ROLE_MAIN:
             self._save_model(self.playable_pilot(pilot), note=note)
         if self.learner is not None:
@@ -1195,6 +1132,7 @@ class ShipTraining:
             training={
                 "method": "ppo",
                 "state_version": STATE_VERSION,
+                "game": self.state["game"],
                 "harm": HARM_VERSION,
                 "note": note,
                 "pace": self.pace.to_json(),
@@ -1258,6 +1196,9 @@ class ShipTraining:
         is how good the chosen pilot is.
         """
 
+        if result.get("fingerprint") != evaluation_fingerprint(self.ship) or result.get("harm") != HARM_VERSION:
+            self.log(f"{self.ship} needs a current check before choosing a playable pilot")
+            return False
         iteration = int(result.get("iteration") or 0)
         champion = self.state.get("champion")
         compared = playable_comparison(champion, result) if champion else None
@@ -1736,6 +1677,8 @@ def _resume_state(path, ship, role, runtime):
     state = _read_state(path)
     if (state.get("ship"), state.get("role")) != (ship, role):
         raise RuntimeError(f"{path} does not hold the {ship} {role} learner")
+    if state.get("game") != game_fingerprint():
+        raise RuntimeError(f"Incompatible PPO game in {path}. Start with a fresh training directory.")
     if state.get("runtime") != runtime:
         raise RuntimeError(f"Incompatible PPO settings in {path}. Saved {state.get('runtime')}, current {runtime}")
     if (not isinstance(state.get("seed_base"), int)

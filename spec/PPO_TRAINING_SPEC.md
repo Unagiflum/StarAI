@@ -351,8 +351,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The baseline's half of a check is kept (decided 2026-12-08). On the same
   seeds the baseline flies the same fights the same way, so its results are
   kept in `<models>/baseline_checks/<Ship>.json` under a fingerprint of the
-  game: every file under `src` (code, ship data, images) and, in the packaged
-  game, the executable. A check then flies only the pilot's 200 fights; when
+  game. It covers the code and assets under `src`, the simulation runtime
+  and numerical settings (D20) and, in the packaged game, the executable.
+  A check then flies only the pilot's 200 fights. When
   the game changes, the fingerprint does and the baseline flies again. The
   playable pilot is chosen on the pilot's fights alone, so a stale file could
   only skew the reported difference and pace, never the choice.
@@ -874,10 +875,13 @@ Decided 2026-12-06.
   User-Trained flies (the one a check chose: `training.playable`) if that
   check clearly beat the baseline. The harm dealt difference less its
   measured half-width must be positive under the current harm and evaluation
-  fingerprint, and the game can fly it. The release manifest ships the
-  source fingerprint so a pilot checked by that bundle can be released
-  from the matching source. Without the stamp the executable's own hash
-  keeps its checks local. A ship that fails the release checks falls back
+  fingerprint, and the game can fly it. The release manifest records the
+  source fingerprint, assets and simulation contract. An AI build checks
+  those fields against its source and embeds their combined digest.
+  A bundled check qualifies in the matching source only if the manifest
+  matches the embedded digest and the running assets and simulation.
+  Otherwise the executable's own hash keeps its checks local.
+  A ship that fails the release checks falls back
   to Coded for Default. Pilots aren't compared with each other or with earlier Default
   pilots, which may have trained under other conditions; every check is
   against the baseline under the same fixed settings. Every copy is read
@@ -1206,6 +1210,18 @@ device, Torch build, thread count and seed recipe, including GPU model
 and cuBLAS workspace on CUDA. Older active schedules, learner states and
 timestamp-based pools lack this replay information. Refuse them before
 continuing training and leave the playable pilot loader unchanged.
+
+Phase 11 supersedes version 3 with state and schedule version 4. Version
+3 did not identify the simulation that generated the opponent scores.
+Bind the schedule, learner, metadata, pool sequence and every snapshot
+to the local game fingerprint. Reject earlier or incompatible active runs,
+states and pools before continuing. Keep historical pilots playable.
+The simulation identity includes Python, NumPy, pygame-ce, SDL, the
+worker math libraries and CPU features, thread settings, precision and
+any external implementation actually loaded. Each fight worker must
+match its parent. A change during a batch invalidates it. Torch and the
+learner device remain separate resume requirements because fight workers
+use NumPy alone.
 
 ## Suggestions (not decided)
 

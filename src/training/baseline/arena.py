@@ -705,6 +705,7 @@ def _worker_init(
     perception_delay: int = DEFAULT_PERCEPTION_DELAY,
     abandon=None,
     compact_assets: bool = False,
+    expected_game: str | None = None,
 ) -> None:
     global _COMPACT_RESOURCES
 
@@ -714,6 +715,10 @@ def _worker_init(
     # changes a fight's result. ``abandon``: ``abandon_fights_on``.
     request_current_process_below_normal_priority()
     request_current_process_high_qos()
+    if expected_game is not None:
+        from src.training.ppo.identity import check_worker
+
+        check_worker(expected_game)
     apply_arena_settings(perception_delay)
     abandon_fights_on(abandon)
     if compact_assets:

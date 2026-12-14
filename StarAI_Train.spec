@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
+from src.training.release_pilots import identity_hook
 
 
 project_root = Path(SPECPATH)
@@ -40,7 +41,7 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[identity_hook(Path(workpath))],
     # Pilot training and play use NumPy, so it stays in this build.
     excludes=[],
     noarchive=False,

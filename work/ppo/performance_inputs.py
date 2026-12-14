@@ -53,7 +53,8 @@ def _pool(root, pilots, populated):
     pool.directory.mkdir()
     if populated:
         for ship in CATALOG:
-            entry = league.PoolEntry(ship, f"{ship}:main:fixture", league.MAIN, 0, 0, "pilot.npz")
+            entry = league.PoolEntry(ship, f"{ship}:main:fixture", league.MAIN, 0, 0, "pilot.npz",
+                                     game=trainer.game_fingerprint())
             directory = pool.ship_directory(ship)
             directory.mkdir()
             shutil.copyfile(pilots / f"{ship}.npz", entry.path(pool))

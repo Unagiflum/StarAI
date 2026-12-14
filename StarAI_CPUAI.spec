@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
+from src.training.release_pilots import identity_hook
 
 
 project_root = Path(SPECPATH)
@@ -40,7 +41,7 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[identity_hook(Path(workpath))],
     # CPU AI builds bundle the installed PyTorch wheel from the active build
     # environment, but do not need the companion media packages.
     excludes=["torchvision", "torchaudio"],

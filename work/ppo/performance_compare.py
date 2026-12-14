@@ -103,9 +103,12 @@ def collect(root, args):
     if [b["ship"] for b in batches] != info["ships"]:
         raise RuntimeError("Missing or reordered batches")
     replay = read(root / "replay.json")
-    signature = identity([info[k] for k in ("source", "packages", "game_and_assets", "inputs_sha256", "jobs")]
-                         + [replay])
-    return dict(signature=signature, replay=replay, cold_seconds=cold,
+    # Only the explicit module overrides can differ between arms. Each arm
+    # must retain its own complete game fingerprint across all repetitions.
+    common = {k: v for k, v in info["simulation"].items() if k not in ("overrides", "backend")}
+    signature = identity([info[k] for k in ("source", "packages", "assets_sha256", "inputs_sha256", "jobs")]
+                         + [common, replay])
+    return dict(signature=signature, game=info["game_and_assets"], replay=replay, cold_seconds=cold,
                 seconds=sum(b["seconds"] for b in batches), batches=batches)
 
 
@@ -130,7 +133,7 @@ def compare(root, args):
         manifest.update(build=str(build), build_sha256=digest(build / "manifest.json"))
     write_json(root / "manifest.json", manifest)
     expected = None
-    times = []
+    times, games = [], {}
     with (root / "runs.jsonl").open("x", encoding="utf-8") as log:
         for i in range(args.pairs):
             block = {}
@@ -140,7 +143,8 @@ def compare(root, args):
                 row = collect(directory, args)
                 log.write(json.dumps(dict(pair=i+1, variant=name, **row)) + "\n")
                 log.flush()
-                if expected is not None and row["signature"] != expected:
+                if (games.setdefault(name, row["game"]) != row["game"]
+                        or expected is not None and row["signature"] != expected):
                     raise RuntimeError(f"Source, environment, inputs or replay changed at {directory.name}")
                 expected = row["signature"]
                 block[name] = row["seconds"]

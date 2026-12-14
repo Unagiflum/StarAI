@@ -20,7 +20,7 @@ from src.training.baseline import arena
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import PilotRepository
 from src.training.original import OriginalController
-from src.training.ppo import league, rollout
+from src.training.ppo import identity, league, rollout
 from src.training.ppo.rollout import BASELINE, Evaluation
 from src.training.ppo.schedule import (
     DEFAULT_TURN_ITERATIONS,
@@ -73,6 +73,29 @@ class PoolTests(unittest.TestCase):
             self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=1)
         self.assertEqual(index.read_text(), old)
         self.assertEqual(list(folder.iterdir()), [index])
+
+    def test_rejects_stale_pool_entries_and_sequence_even_for_another_ship(self):
+        pilot = random_pilot(width=8)
+        entry = self.pool.add("Vux", pilot, kind=league.MAIN, iteration=1)
+        self.assertEqual(entry.game, identity.game_fingerprint())
+        index = self.pool.ship_directory("Vux") / "index.json"
+        sequence = self.pool.directory / "sequence.json"
+        original = index.read_bytes()
+        rows = json.loads(original)
+        for game in ("old", None):
+            rows[0]["game"] = game
+            index.write_text(json.dumps(rows))
+            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
+                self.pool.newest("Vux")
+            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
+                self.pool.add("Yehat", pilot, kind=league.MAIN, iteration=2)
+            self.assertFalse(self.pool.ship_directory("Yehat").exists())
+        index.write_bytes(original)
+        for value in (1, {"sequence": 1, "game": "old"}):
+            sequence.write_text(json.dumps(value))
+            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
+                self.pool.check_compatible()
+            self.assertEqual(json.loads(sequence.read_bytes()), value)
 
     def test_the_pool_keeps_the_newest_versions_and_a_few_spaced_out_older_ones(self):
         pilot = random_pilot(width=8)
@@ -401,13 +424,13 @@ class FightPoolTests(unittest.TestCase):
         made = {}
         with mock.patch.dict(os.environ), \
                 mock.patch.object(trainer.torch_backend, "require_torch"), \
-                mock.patch.object(trainer, "_game_as_loaded"), \
                 mock.patch.object(trainer, "ProcessPoolExecutor", side_effect=lambda **options: made.update(options)):
             pool = trainer.open_pool(3)
 
         self.assertEqual((pool.workers, made["max_workers"]), (3, 3))
         self.assertIs(made["initializer"], arena._worker_init)
-        self.assertEqual(made["initargs"], (arena.DEFAULT_PERCEPTION_DELAY, pool.abandon, True))
+        self.assertEqual(made["initargs"], (arena.DEFAULT_PERCEPTION_DELAY, pool.abandon, True,
+                                            trainer.game_fingerprint()))
 
         self.addCleanup(arena.abandon_fights_on, None)
         with mock.patch.object(arena, "request_current_process_below_normal_priority"), \
@@ -417,6 +440,24 @@ class FightPoolTests(unittest.TestCase):
             arena._worker_init(*made["initargs"])
             self.assertIsNotNone(arena._COMPACT_RESOURCES)
         self.assertIs(arena._abandon, pool.abandon)
+
+    def test_mismatched_worker_cannot_begin_and_changed_batch_cannot_return(self):
+        with (mock.patch.object(arena, "request_current_process_below_normal_priority"),
+              mock.patch.object(arena, "request_current_process_high_qos"),
+              mock.patch.object(arena, "apply_arena_settings") as apply):
+            with self.assertRaisesRegex(RuntimeError, "different game"):
+                arena._worker_init(expected_game="different")
+            apply.assert_not_called()
+
+        pool = self.pool()
+        with mock.patch.dict(os.environ):
+            def change(job):
+                os.environ["OPENBLAS_CORETYPE"] = "changed"
+                return job
+
+            with self.assertRaisesRegex(RuntimeError, "dependencies changed"):
+                pool.fly(change, [1], lambda: False)
+        self.assertEqual(pool.fly(abs, [-2], lambda: False), [2])
 
 
 class TrainerTestCase(unittest.TestCase):
@@ -456,6 +497,38 @@ class TrainerTestCase(unittest.TestCase):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class TrainerLeagueTests(TrainerTestCase):
+    def test_wrong_game_in_schedule_metadata_main_or_exploiter_blocks_resume(self):
+        from src.training.ppo import pilot_files, trainer
+
+        main = self.trained()
+        plan = Schedule(ships=("Yehat",)).start_run({"Yehat": 12})
+        self.assertEqual(plan, Schedule.from_json(plan.to_json()))
+        self.assertEqual(plan.game, main.state["game"])
+        pilot_files.check_training_files(plan, self.repository.user_dir)
+        for game in (None, "other"):
+            stale = replace(plan, game=game)
+            with self.assertRaisesRegex(RuntimeError, "Incompatible paused"):
+                pilot_files.check_training_files(stale, self.repository.user_dir)
+            self.assertIsNone(stale.cleared().game)
+        metadata = json.loads(main.metadata_path.read_bytes())
+        metadata["training"]["game"] = "stale"
+        main.metadata_path.write_text(json.dumps(metadata))
+        with self.assertRaisesRegex(RuntimeError, "Incompatible PPO save"):
+            pilot_files.check_training_files(plan, self.repository.user_dir)
+        exploiter = self.training(role=league.EXPLOITER)
+        for session in (exploiter, main):
+            with self.subTest(role=session.role):
+                bad = dict(session.state, game="other", opponent_scores={"Vux:baseline": 99.0})
+                trainer._write_state(session.state_path, bad)
+                before = session.state_path.read_bytes()
+                with self.assertRaisesRegex(RuntimeError, "Incompatible PPO game"):
+                    trainer.check_resume(plan.ships, self.repository, self.pool, main.runtime)
+                with self.assertRaisesRegex(RuntimeError, "Incompatible PPO game"):
+                    self.training(role=session.role, replace_existing=True)
+                self.assertEqual(session.state_path.read_bytes(), before)
+                trainer._write_state(session.state_path, session.state)
+        trainer.check_resume(plan.ships, self.repository, self.pool, main.runtime)
+
     def test_unsaved_exploiter_retries_and_next_exploiter_gets_new_streams(self):
         from src.training.ppo import trainer
 
@@ -867,6 +940,42 @@ class BaselineCheckStoreTests(unittest.TestCase):
             (self.store / "Yehat.json").write_text("not json", encoding="utf-8")
             self.assertEqual(self.check(FakeWorkers())[1], fights)
 
+    def test_dependency_precision_and_external_code_change_game_and_panel_keys(self):
+        from src.training.ppo import trainer
+
+        root = self.root / "game"
+        root.mkdir()
+        (root / "logic.py").write_bytes(b"game")
+        (root / "hull.png").write_bytes(b"hull")
+        binary = self.root / "mask.pyd"
+        binary.write_bytes(b"mask")
+        private = self.root / "kernel.pyd"
+        private.write_bytes(b"candidate")
+        self.enterContext(mock.patch.object(const, "SOURCE_ROOT", root))
+        self.enterContext(mock.patch.object(identity, "_dependencies", return_value={"mask": binary}))
+        original = identity.loaded.__wrapped__()
+
+        def check_keys(game):
+            with mock.patch.object(identity, "loaded", return_value=game):
+                return trainer.game_fingerprint(), trainer.evaluation_fingerprint("Yehat")
+
+        control = check_keys(original)
+        self.assertEqual(control, check_keys(identity.loaded.__wrapped__()))
+        for owner, name in ((identity, "PRECISION"), (np, "__version__")):
+            with mock.patch.object(owner, name, "changed"):
+                changed = check_keys(identity.loaded.__wrapped__())
+                self.assertTrue(all(a != b for a, b in zip(control, changed)))
+        with mock.patch.object(identity, "_overrides", return_value={"private": private}):
+            first = check_keys(identity.loaded.__wrapped__())
+            self.assertNotEqual(control, first)
+            private.write_bytes(b"replacement")
+            self.assertNotEqual(first, check_keys(identity.loaded.__wrapped__()))
+        with mock.patch.object(identity, "loaded", return_value=original):
+            self.assertFalse(trainer.game_changed())
+            binary.write_bytes(b"changed")
+            self.assertTrue(trainer.game_changed())
+        self.assertNotEqual(control, check_keys(identity.loaded.__wrapped__()))
+
     def test_after_the_game_on_disk_changes_the_baseline_is_neither_reused_nor_kept(self):
         """The workers fly the code they loaded, so once ``src`` is edited
         during a run their results mustn't be filed under the edited game,
@@ -876,13 +985,13 @@ class BaselineCheckStoreTests(unittest.TestCase):
 
         fights = trainer.FIGHTS_PER_ITERATION * len(trainer.EVALUATION_SEEDS) // trainer.SEEDS_PER_ITERATION
         lines = []
-        with mock.patch.object(trainer, "_game_as_loaded", return_value=("loaded", ("stamp",))):
-            with mock.patch.object(trainer, "_game_files_stamp", return_value=("stamp",)):
+        with mock.patch.object(trainer, "game_fingerprint", return_value="loaded"):
+            with mock.patch.object(identity, "game_changed", return_value=False):
                 self.assertEqual(self.check(FakeWorkers())[1], fights)
                 self.assertEqual(self.check(FakeWorkers())[1], 0)
             kept = (self.store / "Yehat.json").read_bytes()
 
-            with mock.patch.object(trainer, "_game_files_stamp", return_value=("edited",)):
+            with mock.patch.object(identity, "game_changed", return_value=True):
                 checks = trainer.PilotChecks("Yehat", log=lines.append, store=self.store)
                 self.addCleanup(checks.close)
                 for seeds in (trainer.EVALUATION_SEEDS, (7,), trainer.EVALUATION_SEEDS):
@@ -900,13 +1009,13 @@ class BaselineCheckStoreTests(unittest.TestCase):
                 self.assertEqual(self.check(FakeWorkers(), ship="Vux")[1], fights)
                 self.assertFalse((self.store / "Vux.json").exists())
 
-            # This simulated bundle comes from the same "loaded" source,
-            # independent of any local release manifest.
-            with mock.patch.object(trainer, "_game_files_stamp", return_value=("edited",)), \
+            # A matching portable identity doesn't excuse changes to a live bundle.
+            with mock.patch.object(identity, "_game_files_stamp", return_value=("edited",)), \
+                    mock.patch.object(const, "DEFAULT_PILOTS_PATH", self.root / "release"), \
                     mock.patch.object(trainer, "_bundled_source_fingerprint", return_value="loaded"), \
                     mock.patch.object(trainer.sys, "frozen", True, create=True):
-                self.assertFalse(trainer.game_changed())
-                self.assertEqual(self.check(FakeWorkers())[1], 0)
+                self.assertTrue(trainer.game_changed())
+                self.assertEqual(self.check(FakeWorkers())[1], fights)
 
     def test_the_pool_hashes_the_game_before_its_workers_load_it(self):
         from src.training.ppo import trainer
@@ -914,7 +1023,7 @@ class BaselineCheckStoreTests(unittest.TestCase):
         order = []
         with mock.patch.dict(os.environ), \
                 mock.patch.object(trainer.torch_backend, "require_torch"), \
-                mock.patch.object(trainer, "_game_as_loaded", side_effect=lambda: order.append("hash")), \
+                mock.patch.object(trainer, "game_fingerprint", side_effect=lambda: order.append("hash")), \
                 mock.patch.object(trainer, "ProcessPoolExecutor", side_effect=lambda **_: order.append("workers")):
             trainer.open_pool(1)
 
@@ -948,12 +1057,12 @@ class BaselineCheckStoreTests(unittest.TestCase):
         (root / "__pycache__" / "battle.cpython-312.pyc").write_bytes(b"compiled")
         self.assertEqual(trainer.fingerprint_files(root, [executable]), first)
         with mock.patch.object(trainer.const, "SOURCE_ROOT", root):
-            stamp = trainer._game_files_stamp()
+            stamp = identity._game_files_stamp()
             self.assertEqual({name for name, _size, _time in stamp}, {"Objects/ships.json", "battle.py"})
-            self.assertEqual(trainer._game_files_stamp(), stamp)
+            self.assertEqual(identity._game_files_stamp(), stamp)
         (root / "Objects" / "ships.json").write_text('{"speed": 2}', encoding="utf-8")
         with mock.patch.object(trainer.const, "SOURCE_ROOT", root):
-            self.assertNotEqual(trainer._game_files_stamp(), stamp)
+            self.assertNotEqual(identity._game_files_stamp(), stamp)
         second = trainer.fingerprint_files(root, [executable])
         self.assertNotEqual(second, first)
         executable.write_bytes(b"other code")
@@ -1065,6 +1174,8 @@ class PlayablePilotTests(TrainerTestCase):
         training = self.trained(iteration=9)
         old = random_pilot(width=512, seed=8)
         training.state["champion"] = None
+        self.assertFalse(training.consider_playable(dict(check(5, [2.0]), fingerprint="other"), old))
+        self.assertIsNone(training.state["champion"])
         training.consider_playable(check(5, [2.0] * 200), old)
         workers = FakeWorkers(net=0.25)
         for fingerprint in ("old-game", None):
@@ -1130,7 +1241,9 @@ class PlayablePilotTests(TrainerTestCase):
         old = random_pilot(width=512, seed=8)
         stale = check(5, [2.0, 2.0], harm=HARM_VERSION - 1)
         training.state["evaluations"].append(stale)
-        training.consider_playable(stale, old)
+        # The incumbent was promoted while the old rules still applied.
+        training.consider_playable(check(5, [2.0, 2.0]), old)
+        training.state["champion"]["harm"] = HARM_VERSION - 1
         training._save(training.learner.pilot(), note="test")
         # Its margin shows blank until it flies again, on the screen too.
         metadata = self.repository.user_pilot("Yehat").metadata

@@ -24,6 +24,7 @@ REFERENCE = "src.toroidal"
 NATIVE = Path(__file__).with_name("_native")
 SOURCES = (NATIVE / "_geometry.pyx", NATIVE / "wrapped.pxi")
 FLAGS = ["/fp:strict"]
+BACKEND_VERSION = "geometry-v1"
 COMPILE = """
 import json, sys
 from setuptools import Extension, setup
@@ -54,10 +55,19 @@ def cache_key(tools, sources):
     return hashlib.sha256(json.dumps([tools, sources], sort_keys=True).encode()).hexdigest()
 
 
+def dependencies():
+    # The extension imports NumPy and reads ARENA_SIZE at module initialization.
+    import numpy as np
+
+    return dict(backend=BACKEND_VERSION, numpy=np.__version__,
+                constants=digest(cython.ROOT / "src/const.py"))
+
+
 def build(root, measure_rebuilds):
     manifest = records.base_manifest(root)
     start = perf_counter()
     tools = toolchain()
+    tools.update(dependencies())
     command = [sys.executable, "-I", "-B", "-c", COMPILE, json.dumps([NAME, FLAGS]),
                "build_ext", "--build-lib", "lib", "--build-temp", "obj"]
     manifest.update(toolchain=tools, discovery_seconds=perf_counter() - start, compile_command=command,
@@ -103,6 +113,8 @@ class GeometryImports(cython.Imports):
         super().__call__(run)
         if NAME in self.paths:
             reference, native = sys.modules[REFERENCE], sys.modules[NAME]
+            if not all(callable(getattr(native, name, None)) for name in ("wrapped_delta", "wrapped_distance", "batch")):
+                raise ImportError("Incomplete geometry extension")
             reference.wrapped_delta = native.wrapped_delta
             reference.wrapped_distance = native.wrapped_distance
 
@@ -118,7 +130,9 @@ def imports(root, native):
     sources = {p.name: digest(p) for p in SOURCES}
     key = cache_key(tools, sources)
     if (row["sources"] != sources or row["key"] != key or info["reference"] != digest(cython.SOURCES[REFERENCE])
+            or any(tools.get(k) != v for k, v in dependencies().items())
             or tools["compile_flags"][-len(FLAGS):] != FLAGS
+            or "/fp:fast" in tools["compile_flags"]
             or tools["recipe"] != hashlib.sha256(COMPILE.encode()).hexdigest()):
         raise ValueError("Stale geometry build")
     paths = {REFERENCE: cython.SOURCES[REFERENCE]}
@@ -126,7 +140,33 @@ def imports(root, native):
     if native:
         paths[NAME] = cython.binary(root / key, NAME)
         hashes[NAME] = row["sha256"]
+        if paths[NAME].resolve() != paths[NAME] or digest(paths[NAME]) != hashes[NAME]:
+            raise ValueError("Wrong geometry binary or location")
     return GeometryImports(paths, hashes)
+
+
+def select(run, requested, build_root):
+    """Resolve once, before importing consumers. Children only receive the winner."""
+    if requested == "python":
+        return None, None
+    if requested not in ("auto", "native"):
+        raise ValueError(f"Unknown backend {requested}")
+    try:
+        if build_root is None:
+            raise ValueError("No private --geometry build supplied")
+        config = imports(build_root, True)
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        reason = f"Invalid geometry build ({error})"
+    else:
+        try:
+            config(run)
+        except ImportError as error:
+            reason = f"Cannot import geometry extension ({error})"
+        else:
+            return config, None
+    if requested == "native":
+        raise RuntimeError(f"Forced native backend unavailable. {reason}")
+    return None, reason
 
 
 def main():

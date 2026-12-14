@@ -43,6 +43,7 @@ import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, file_lock, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import HARM_VERSION
+from src.training.ppo import identity
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
@@ -50,7 +51,7 @@ SCHEDULE_FILE_NAME = "pilot_training.json"
 LOG_FILE_NAME = "pilot_training.log"
 # Schedules from before runs (version 1) keep their ships and settings; their
 # place in the old rotation means nothing now.
-SCHEDULE_VERSION = 3
+SCHEDULE_VERSION = 4
 # A turn trains a ship this many iterations: about 10 minutes on most ships,
 # longer on slow ones. Every turn ends with a check against the baseline, so
 # short turns cost more checks (spec D7).
@@ -185,6 +186,7 @@ class Schedule:
     exploiter_iterations: int = 0
     # Retain an older paused run for display and Clear Schedule only.
     version: int = SCHEDULE_VERSION
+    game: str | None = None
 
     # ----- the run --------------------------------------------------------
 
@@ -257,6 +259,7 @@ class Schedule:
         return replace(
             self,
             version=SCHEDULE_VERSION,
+            game=identity.game_fingerprint(),
             starts={ship: max(0, int(iterations.get(ship, 0))) for ship in self.ships},
             finished=False, round=0, next_index=0, current=None,
             phases=0, phase=False, exploiter_index=0, exploiter_iteration=0,
@@ -533,6 +536,7 @@ class Schedule:
         return replace(
             settings,
             version=version,
+            game=data.get("game"),
             starts=per_ship("starts", int),
             finished=bool(data.get("finished", False)),
             round=max(0, number("round", int)),

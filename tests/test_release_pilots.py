@@ -1,6 +1,7 @@
 """Choosing the Default pilots for an AI build (spec D12)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -156,13 +157,77 @@ class ReleasePilotsTests(unittest.TestCase):
         del playable["fingerprint"]
         self.assertIn("missing", unreleasable(metadata))
 
-    def test_bundled_source_stamp_matches_the_evaluating_source(self):
-        from src.training.ppo import trainer
+    def test_bundle_needs_matching_embedded_proof_assets_and_simulation_to_release(self):
+        from src.training import release_pilots
+        from src.training.ppo import identity, trainer
+
+        _, path = write_pilot(self.user_dir, "Yehat")
+        metadata = json.loads(path.read_bytes())
+        self.release()
+        manifest = self.manifest()
+        source = identity.loaded()
+        self.assertEqual(manifest["source_fingerprint"], source.fingerprint)
+        self.assertEqual(manifest["simulation"], source.simulation)
+        self.assertEqual(manifest["assets"], source.assets)
+        self.enterContext(mock.patch.object(trainer.const, "DEFAULT_PILOTS_PATH", self.release_dir))
+        proof = identity.digest(release_pilots.comparison_identity())
+        hook = Path(release_pilots.identity_hook(Path(self.temp.name)))
+        self.assertIn(f"sys._starai_release_identity = {proof!r}", hook.read_text())
+        local = replace(source, fingerprint="b" * 64)
+        self.enterContext(mock.patch.object(trainer.sys, "frozen", True, create=True))
+        self.addCleanup(trainer._bundled_source_fingerprint.cache_clear)
+
+        def portable(expected, game=local, stamp=proof):
+            trainer._bundled_source_fingerprint.cache_clear()
+            with (mock.patch.object(identity, "loaded", return_value=game),
+                  mock.patch.object(trainer.sys, "_starai_release_identity", stamp, create=True)):
+                self.assertEqual(trainer.game_fingerprint(), local.fingerprint)
+                self.assertEqual(release_pilots.unreleasable(metadata) is None, expected)
+                self.assertEqual(trainer._bundled_source_fingerprint(),
+                                 source.fingerprint if expected else local.fingerprint)
+
+        portable(True)
+        portable(False, stamp=None)
+        portable(False, stamp="a" * 64)
+        portable(False, replace(local, assets="changed"))
+        portable(False, replace(local, simulation=dict(local.simulation, precision="other")))
+        proof_file = self.release_dir / release_pilots.MANIFEST_FILE
+        for other in (dict(manifest, source_fingerprint="c" * 64),
+                      {"source_fingerprint": source.fingerprint}, None):
+            proof_file.write_text(json.dumps(other))
+            portable(False)
+        proof_file.unlink()
+        portable(False)
+
+    def test_different_runtime_cannot_claim_the_previous_margin_or_stamp(self):
+        from src.training import release_pilots
+        from src.training.ppo import identity
+
+        write_pilot(self.user_dir, "Yehat")
+        self.release()
+        old = self.manifest()
+        with (mock.patch.object(identity.const, "DEFAULT_PILOTS_PATH", self.release_dir),
+              mock.patch.object(identity, "loaded", return_value=replace(identity.loaded(), fingerprint="x" * 64))):
+            with self.assertRaisesRegex(release_pilots.ReleaseError, "changed"):
+                release_pilots.identity_hook(Path(self.temp.name))
+            self.assertEqual(old, self.manifest())
+            release = self.release()
+            self.assertIn("different game", release.coded["Yehat"])
+
+    def test_identity_change_during_selection_preserves_the_existing_release(self):
+        from src.training import release_pilots
+        from src.training.ppo import identity
 
         self.release()
-        self.assertEqual(self.manifest()["source_fingerprint"], trainer.game_fingerprint())
-        with mock.patch.object(trainer.const, "DEFAULT_PILOTS_PATH", self.release_dir):
-            self.assertEqual(trainer._bundled_source_fingerprint.__wrapped__(), trainer.game_fingerprint())
+        old = self.manifest()
+        with mock.patch.object(identity, "game_changed", return_value=True):
+            with self.assertRaisesRegex(release_pilots.ReleaseError, "changed"):
+                self.release()
+        self.assertEqual(old, self.manifest())
+
+    def test_evaluation_includes_the_ordered_panel_and_decision_mode(self):
+        from src.training.ppo import trainer
+
         normal = trainer.evaluation_fingerprint("Yehat")
         self.assertNotEqual(normal, trainer.evaluation_fingerprint("Yehat", (1, 2)))
         self.assertNotEqual(normal, trainer.evaluation_fingerprint("Yehat", greedy=False))

@@ -1,0 +1,177 @@
+"""Identify the game flown by PPO without importing the learner or Torch."""
+
+from dataclasses import dataclass
+from functools import cache
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import sys
+
+import src.const as const
+
+
+WORKER_THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+PRECISION = "python-float64/numpy-float32/trajectory-float16"
+
+
+def digest(value) -> str:
+    data = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _files(root):
+    """Reuse directory entry metadata on Windows, including during live checks."""
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name != "__pycache__":
+                    yield from _files(entry.path)
+            elif entry.is_file() and not entry.name.endswith(".pyc"):
+                yield entry
+
+
+def _game_files_stamp(root=None):
+    root = Path(root or const.SOURCE_ROOT)
+    rows = []
+    for entry in _files(root):
+        status = entry.stat()
+        name = entry.path[len(str(root)) + 1:].replace(os.sep, "/")
+        rows.append((name, status.st_size, status.st_mtime_ns))
+    return tuple(sorted(rows))
+
+
+def _tree_digests(root, tree, extra):
+    code, assets = {}, {}
+    for name, *_ in tree:
+        target = code if name.endswith(".py") else assets
+        target[name] = _sha256(root / name)
+    return digest([code, [(path.name, _sha256(path)) for path in extra]]), digest(assets)
+
+
+def fingerprint_files(root, extra=()):
+    """Path-independent digest of relative names and bytes, excluding bytecode."""
+    return digest(_tree_digests(Path(root), _game_files_stamp(root), extra))
+
+
+def _settings():
+    import numpy as np
+    import pygame
+
+    return dict(
+        backend="python", precision=PRECISION, python=sys.version, abi=sys.implementation.cache_tag,
+        platform=sys.platform, machine=platform.machine(), byteorder=sys.byteorder, optimize=sys.flags.optimize,
+        numpy=np.__version__, pygame=pygame.version.ver, pygame_ce=bool(getattr(pygame, "IS_CE", False)),
+        sdl=list(pygame.get_sdl_version()),
+        cpu=sorted(k for k, enabled in np._core._multiarray_umath.__cpu_features__.items() if enabled),
+        threads={k: os.environ.get(k, "1") for k in WORKER_THREADS},
+        openblas_core=os.environ.get("OPENBLAS_CORETYPE"),
+    )
+
+
+def _dependencies():
+    """The numerical and mask implementations, including their Windows DLLs."""
+    import numpy as np
+    import pygame
+
+    modules = (np._core._multiarray_umath, pygame.base, pygame.mask, pygame.transform, pygame.image)
+    files = {m.__name__: Path(m.__file__) for m in modules}
+    if sys.platform == "win32":
+        base = Path(getattr(sys, "_MEIPASS", sys.base_prefix))
+        python = f"python{sys.version_info.major}{sys.version_info.minor}.dll"
+        files[python] = base / python
+        # Frozen packages may place these libraries at the bundle root.
+        for directory in (Path(pygame.__file__).parent, Path(np.__file__).parent.parent / "numpy.libs", base):
+            for pattern in ("SDL*.dll", "*openblas*.dll"):
+                for path in directory.glob(pattern):
+                    files[path.name] = path
+    return files
+
+
+def _overrides():
+    """A private benchmark may already have bound code outside the source tree."""
+    if getattr(sys, "frozen", False):
+        return {}
+    from src import toroidal
+
+    names = ("src.training.observation", "src.Battle.collisions", "src.Battle.world",
+             "src.toroidal", toroidal.wrapped_delta.__module__, toroidal.wrapped_distance.__module__)
+    files = {}
+    for name in names:
+        module = sys.modules.get(name)
+        if module is not None:
+            path = Path(module.__file__)
+            expected = const.PROJECT_ROOT / (name.replace(".", "/") + ".py")
+            if path != expected or not name.startswith("src."):
+                files[name] = path
+    return files
+
+
+def _stamp():
+    overrides = _overrides()
+    dependencies = {**_dependencies(), **overrides}
+    if getattr(sys, "frozen", False):
+        from src.training.release_pilots import MANIFEST_FILE
+
+        dependencies["executable"] = Path(sys.executable)
+        manifest = Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE
+        if manifest.exists():
+            dependencies["manifest"] = manifest
+    files = {}
+    for name, path in dependencies.items():
+        status = path.stat()
+        files[name] = (path, status.st_size, status.st_mtime_ns)
+    return _game_files_stamp(), files, _settings(), sorted(overrides)
+
+
+@dataclass(frozen=True)
+class Game:
+    fingerprint: str
+    assets: str
+    simulation: dict
+    stamp: tuple
+
+
+@cache
+def loaded() -> Game:
+    # Take the stamp first so an edit during hashing also invalidates the run.
+    stamp = _stamp()
+    tree, files, settings, names = stamp
+    extra = [files["executable"][0]] if "executable" in files else []
+    code, assets = _tree_digests(Path(const.SOURCE_ROOT), tree, extra)
+    binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k not in ("manifest", "executable")}
+    overrides = {k: binaries.pop(k) for k in names}
+    simulation = dict(settings, dependencies=binaries, overrides=overrides)
+    if any(files[name][0].suffix != ".py" for name in names):
+        simulation["backend"] = "native"
+    return Game(digest([code, assets, simulation]), assets, simulation, stamp)
+
+
+def game_fingerprint() -> str:
+    return loaded().fingerprint
+
+
+def game_changed() -> bool:
+    game = loaded()
+    try:
+        return _stamp() != game.stamp
+    except OSError:
+        return True
+
+
+def require_current():
+    if game_changed():
+        raise RuntimeError("The game or its simulation dependencies changed. Restart before training again.")
+
+
+def check_worker(expected):
+    actual = game_fingerprint()
+    if actual != expected:
+        raise RuntimeError(f"Fight worker loaded a different game. Expected {expected}, found {actual}.")
+    require_current()

@@ -102,6 +102,7 @@ class ComparisonTests(unittest.TestCase):
     def test_screen_matches_ordered_work_and_replay_independently_of_elapsed_time(self):
         self.enterContext(patch.object(compare, "verify_workers", return_value=1))
         manifest = dict(ships=["Yehat", "Orz"], source={}, packages={}, game_and_assets="game",
+                        assets_sha256="assets", simulation={"overrides": {}, "numpy": "version"},
                         inputs_sha256="fixture", jobs=[1, 2])
         write_json(self.root / "manifest.json", manifest)
         write_json(self.root / "replay.json", "result")
@@ -115,6 +116,14 @@ class ComparisonTests(unittest.TestCase):
         first = collect(ships, 3)
         self.assertEqual(first["seconds"], 6)
         self.assertEqual(first["signature"], collect(ships, 4)["signature"])
+        simulation = dict(manifest["simulation"], overrides={"geometry": "binary"})
+        write_json(self.root / "manifest.json", dict(manifest, simulation=simulation, game_and_assets="trial"))
+        trial = collect(ships, 4)
+        self.assertEqual(first["signature"], trial["signature"])
+        self.assertNotEqual(first["game"], trial["game"])
+        simulation["numpy"] = "other"
+        write_json(self.root / "manifest.json", dict(manifest, simulation=simulation))
+        self.assertNotEqual(first["signature"], collect(ships, 4)["signature"])
         with self.assertRaisesRegex(RuntimeError, "reordered"):
             collect(ships[::-1], 3)
         write_json(self.root / "manifest.json", dict(manifest, jobs=[2, 1]))

@@ -96,6 +96,27 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(logits.dtype, np.float32)
         self.assertGreater(len(set(logits.argmax(axis=1))), 1)
 
+    def test_parent_prepares_shared_worker_directory_before_spawning(self):
+        from src.training.ppo import trainer
+
+        root = self.root / "fresh" / "workers"
+        original = arena._worker_init
+        expected = nullcontext()
+
+        def open_pool(count):
+            self.assertEqual(count, 4)
+            self.assertEqual(list(root.iterdir()), [])
+            self.assertEqual(arena._worker_init.args[0], root)
+            return expected
+
+        with patch.object(trainer, "open_pool", open_pool):
+            with runner.workers_for(root, 4) as pool:
+                self.assertIs(pool, expected)
+            with self.assertRaisesRegex(ValueError, "private"):
+                with runner.workers_for(root / ".." / "escape", 4):
+                    self.fail("unexpected pool")
+        self.assertIs(arena._worker_init, original)
+
     @unittest.skipUnless(torch_backend.TORCH_AVAILABLE, "ShipTraining needs Torch")
     def test_frozen_panels_replay_in_production_order_and_reject_changes(self):
         # Small arrays keep this a sampler test. ShipTraining must see only private paths.

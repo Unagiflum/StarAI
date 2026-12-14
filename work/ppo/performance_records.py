@@ -102,7 +102,8 @@ def base_manifest(run):
         modules={m.__name__: [m.__version__, m.__file__] for m in (pygame, np, torch)},
         sdl=pygame.get_sdl_version(), numpy=np.show_config(mode="dicts"),
         torch_threads=torch.get_num_threads(), cuda_runtime=torch.version.cuda,
-        game_and_assets=trainer.game_fingerprint(),
+        game_and_assets=trainer.game_fingerprint(), assets_sha256=trainer.identity.loaded().assets,
+        simulation=trainer.identity.loaded().simulation,
         settings=dict(architecture=pilot_network.pilot_architecture_metadata(),
                       headings=const.SHIP_DIRECTIONS, fps=const.FPS, asteroids=const.DEFAULT_GAMEPLAY["asteroid_count"],
                       observation=contracts.OBSERVATION_SCHEMA_VERSION, action=contracts.ACTION_SCHEMA_VERSION,
@@ -119,6 +120,8 @@ def manifest(run, args, fixtures, frozen, selection, ships):
     return dict(
         **base_manifest(run),
         device="cpu", backend=args.backend, extension=None,
+        requested_backend=getattr(args, "requested_backend", args.backend),
+        fallback_reason=getattr(args, "fallback_reason", None),
         precision=("float64 wrapped geometry" if args.backend == "cython-geometry" else "Python")
                   + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},

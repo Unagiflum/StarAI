@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 11](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game).
+**Next chat** — Implement [training performance phase 12](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -23,8 +23,8 @@ optimization does not require another chat to undo.
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Measured, rejected | [Per-module Cython results and build costs](TRAINING_PERFORMANCE_CYTHON.md) |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Measured, kept | [Observation reads and new Python control](TRAINING_PERFORMANCE_PYTHON.md) |
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry, conversion costs and replay](TRAINING_PERFORMANCE_GEOMETRY.md) |
-| 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Ready | Consistent selection and comparison identities |
-| 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Planned | Measured observation loop |
+| 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Complete | [Selection, identities and replay](#phase-11--select-one-backend-safely-and-identify-the-game) |
+| 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Ready | Measured observation loop |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Planned | NumPy and Numba comparison |
 | 14 | [Evaluate float32 and mixed precision](TRAINING_PERFORMANCE_SPEC.md#phase-14-evaluate-float32-and-mixed-precision) | Planned | Precision and error table |
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Planned | Ordered candidate selection and timing |
@@ -882,4 +882,176 @@ $env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
 $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/measurements/ppo/performance/p11-tests-" + [Guid]::NewGuid().ToString('N'))).FullName
 $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
 .\.venv\Scripts\python.exe -B -m unittest test_training_performance_geometry test_training_performance_cython test_ppo_training test_ppo_league test_training_session test_release_pilots
+```
+
+## Phase 11 — Select one backend safely and identify the game
+
+2026-12-14 · Started clean at `e71365de`. Keep phase 9 Python in play
+and training. Only the private runner can request phase 10 geometry.
+No dependency, precision, gameplay, scoring or sampling changes.
+
+### What identifies a run
+
+- [identity.py](../src/training/ppo/identity.py) hashes source, assets,
+  the frozen executable when present, Python/ABI, NumPy, pygame-ce,
+  SDL, math and mask binaries, CPU features, worker settings, numerical
+  contract and loaded comparison code. It uses relative names and file
+  contents. A live check compares paths, sizes, modification times and
+  runtime settings. It can miss a same-size edit with restored timestamps.
+  The trainer passes the expected digest to the arena initializer.
+  Each worker hashes its own game before flying. A change detected before
+  returning a batch or saving a learner stops the run.
+- The local game key on this Windows x64 host was `549571831a086b11`
+  for Python and `a17b033fedb13ea8` for private geometry. Shared assets
+  were `52a11c19c0f712ba`. The baseline store uses format 3, local game
+  and ship. Its checks, champion comparisons and release eligibility also
+  bind the ordered panel, seeds, harm, objective, mode, delay and frame cap.
+  The routine Yehat keys were `17fd8067ed279cf8` and `02c5057dfb11ad18`.
+  Stale incumbents need a fresh check. Incompatible challengers cannot win.
+- [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance)
+  now specifies version 4. Version 3 couldn't identify the simulation
+  behind opponent scores. The schedule, metadata, main and exploiter
+  states, pool entries and sequence now carry the local game key.
+  The screen and service check compatibility before training. Keep the
+  existing learner device, Torch and seed checks. Use fresh directories
+  for new runs. No migration or deletion. Existing pilots remain playable.
+- The release manifest records source identity, assets and simulation.
+  Both AI specs use `release_pilots.identity_hook` to verify the selection
+  against the source at analysis and embed their combined digest. A
+  frozen check can share a source evaluation key only with matching
+  embedded proof, manifest, runtime and assets. Otherwise it stays local.
+  See [packaging notes](../PACKAGING.md#ai-builds-and-the-default-pilots).
+  Tested with temporary fixtures and static configuration checks only.
+  Whether the final bundles preserve all library hashes remains for phase 25.
+
+### Private selection and verification
+
+The runner defaults to Python. Forced native requires a valid private
+build. Auto may fall back before activation and records why. Workers
+receive the resolved imports with their hashes, without retrying selection.
+The build key for `geometry-v1` adds NumPy and `src/const.py` to the
+[phase 10 inputs](TRAINING_PERFORMANCE_GEOMETRY.md#private-build-and-interface).
+Rebuild earlier private binaries. The new key starts `6e11a890d1fa7fcb`,
+binary SHA-256 `456f0e28c0013b6b`. Clean compilation took 2.604 s.
+The comparison runner requires one stable game per arm, with common
+source, assets, dependencies, settings, inputs and replays between arms.
+
+Use fresh IDs under `work/measurements/ppo/performance/`. The runner sets
+private data and scratch paths before game imports in each process.
+Used the [phase 4 installations](TRAINING_PERFORMANCE_SETUP.md), CPU fights,
+compact assets, float64 geometry, float32 policies and float16 samples.
+The original `fixture-v1` inputs at `0f7d29c6744181db` use seed 131700
+for Quick and 131700–131702 for Mixed.
+
+```powershell
+$base = 'work\measurements\ppo\performance'
+$f = "$base\e0-quick\fixtures"
+$build = "$base\p11-geometry"
+.\.venv\Scripts\python.exe -B -m work.ppo.performance_native --run-id p11-geometry
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend native --geometry $build --workers 2 --run-id p11-native --fixtures $f
+if ($LASTEXITCODE) {throw "Native failed"}
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend auto --workers 2 --run-id p11-auto --fixtures $f
+if ($LASTEXITCODE) {throw "Auto failed"}
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p11-quick --fixtures $f
+if ($LASTEXITCODE) {throw "Quick failed"}
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel mixed --ship Yehat --backend python --workers 24 --run-id p11-mixed --fixtures $f
+if ($LASTEXITCODE) {throw "Mixed failed"}
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --verify --panel quick --backend auto --geometry $build --workers 4 --run-id p11-verify2 --fixtures $f
+```
+
+Each Quick replay matched the phase 10 control on 32 jobs, 7,680 frames,
+7,175 samples and raw traces (`b1264d8b88f61009`). The two-worker native
+and no-build auto runs took 4.176 and 4.272 s. Auto reported the missing
+build and used Python. One-worker Python took 7.939 and 7.979 s after
+0.761 and 0.748 s of startup and warmup. Mixed Yehat matched all 300
+input and trajectory hashes (`12ceb702d1719304`). Its 24 workers flew
+360,000 frames and 348,727 samples in 39.942 s after 5.197 s of startup
+and warmup. This was 9,013 frames/s, 8,731 samples/s and 7.51 fights/s,
+with 1.922 s finish spread and peak parent/worker memory of 1,097/455 MiB.
+These are single-configuration checks. No paired speed claim.
+
+The initial `p11-verify` stopped in a worker's private path check while
+siblings created the same parent directory. The runner now validates and
+creates that directory before spawning. `p11-verify2` used auto with the
+valid build. All nine workers matched the parent's binary. All 236
+records matched `p10-verify-python` including the retry, with 47 cases
+per pass (`ee83a3643d4ae2e8`). Used four workers fresh, warm, reversed
+and with a second hash seed, then one worker with pause/retry.
+
+| Run | Manifest SHA-256 |
+| --- | --- |
+| `p11-geometry` | `e74e7358836326382d3230fd638e9f85db1a15aa2d350f94f90ee9196f356b8b` |
+| `p11-native` | `27dd0d84e844c3c17a4d843dfdea06c064dfd7535281ef18ea47eb80356df2e8` |
+| `p11-auto` | `80016cbb8d63b38164a69e37e3b3ed296c82d24903fda1238bb7566eca01d320` |
+| `p11-quick` | `043ab286dc2d6d467f049a3feb5aafdbfb38f16f82a79f39b41dd0830b7e54d1` |
+| `p11-mixed` | `ae6e5355fcb5230c876f7781bd9a22e872e215792d95d5a4e2f08f674e51078f` |
+| `p11-verify2` | `53ae04039589f0eaaf72a7cda2db09b0f7d6dd6955c12c0d44f70292fc2f8ba1` |
+
+All runs used the same production sources. Each kept its working diff
+and runner. Only `training_performance.py` changed among the 267 recorded
+files between the first runs and the successful worker verification.
+
+### Source checks and handoff
+
+The private tests initially expected a Python profiler frame for a
+compiled call, and a new pool double expected the wrong context manager
+value. The test now checks the actual geometry call in each instrumented
+flight and requires all four Python files in the Python profile. Corrected
+the double to match `workers_for`. The private build passed 304 targeted
+tests. Both Python installations passed 302 targeted tests each.
+Run both blocks in one fresh PowerShell session from the repository
+root. The last block uses the isolated binary and the same targeted list.
+
+```powershell
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$targeted = 'test_training_performance_geometry test_training_performance_cython test_ppo_training test_ppo_league test_training_session test_release_pilots test_train_pilots_ui test_training_performance_reference test_training_performance test_cpuai_build test_ppo_stage6 test_ppo_stage6_transfer test_training_windows_qos test_baseline_arena'.Split(' ')
+foreach ($tag in '.venv','.venv-cpuai') {
+    foreach ($kind in 'targeted','full') {
+        $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/measurements/ppo/performance/p11-" + $kind + "-" + [Guid]::NewGuid().ToString('N'))).FullName
+        $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
+        Write-Output "$tag $kind $env:TEMP"
+        if ($kind -eq 'targeted') {
+            $env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+            & ".\$tag\Scripts\python.exe" -B -m unittest @targeted
+        } else {
+            $env:PYTHONPATH = $null
+            & ".\$tag\Scripts\python.exe" -B -m unittest discover -s tests
+        }
+        if ($LASTEXITCODE) { throw "$tag $kind failed" }
+    }
+}
+```
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+@'
+import os, tempfile, unittest
+from work.ppo import performance_native as native
+run = native.new_run("p11-tests-native2")
+os.environ.update(native.environment(run))
+tempfile.tempdir = str(run)
+native.select(run, "native", native.OUTPUT / "p11-geometry")
+unittest.main(module=None)
+'@ | .\.venv\Scripts\python.exe -B - @targeted
+if ($LASTEXITCODE) {throw "Private geometry tests failed"}
+```
+
+Full source discovery passed 2,085 tests on each installation with no
+skips. Both emitted the previously recorded unclosed SQLite connection
+warning. The 217 protected files kept their names, sizes and timestamps.
+No application build, packaging or live release selection. To roll back,
+use `e71365de` with its matching version 3 directory. Keep version 4
+data separate. Regenerate Learn checkpoints for the current game before
+resuming training benchmarks. The original frozen fight fixtures and
+phase 7 trained copy remain suitable for input replay.
+
+**Next** — Implement training performance phase 12. Start from this
+Python control, then capture occupied and empty observation slots for
+both viewers. Measure sorting, packing, clearing and standardization
+alongside the typed loop. Phase 10 found that copying small groups
+outweighed the arithmetic savings. Keep the prototype private.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p12-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

@@ -126,6 +126,11 @@ def workers_for(root, workers, *, barrier=None, pause=None, configure=None):
     from src.training.baseline import arena
     from src.training.ppo import trainer
 
+    # On Windows a sibling creating the shared parent during Path.resolve
+    # can make a new worker's private path appear to change under it.
+    if root.resolve() != root:
+        raise ValueError("Expected a private absolute worker directory without links")
+    root.mkdir(parents=True, exist_ok=True)
     init = partial(_initialize, root, barrier, pause=pause, configure=configure)
     # open_pool captures the initializer. Each spawn imports the original arena afresh.
     with patch.object(arena, "_worker_init", init):
@@ -177,6 +182,13 @@ def write_json(path, value):
 def benchmark(run, args, *, configure=None, validate=None):
     if configure is not None:
         configure(run)
+    elif args.backend in ("auto", "native"):
+        from work.ppo import performance_native
+
+        configure, args.fallback_reason = performance_native.select(run, args.backend, args.geometry)
+        args.backend = "cython-geometry" if configure else "python"
+        if args.fallback_reason:
+            print(f"Using Python. {args.fallback_reason}", flush=True)
     check_paths(run)
     from src.training.ppo import trainer
     from work.ppo import performance_inputs as inputs
@@ -193,6 +205,7 @@ def benchmark(run, args, *, configure=None, validate=None):
         manifest["module_hashes"] = configure.hashes
         manifest["extension"] = {name: configure.hashes[name] for name, path in configure.paths.items()
                                  if path.suffix != ".py"} or None
+    print(f"Backend {args.backend}, {manifest['precision']}, extensions {manifest['extension']}", flush=True)
     panel = manifest["jobs"]
     jobs = inputs.replay_jobs(run / "pilots", panel)
     if args.verify:
@@ -250,9 +263,9 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--fixtures", type=Path)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--backend", choices=("python",), default="python")
-    mode.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
+    parser.add_argument("--backend", choices=("python", "native", "auto"),
+                        help="Default python, or forced native when --geometry is given alone")
+    parser.add_argument("--geometry", type=Path, help="Private typed geometry build from performance_native")
     args = parser.parse_args()
     if args.workers < 1 or args.repeats < 1:
         parser.error("Use positive workers and repeats")
@@ -260,15 +273,12 @@ def main():
         parser.error("--resume is for untimed --verify only")
     if args.fixtures:
         args.fixtures = args.fixtures.resolve(strict=True)
-    configure = None
-    if args.geometry:
-        from work.ppo import performance_native
-
-        configure = performance_native.imports(args.geometry.resolve(strict=True), True)
-        args.backend = "cython-geometry"
+    args.requested_backend = args.backend = args.backend or ("native" if args.geometry else "python")
+    if args.geometry is not None:
+        args.geometry = args.geometry.absolute()
     run = new_run(args.run_id)
     with patch.dict(os.environ, environment(run)), patch.object(tempfile, "tempdir", str(run)):
-        benchmark(run, args, configure=configure)
+        benchmark(run, args)
 
 
 if __name__ == "__main__":
