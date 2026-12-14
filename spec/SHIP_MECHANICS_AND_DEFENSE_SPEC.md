@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–12 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–13 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -784,4 +784,146 @@ uncertainty. All 3,553 displacement requests launched across 2,976
 deployments. The focused pilot, arena, observation, control, deployment,
 warp, opening and cache checks passed 471 tests.
 
-Stages 13–15 are pending.
+### 13. Shofixti blast avoidance
+
+At `ff981b50` the coded Arilou tried its laser at distance 400 with
+no visible projectile. Detonating that tick cost Arilou all six crew.
+Teleporting instead saved all six, in either slot. The Scout's gun
+at (33, 33) coincides with its centre, including after rotation. Its
+own death stops it there. The target still moves before area damage.
+In the wrapped test, 400 separation, Scout speed 35 and target speed
+30 away gave damage at 430. A blast on the next decision would have
+used 425. One crew remains vulnerable through 720, six through 520,
+ten through 360, and 20 survive even at the origin.
+
+The trial reads the visible hull and crew, velocity, turn credits,
+protection and cooldowns. It also checks whether friendly fire could
+kill the Scout soon enough to provoke a blast outside the lethal
+circle. With a last-crew Scout 660 away and incoming bolts, the
+shield trials blocked the blast. A zip from 260 left Umgah with two
+crew. An oblique recoil from 190 left Druuge with one.
+
+#### Panels and counting
+
+Use `python -m work.ppo.blast_trials` with `--ships`, `--rosters`,
+`--variants` (reference first), `--seconds`, `--first`, `--seeds`
+per cell and a new CSV `--output`. Defaults screen the fleet against
+coded and installed greedy Shofixti. Same paired protocol as stage 10.
+The [main panel](SHIP_BLAST_STAGE13.csv) has 4,416 deployments, with
+game `a4f76feeb916` and Shofixti `aca57ac61811`. No fallbacks.
+
+| Starts per cell | Comparisons |
+|---|---|
+| 86100–86101 | 50 s screen of all 25 defenders |
+| 86200–86204 | 100 s confirmation for the five named defenders |
+| 86200–86202 | 100 s confirmation for the other 20, including mirrors |
+| 86300–86307 | 100 s recheck of Syreen and Zoq-Fot-Pik. Arilou through 86305 |
+| 86400–86401 | Separate 50 s low, fast, limpet, delay0 and delay10 checks of Syreen and Zoq-Fot-Pik against coded Shofixti |
+| 86500–86503 | 100 s regression and Supox rechecks |
+| 86600–86605 | Direct 100 s comparisons of saving energy and closing to sing |
+
+The control is the unchanged teacher. The two mirror horizons and
+the mirror recheck also face a fixed `guard` opponent. Blasts count
+enemy sacrifices, with survival measured on that frame, before any
+rebirth. Own sacrifices have their own column. Lethal entries count
+crossings into the current lethal radius before protection. Outside
+counts primary commits starting beyond 720. Follow and teleport hits
+count the next positive harm event after surviving a sacrifice or
+teleporting. Ticks are active time from the most recent such event.
+One hit may satisfy both. The ledger never supplies pilot inputs.
+
+The first observer counted lost launched crew as extra hull impacts.
+Split these into unit columns and repeated all affected Kzer-Za and
+Orz groups. Combined losses, scores and timing agreed throughout.
+Trial `15d96ae5095e` precedes that reporting change and the addition
+of rotating lineups. The corrected rows use `e61128aec40a`. The shared
+runner now records twelve digest characters from the pilot key.
+The stage 12 CSV recorded twelve characters including the name.
+Rechecked those prefixes against the installed keys. The longer
+digests are Androsynth `2a00af83f4ce`, Chenjesu `779af0fb0fe0`,
+Chmmr `4326f764415a`, Druuge `446d426ebbc4`, Earthling `e28ac6d86ec1`,
+Kzer-Za `ea9ac41f80ce`, Mycon `4f45f9adf28c`, Orz `4ec8554287be`,
+Pkunk `3434b7f9a44e`, Slylandro `005b8de7dcb6`, Spathi `03ae121130b6`,
+VUX `660a6f505d59` and Zoq-Fot-Pik `ff6f0f03543c`.
+
+#### Results and decisions
+
+- **Arilou** already reserved three on ordinary shots. Enforcing it
+  on final input and teleporting at blast risk (`escape`) increased
+  survival 0 → 17 of 20 against coded Shofixti. It survived 140 of
+  143 sacrifices over 1,195 active seconds. All 17 survivors scored
+  zero, with a quiet P90 of 76.5 s. Against trained Shofixti 14
+  survived and one scored after a jump. The `follow` trial risked
+  a laser pass after teleport. Neither roster left any survivors.
+  On recheck `escape` saved 20/24 and 15/24 respectively.
+- **Zoq-Fot-Pik** already has zero reserve in this settled matchup.
+  Restore seven with `stock`. Test the 740–865 band (`range`), no
+  tongue lunge (`no_lunge`), both (`ranged`) and both with seven
+  held back (`reserve`). Neither isolated change helped reliably.
+  Both together saved five of 20 against coded Shofixti, all empty.
+  The retreat often turned the nose away before the gun could fire.
+  `lead` aims before entering the band and checks target travel over
+  the nine live segments, 792 plus the 31 launch offset and target
+  radius. It fired 417 times from outside blast reach and cut early
+  empty losses 17 → 4. On 32 fresh starts the harm gain was +0.589
+  [0.364, 0.814] coded and +0.872 [0.458, 1.286] trained. No survivors.
+  Against the same aim with seven reserved (`saved`), releasing the
+  reserve gained +0.442 [0.099, 0.785] and +0.831 [0.383, 1.278].
+  Prefer `lead` for further trials.
+- **Syreen** gained +1.078 [0.643, 1.513] coded and +1.782
+  [1.362, 2.202] trained on the fresh 32 with the same 740–865 band.
+  Four survived against each roster. The `song` trial closed to
+  610–720 when at least two crew could be taken and a turn away
+  looked safe. Against the band alone this gave +0.077
+  [−0.063, 0.216] coded and −0.417 [−0.666, −0.167] trained, with
+  SS and SW losses. Prefer `range`. The small impaired and low
+  battery checks leave its gains uncertain.
+- **Pkunk** turned 100° across an approach before entering range
+  (`cross`) and tried earlier side fire (`side`). Against coded
+  Shofixti the latter cut early empty losses 20 → 9 and blast crew
+  276 → 198, with 22 rebirths in each group. Active seconds grew
+  58 → 351. **Umgah** tried releasing thrust for consecutive reverse
+  zips near 720 (`zip`), then a closer retreat with cone coverage
+  (`cone`). The latter cut early empty losses 20 → 12 while active
+  seconds grew 80 → 267. Neither ship survived any confirmation
+  start or gained reliable output. Retain both controls.
+- **Other ships** tried `guard` with earlier shields, recoil, firing
+  from standoff or turning across a lethal approach. Coded Utwig
+  and Yehat blast losses fell 70 → 57 and 27 → 24. Survival stayed
+  5/12 and 9/12. Retain their existing timing. The trained-opponent
+  Supox gain did not repeat. Reject a shared retreat. Both rosters
+  repeated harm losses for Chenjesu, Kohr-Ah, Kzer-Za and Melnorme.
+  Review SS for Chenjesu and Kzer-Za, SW for Melnorme and increased
+  early empty losses for Kohr-Ah, Kzer-Za and Melnorme. The recheck
+  also flagged Utwig SS and Shofixti SS or SW. The mirror failed
+  against the replacement. Keep the other incumbents, including
+  Druuge, where no reliable confirmation gain emerged.
+
+#### Different opponents after a sacrifice
+
+The [transfer panel](SHIP_BLAST_TRANSFER_STAGE13.csv) uses
+`--rosters dive rotate` with three seeds per cell, 86700–86702 at
+50 s and 86800–86802 at 100 s. Trial `d2cfcc6bf92d` includes the
+challenge lineup code. `dive` fixes the earlier glory dive. `rotate`
+starts with the coded Scout, then cycles through the other 24 coded
+types in the challenge order. Only ordinary replacements advance
+it. New types counts additional distinct opponents per deployment,
+summed over starts.
+
+At 100 s the Arilou escape survived all 12 opening sacrifices in
+rotation and scored later in ten. Its harm gain was +0.998
+[0.396, 1.600]. The sacrifice itself still awards zero. Against
+repeated dives it survived nine but lost output in SS, SW and WS.
+Syreen gained +0.685 [0.350, 1.021] in rotation. Zoq-Fot-Pik's
+gain of +0.093 [−0.618, 0.804] was uncertain. Both gained against dives.
+These small panels distinguish fleet value from repeated single-type
+fights. Keep all candidates experimental under the teacher freeze.
+
+The focused source run passed 747 tests. It covered both stages,
+including deployed crew accounting, warp visibility, replacement,
+rebirth, shield timing, harm and cache invalidation. The shared
+runner reproduced the stage 12 Chenjesu and changed-mirror screens.
+Checked all three panels for complete cells, interval bounds, exposure
+and consistent event totals. There was no training, promotion or packaging.
+
+Stages 14–15 are pending.

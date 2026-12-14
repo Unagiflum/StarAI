@@ -4,6 +4,7 @@ import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 import csv
+from dataclasses import replace
 import hashlib
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from src.training.baseline import arena, deployment
 from src.training.baseline.controller import BaselineController
 from src.training.contracts import OBSERVATION_SCHEMA_VERSION
 from src.training.harm import HARM_VERSION
-from work.ppo import shield_trials
+from work.ppo import challenge, shield_trials
 
 
 class Watch:
@@ -47,17 +48,28 @@ class Watch:
 def fly(job):
     match, seconds, roster, key, directory, make_pilot, observer = job
     pilot = make_pilot(match.ship, match.variant)
-    if roster == "user":
-        enemy = shield_trials.neural(match, directory, key)
-    elif roster == "coded":
-        enemy = BaselineController(match.opponent)
-    else:
-        enemy = make_pilot(match.opponent, roster)
+    opponents = set()
+    if roster == "rotate":
+        # Take only the deterministic order. Retain the paired opening,
+        # including both strength cells, battery and delays.
+        lineup = challenge.challenge_match(match.ship, match.opponent, match.seed, "partial")
+        match = replace(match, opponent_successors=lineup.opponent_successors)
+
+    def opponent(name):
+        opponents.add(name)
+        if roster == "user":
+            return shield_trials.neural(match, directory, key)
+        if roster in ("coded", "rotate"):
+            return BaselineController(name)
+        return make_pilot(name, roster)
+
     watch = observer(pilot)
     result = deployment.measure(
-        match, full=False, frames=seconds * const.FPS, controllers={1: pilot, 2: enemy},
+        match, full=False, frames=seconds * const.FPS, controllers={1: pilot}, opponent_factory=opponent,
         tracker=watch.tracker, on_step=watch.step,
     )
+    if roster == "rotate":
+        watch.counts["new_types"] = len(opponents) - 1
     return result, watch.counts
 
 
@@ -123,6 +135,8 @@ def run(args, pairs, make_pilot, observer, sources):
     from src.training.ppo.trainer import game_fingerprint
 
     files = (__file__, shield_trials.__file__, *sources)
+    if "rotate" in args.rosters:
+        files += (challenge.__file__,)
     trial = hashlib.sha256(b"".join(Path(f).read_bytes() for f in files)).hexdigest()
     delay = {"delay0": 0, "delay10": 10}.get(args.profile, arena.DEFAULT_PERCEPTION_DELAY)
     identity = dict(game=game_fingerprint()[:12], trial=trial[:12], profile=args.profile,
@@ -154,7 +168,7 @@ def run(args, pairs, make_pilot, observer, sources):
                         row = panel_row(groups[variant], base)
                         panel.append(dict(ship=ship, opponent=opponent, roster=roster, seconds=args.seconds,
                                           first=args.first, seeds=args.seeds, reference=variants[0],
-                                          rule=variant, **row, **identity, pilot=key[:12]))
+                                          rule=variant, **row, **identity, pilot=key.split("-")[-1][:12]))
                         print(ship, opponent, roster, variant, round(row["dealt"], 3),
                               row["survived"], row["gate"], flush=True)
     fields = list(dict.fromkeys(k for row in panel for k in row))
