@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–10 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–11 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -591,4 +591,115 @@ consistently and eight starts per cell leave wide intervals. The
 focused pilot, deployment and ability run passed 359 tests. The
 expanded timing cases and cache invalidation checks passed 13.
 
-Stages 11–15 are pending.
+### 11. Utwig battery and pilot diagnosis
+
+At `ab5d980f`, the float32 observation could report the last point
+as 0.99999998. With a fighter ready and the carrier ahead, this
+produced a volley and a lost crew member where the full precision
+controller shielded. With the battery gone, the Chmmr special could
+still request protection and withhold the free volley. It could also
+release the paid last cycle outside laser range.
+
+The coded pilot now counts pending absorption before testing renewal
+and tolerates float32 roundoff on both ships. Final controls preserve
+the paid hold across special rules and gaps in target visibility.
+They drop incompatible primary requests and allow the aimed volley
+when the shield cannot rise. Keep the D15 hold through the frame
+that banks absorption. The first focused run caught a release one
+frame early on some blast impacts. Corrected it and repeated all
+panels below. No changes to the simulator or installed pilots.
+
+#### Verification and trials
+
+The activation tick pays one and leaves 11 on the counter. Tick 7
+tries the midpoint drain. Even a failed drain protects through tick
+12. On tick 13 a final absorbed point can fund renewal, otherwise an
+empty shield drops. Two fighters and a blast on the same tick banked
+eight and a Chmmr laser banked two. A trial release launched six
+bolts for free and reactivated next tick. In a separate charged
+interception the visible fighter 260 ahead died on tick 2. The
+fallback still spent the last point that tick. Stage 14 can test
+whether the bolts in flight justify waiting. Bypassing attacks alone
+did not request a shield. Tested both player slots.
+
+The [Utwig panel](SHIP_SHIELD_STAGE11.csv) follows the stage 10
+protocol with `--ship Utwig`, `--energy` in points and the opponent,
+roster, variants, first seed and count in each group. The game hash
+starts `a4f76feeb916`. The measured trial hash was `ad605122e12f`
+(`37d3006c7520` after removing a trailing blank line). Installed
+greedy pilots were Utwig `e0c37f296014`, Kzer-Za `ea9ac41f80ce` and
+Chmmr `4326f764415a`. No substitutions. Screens start at 84200,
+confirmations at 84300, with offsets of 10 for Chmmr and 20 for
+mirrors. The additional one-point neural screen starts at 84400.
+Independent rechecks use 84500–84503. Battery profiles share geometry
+and stay separate. There are 2–6 seeds per cell, enough to flag large
+differences but imprecise for smaller effects.
+
+| Rule | Comparison |
+|---|---|
+| teacher | Corrected coded controller, reference for each group |
+| control | Previous coded actions, including simultaneous requests |
+| late | Two-tick fighter horizon at two or fewer available points |
+| gap | Try a ready aimed volley or forward interception while charged, guarding against overlapping, omitted and approaching attacks |
+| absorb | Time shields to a blast, including inferred launches, or a closing Chmmr laser |
+| trained | Installed Utwig flying alone, with the teacher independently scoring the same observations |
+| override | Diagnostic only. Add the teacher's shield request to the trained action |
+
+The ledger checks launches, individual bolts, shield payments and
+actual energy gained after the cap. Opportunities count ready frames
+within coded range and 15 degrees of lead, including protected time.
+Gap launches follow an active shield. Disarms exclude starts already
+depleted. Hit columns count impacts, damage columns count actual
+crew lost. Exposure, pending absorption, release and primary requests
+can overlap. In reach means a visible fighter within 176, close means
+the opposing hull within 750. Missed means a shield was available
+but unrequested. These counts cannot establish pilot intent.
+
+#### Results and decisions
+
+- At normal charge against coded Kzer-Za, all 588 ready primary
+  requests launched over 24 starts. The old rule asked 2,870 more
+  times while blocked with the same 588 launches. All 5,140 ready
+  teacher requests across the panels launched six bolts each.
+  The gap trial got 645 volleys but cannon losses rose 92 → 126.
+  Its gain of +0.470 [−0.334, 1.274] did not confirm the screen.
+  Against trained Kzer-Za it gained +0.628 [−0.374, 1.630].
+  Deliberate absorption had no reliable gain against either.
+- With one point against coded Kzer-Za, later fighter protection
+  reduced disarms 7 → 4, survivors rose 12 → 15, active seconds
+  1,218 → 1,429 and dealt harm changed +0.677 [−0.165, 1.519].
+  Against trained Kzer-Za, disarms fell 6 → 4 and survivors rose
+  17 → 19, with +0.393 [−0.648, 1.434]. The separate recheck reduced
+  disarms 7 → 2 and 7 → 3 respectively, again with uncertain harm.
+  At five points against coded Kzer-Za they fell 3 → 1. At zero
+  all 12 teacher starts ended in loss with four volleys in total.
+- Against Chmmr the gap trial gained +0.483 [−0.484, 1.450] coded
+  and +0.740 [−0.145, 1.626] trained. The absorption trial lost
+  ground on both means. Mirror confirmation gave identical output
+  against the old and corrected controllers. Keep all three tactics
+  experimental. No confirmed positive lower bound warranted changing
+  the charged evasion rule.
+- Against coded Kzer-Za at normal charge the trained pilot survived
+  1/24 versus the teacher's 17/24. Its harm deficit was 3.423
+  [2.241, 4.604]. Of 74 fighter hits, 55 had charge available,
+  eight had pending energy, 13 followed release and 70 occurred
+  with a fighter in range. The teacher called for protection on
+  all 55 charged misses on the identical observations, but only
+  nine of 39 charged cannon hits. Of 42 cannon hits, 31 came at
+  close range and three coincided with primary input. Forcing the
+  shield reduced fighter hits to 23 while cannon crew losses rose
+  207 → 239 over 763 → 1,032 active seconds.
+- Against trained Kzer-Za, the teacher again covered all 52 charged
+  fighter misses and seven of 35 charged cannon hits. The override
+  reduced fighter hits 56 → 14 with cannon crew losses 205 → 234.
+  Fresh normal starts reproduced the trained harm deficit against
+  both opponents. The teacher demonstrates better fighter timing.
+  Close cannon exposure and lost firing opportunities remain separate
+  problems. Leave the override outside battle, demonstrations and
+  training.
+
+The source-level pilot, arena, shield, action, observation, warp-in,
+deployment, harm and cache checks passed 632 tests. No training,
+packaging or pilot promotion was run.
+
+Stages 12–15 are pending.

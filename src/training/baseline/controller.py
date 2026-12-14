@@ -70,6 +70,8 @@ class BaselineController:
         else:
             idle(context)
         context.skirt_planet()
+        if self.ship_name == "Utwig":
+            context.resolve_utwig_controls()
         self.memory.end_decision(view)
         return context.plan.action_index()
 

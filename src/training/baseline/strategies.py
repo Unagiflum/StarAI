@@ -2112,7 +2112,7 @@ def _utwig_vs_chmmr(ctx: BaselineContext) -> None:
     # A satellite reaches no farther from the Chmmr (orbit 256 plus laser
     # 256) than the Chmmr laser does.
     exposed = ctx.distance <= CHMMR_LASER_RANGE + UTWIG_CHMMR_EXPOSURE_MARGIN
-    laser_ready = ctx.enemy_block.battery >= ship_spec("Chmmr").a1_cost
+    laser_ready = round(ctx.enemy_block.battery, 5) >= ship_spec("Chmmr").a1_cost
     if exposed and (running or laser_ready):
         ctx.a2(True)
     ctx.point_weapon(1)

@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src import const
-from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships.KzerZa.A2.KzerZaA2 import KzerZaA2
 from src.training import event_ledger as events
 from src.training.baseline import arena, deployment
@@ -26,6 +26,7 @@ from src.training.contracts import OBSERVATION_SCHEMA_VERSION
 from src.training.harm import HARM_VERSION
 from src.training.model_registry import PilotRepository
 from src.training.ppo import rollout
+from work.ppo import utwig_trials as utwig
 
 
 class OldYehat(BaselineContext):
@@ -121,8 +122,9 @@ def coded(ship, context):
 
 
 class Observer:
-    def __init__(self, tracker):
+    def __init__(self, tracker, trace=None):
         self.tracker = tracker
+        self.trace = trace
         self.counts = Counter()
         self.offset = 0
         self.expiring = False
@@ -145,7 +147,10 @@ class Observer:
             self.watch_hits(ship)
         ledger = sim.training_event_ledger.events
         c = self.counts
-        for event in ledger[self.offset:]:
+        frame = ledger[self.offset:]
+        if self.trace:
+            self.trace.measure(ship, frame, c)
+        for event in frame:
             if event.event_type == events.EVENT_CREW_CHANGED and event.magnitude < 0:
                 if event.target is ship:
                     c["damage_" + (event.ability_name or type(event.obj).__name__)] -= event.magnitude
@@ -170,18 +175,28 @@ class Observer:
             c["credible_fire_frames"] += 1
 
 
+def neural(match, directory, key):
+    weights = rollout.load_pilot(str(directory / (key + ".npz")))
+    return rollout.PilotController(weights, seed=rollout.battle_key(match), greedy=True)
+
+
 def fly(job):
-    match, seconds, key, directory = job
+    match, seconds, key, directory, own = job
     if key == "control":
-        enemy = coded(match.opponent, OldYehat)
+        enemy = coded(match.opponent, OldYehat if match.opponent == "Yehat" else utwig.OldUtwig)
     elif key == "coded":
         enemy = BaselineController(match.opponent)
     else:
-        weights = rollout.load_pilot(str(directory / (key + ".npz")))
-        enemy = rollout.PilotController(weights, seed=rollout.battle_key(match), greedy=True)
+        enemy = neural(match, directory, key)
     tracker = deployment.Deployment()
-    observer = Observer(tracker)
-    pilot = coded(match.ship, YEHAT[match.variant])
+    if match.ship == "Utwig":
+        pilot = (neural(match, directory, own) if match.variant in utwig.NEURAL
+                 else coded(match.ship, utwig.RULES[match.variant]))
+        pilot = utwig.Trace(pilot, match.variant)
+        observer = Observer(tracker, pilot)
+    else:
+        pilot = coded(match.ship, YEHAT[match.variant])
+        observer = Observer(tracker)
     result = deployment.measure(
         match, full=False, frames=seconds * const.FPS, controllers={1: pilot, 2: enemy},
         tracker=tracker, on_step=observer.step,
@@ -222,11 +237,24 @@ def freeze(directory, names):
     return keys
 
 
+def make_match(args, seed, variant, mine, theirs):
+    starts = None
+    if args.energy is not None:
+        def crew(cell):
+            return 1 if cell == arena.STRONG else arena.WEAK_CREW_FRACTION
+
+        fraction = args.energy / SHIP_DEFINITIONS[args.ship].start_energy
+        starts = (arena.ChallengeStart(crew(mine), fraction), arena.ChallengeStart(crew(theirs), 1))
+    return arena.ArenaMatch(args.ship, args.opponent, seed, variant, mine, theirs, challenge_starts=starts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ship", choices=("Yehat", "Utwig"), default="Yehat")
+    parser.add_argument("--energy", type=int, help="Starting battery points, default normal")
     parser.add_argument("--opponent", default="KzerZa")
     parser.add_argument("--rosters", nargs="+", choices=("coded", "user", "control"), default=["coded", "user"])
-    parser.add_argument("--variants", nargs="+", choices=YEHAT, default=["renew", "control", "two", "motion"],
+    parser.add_argument("--variants", nargs="+", choices=(*YEHAT, "teacher", "gap", "late", "absorb", *utwig.NEURAL),
                         help="First setting is the statistical reference")
     parser.add_argument("--seconds", type=int, choices=(50, 100), default=50)
     parser.add_argument("--first", type=int, required=True)
@@ -234,28 +262,37 @@ def main():
     parser.add_argument("--workers", type=int, default=arena.DEFAULT_WORKERS)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if not args.variants:
+        args.variants = (["renew", "control", "two", "motion"] if args.ship == "Yehat"
+                         else ["teacher", "control", "late", "gap", "absorb", "trained", "override"])
+    rules = YEHAT if args.ship == "Yehat" else (*utwig.RULES, *utwig.NEURAL)
+    if any(v not in rules for v in args.variants):
+        parser.error("Use variants for the chosen ship.")
     if args.output.exists() or args.seeds < 2 or len(set(args.variants)) != len(args.variants):
         parser.error("Use a new file, distinct variants and at least two seeds per cell.")
-    if "control" in args.rosters and args.opponent != "Yehat":
-        parser.error("The former controller is only available for Yehat.")
+    if "control" in args.rosters and args.opponent not in ("Yehat", "Utwig"):
+        parser.error("The former controller is only available for Yehat and Utwig.")
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[name] = "1"
     from src.training.ppo.trainer import game_fingerprint
 
-    identity = dict(game=game_fingerprint(), trial=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    trial = Path(__file__).read_bytes() + Path(utwig.__file__).read_bytes()
+    identity = dict(game=game_fingerprint(), trial=hashlib.sha256(trial).hexdigest(),
                     harm=HARM_VERSION, schema=OBSERVATION_SCHEMA_VERSION, delay=arena.DEFAULT_PERCEPTION_DELAY)
     data = dict(identity=identity, settings=vars(args), results={})
     with TemporaryDirectory() as temp:
         directory = Path(temp)
-        keys = freeze(directory, {args.opponent} if "user" in args.rosters else set())
+        names = {args.opponent} if "user" in args.rosters else set()
+        if set(args.variants).intersection(utwig.NEURAL):
+            names.add(args.ship)
+        keys = freeze(directory, names)
         data["user_pilots"] = keys
         with ProcessPoolExecutor(args.workers, initializer=arena._worker_init,
                                  initargs=(arena.DEFAULT_PERCEPTION_DELAY, None, True)) as pool:
             for roster in args.rosters:
                 key = keys[args.opponent] if roster == "user" else roster
                 jobs = [
-                    (arena.ArenaMatch("Yehat", args.opponent, seed, variant, mine, theirs),
-                     args.seconds, key, directory)
+                    (make_match(args, seed, variant, mine, theirs), args.seconds, key, directory, keys.get(args.ship))
                     for seed in range(args.first, args.first + args.seeds)
                     for mine, theirs in arena.CELLS for variant in args.variants
                 ]

@@ -4,7 +4,7 @@ A strategy is an ordered list of rules. Each rule may set some of the four
 controls: turning, thrust, weapon 1 and weapon 2. The first rule to set a
 control claims it, and later rules cannot change a claimed control. A rule
 whose condition is false claims nothing. Controls nobody claims stay off.
-Yehat can cancel primary fire to pay for its shield. Keep moving may
+Shield ships can cancel incompatible fire. Keep moving may
 take back a turn the strategy claimed only to aim while the weapon could
 not fire anyway.
 """
@@ -561,10 +561,25 @@ class BaselineContext:
     def utwig_can_shield(self) -> bool:
         """The current paid cycle survives empty battery until renewal."""
         return (
-            self.me.battery >= self.spec.a2_cost
+            self.shield_battery >= self.spec.a2_cost
             or (self.me.damage_shield_active and self.me.timer_seconds("a2_timer") > 0)
-            or self.me.battery + self.view.pending_shield_energy >= self.spec.a2_cost
         )
+
+    def resolve_utwig_controls(self) -> None:
+        """Reconcile held protection and free fire, including special rules."""
+        if not self.utwig_can_shield():
+            # The Chmmr rule may have withheld a volley for a shield that
+            # cannot rise. Release also permits firing on this very tick.
+            if self.plan.a2 and self.enemy_name == "Chmmr" and self.enemy is not None:
+                if self.in_range(1) and self.pointing(1):
+                    self.a1(True)
+            self.plan.a2 = False
+        elif self.me.damage_shield_active and round(self.me.battery, 5) < self.spec.a2_cost:
+            # Preserve D15's hold through the frame that banks absorption,
+            # even in a matchup with its own shield rule or without a target.
+            self.plan.a2 = True
+        if self.plan.a2:
+            self.plan.a1 = False
 
     @property
     def yehat_protected(self) -> bool:
@@ -574,8 +589,10 @@ class BaselineContext:
 
     @property
     def shield_battery(self) -> float:
-        # The float32 observation can decode three energy as 2.99999993.
-        return round(self.me.battery, 5)
+        # Pending absorption arrives before release, drain and controls.
+        # Float32 can decode the last whole point as 0.99999998.
+        pending = self.view.pending_shield_energy if self.ship_name == "Utwig" else 0
+        return round(self.me.battery + pending, 5)
 
     def fighter_due(self, obj: ObservedObject, frames: float) -> bool:
         return obj.unit_attack_seconds * const.FPS <= frames + 1e-5
@@ -2174,12 +2191,7 @@ class BaselineContext:
             if use.reserve > 0.0 and self.me.battery - cost < use.reserve:
                 return False
         elif use.kind == FIRE_DEFEND:
-            if action == 2 and self.ship_name == "Utwig" and self.me.battery < cost:
-                # Releasing at zero can permanently disarm the ship. Give
-                # the paid shield every remaining frame to absorb a hit.
-                if self.me.damage_shield_active and self.utwig_can_shield():
-                    return self.a2(True)
-            battery = self.shield_battery if self.ship_name == "Yehat" else self.me.battery
+            battery = self.shield_battery if self.ship_name in ("Yehat", "Utwig") else self.me.battery
             if battery < cost + use.reserve:
                 return False
             if action == 2 and self.ship_name in ("Utwig", "Yehat"):
