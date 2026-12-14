@@ -46,10 +46,10 @@ POOL_VERSIONS = 5
 # kept, and the oldest kept goes beyond KEPT_VERSIONS.
 KEPT_VERSIONS = 2
 KEPT_SPACING = 50
-# Half of main training is scripted when pool versions exist. Within
-# scripted fights, replace one fifth of Coded opponents with Original.
+# Half of main training is scripted when pool versions exist. Split
+# scripted fights 70% Coded and 30% Original with or without a pool.
 BASELINE_SHARE = 0.5
-ORIGINAL_FRACTION = 0.2
+ORIGINAL_FRACTION = 0.3
 # Pool picks: a share drawn evenly, the rest weighted towards opponents the
 # pilot does worst against (softmax of minus its recent net harm).
 EVEN_SHARE = 0.25

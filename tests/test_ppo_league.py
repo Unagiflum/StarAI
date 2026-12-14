@@ -78,8 +78,8 @@ class PoolTests(unittest.TestCase):
         names = [name for _opponent, name in chosen]
         baselines = names.count(league.baseline_name("Vux"))
         originals = names.count(league.original_name("Vux"))
-        self.assertAlmostEqual(baselines / len(names), 0.4, delta=0.04)
-        self.assertAlmostEqual(originals / len(names), 0.1, delta=0.03)
+        self.assertAlmostEqual(baselines / len(names), 0.35, delta=0.04)
+        self.assertAlmostEqual(originals / len(names), 0.15, delta=0.03)
         self.assertAlmostEqual((baselines + originals) / len(names), 0.5, delta=0.04)
         self.assertGreater(names.count(hard.name), 3 * names.count(easy.name))
         self.assertGreater(names.count(easy.name), 0)
@@ -96,7 +96,7 @@ class PoolTests(unittest.TestCase):
         original = (rollout.ORIGINAL, league.original_name("Orz"))
         coded = (BASELINE, league.baseline_name("Orz"))
         self.assertEqual(set(actual), {coded, original})
-        self.assertAlmostEqual(actual.count(original) / len(actual), 0.2, delta=0.03)
+        self.assertAlmostEqual(actual.count(original) / len(actual), 0.3, delta=0.03)
         exploiters = league.choose_opponents(matches, self.pool, {}, random.Random(7), only={})
         self.assertEqual(set(exploiters), {coded})
 

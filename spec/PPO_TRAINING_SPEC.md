@@ -635,13 +635,15 @@ How these are built (`src/training/ppo/league.py`):
   iterations past the last one kept; beyond 2, the oldest kept goes. At
   iteration 200 a ship's pool holds about iterations 50, 100 and 150–200. Kept
   versions are training opponents like any other. Exploiters aren't kept.
-- **Revised 2026-12-14 for Original.** A main training fight meets Coded
-  with probability 0.4, Original with probability 0.1, or a pool version
-  of the opponent ship with probability 0.5. With no pool versions use
-  0.8 Coded and 0.2 Original. Keep separate scores by ship and controller.
-  This preserves the share of neural opponents. Coded remains the only
-  copy teacher and scripted reference for promotion and release. Keep
-  fixed panels and exploiter selection unchanged.
+- **Revised 2026-12-14 after playtesting.** Original was weaker than
+  Coded but used different tactics. To practice against those tactics
+  more often, main training now draws 70% Coded and 30% Original among
+  scripted opponents. When the opponent ship has pool versions, the
+  overall mix is 35% Coded, 15% Original and 50% neural. Otherwise all
+  fights use the scripted split. Keep separate scores by ship and
+  controller. Coded remains the only copy teacher and scripted reference
+  for promotion and release. Keep fixed panels and exploiter selection
+  unchanged.
   A quarter of pool picks are uniform and the rest
   are weighted by a softmax of minus the pilot's recent net harm against each
   version (temperature 0.5, an exponential average with weight 0.2 per fight).

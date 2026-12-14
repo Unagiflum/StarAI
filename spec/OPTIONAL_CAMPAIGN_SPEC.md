@@ -90,12 +90,13 @@ Original is an explicit choice and works without a neural inference runtime.
 Show O on the selector and battle robot and remember the choice in saved
 fleets. Keep existing standalone fleet selection rules.
 
-Use Original as an additional opponent for main PPO training. Initially
-allocate one fifth of scripted opponents to Original. With pool entries the
-expected mix is 40% Coded, 10% Original and 50% neural. Without entries
-use 80% Coded and 20% Original. Record opponent scores separately. Leave
-copying, exploiters, promotion, release and fixed checks unchanged. This
-adds an independent style while keeping the existing amount of pool play.
+Use Original as an additional opponent for main PPO training. After
+playtesting, [PPO D8](PPO_TRAINING_SPEC.md) raises Original's share of
+scripted opponents to 30% to give pilots more practice against its distinct
+tactics. Coded gets the other 70%. When pool entries exist the expected
+mix is 35% Coded, 15% Original and 50% neural. Record opponent scores
+separately. Leave copying, exploiters, promotion, release and fixed checks
+unchanged.
 
 In **Campaign Settings**, choose independently who deploys a ship and who
 flies it. Save the choices with the campaign. The following defaults are
@@ -315,3 +316,17 @@ completed and all 25 pilots requested both abilities. In 100 short rounds
 through the battle AI manager, Original flew both sides against Coded
 and User-Trained. The expected badges stayed in place for all 6,000
 frames without fallback. Full source suite passed (2,014 tests).
+
+### 2026-12-14. Scripted opponent mix
+
+Increased Original's fraction of scripted training fights from 20% to
+30% after playtesting. All 65 league tests passed, including seeded
+draws with and without pool versions and the Coded fallback for
+exploiters.
+
+Two temporary CPU training batches each flew 300 Kohr-Ah fights of
+32 ticks. Without a pool the learner met 202 Coded and 98 Original
+opponents. With one temporary entry per ship it met 103 Coded, 45
+Original and 152 neural opponents. Both policy updates completed.
+This checks the training path only. The saved pilots and schedule were
+untouched.
