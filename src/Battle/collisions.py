@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import chain
 
+import src.const as const
 from src.Battle import collision_responses as responses
 from src.Battle.area_dispatch import AreaTargetRegistry
 from src.Battle.collision_contract import (
@@ -686,6 +687,7 @@ def handle_collisions(
     rng=None,
     resources=None,
     excluded_objects=(),
+    camera_targets=None,
     broad_phase=BROAD_PHASE_SPATIAL,
     shadow_validate=False,
     cell_size=DEFAULT_CELL_SIZE,
@@ -699,6 +701,7 @@ def handle_collisions(
             rng=rng,
             resources=resources,
             excluded_objects=excluded_objects,
+            camera_targets=camera_targets,
             broad_phase=broad_phase,
             shadow_validate=shadow_validate,
             cell_size=cell_size,
@@ -713,6 +716,7 @@ def _handle_collision_frame(
     rng=None,
     resources=None,
     excluded_objects=(),
+    camera_targets=None,
     broad_phase=BROAD_PHASE_SPATIAL,
     shadow_validate=False,
     cell_size=DEFAULT_CELL_SIZE,
@@ -817,8 +821,9 @@ def _handle_collision_frame(
     _spawn_replacement_asteroids(
         world,
         all_asteroids,
-        ships,
+        frame.live_ships if camera_targets is None else camera_targets,
         planets,
+        excluded_objects=excluded_objects,
         rng=rng,
         resources=resources,
     )
@@ -1446,9 +1451,10 @@ def laser_target_is_eligible(laser, target, explicit=False):
 def _spawn_replacement_asteroids(
     game_objects,
     asteroids,
-    ships,
+    camera_targets,
     planets,
     *,
+    excluded_objects=(),
     rng=None,
     resources=None,
 ):
@@ -1456,9 +1462,22 @@ def _spawn_replacement_asteroids(
     if not planets:
         return
 
-    dead_count = sum(1 for asteroid in asteroids if not asteroid.currently_alive)
+    dead_count = world.pending_asteroid_respawns + sum(
+        1 for asteroid in asteroids if not asteroid.currently_alive
+    )
     if dead_count <= 0:
         return
+
+    # The camera already frames a hidden arrival. Sampling against that view
+    # would leak its destination via asteroid positions and subsequent draws.
+    # advance_entry decrements the remaining time after collisions this tick.
+    if any(
+        getattr(ship, "entry_frames_left", 0) > const.ENTRY_REVEAL_FRAMES_LEFT + 1
+        for ship in excluded_objects
+    ):
+        world.pending_asteroid_respawns = dead_count
+        return
+    world.pending_asteroid_respawns = 0
 
     planet = planets[0]
     avoid_bodies = world.asteroid_spawn_avoid_bodies
@@ -1469,7 +1488,7 @@ def _spawn_replacement_asteroids(
         else:
             asteroid = Asteroid(resources=resources, rng=rng)
         asteroid.set_planet(planet)
-        asteroid.position = asteroid.get_respawn_position(planet, ships, avoid_bodies)
+        asteroid.position = asteroid.get_respawn_position(planet, camera_targets, avoid_bodies)
         asteroid.previous_position = asteroid.position.copy()
         avoid_bodies.append(asteroid)
         world.add(asteroid)

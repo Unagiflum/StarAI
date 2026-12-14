@@ -383,6 +383,14 @@ class BattleSimulation:
             for control in CONTROL_NAMES
         }
 
+    def camera_targets(self):
+        """Entry and death sequences can frame ships outside the live collision set."""
+        if getattr(self, "entry", None):
+            return self.entry.camera_targets
+        return battle_aftermath.aftermath_camera_targets(
+            self.aftermath, self.player1, self.player2, self.frame_id
+        )
+
     def step(self, actions=None, key_changes=None, timing_seconds=None):
         if not self.running:
             return self.state()
@@ -444,6 +452,7 @@ class BattleSimulation:
                 rng=getattr(self, "rng", None),
                 resources=getattr(self, "resources", None),
                 excluded_objects=excluded_ships,
+                camera_targets=self.camera_targets(),
                 metrics=collision_metrics,
                 visual_effects_enabled=getattr(
                     self,
@@ -1280,16 +1289,7 @@ def run(
                 simulation.border_rect,
                 simulation.border_color,
                 star_field,
-                camera_targets=(
-                    simulation.entry.camera_targets
-                    if simulation.entry
-                    else battle_aftermath.aftermath_camera_targets(
-                        simulation.aftermath,
-                        simulation.player1,
-                        simulation.player2,
-                        simulation.frame_id,
-                    )
-                ),
+                camera_targets=simulation.camera_targets(),
                 entry_state=simulation.entry,
                 frame_id=simulation.frame_id,
                 original_ships=(simulation.player1, simulation.player2),

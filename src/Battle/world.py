@@ -67,10 +67,12 @@ class World:
         # The simulation frame objects added now enter on; the battle keeps
         # it current. Observations use it to age objects (perception delay).
         self.frame_id = 0
+        self.pending_asteroid_respawns = 0
         if isinstance(objects, World):
             self._objects = objects.objects
             self.training_event_ledger = objects.training_event_ledger
             self.frame_id = objects.frame_id
+            self.pending_asteroid_respawns = objects.pending_asteroid_respawns
         elif isinstance(objects, list):
             self._objects = objects
             self.training_event_ledger = None

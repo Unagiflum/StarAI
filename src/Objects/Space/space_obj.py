@@ -14,7 +14,7 @@ from src.collision_capabilities import (
     DurabilityCapabilities,
     ImpactCapabilities,
 )
-from src.toroidal import view_center_and_size, wrapped_delta, wrapped_distance
+from src.toroidal import swept_view_bounds, wrapped_delta, wrapped_distance
 from src.resources import default_assets
 
 
@@ -383,6 +383,8 @@ class Asteroid(Object):
             self.sprites[self.current_sprite].get_height(),
         ]
         self.mass = Const.ASTEROID_MASS
+        # The first rendered frame can blend into the next rotation.
+        self.spawn_radius = max(max(sprite.get_size()) for sprite in self.sprites) / 2
 
         self.rotation_delay = self.rng.randint(0, 3)
         self.rotation_timer = 0
@@ -429,10 +431,15 @@ class Asteroid(Object):
             if position is not None:
                 return position
 
-        return [
-            self.rng.randint(0, Const.ARENA_SIZE),
-            self.rng.randint(0, Const.ARENA_SIZE),
-        ]
+        # At most three of the four half-arena offsets can be camera centers
+        # in one tick, even if the shorter path switches on both axes.
+        (x, y), _, _ = self._spawn_views(view_bodies)[0]
+        half = Const.ARENA_SIZE / 2
+        for dx, dy in ((half, half), (half, 0), (0, half)):
+            position = [(x + dx) % Const.ARENA_SIZE, (y + dy) % Const.ARENA_SIZE]
+            if self._position_is_offscreen(position, view_bodies):
+                return position
+        raise RuntimeError("No offscreen asteroid position")
 
     def _find_spawn_position(self, planet, view_bodies, avoid_bodies, rules):
         for _ in range(1000):
@@ -481,19 +488,30 @@ class Asteroid(Object):
                 return False
         return True
 
+    @staticmethod
+    def _spawn_views(view_bodies):
+        # A new rock appears immediately while the camera interpolates from
+        # the previous tick. Cover that motion regardless of display rate.
+        previous, current = [], []
+        for body in view_bodies[:2]:
+            pos = getattr(body, "camera_position", body.position)
+            current.append(pos)
+            previous.append(
+                getattr(body, "previous_position", pos) if pos == body.position else pos
+            )
+        return swept_view_bounds(previous, current)
+
     def _position_is_offscreen(self, position, view_bodies):
-        if len(view_bodies) != 2:
+        if not view_bodies:
             return True
 
-        view_center, view_size = view_center_and_size(
-            [body.position for body in view_bodies]
-        )
-        dx, dy = wrapped_delta(view_center, position)
-        asteroid_radius = max(self.size[0], self.size[1]) / 2
-        return (
-            abs(dx) > view_size / 2 + asteroid_radius
-            or abs(dy) > view_size / 2 + asteroid_radius
-        )
+        for center, width, height in self._spawn_views(view_bodies):
+            dx, dy = wrapped_delta(center, position)
+            # Allow one screen pixel for rounding when the sprite is scaled.
+            margin = self.spawn_radius + max(width, height) / Const.SCREEN_HEIGHT
+            if abs(dx) <= width / 2 + margin and abs(dy) <= height / 2 + margin:
+                return False
+        return True
 
     def get_gravity(self):
         if not self.can_move or not self.planet:

@@ -176,6 +176,15 @@ results: `repeat_key_check.txt` in the runs folder.
 
 The setting (1 to 20) is unchanged.
 
+**Respawn fix, 2026-12-14.** The old visibility test accepted every
+position when a single ship survived. Replacements now clear the full
+sprite from the wrapped camera view for the whole tick, including the
+wreck view and the zoom to the survivor. This applies to all ships,
+independently of the display rate. During a hidden entry, retain the
+number of replacements due and place them on reveal so their positions
+cannot disclose the destination early. The training arena still places
+its opening asteroids before either ship.
+
 ### D5. PPO replaces the Monte Carlo network
 
 Remove the Monte Carlo training and every setting only it uses:

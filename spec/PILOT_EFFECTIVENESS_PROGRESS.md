@@ -1828,3 +1828,11 @@ act throughout. Simultaneous and staggered arrivals keep independent
 clocks. Chmmr satellites wait for activation. Vux limpets cannot aim
 at the entrant, and asteroids ignore it until activation. The entry
 control tests cover held keys, discarded taps and survivor fire.
+
+**2026-12-14.** The camera frames an arriving ship before its destination
+is public. A replacement asteroid sampled outside that view could give
+away the destination. The battle now counts replacements due during
+hidden entry and places them off-screen when the final silhouette first
+appears. The paired destinations in `test_asteroid_spawning.py` kept
+identical random state through frame 21 after a planet impact. Both
+received one replacement at frame 22.

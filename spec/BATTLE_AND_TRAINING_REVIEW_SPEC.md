@@ -4,6 +4,24 @@ The user approved implementing the findings of the December 12 review in
 tested commits. This plan supplements the PPO and Harm specs. Record each
 completed step and verification here. Leave packaging to its own schedule.
 
+## Off-screen asteroid replacements, 2026-12-14
+
+The respawn check used the ships eligible for collision and accepted
+every position unless it found exactly two. A Kohr-Ah blade exposed the
+bug after a victory. It could affect any ship. Respawns now use the
+camera targets and zoom from battle drawing, including the wreck hold,
+the lone survivor and a frozen camera. Placement protects the whole
+sprite as the view moves between ticks and wraps across arena edges.
+The fallback after repeated rejected draws also stays out of view.
+See PPO D4 for hidden arrivals.
+
+The blade regression in `test_asteroid_spawning.py` rejected visible
+positions during the wreck hold and after the zoom. A separate check
+of 5,000 seeded spawns at 11 interpolation points each found no overlap
+with the rendered view. The full source suite passed 2,019 tests.
+All six asteroid tests also passed together after adding one more case
+for a wrapped midpoint that switches axes at different times.
+
 ## Deployed units, 2026-12-13
 
 The requested follow-up changes battle mechanics and the interpretation

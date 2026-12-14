@@ -359,34 +359,16 @@ def calculate_view_parameters(game_objects, camera_targets=None, interp_t=0.0):
     if targets is None:
         targets = snapshot.live_ships
 
-    if len(targets) == 1:
-        view_size = (const.SCREEN_HEIGHT / const.MAX_ZOOM) * 1.5
-        scale_factor = min(const.MAX_ZOOM, const.SCREEN_HEIGHT / view_size)
-        base_pos0 = getattr(targets[0], "camera_position", targets[0].position)
-        if base_pos0 == targets[0].position:
-            pos0 = interpolated_position(targets[0], interp_t)
-        else:
-            pos0 = base_pos0
-        translation = [
-            const.SCREEN_HEIGHT / (2 * scale_factor) - pos0[0],
-            const.SCREEN_HEIGHT / (2 * scale_factor) - pos0[1],
-        ]
-        return scale_factor, translation
-    if len(targets) < 2:
+    if not targets:
         return 1.0, [0, 0]
 
-    base_pos0 = getattr(targets[0], "camera_position", targets[0].position)
-    if base_pos0 == targets[0].position:
-        pos0 = interpolated_position(targets[0], interp_t)
-    else:
-        pos0 = base_pos0
-
-    base_pos1 = getattr(targets[1], "camera_position", targets[1].position)
-    if base_pos1 == targets[1].position:
-        pos1 = interpolated_position(targets[1], interp_t)
-    else:
-        pos1 = base_pos1
-    center, view_size = view_center_and_size([pos0, pos1])
+    positions = []
+    for target in targets[:2]:
+        position = getattr(target, "camera_position", target.position)
+        if position == target.position:
+            position = interpolated_position(target, interp_t)
+        positions.append(position)
+    center, view_size = view_center_and_size(positions)
 
     scale_factor = min(const.MAX_ZOOM, const.SCREEN_HEIGHT / view_size)
     translation = [
