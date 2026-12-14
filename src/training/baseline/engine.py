@@ -181,7 +181,7 @@ SUPOX_SLIDES = (
 # The Umgah's weapon 2 hops it this far straight backward, once every
 # period, leaving it at rest. Rule 1 tries runs of these many hops.
 UMGAH_HOP_DISTANCE = float(ABILITY_DEFINITIONS["UmgahA2"].backup_speed) * const.SPEED_SCALE
-UMGAH_HOP_FRAMES = SHIP_DEFINITIONS["Umgah"].a2_wait + 1
+UMGAH_HOP_FRAMES = const.cooldown_frames(SHIP_DEFINITIONS["Umgah"].a2_wait)
 EVADE_HOP_COUNTS = (1, 2)
 # Ships whose weapon 1 is held. The Chenjesu crystal and the Kohr-Ah saw
 # fly while A1 is held, and burst or park on release; the Melnorme shot
@@ -1513,16 +1513,9 @@ class BaselineContext:
                     )
                 )
         if self.ship_name == "Umgah":
-            ready = int(
-                math.ceil(
-                    max(
-                        self.me.timer_seconds("thrust_timer"),
-                        self.me.timer_seconds("a2_timer"),
-                        0.0,
-                    )
-                    * const.FPS
-                )
-            )
+            # Both timers tick down before controls. A value of one means
+            # a held special is eligible on the very next movement.
+            ready = max(self._ready_frame(2), round(self.me.timer_seconds("thrust_timer") * const.FPS) - 1)
             for count in EVADE_HOP_COUNTS:
                 if self.me.battery >= count * self.spec.a2_cost:
                     moves.append(

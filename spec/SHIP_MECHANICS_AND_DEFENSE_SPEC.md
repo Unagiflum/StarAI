@@ -1,6 +1,6 @@
 # Ship mechanics and damage avoidance
 
-2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–6 complete**
+2026-12-13 · Reference checkout `a7b1b19c` · **Stages 1–7 complete**
 
 The goal is to correct nine differences from The Ur-Quan Masters (UQM)
 and help ships avoid preventable losses while retaining their ability to
@@ -461,4 +461,17 @@ tongue controls and battery policy for stage 13. Adjusted the earlier
 rule's test to probe inside 70% of current reach. The focused spit,
 tongue, mechanics and pilot rerun passed 302 tests.
 
-Stages 7–15 are pending.
+### 7. Umgah consecutive zips
+
+Adopted the effective zero gap from umgah_postprocess. Its special
+counter clears after motion. In StarAI a wait of zero ticks down
+before the next controls. Held, eligible input now moves 40 × 4 = 160
+each tick for one energy instead of every other tick. Evasion projects
+the pre-control decrement. Approach and Mauler lead count each movement
+and discard launcher drift. Four zips covered 640 against a moving
+target. A seven-tick approach now avoids a slow crossing that formerly
+fell inside its longer duration. Retained the player repeat setting,
+thrust block, cone, impact handling and velocity reset. UmgahRunTests,
+controls, Umgah and pilot checks passed (322).
+
+Stages 8–15 are pending.

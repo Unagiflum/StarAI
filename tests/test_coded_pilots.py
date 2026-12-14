@@ -230,7 +230,8 @@ class MatchupTests(unittest.TestCase):
         ctx.enemy_block.timer_seconds.return_value = 0.5
         coasting = strategies._umgah_druuge_pass(ctx, enemy)
         self.assertLess(firing.forward, coasting.forward)
-        self.assertGreater(coasting.right, enemy.right)
+        # Eight consecutive 160-unit movements to pass 1,200.
+        self.assertAlmostEqual(coasting.right - enemy.right, 8 * 5)
 
     def test_arilou_repositions_only_after_an_unsuccessful_pass(self):
         for seconds, closing, jump in ((2, 0, False), (6, 30, False), (6, 0, True)):

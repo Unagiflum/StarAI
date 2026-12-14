@@ -6,15 +6,17 @@ import unittest
 from unittest.mock import patch
 
 import src.const as const
+from src.Battle.computer_control import prepare_computer_controlled_ship
 from src.Objects.Ships.Earthling.A1.EarthlingA1 import EarthlingA1
 from src.Objects.Ships.registry import create_ability
 from src.toroidal import wrapped_delta
-from src.training.baseline import deployment, threats
+from src.training.baseline import deployment, strategies, threats
 from src.training.baseline.engine import BaselineContext, BaselineMemory
 from src.training.baseline.observation_view import ObservationView
 from src.training.baseline.ship_specs import ship_spec, weapon_spec
 from src.training.baseline.shot_outcomes import ShotTracker
 from src.training.baseline.strategies import STRATEGIES, _melnorme_pulse_bearing
+from src.training.contracts import TrainingAction
 from tests.test_baseline_strategy import _duel, _observation, _rule_context, _seen, _simulation
 from tests.test_shot_outcomes import _A2
 
@@ -23,6 +25,73 @@ def stationary_path(frames):
     return threats.fly_move(
         ship_spec("Supox"), (0, 0), frames, lambda _: (0, False, False), planet=None
     )[0]
+
+
+class UmgahRunTests(unittest.TestCase):
+    def duel(self, gap=2000):
+        sim = _duel("Umgah", "Supox", gap=gap)
+        prepare_computer_controlled_ship(sim.player1)
+        return sim
+
+    def test_player_repeat_delay_still_applies(self):
+        sim = _duel("Umgah", "Supox", gap=2000)
+        sim.player1.input_repeat_delay_frames = 3
+        for distance in (160, 160, 160, 320):
+            sim.step(actions={1: _A2})
+            self.assertEqual(sim.player1.position[1], 2000 + distance)
+
+    def test_held_cone_release_and_empty_battery(self):
+        sim = self.duel()
+        ship = sim.player1
+        ship.current_energy = 3
+        ship.velocity = [12, 8]
+        for mask, distance, energy in ((24, 160, 2), (24, 320, 1), (0, 320, 1),
+                                       (16, 480, 0), (16, 480, 0)):
+            sim.step(actions={1: TrainingAction.from_mask(mask)})
+            self.assertEqual(ship.position, [2000, 2000 + distance])
+            self.assertEqual(ship.current_energy, energy)
+            self.assertEqual(ship.velocity, [0, 0])
+        self.assertEqual(ship._a1_animation_frame, 2)
+
+    def test_evasion_projection_includes_pre_control_countdown(self):
+        for timer in (0, 1, 3):
+            sim = self.duel()
+            ship = sim.player1
+            ship.thrust_timer = timer
+            ship.action2_timer = 1
+            ctx = BaselineContext(ship_name="Umgah", view=ObservationView(_observation(sim)), memory=BaselineMemory())
+            moves = ctx._evade_moves(None, None, False)
+            controller = next(move for (_, count), move, _, _ in moves if count == 2)
+            path, _ = threats.fly_move(ctx.spec, (0, 0), 4, controller, planet=None, timing=ctx.timing)
+            for frame in range(1, 5):
+                sim.step(actions={1: _A2 if ship.current_energy > 28 else TrainingAction.from_mask(0)})
+                self.assertEqual(ship.position[1] - 2000, -path.xs[frame])
+            self.assertEqual(ship.current_energy, 28)
+            self.assertEqual(path.xs[-1], -320)
+
+    def test_consecutive_run_stops_at_collision(self):
+        sim = self.duel(280)
+        for _ in range(2):
+            sim.step(actions={1: _A2})
+        self.assertEqual(sim.player1.current_energy, 28)
+        self.assertGreater(sim.player1.position[1], 2160)
+        self.assertLess(sim.player1.position[1], 2320)
+        self.assertGreater(sim.player2.velocity[1], 0)
+        self.assertEqual(sim.player1.velocity, [0, 0])
+
+    def test_approach_matches_moving_target(self):
+        sim = self.duel(460)
+        ship, target = sim.player1, sim.player2
+        target.position[0] += 90
+        target.velocity = [0, 10]
+        enemy = replace(_seen(180, 460), right=90, velocity_forward=-10)
+        hops = strategies._umgah_hops_needed(enemy)
+        self.assertEqual(hops, 4)
+        for tick in range(1, hops + 1):
+            sim.step(actions={1: _A2})
+            lead = ship.position[1] - target.position[1]
+            self.assertEqual(lead >= strategies._umgah_cone_entry(90), tick == hops)
+        self.assertEqual(ship.position[1], 2000 + 160 * hops)
 
 
 class SpitTests(unittest.TestCase):

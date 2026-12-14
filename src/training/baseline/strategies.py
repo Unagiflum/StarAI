@@ -1757,8 +1757,8 @@ def _umgah_path_clear(ctx: BaselineContext, hops: int) -> bool:
         hop_miss = _closest_miss(
             obj.forward,
             obj.right,
-            obj.velocity_forward + UMGAH_HOP_DISTANCE / UMGAH_HOP_FRAMES,
-            obj.velocity_right,
+            obj.velocity_forward + ctx.me.velocity_forward + UMGAH_HOP_DISTANCE / UMGAH_HOP_FRAMES,
+            obj.velocity_right + ctx.me.velocity_right,
             duration,
         )
         if hop_miss <= UMGAH_CORRIDOR_HALF_WIDTH:
@@ -1809,7 +1809,7 @@ def _umgah_druuge_pass(ctx: BaselineContext, enemy: ObservedObject) -> ObservedO
             vx, vy, -math.cos(angle), -math.sin(angle), *DRUUGE_RECOIL, inside_well=False
         )
     hops = min(math.ceil(enemy.distance / UMGAH_HOP_DISTANCE), int(ctx.me.battery))
-    frames = max(0, hops - 1) * UMGAH_HOP_FRAMES
+    frames = hops * UMGAH_HOP_FRAMES
     x, y = enemy.forward + vx * frames, enemy.right + vy * frames
     return replace(
         enemy, forward=x, right=y, distance=math.hypot(x, y), bearing=bearing_of(x, y),
@@ -1889,7 +1889,7 @@ def umgah(
 ) -> None:
     """Hop backward past the opponent, landing it just in front of the cone.
 
-    The backward hop (weapon 2) jumps 160 units every other frame per
+    The backward hop (weapon 2) jumps 160 units each eligible frame per
     battery point, only while thrust is released; the cone (weapon 1) is
     free yet stops the all-at-once battery refill while it fires. A run
     starts only within ``run_max_distance``; beyond it, with ``close_in``
@@ -1946,6 +1946,14 @@ def umgah(
                 ctx.plan.claim_thrust(False)
                 ctx.a2(True)
                 return
+    elif ctx.me.velocity_forward or ctx.me.velocity_right:
+        # The first zip replaces our drift. Project the opponent in world
+        # velocity, as in the Mauler pass above.
+        enemy = replace(
+            enemy,
+            velocity_forward=enemy.velocity_forward + ctx.me.velocity_forward,
+            velocity_right=enemy.velocity_right + ctx.me.velocity_right,
+        )
     beyond = ctx.distance > run_max_distance and not ctx.memory.values.get("umgah_running", False)
     if beyond and close_in and not recharging:
         ctx.approach_opponent()

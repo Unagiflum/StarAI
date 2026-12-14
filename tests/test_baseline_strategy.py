@@ -1898,9 +1898,12 @@ class ShipRuleTests(unittest.TestCase):
     def test_umgah_will_not_hop_onto_a_mine_but_hops_through_an_incoming_shot(self):
         enemy = self._umgah_tail_aligned_enemy(1000.0)
         mine = _seen(180.0, 400.0, group="enemy_a2")
-        shot = _seen(180.0, 400.0, closing=30.0, group="enemy_a1")
+        slow = _seen(180.0, 400.0, closing=30.0, group="enemy_a1")
+        shot = _seen(180.0, 400.0, closing=60.0, group="enemy_a1")
 
         self.assertFalse(self._umgah(enemy, enemy_objects=(mine,)).plan.a2)
+        # Waiting avoids the slower shot during the new seven-tick run.
+        self.assertFalse(self._umgah(enemy, enemy_objects=(slow,)).plan.a2)
         # It hits whether the Umgah hops or waits.
         self.assertTrue(self._umgah(enemy, enemy_objects=(shot,)).plan.a2)
 
