@@ -179,7 +179,7 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
         optimizer.step()
         schedule.step()
     network.eval()
-    return PilotWeights.from_network(network), float(loss)
+    return PilotWeights.from_network(network), loss.item()
 
 
 @dataclass(frozen=True)
@@ -352,8 +352,8 @@ class PPOLearner:
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), POLICY_GRADIENT_CLIP)
                 self.policy_optimizer.step()
                 policy_updated = True
-                kls.append(float((ratio - 1 - (log_prob - old_log_prob[rows])).mean()))
-                strayed = float(distance)
+                kls.append((ratio - 1 - (log_prob - old_log_prob[rows])).mean().item())
+                strayed = distance.item()
             if kls:
                 approximate_kl = float(np.mean(kls))
                 stopped = stopped or approximate_kl > KL_STOP

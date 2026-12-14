@@ -1,9 +1,10 @@
-# Phase 1 training environment setup
+# Training environment setup
 
 On 2026-12-14 both backends passed on the newest stable
 [Windows CPython](https://www.python.org/downloads/windows/) with the GIL.
 The first choice worked on both, so no older Python minor or split was needed.
-Keep using the original environments until [E0](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) is complete.
+The original environments supplied [E0](TRAINING_PERFORMANCE_PROGRESS.md#reproduce-e0).
+See [active environments](#active-environments) for the upgrade procedure.
 
 | Interpreter | CPython x64 | Torch | NumPy | Imported pygame-ce | Built and linked SDL | pip | PyInstaller metadata |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -38,6 +39,82 @@ Keep using the original environments until [E0](TRAINING_PERFORMANCE_SPEC.md#pha
   compiled a C++ extension with `/O2 /GL /MD` and linked with `/LTCG`.
   A separate isolated interpreter imported the local binary and returned
   2.25 for `square(1.5)`. The compiler commands are in `compile.log`.
+
+## Active environments
+
+Phase 3 installed the CPU candidate at `.venv-cpuai`. The durable base
+is `.python-3.15.3` in the project root. Keep it in place. It comes from
+the same verified Windows x64 archive as the disposable probes below.
+Use a fresh PowerShell session in the project root. To prepare the base
+once, with the phase 1 download available, run
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath .).Path
+$perf = Join-Path $root 'work\measurements\ppo\performance'
+$deps = Join-Path $perf 'deps01'
+$base = Join-Path $root '.python-3.15.3'
+$zip = "$deps/python-3.15.3-amd64.zip"
+if ((Get-FileHash $zip).Hash -ne 'dbc2e800084e725942726e67cc8d9e65574b3c8287f3f09bb89429a8ac284307') { throw 'Wrong CPython archive' }
+if (Test-Path -LiteralPath $base) { throw 'Base already present' }
+.\.venv\Scripts\python.exe -I -B -m zipfile -e $zip $base
+if ($LASTEXITCODE) { throw 'Extraction failed' }
+& "$base/python.exe" -I -B -VV
+```
+
+Before switching, resolve the absolute project and environment paths,
+exclude links and check `Get-Process` for Python, StarAI and other users
+of the directory. Wait for those processes to exit. Compare the installed
+`pip freeze --all` with the original inventory. Rename the old environment
+on the same volume to an unused ignored sibling such as
+`.venv-cpuai.rollback-794a62c7`. The suffix identifies the E0 checkout.
+Create the replacement directly at the vacated path so its launchers
+embed the correct location.
+
+The recorded install used local wheels. For each entry in
+`deps01/cpu/resolve.json`, match the cached file under `deps01/cache` by
+`download_info.archive_info.hashes.sha256`. Copy it to
+`e1-install-cpu/wheels` using the decoded wheel filename from the URL and
+verify the hash again. The 21 matching wheels include pip. Alternatively
+use the [online commands](../PACKAGING.md#initial-setup) and install
+`requirements-native.txt` separately for the extension check.
+
+For an offline repeat keep the wheel and constraint paths, choose fresh
+report and probe directories, and run the following after preparing
+`$root`, `$perf`, `$deps` and `$base` as above.
+
+```powershell
+$tag = 'cpu'
+$device = 'cpu'
+$name = '.venv-cpuai'
+$runtime = 'requirements-cpuai.txt'
+$dir = Join-Path $root $name
+if (Test-Path -LiteralPath $dir) { throw 'Preserve the old environment first' }
+$out = (New-Item -ItemType Directory -Path "$perf/repeat-install-$tag").FullName
+$env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path "$out/tmp").FullName
+$env:PIP_CONFIG_FILE = 'nul'
+$env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
+& "$base/python.exe" -I -m venv $dir
+if ($LASTEXITCODE) { throw 'venv failed' }
+$exe = "$dir/Scripts/python.exe"
+$flags = @('--no-index','--find-links',"$perf/e1-install-$tag/wheels",'--only-binary=:all:','-c',"$deps/$tag/constraints.txt")
+& $exe -m pip install @flags --report "$out/bootstrap.json" pip==26.3.1
+if ($LASTEXITCODE) { throw 'Bootstrap failed' }
+& $exe -m pip install @flags --report "$out/install.json" -r $runtime -r requirements-build-tools.txt -r requirements-native.txt
+if ($LASTEXITCODE) { throw 'Install failed' }
+& $exe -B -m work.ppo.probe_environment --device $device --native --ppo --run-id "repeat-$device-probe"
+if ($LASTEXITCODE) { throw 'Probe failed' }
+```
+
+Check the executable, prefix, base prefix and package versions in the
+probe manifest against the target and constraints. The probe checks
+imports, `pip check`, device arithmetic and a standalone native extension.
+`--ppo` runs a private 128-sample policy and critic update on the requested
+device and compares the reloaded game and training checkpoints, including
+both optimizers. On failure, move the candidate to a unique ignored
+`.failed-<id>` sibling and restore the rollback directory to the original
+name. Revert only the corresponding upgrade changes and rerun the original
+probe without `--native` or `--ppo` using a fresh ID.
 
 ## Reproduce in disposable directories
 

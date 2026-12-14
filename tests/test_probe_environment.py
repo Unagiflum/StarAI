@@ -26,22 +26,31 @@ class ProbeEnvironmentTests(unittest.TestCase):
             probe.new_run("cpu-1")
 
     def test_process_settings_are_restored_after_a_failed_probe(self):
-        def fail(run, device, native):
-            self.assertEqual((run, device, native), (self.output / "original", "cpu", False))
+        def fail(run, device, native, ppo):
+            self.assertEqual((run, device, native, ppo), (self.output / "original", "cpu", False, False))
             self.assertEqual(Path(os.environ["STARAI_DATA_DIR"]), run / "data")
             self.assertTrue((run / "data").is_dir())
-            for key in ("TEMP", "TMP"):
+            self.assertEqual(Path(tempfile.gettempdir()), run)
+            for key in ("TEMP", "TMP", "TMPDIR"):
                 self.assertEqual(Path(os.environ[key]), run)
             for key in ("SDL_VIDEODRIVER", "SDL_AUDIODRIVER"):
                 self.assertEqual(os.environ[key], "dummy")
             raise RuntimeError("simulated import failure")
 
         before = os.environ.copy()
+        previous_tempdir = tempfile.tempdir
         args = ["probe_environment", "--run-id", "original", "--device", "cpu"]
         with patch.object(sys, "argv", args), patch.object(probe, "inventory", fail):
             with self.assertRaisesRegex(RuntimeError, "simulated import failure"):
                 probe.main()
         self.assertEqual(os.environ.copy(), before)
+        self.assertEqual(tempfile.tempdir, previous_tempdir)
+
+    def test_ppo_probe_is_independent_of_native_compilation(self):
+        args = ["probe_environment", "--run-id", "update", "--device", "cuda", "--ppo"]
+        with patch.object(sys, "argv", args), patch.object(probe, "inventory") as inventory:
+            probe.main()
+        inventory.assert_called_once_with(self.output / "update", "cuda", False, True)
 
     def test_native_tools_are_exact_pins_and_opt_in(self):
         native = probe.ROOT / "requirements-native.txt"

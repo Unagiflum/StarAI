@@ -23,14 +23,20 @@ def _spec_tree(filename):
     return ast.parse((PROJECT_ROOT / filename).read_text(encoding="utf-8"))
 
 
+def _requirements(filename):
+    lines = (PROJECT_ROOT / filename).read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
 class CpuAIBuildConfigurationTests(unittest.TestCase):
-    def test_lightweight_spec_still_excludes_torch_packages(self):
+    def test_lightweight_spec_excludes_numpy_and_torch_packages(self):
         excludes = _literal_keyword_from_call(
             _spec_tree("StarAI.spec"),
             "Analysis",
             "excludes",
         )
 
+        self.assertIn("numpy", excludes)
         self.assertIn("torch", excludes)
         self.assertIn("torchvision", excludes)
         self.assertIn("torchaudio", excludes)
@@ -135,27 +141,19 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
             script.index("-m PyInstaller"),
         )
 
-    def test_build_tools_requirements_do_not_pull_runtime_torch(self):
-        requirements = (
-            PROJECT_ROOT / "requirements-build-tools.txt"
-        ).read_text(encoding="utf-8").splitlines()
-
-        self.assertIn("pyinstaller==6.21.0", requirements)
-        self.assertFalse(any(line.startswith("-r ") for line in requirements))
-        self.assertFalse(any("torch" in line for line in requirements))
+    def test_builds_share_one_pyinstaller_pin_without_runtime_dependencies(self):
+        self.assertEqual(_requirements("requirements-build-tools.txt"), ["pyinstaller==6.22.3"])
+        self.assertCountEqual(
+            _requirements("requirements-build.txt"),
+            ["-r requirements.txt", "-r requirements-build-tools.txt"],
+        )
 
     def test_cpuai_requirements_use_cpu_torch_wheel_index(self):
-        requirements = (
-            PROJECT_ROOT / "requirements-cpuai.txt"
-        ).read_text(encoding="utf-8").splitlines()
-
-        self.assertIn("--extra-index-url https://download.pytorch.org/whl/cpu", requirements)
-        self.assertIn("pygame-ce==2.5.2", requirements)
-        self.assertIn("numpy==2.5.1", requirements)
-        self.assertIn("torch==2.7.0+cpu", requirements)
-        self.assertFalse(any("cu128" in line for line in requirements))
-        self.assertFalse(any(line.startswith("torchvision") for line in requirements))
-        self.assertFalse(any(line.startswith("torchaudio") for line in requirements))
+        self.assertCountEqual(
+            _requirements("requirements-cpuai.txt"),
+            ["--extra-index-url https://download.pytorch.org/whl/cpu",
+             "pygame-ce==2.5.8", "numpy==2.5.5", "torch==2.15.0+cpu"],
+        )
 
 
 if __name__ == "__main__":

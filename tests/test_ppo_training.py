@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -268,6 +269,10 @@ class AdvantageTests(unittest.TestCase):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class LearnerTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(warnings.catch_warnings())
+        warnings.filterwarnings("error", message="Converting a tensor with requires_grad=True")
+
     def synthetic_fights(self, count=3, length=40, seed=0):
         rng = np.random.default_rng(seed)
         fights = []
@@ -358,6 +363,7 @@ class LearnerTests(unittest.TestCase):
 
         pilot, loss = learner.fit_copy(observations, labels, device="cpu")
 
+        self.assertIsInstance(loss, float)
         self.assertTrue(np.isfinite(loss))
         self.assertEqual(pilot.input_size, OBSERVATION_INPUT_SIZE)
         np.testing.assert_allclose(pilot.mean, 3.0, atol=0.2)

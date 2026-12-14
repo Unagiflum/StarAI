@@ -1,5 +1,9 @@
 # created by virtualenv automatically
 .venv/
+/.venv-cpuai/
+/.venv*.rollback-*/
+/.venv*.failed-*/
+/.python-*/
 src/Model/
 __pycache__/
 *.py[cod]

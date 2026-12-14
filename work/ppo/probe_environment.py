@@ -1,6 +1,7 @@
 """Inspect one training interpreter. Run explicitly, never from the test suite."""
 
 import argparse
+from contextlib import closing
 import hashlib
 import importlib.metadata as metadata
 import json
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import time
 from unittest.mock import patch
 
@@ -117,7 +119,64 @@ def inspect_runtime(device, native):
     }
 
 
-def inventory(run, device, native):
+def ppo_probe(run, device):
+    """Exercise an actual update and both production checkpoint loaders on synthetic data."""
+    import numpy as np
+    from src.training import contracts, torch_backend
+    from src.training.model_loader import load_inference_model
+    from src.training.model_registry import PilotRepository
+    from src.training.ppo import league, learner, rollout, trainer
+    from work.ppo.performance_inputs import fixture_pilot
+    from work.ppo.training_performance import check_paths
+
+    check_paths(run)
+    torch = torch_backend.require_torch()
+    seed = 131700
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    ship, count = "Yehat", 128
+    fight = rollout.Fight(
+        observations=rng.standard_normal((count, contracts.OBSERVATION_INPUT_SIZE)).astype(np.float16),
+        actions=rng.integers(contracts.ACTION_OUTPUT_SIZE, size=count, dtype=np.int64),
+        rewards=rng.standard_normal(count).astype(np.float32),
+        ends=(np.arange(count) == count - 1).astype(np.float32),
+    )
+    repository = PilotRepository(run / "default", run / "user")
+    pool = league.OpponentPool(run / "pool")
+
+    def training():
+        return closing(trainer.ShipTraining(ship, repository=repository, pool=pool, device=device))
+
+    with training() as original:
+        original.state.update(stage=trainer.STAGE_PPO, copy=trainer.pilot_arrays(fixture_pilot(ship)),
+                              iteration=learner.WARMUP_ITERATIONS)
+        original._ensure_learner()
+        model = original.learner
+        networks = (model.policy, model.critic)
+        before = [next(net.parameters()).detach().clone() for net in networks]
+        if any(t.device.type != device for t in before):
+            raise RuntimeError(f"Expected PPO networks on {device}")
+        stats = model.update([fight], original.iteration)
+        if device == "cuda":
+            torch.cuda.synchronize()
+        for net, initial in zip(networks, before):
+            updated = next(net.parameters())
+            if torch.equal(initial, updated) or not torch.isfinite(updated).all():
+                raise RuntimeError("Expected finite, changed policy and critic weights")
+        original.state["iteration"] += 1
+        original._save(model.pilot(), note="environment probe")
+
+    choice = torch_backend.DEVICE_GPU if device == "cuda" else torch_backend.DEVICE_CPU
+    loaded = load_inference_model(repository.user_pilot(ship), device_choice=choice)
+    torch.testing.assert_close(loaded.model.state_dict(), model.policy.state_dict(), rtol=0, atol=0)
+    with training() as resumed:
+        resumed._ensure_learner()
+        torch.testing.assert_close(resumed.learner.state_dict(), model.state_dict(), rtol=0, atol=0)
+    return {"seed": seed, "samples": stats.samples, "device": str(before[0].device),
+            "policy_updated": stats.policy_updated, "checkpoint_match": True}
+
+
+def inventory(run, device, native, ppo):
     for name, args in (
         ("python", ["-VV"]),
         ("list", ["-m", "pip", "list"]),
@@ -144,6 +203,8 @@ def inventory(run, device, native):
                        ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
         **inspect_runtime(device, native),
     }
+    if ppo:
+        manifest["ppo"] = ppo_probe(run, device)
     if native:
         manifest["extension"] = native_probe(run)
     (run / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -156,15 +217,17 @@ def main():
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--native", action="store_true",
                         help="Require pygame-ce alone and compile a standalone extension")
+    parser.add_argument("--ppo", action="store_true",
+                        help="Update and reload a private pilot, critic and optimizers")
     args = parser.parse_args()
     run = new_run(args.run_id)
     data = run / "data"
     data.mkdir()
-    with patch.dict(os.environ, STARAI_DATA_DIR=str(data), TMP=str(run), TEMP=str(run),
+    with patch.dict(os.environ, STARAI_DATA_DIR=str(data), TMP=str(run), TEMP=str(run), TMPDIR=str(run),
                     SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                     PYGAME_HIDE_SUPPORT_PROMPT="1", PIP_DISABLE_PIP_VERSION_CHECK="1",
-                    PYTHONDONTWRITEBYTECODE="1"):
-        inventory(run, args.device, args.native)
+                    PYTHONDONTWRITEBYTECODE="1"), patch.object(tempfile, "tempdir", str(run)):
+        inventory(run, args.device, args.native, args.ppo)
 
 
 if __name__ == "__main__":

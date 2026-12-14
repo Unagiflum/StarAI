@@ -5,11 +5,29 @@ PyInstaller does not cross-compile applications for other operating systems.
 
 ## Initial setup
 
-From the repository root, using the project's virtual environment:
+Use a fresh virtual environment for each backend. From the repository
+root, install the main runtime and shared PyInstaller 6.22.3 pin with
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
 ```
+
+For CPU AI use 64-bit CPython 3.15.3 with the GIL. The CPU runtime pins
+pygame-ce 2.5.8, NumPy 2.5.5 and Torch 2.15.0+cpu from the PyTorch CPU
+index. Install only pygame-ce because pygame shares its import name.
+With the [project-local Python](spec/TRAINING_PERFORMANCE_SETUP.md)
+available, use these commands for a new CPU environment.
+
+```powershell
+.\.python-3.15.3\python.exe -m venv .venv-cpuai
+.\.venv-cpuai\Scripts\python.exe -m pip install --only-binary=:all: pip==26.3.1
+.\.venv-cpuai\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-cpuai.txt -r requirements-build-tools.txt
+.\.venv-cpuai\Scripts\python.exe -m pip check
+```
+
+Keep existing environments intact for rollback before recreating either
+path. The standalone extension probes also use `requirements-native.txt`.
+Those tools are optional for the game and the current builds.
 
 ## Build
 

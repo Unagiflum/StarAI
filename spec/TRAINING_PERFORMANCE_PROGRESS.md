@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 3](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment).
+**Next chat** — Implement [training performance phase 4](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -15,8 +15,8 @@ optimization does not require another chat to undo.
 | ---: | --- | --- | --- |
 | 1 | [Resolve dependencies and prepare the upgrade](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade) | Complete | [Tested pins, setup and rollback](TRAINING_PERFORMANCE_SETUP.md) |
 | 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Complete | [E0 measurements and replay inputs](#phase-2--capture-the-original-speed-and-outputs) |
-| 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Ready | Working CPU stack and E1 CPU result |
-| 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Planned | Working CUDA stack and E1 comparison |
+| 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Complete | [CPU install and E1](#phase-3--upgrade-the-cpu-environment) |
+| 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Ready | Working CUDA stack and E1 comparison |
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Planned | Repeatable fights and mismatch diagnostics |
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Planned | Repeatable updates and resume on each device |
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Planned | Profiled Python control R and ranked costs |
@@ -241,3 +241,80 @@ $f = 'work\measurements\ppo\performance\e0-quick\fixtures'
 .\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e1-cpu-quick --fixtures $f
 .\.venv-cpuai\Scripts\python.exe -m work.ppo.training_performance --panel mixed --ship Yehat --workers 24 --repeats 1 --backend python --run-id e1-cpu-mixed --fixtures $f
 ```
+
+## Phase 3 — Upgrade the CPU environment
+
+2026-12-14 · Started clean at `40104667` after the phase guidance change.
+The main environment stayed at E0. Verified absolute paths, free space,
+the original freeze, idle processes and the phase 1 hashes. Preserved
+`.venv-cpuai.rollback-794a62c7` and the original base interpreter.
+Recreated `.venv-cpuai` on the local CPython 3.15.3 base using the
+[offline install and rollback procedure](TRAINING_PERFORMANCE_SETUP.md#active-environments).
+
+- **Pins** — All 21 packages match the CPU resolution, including
+  Torch 2.15.0+cpu, NumPy 2.5.5 and pygame-ce 2.5.8 alone (SDL 2.32.10).
+  The build requirements now include the shared PyInstaller 6.22.3 file.
+  Updated the static configuration tests, packaging instructions and
+  ignore rules. No application build. Reports are in `e1-install-cpu`.
+- **Compatibility** — Reproduced the `fit_copy` warning with
+  `-W always::UserWarning`. Changed just the learner's scalar conversions
+  for the final loss, KL and distance to `.item()` and made that warning
+  fail the learner tests. No change to gradients or fight code. Added
+  `--ppo` to the environment probe and tested its isolation and opt-in.
+- **Verification** — The CPU probe verified the executable and prefixes,
+  `pip check`, imports, absence of CUDA, NumPy exchange, forward and
+  backward arithmetic and a private 128-sample PPO update (seed 131700).
+  Both networks changed. The playable model and full learner including
+  optimizer states reloaded exactly. The standalone C++ extension compiled
+  in 2.19 s and passed in a fresh child. The full suite passed 2,029 tests
+  with the known SQLite warning. After adding the probe option test, all
+  67 targeted tests passed. Phase 4 repeats the expanded suite on both.
+
+### E1 CPU measurements
+
+Used the two phase 3 commands directly above with the original fixtures.
+Python backend, float32 policy, float16 samples. Both manifests record
+the same source diff SHA-256 `1ea6b41eaa3e2655a8c3b8775427712a5d8f278947acfd9bab672bf2fa8eb552`.
+All 32 ordered Quick jobs twice, the 96 traced decisions per repeat and
+the 300 Mixed jobs matched E0 exactly, including the pilot arrays,
+inputs, sample counts and trajectory digests. The 217 protected files
+kept the same names, sizes and modification times.
+
+| Panel | Workers | E0 → E1 seconds | Ticks/s | Samples/s | Fights/s | Finish spread (s) | Parent/worker MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quick 1 | 1 | 9.499 → 8.531 | 900 | 841 | 3.75 | 0 | 226/131 |
+| Quick 2 | 1 | 9.333 → 8.509 | 903 | 843 | 3.76 | 0 | 232/131 |
+| Mixed Yehat | 24 | 42.949 → 40.939 | 8,794 | 8,518 | 7.33 | 2.00 | 683/448 |
+
+Quick median 8.520 s (Yehat 3.472/3.484, Orz 5.059/5.025).
+Cold start with warmup took 0.874/0.844 s for Quick and 5.300 s for
+Mixed. Quick parent peak rose by 28 MiB (14%). Rechecked in four fresh
+`-B` processes in E0/E1/E1/E0 order with isolated data and SDL. After
+importing NumPy, pygame and the trainer, `performance_records.peak_bytes()`
+read 45/54 MiB, then 185/213 MiB after `torch_backend.require_torch()`
+in both pairs. Kept the upgrade because the increase is fixed at startup
+and Mixed grew by 4.6% in the parent and under 1% per worker. These short
+before/after runs cannot establish a speedup.
+
+| Private run | Manifest SHA-256 | Result prefix |
+| --- | --- | --- |
+| `e1-cpu-verified` | `d2449880e46478141d974dd7b215ed91d6da1b3065e1f918c902017f635b4af8` | PPO and native passed |
+| `e1-cpu-quick` | `d82f1f716a6b89e5920fed76f76fa9785dc922109af022aede0f47be96c27c22` | `b1264d8b88f61009` |
+| `e1-cpu-mixed` | `1ba8fc87598da5a098159f224ed69c93b9a8fdf623875440c4d2c4fd6603ce4b` | Yehat `12ceb702d1719304` |
+
+Use new IDs for repeats. For full discovery use the phase 2 suite
+command with a fresh isolated root and no extra Python path.
+
+```powershell
+.\.venv-cpuai\Scripts\python.exe -B -m work.ppo.probe_environment --device cpu --native --ppo --run-id e1-cpu-verified
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+$env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path 'work/measurements/ppo/performance/e1-cpu-verified-tests').FullName
+$env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
+.\.venv-cpuai\Scripts\python.exe -m unittest test_probe_environment test_cpuai_build test_checkpoint test_pilot_network test_ppo_training test_training_performance
+```
+
+**Next** — Phase 4. Check `Get-Process -Name python*,StarAI*` and
+the main freeze before preserving `.venv`. Use the cu132 resolution,
+then run `.\.venv\Scripts\python.exe -B -m work.ppo.probe_environment --device cuda --native --ppo --run-id e1-cuda-verified`.
