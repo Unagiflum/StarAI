@@ -531,8 +531,9 @@ def run_match(
     the fight ends there, and the result's ``frames`` counts the frames
     flown. ``controllers`` flies a side (1 or 2) with something other than
     its baseline: anything with ``decide(observation) -> action index`` and
-    ``reset()``, such as a PPO pilot. For a lineup, ``opponent_factory``
-    takes the name of the hull about to fly and returns its controller.
+    ``reset()``, such as a PPO pilot. Original uses immediate perception
+    on either side. For a lineup, ``opponent_factory`` takes the name of
+    the hull about to fly and returns its controller.
 
     While the process's abandon event is set (``abandon_fights_on``) the
     fight is given up within ``ABANDON_CHECK_FRAMES`` frames, raising
@@ -553,6 +554,7 @@ def run_match(
     )
     from src.training.event_ledger import EVENT_CREW_CHANGED
     from src.training.observation import QUIET_CLOCK_ATTRIBUTE, build_observation_context, pilot_observation
+    from src.training.original import OriginalController
 
     simulation, ledger = new_arena_battle(match, rebirth=rebirth)
     given = dict(controllers or {})
@@ -604,7 +606,9 @@ def run_match(
                     controllers[player].reset()
                 flown[player] = ship
             enemy = ships[3 - player]
-            observation = pilot_observation(
+            controller = controllers[player]
+            observe = controller.observe if isinstance(controller, OriginalController) else pilot_observation
+            observation = observe(
                 ship,
                 enemy,
                 frame_id=simulation.frame_id,
@@ -612,7 +616,7 @@ def run_match(
                 context=context,
                 validate=False,
             )
-            action = action_for_index(controllers[player].decide(observation))
+            action = action_for_index(controller.decide(observation))
             actions[player] = guard_computer_controls(action, ship, enemy)
             if player == 1 and _alive(ship):
                 if ObservationView(observation).me.speed < still_speed:

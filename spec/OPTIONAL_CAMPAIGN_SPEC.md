@@ -255,3 +255,17 @@ concerns, pursuit, enticement, avoidance and firing checks. Swept circles
 and current gun coordinates approximate UQM's speculative sprite collisions.
 Earthling, Orz, Spathi, Utwig and Yehat flew 250 ticks each in source trials.
 Original, perception, observation, warp and turn suites passed (69 tests).
+
+### 2026-12-14. Full roster and arena
+
+Ported the remaining 20 callbacks. The arena selects immediate perception
+only for an Original controller. A generic method lookup also matched a
+test double, so selection now checks the controller type explicitly.
+All 423 targeted tests passed on rerun, including real held-shot releases,
+transformations, unit and shield decisions, seeded arena play and warp-in.
+
+A source sweep flew Original against Original in all 625 ordered pairings,
+240 ticks each, seeds 93000–93624 in catalog order. Player one alternated
+full and weak starts by opposing ship, player two started full. All fights
+completed. Every pilot requested both abilities somewhere in this sweep.
+These short checks exercise the code and do not rank pilot strength.

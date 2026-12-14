@@ -13,7 +13,7 @@ import src.const as const
 from src.training.baseline.flight import turn_command
 from src.training.baseline.observation_view import ObservedObject, bearing_of, wrap_degrees
 from src.training.baseline.ship_specs import (
-    FORM_BASE, FORM_BLAZER, FORM_XFORM, FORM_YWING, PLANET_RADIUS, ship_spec,
+    FORM_BASE, FORM_BLAZER, FORM_XFORM, FORM_YWING, PLANET_RADIUS, ship_spec, weapon_spec,
 )
 from src.training.baseline.threats import threat_tracks
 from src.training.contracts import ACTION_INDEX_TABLE, PLANET_INPUTS_INDEX
@@ -34,10 +34,18 @@ RANGES = {
     "ZoqFotPik": 400,
 }
 POINT_DEFENSE = {"Earthling", "Chmmr", "Utwig"}
-SHIELD_DEFENSE = {"Yehat", "Utwig"}
 SEEKING = {"Androsynth", "Chenjesu", "Earthling", "Mycon", "Slylandro"}
 IMMEDIATE = {"Arilou", "Chmmr", "Mmrnmrhm", "Umgah", "Vux"}
 ACTION_INDEX = {a.mask: i for i, a in enumerate(ACTION_INDEX_TABLE)}
+
+
+def preferred_range(name, block):
+    if block.mmrnmrhm_ywing:
+        return LONG - 1
+    if name == "Mycon" and block.crew < block.max_crew:
+        plasma = weapon_spec(name, 1)
+        return plasma.speed * plasma.life_frames
+    return RANGES.get(name, 0)
 
 
 def turns(obj):
@@ -60,6 +68,13 @@ def near(angle, target, tolerance=45):
 
 
 @dataclass(slots=True)
+class Memory:
+    shield_age: int = 0
+    burst_range: float = math.inf
+    saw_ticks: int = 0
+
+
+@dataclass(slots=True)
 class Concern:
     obj: ObservedObject
     move: str
@@ -70,14 +85,15 @@ class Concern:
 class Frame:
     """A private, mutable working copy of the concerns and proposed keys."""
 
-    def __init__(self, name, view, rng):
+    def __init__(self, name, view, rng, memory=None):
         self.name, self.view, self.rng = name, view, rng
+        self.memory = memory or Memory()
         self.me, self.other = me, other = view.me, view.enemy_block
         self.enemy, self.foe = enemy, foe = view.enemy, view.enemy_ship_type
         self.form, self.enemy_form = form(me, name), form(other, foe)
         self.spec = ship_spec(name, self.form)
-        self.reach = LONG - 1 if me.mmrnmrhm_ywing else RANGES[name]
-        self.enemy_reach = LONG - 1 if other.mmrnmrhm_ywing else RANGES.get(foe, 0)
+        self.reach = preferred_range(name, me)
+        self.enemy_reach = preferred_range(foe, other)
         self.immediate = foe in IMMEDIATE and not other.mmrnmrhm_ywing
         self.seeking = foe in SEEKING or other.mmrnmrhm_ywing
         self.mi, self.enemy_mi = maneuverability(me), maneuverability(other)
@@ -157,7 +173,7 @@ class Frame:
         step = self.steps if self.turn == self.held else min(1, self.steps)
         return self.turn * step * const.TURN_ANGLE
 
-    def hit(self, obj, margin=0):
+    def hit(self, obj, margin=0, action=1):
         if obj is None:
             return False
         radius = ship_spec(self.foe, self.enemy_form).shot_reach if obj is self.enemy else 10
@@ -165,7 +181,7 @@ class Frame:
             margin += 160
         angle = self.rotation + (self.me.orz_turret_bearing if self.name == "Orz" else 0)
         return can_hit(self.name, self.form, angle, (obj.forward, obj.right),
-                       (obj.velocity_forward, obj.velocity_right), self.velocity, radius + margin)
+                       (obj.velocity_forward, obj.velocity_right), self.velocity, radius + margin, action)
 
     def steer(self, angle, accelerate=True):
         error = wrap_degrees(angle)
@@ -219,7 +235,7 @@ class Frame:
 
     def exposed(self, away, tolerance):
         # Is the enemy coasting backwards with a gun covering us?
-        if not self.other.speed or self.foe in ("Arilou", "Slylandro"):
+        if not self.other.speed or self.foe in ("Arilou", "Slylandro") or self.name == "Druuge":
             return False
         arcs = {"Pkunk": (0, -90, 90), "Spathi": (0, 180)}.get(self.foe, (0,))
         return any(near(away, self.facing + arc) and

@@ -6,9 +6,10 @@ import unittest
 import src.const as const
 from src.Objects.Ships.registry import get_ability_class
 from src.training.baseline.observation_view import ObservationView, wrap_degrees
-from src.training.contracts import action_for_index
+from src.training.baseline import arena
+from src.training.contracts import SHIP_TYPE_CATALOG_ORDER, action_for_index
 from src.training.observation import encode_observation
-from src.training.original import OriginalController
+from src.training.original import OriginalController, TACTICS
 from src.training.original.cyborg import Frame
 from src.training.original.geometry import bearing_after, intercept
 from tests.test_baseline_strategy import _simulation
@@ -112,3 +113,89 @@ class OriginalTests(unittest.TestCase):
             self.fight("Utwig", foe)
             self.add(foe + "A2")
             self.assertFalse(self.action().a2)
+
+    def test_catalog_and_seeded_arena_both_sides(self):
+        self.assertEqual(set(TACTICS), set(SHIP_TYPE_CATALOG_ORDER))
+
+        def fly(delay):
+            match = arena.ArenaMatch("Arilou", "Yehat", 42,
+                                     ship_perception_delay=delay, opponent_perception_delay=delay)
+            return arena.run_match(match, frames=180, controllers={
+                1: OriginalController(match.ship, 1), 2: OriginalController(match.opponent, 2),
+            })
+
+        self.assertEqual(fly(0), fly(10))
+
+    def test_launch_transform_and_defense_choices(self):
+        # Typical standing starts, guns forward. Each pair straddles a
+        # UQM special trigger, including point defense and crew immunity.
+        for ship, foe, yes, no in (
+            ("Shofixti", "Vux", 200, 900), ("Syreen", "Mycon", 500, 1300),
+            ("Ilwrath", "Utwig", 1800, 200), ("Chmmr", "Pkunk", 1600, 400),
+            ("ZoqFotPik", "Vux", 180, 500), ("Mmrnmrhm", "Earthling", 1800, 300),
+        ):
+            for distance, expected in ((yes, True), (no, False)):
+                with self.subTest(ship=ship, distance=distance):
+                    self.fight(ship, foe, distance=distance)
+                    self.assertEqual(self.action().a2, expected)
+        self.fight("Syreen", "Slylandro", distance=300)
+        self.assertFalse(self.action().a2)
+        for ship in ("KzerZa", "Androsynth"):
+            self.fight(ship, "Druuge")
+            self.assertTrue(self.action().a2)
+        self.fight("KzerZa", "Earthling")
+        self.assertFalse(self.action().a2)
+
+    def test_energy_specials_and_movement(self):
+        self.fight("Pkunk")
+        self.assertFalse(self.action().a2)
+        self.me.current_energy -= 1
+        self.assertTrue(self.action().a2)
+        self.fight("Druuge", distance=500)
+        self.me.current_energy = 0
+        self.assertTrue(self.action().a2)
+        self.me.current_hp = 1
+        self.assertFalse(self.action().a2)
+        self.fight("Mycon")
+        self.me.current_hp -= 1
+        self.assertTrue(self.action().a2)
+        self.fight("Supox", distance=400)
+        self.other.rotation = 180
+        self.other.heading = 32
+        a = self.action()
+        self.assertTrue(a.a1 and a.a2 and a.thrust)
+        self.fight("Thraddash", distance=1600)
+        a = self.action()
+        self.assertTrue(a.a2 and not a.thrust)
+        self.fight("Umgah", distance=-400)
+        self.assertTrue(self.action().a2)
+        self.fight("Vux", distance=400)
+        self.other.position[0] += 100
+        self.assertTrue(self.action().a2)
+
+    def test_real_hold_and_release(self):
+        for name in ("Melnorme", "Chenjesu", "KohrAh"):
+            with self.subTest(name=name):
+                self.fight(name, "Mycon", distance=1100)
+                self.sim._update_tracking_lists()
+                action = self.action()
+                self.assertTrue(action.a1)
+                self.sim.step(actions={1: action})
+                if name == "Melnorme":
+                    self.assertFalse(self.action().a1)
+                else:
+                    self.assertTrue(self.action().a1)
+                    self.other.position[0] += 1500
+                    self.assertFalse(self.action().a1)
+                self.pilot.reset()
+                self.assertEqual(self.pilot.memory.saw_ticks, 0)
+
+    def test_probe_and_arilou(self):
+        self.fight("Slylandro", distance=600)
+        a = self.action()
+        self.assertTrue(a.a1 and not a.thrust)
+        self.fight("Arilou", "KzerZa")
+        self.add("KzerZaA1")
+        actions = [self.action() for _ in range(32)]
+        self.assertIn(16, {a.mask for a in actions})
+        self.assertTrue(any(a.thrust for a in actions))

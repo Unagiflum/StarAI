@@ -66,17 +66,17 @@ _CENTERS = {
 
 
 @lru_cache(None)
-def mounts(name, form):
-    weapon = weapon_spec(name, 1, form)
+def mounts(name, form, action=1):
+    weapon = weapon_spec(name, action, form)
     center = _CENTERS[name]
     locations = ABILITY_DEFINITIONS[weapon.ability_name].gun_locations
     return tuple((center - y, x - center, weapon.gun_directions[i % len(weapon.gun_directions)])
                  for i, (x, y) in enumerate(locations))
 
 
-def can_hit(name, form, angle, position, relative_velocity, own_velocity, radius):
+def can_hit(name, form, angle, position, relative_velocity, own_velocity, radius, action=1):
     """Fire on the bearing after the turn, including the Orz turret angle."""
-    w = weapon_spec(name, 1, form)
+    w = weapon_spec(name, action, form)
     x, y = rotate(*position, -angle)
     if w.auto_aims:
         return math.hypot(x, y) <= w.range + radius
@@ -94,7 +94,7 @@ def can_hit(name, form, angle, position, relative_velocity, own_velocity, radius
     vx, vy = rotate(relative_velocity[0] + (1 - w.parent_velocity) * own_velocity[0],
                     relative_velocity[1] + (1 - w.parent_velocity) * own_velocity[1], -angle)
     ticks = collision_ticks(w.ability_name, w.life_frames)
-    for fx, fy, direction in mounts(name, form):
+    for fx, fy, direction in mounts(name, form, action):
         dx, dy = rotate(w.speed, 0, direction)
         if w.speeds:
             if coasting_contact((fx-x, fy-y), (dx, dy), (vx, vy),
