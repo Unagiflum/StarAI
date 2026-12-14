@@ -21,6 +21,7 @@ from src.Battle.battle_init import (
     apply_vux_starting_conditions,
     validate_training_ship_position,
     validate_ship_position,
+    validate_vux_start_position,
 )
 from src.Battle.world import World
 from src.configuration import GameSettingsCodec
@@ -129,8 +130,18 @@ class ShipPlacementTests(unittest.TestCase):
         self.assertTrue(validate_ship_position([7000, 4000], [obstacle], ship))
 
     def test_normal_position_stays_outside_circular_gravity_well(self):
-        self.assertTrue(validate_ship_position([5020, 4000]))
+        self.assertTrue(validate_ship_position([5021, 4000]))
+        self.assertFalse(validate_ship_position([5020, 4000]))
         self.assertFalse(validate_ship_position([5019, 4000]))
+        # Player 2 in the two-Chmmr battle with seed 533074.
+        self.assertFalse(validate_ship_position([4432, 3076]))
+        self.assertTrue(validate_ship_position([5020, 4001]))
+
+    def test_vux_close_start_rejects_exact_gravity_boundary(self):
+        vux = SimpleNamespace(player=1)
+        planet = arena_object(Planet, [4000, 4000])
+        self.assertFalse(validate_vux_start_position([4000, 5020], vux, [planet]))
+        self.assertTrue(validate_vux_start_position([4000, 5021], vux, [planet]))
 
     def test_normal_position_uses_clearance_by_object_type(self):
         ship = SimpleNamespace(player=1, size=[100, 100])
@@ -274,7 +285,7 @@ class ShipPlacementTests(unittest.TestCase):
             rng=rng,
         )
 
-        self.assertGreaterEqual(
+        self.assertGreater(
             math.dist(vux.position, const.PLANET_POSITION),
             const.GRAVITY_RANGE,
         )

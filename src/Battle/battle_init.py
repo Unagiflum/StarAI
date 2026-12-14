@@ -36,19 +36,19 @@ def _placement_radius(obj):
     return max(size) / 2 if size else 0
 
 
+def _outside_planet_gravity(position, arena_objects):
+    # Ship physics applies gravity at exactly GRAVITY_RANGE.
+    centers = [obj.position for obj in arena_objects if isinstance(obj, Planet)]
+    return all(
+        wrapped_distance(position, center) > const.GRAVITY_RANGE
+        for center in centers or [const.PLANET_POSITION]
+    )
+
+
 def validate_ship_position(position, arena_objects=(), ship=None):
     """Return whether a ship spawn is clear of the supplied arena objects."""
     objects = tuple(arena_objects)
-    planets = [obj for obj in objects if isinstance(obj, Planet)]
-    gravity_centers = (
-        [planet.position for planet in planets]
-        if planets
-        else [const.PLANET_POSITION]
-    )
-    if any(
-        wrapped_distance(position, center) < const.GRAVITY_RANGE
-        for center in gravity_centers
-    ):
+    if not _outside_planet_gravity(position, objects):
         return False
 
     ship_player = getattr(ship, "player", None)
@@ -110,16 +110,7 @@ def get_training_spawn_position(rng, ship, arena_objects=()):
 
 def validate_vux_start_position(position, vux, arena_objects=()):
     """Validate the Vux close-start exception without using normal clearance."""
-    planets = [obj for obj in arena_objects if isinstance(obj, Planet)]
-    gravity_centers = (
-        [planet.position for planet in planets]
-        if planets
-        else [const.PLANET_POSITION]
-    )
-    if any(
-        wrapped_distance(position, center) < const.GRAVITY_RANGE
-        for center in gravity_centers
-    ):
+    if not _outside_planet_gravity(position, arena_objects):
         return False
 
     vux_player = getattr(vux, "player", None)

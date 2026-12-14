@@ -4,6 +4,23 @@ The user approved implementing the findings of the December 12 review in
 tested commits. This plan supplements the PPO and Harm specs. Record each
 completed step and verification here. Leave packaging to its own schedule.
 
+## Ship spawns at the gravity boundary, 2026-12-14
+
+With two Chmmr and seed `533074`, player 2 started at (4432, 3076),
+exactly 1,020 units from the planet. With no input or asteroids, gravity
+pulled the ship to 1,019.5 units on the first active tick. Placement had
+accepted the boundary even though ship physics includes it in the well.
+
+In regular battles, ship centers must start strictly beyond
+`GRAVITY_RANGE`. Vux close starts also use this check. Their exception
+allows less distance to the opponent. Training placement is unchanged.
+
+The same seed now leaves player 2 stationary through 150 ticks with
+zero or five asteroids. The placement tests cover the reproduced spawn
+and positions just outside the well. A separate comparison against Chmmr
+physics matched at 17,304 points, including all 36 integer positions on
+the boundary. All 2,021 source tests passed.
+
 ## Off-screen asteroid replacements, 2026-12-14
 
 The respawn check used the ships eligible for collision and accepted
