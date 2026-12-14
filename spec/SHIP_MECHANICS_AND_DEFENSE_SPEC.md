@@ -1151,3 +1151,36 @@ an increase in early empty losses with positive lower bound. Also check
 changes of 0.2 harm or more in the same direction against both fixed
 rosters. This last cutoff sets review priority only. Keep every start
 and apply the existing selection rule independently to each matchup.
+
+#### Full screen
+
+The [50 s screen](SHIP_DEFENSE_STAGE15.csv) at `0c9cd4ff` has 20,000
+deployments. All 625 pairings, mirrors included, have eight starts per
+policy per roster. Game `a4f76feeb916`, control `aff777af4b9b`, trial
+`a8dda633bdd8`, schema 15, harm 4, five frames of delay. The panel
+identifies each greedy User-Trained opponent by its frozen weights key.
+No fallbacks. Match geometry, entry and equipment are identical within
+each pair. The independent fixed-roster panels agree on just one positive
+matchup interval, Kzer-Za against itself.
+
+| Fixed opponents | Mean dealt | Paired change [95%] | Mean taken | Kills | Survived | Empty survivors | Early empty losses |
+|---|---|---|---|---|---|---|---|
+| Coded | 1.10532 → 1.11516 | +0.00984 [+0.00112, +0.01857] | 0.71691 → 0.71255 | 6,288 → 6,349 | 1,321 → 1,349 | 83 → 85 | 985 → 981 |
+| User-Trained | 1.21028 → 1.21150 | +0.00122 [−0.00555, +0.00800] | 0.67891 → 0.68090 | 6,868 → 6,874 | 1,493 → 1,485 | 98 → 96 | 891 → 875 |
+
+Fleet intervals here combine the 625 paired variances with equal
+matchup weights, treating distinct matchup starts as independent. Keep
+the small samples and multiple comparisons in mind. On the coded roster,
+67 pairings improved, 71 declined and 487 had the same mean. The trained
+counts were 80, 71 and 474. Against coded opponents, fighter laser crew
+fell 700 → 618 and DOGI drains 410 → 393 over 92,755 → 93,284 active
+seconds. Against trained opponents the same measures went 818 → 790
+and 431 → 503 over 96,151 → 96,143 s. Furnace crew rose 287 → 290 and
+248 → 257. Planet crew went 380 → 383 and 330 → 329.
+
+The 22-worker screen took 622.4 s for the candidate. Per decision the
+coded panel averaged 416 → 488 µs and the trained panel 409 → 489 µs.
+Headless throughput per worker was 462 → 416 and 520 → 462 frames/s
+respectively. Divide total decision time by decisions and total frames
+by summed worker elapsed time. These wall times include different CPU
+loads as tests and follow-up trials overlapped the candidate.
