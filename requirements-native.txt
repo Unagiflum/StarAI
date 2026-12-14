@@ -1,0 +1,4 @@
+# Optional tools for compiling standalone extensions on Windows x64.
+Cython==3.3.2
+setuptools==84.2.1
+wheel==0.48.0

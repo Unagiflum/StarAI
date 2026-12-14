@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 1](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade).
+**Next chat** — Implement [training performance phase 2](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -12,8 +12,8 @@ optimization does not require another chat to undo.
 
 | Phase | Scope | Status | Evidence to leave |
 | ---: | --- | --- | --- |
-| 1 | [Resolve dependencies and prepare the upgrade](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade) | Ready | Pinned candidate tools and rollback inventory |
-| 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Planned | Original E0 measurements and replay inputs |
+| 1 | [Resolve dependencies and prepare the upgrade](TRAINING_PERFORMANCE_SPEC.md#phase-1-resolve-dependencies-and-prepare-the-upgrade) | Complete | [Tested pins, setup and rollback](TRAINING_PERFORMANCE_SETUP.md) |
+| 2 | [Capture the original speed and outputs](TRAINING_PERFORMANCE_SPEC.md#phase-2-capture-the-original-speed-and-outputs) | Ready | Original E0 measurements and replay inputs |
 | 3 | [Upgrade the CPU environment](TRAINING_PERFORMANCE_SPEC.md#phase-3-upgrade-the-cpu-environment) | Planned | Working CPU stack and E1 CPU result |
 | 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Planned | Working CUDA stack and E1 comparison |
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Planned | Repeatable fights and mismatch diagnostics |
@@ -66,3 +66,47 @@ configuration. No dependencies, environments, pilots or runtime code were
 changed. No timing experiment or packaging verification has run. The
 existing performance numbers are historical context. Phase 1 must verify
 actual imports and available wheels before selecting pins.
+
+## Phase 1 — Resolve dependencies and prepare the upgrade
+
+2026-12-14 · Started clean at `e199aef6`. Only planning documents changed
+since `b6fbed9a`. No runtime, active environment, pilot, driver, build
+configuration or requirement in the spec changed.
+
+- **Decision** — Use CPython 3.15.3 x64 with Torch 2.15.0+cpu or
+  2.15.0+cu132, NumPy 2.5.5 and pygame-ce 2.5.8 for the later upgrades.
+  All 21 package versions in each candidate matched the binary resolution.
+  Only the Torch wheel differed. See the [version matrix, exact commands,
+  toolchain and rollback](TRAINING_PERFORMANCE_SETUP.md). Added
+  `requirements-native.txt`, `work/ppo/probe_environment.py` and
+  `tests/test_probe_environment.py` alongside the setup notes and this log.
+- **Private evidence** — Under `work/measurements/ppo/performance/`,
+  `deps01/` contains the original inventories in `.venv/` and
+  `.venv-cpuai/`, hardware and launcher records, the two pip resolutions,
+  constraints, install reports and disposable candidates. Final probe runs
+  are `deps01b-old-cuda`, `deps01b-old-cpu`, `deps01b-cpu` and
+  `deps01b-cuda`. SHA-256 of `deps01/manifest.json` is
+  `2a698b60c213b0f9c51b32379770b08c394e7c9d5247964ad470b9c03e48ccf1`.
+  Probe source SHA-256 is
+  `af7321f401e13b4018b83fc003a4354b63c0ba3b137827a44db65655d4b6d14f`.
+- **Verification** — All four passed `pip check`, actual imports, exact
+  float32 matrix product and backward pass with NumPy exchange, and
+  61 targeted source tests each with no skips. CUDA ran on the RTX 3090
+  with explicit synchronization. The standalone Cython C++ builds took
+  2.17 s on the CPU stack and 2.00 s on the CUDA stack, one sample each.
+  Both imported and executed in clean children. No fight timings, fixtures,
+  full suites or packaging in this phase.
+- **Risks** — Original inventories matched after testing. The main
+  environment has both Pygame distributions and loads pygame-ce 2.5.2.
+  Preserve it intact. Both candidates warn about `float(loss)` on a tensor
+  requiring gradients in `fit_copy` (`src/training/ppo/learner.py:182`).
+  Recheck during the CPU upgrade after recording E0. PyInstaller was
+  resolved and installed in the candidates only. Packaging remains untested.
+- **Next chat** — Implement training performance phase 2. Keep both active
+  interpreters unchanged. Create the runner first, then start E0 from
+  the root with the command below. Share the generated fixtures with the
+  original CPU interpreter and run both original source suites.
+
+```powershell
+.\.venv\Scripts\python.exe -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --backend python --run-id e0-quick
+```
