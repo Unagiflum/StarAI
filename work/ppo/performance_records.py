@@ -69,9 +69,8 @@ def sources(run):
 
     diff = git("diff", "--binary", "HEAD")
     (run / "changes.diff").write_bytes(diff)
-    files = [Path(__file__).with_name(name + ".py") for name in
-             ("performance_inputs", "performance_records", "performance_replay", "performance_verify",
-              "training_performance", "performance_learning", "probe_environment")]
+    files = sorted(Path(__file__).parent.glob("performance_*.py"))
+    files.extend(Path(__file__).with_name(name + ".py") for name in ("training_performance", "probe_environment"))
     files.extend((ROOT / "src").rglob("*.py"))
     hashes = {}
     for path in files:

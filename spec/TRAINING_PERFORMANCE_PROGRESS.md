@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 7](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference).
+**Next chat** — Implement [training performance phase 8](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -19,8 +19,8 @@ optimization does not require another chat to undo.
 | 4 | [Upgrade the CUDA and development environment](TRAINING_PERFORMANCE_SPEC.md#phase-4-upgrade-the-cuda-and-development-environment) | Complete | [CUDA install and E1](#phase-4--upgrade-the-cuda-and-development-environment) |
 | 5 | [Build the deterministic fight replay checks](TRAINING_PERFORMANCE_SPEC.md#phase-5-build-the-deterministic-fight-replay-checks) | Complete | [Repeatable fights and mismatch diagnostics](#phase-5--build-the-deterministic-fight-replay-checks) |
 | 6 | [Make learning and resume repeatable](TRAINING_PERFORMANCE_SPEC.md#phase-6-make-learning-and-resume-repeatable) | Complete | [CPU and CUDA replay and costs](#phase-6--make-learning-and-resume-repeatable) |
-| 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Ready | Profiled Python control R and ranked costs |
-| 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Planned | Per-module Cython results and build costs |
+| 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Complete | [Python control R and ranked costs](#phase-7--profile-the-upgraded-reference) |
+| 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Ready | Per-module Cython results and build costs |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Planned | Best simple Python control |
 | 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Planned | Typed delta benchmark and isolated build command |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Planned | Consistent selection and comparison identities |
@@ -717,3 +717,54 @@ and measure the complete Learn panel on both stacks. Start with
 Profile one worker separately. Keep the timing runs free of other tests.
 For rollback keep version 3 files separate and use the pre-phase code
 at `a36322e1` with its matching saved data.
+
+## Phase 7 — Profile the upgraded reference
+
+2026-12-14 · Started clean at `c6ba1c07`. Established R on the two
+phase 4 installations. See [the reference report](TRAINING_PERFORMANCE_REFERENCE.md)
+for commands, manifests, exclusive costs, call counts, allocations,
+per-worker timing, paired noise and the next experiments.
+
+- Added `work/ppo/performance_checkpoint.py` for the full Yehat copy,
+  production pool and three critic warmups, `performance_learn.py` for
+  restored iterations, checks, exploiter, pause and shutdown,
+  `performance_stages.py` for worker timing and A/A comparisons and
+  `performance_profile.py` for separate serial diagnostics. Extended
+  runner source capture in `performance_records.py`.
+- Independent repeats matched all 300 ordered fights, scores, update
+  statistics, model and optimizer hashes per stack. CUDA took 39.30
+  and 38.94 s per iteration with 92% in flight dispatch. CPU took
+  147.76 and 80.46 s. Its learner time varied from 46.81 to 112.38 s
+  for identical results. Keep both observations and investigate before
+  drawing conclusions about CPU learning speed. Cached checks reproduced
+  fresh results on both stacks.
+- The 12 serial fights used 26.66% of self time in observation, 5.72%
+  in world, 3.52% in collisions and 1.74% in toroidal. These shares guide
+  the next trials. Three Mixed A/A pairs ranged from −2.56% to +4.84%.
+  Do not infer a speedup from this reference measurement.
+- Both interpreters passed 451 targeted tests with no skips, including
+  the six new tests in `tests/test_training_performance_reference.py`.
+  The 217 protected files kept their names, sizes and modification times.
+  No production, dependency or spec requirement changes. No full suite
+  or packaging. Rollback only requires leaving the private runs unused.
+
+```powershell
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+$env:PYTHONPATH = (Resolve-Path -LiteralPath tests).Path
+foreach ($tag in '.venv','.venv-cpuai') {
+    $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/measurements/ppo/performance/p7-tests-" + [Guid]::NewGuid().ToString('N'))).FullName
+    $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
+    & ".\$tag\Scripts\python.exe" -B -m unittest test_training_performance_reference test_training_performance test_baseline_arena test_training_gameplay test_training_observation test_perception_delay test_visible_progress test_original test_deployment test_deployment_pilot test_pilot_network test_world test_mechanics_characterization test_collision_pipeline test_collision_geometry test_collision_spatial_index test_collision_spatial_pipeline test_ppo_training test_ppo_league test_training_session
+    if ($LASTEXITCODE) { throw "Failed on $tag" }
+}
+```
+
+**Next** — Implement training performance phase 8. Keep the Python
+source checkout and R inputs intact. Start with this fresh control,
+then compile only isolated disposable extensions under their original
+imports and check their origins in each process.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --workers 1 --repeats 2 --run-id p8-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```

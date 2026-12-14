@@ -1,0 +1,128 @@
+"""Small reference-runner checks. Never start a pool or run a training panel."""
+
+from dataclasses import replace
+import json
+from pathlib import Path
+import pickle
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from src.training.baseline import arena
+from src.training.ppo import league, rollout
+from work.ppo import performance_checkpoint as checkpoint
+from work.ppo import performance_inputs as inputs
+from work.ppo import performance_learn as learn
+from work.ppo import performance_profile as profile
+from work.ppo import performance_records as records
+from work.ppo import performance_stages as stages
+
+
+class ReferenceTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_restore_verifies_every_source_and_gives_arms_independent_files(self):
+        tree = self.root / "source"
+        (tree / "models").mkdir(parents=True)
+        pilot = tree / "models/pilot"
+        pilot.write_bytes(b"original")
+        hashes = checkpoint.file_hashes(tree)
+        for arm in ("a", "b"):
+            path = self.root / arm
+            checkpoint.restore(tree, path, hashes)
+            self.assertEqual(checkpoint.file_hashes(path), hashes)
+            (path / "models/pilot").write_bytes(b"new")
+        stale = tree / "stale"
+        stale.write_bytes(b"extra")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            checkpoint.restore(tree, self.root / "c", hashes)
+        stale.unlink()
+        pilot.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            checkpoint.restore(tree, self.root / "c", hashes)
+        self.assertFalse((self.root / "c").exists())
+
+    def test_verify_actual_job_checks_seed_draw_policy_and_horizon(self):
+        pilot = inputs.fixture_pilot("Yehat")
+        path = self.root / "weights.npz"
+        pilot.save(path)
+        pool = league.OpponentPool(self.root / "pool")
+        entry = pool.add("Vux", inputs.fixture_pilot("Vux"), kind=league.MAIN, iteration=0)
+        match = arena.ArenaMatch("Yehat", "Vux", 100030)
+        op = rollout.Opponent(str(entry.path(pool)))
+        job = rollout.RolloutJob(match, str(path), op)
+        session = SimpleNamespace(pool=pool)
+        plan = dict(policy=pilot.matchup_key("Yehat"), frames=job.frames, pace=job.pace.to_json(),
+                    rows=[inputs._row(match, op, entry.name)])
+        learn.verify_jobs(session, plan, [job])
+        for changed in (replace(job, frames=1), replace(job, match=replace(match, seed=1)),
+                        replace(job, opponent=rollout.ORIGINAL), replace(job, record_taken=True)):
+            with self.assertRaisesRegex(RuntimeError, "Changed job"):
+                learn.verify_jobs(session, plan, [changed])
+        inputs.fixture_pilot("Orz").save(path)
+        with self.assertRaisesRegex(RuntimeError, "learner weights"):
+            learn.verify_jobs(session, plan, [job])
+
+    def test_worker_transfer_preserves_order_and_marks_parent_receipt(self):
+        class Local:
+            reverse = False
+
+            def fly(self, function, tasks, abort, each):
+                rows = [pickle.loads(pickle.dumps(function(task))) for task in tasks]
+                return rows[::-1] if self.reverse else rows
+
+        local = Local()
+        observed = stages.ObservedPool(local)
+        self.assertEqual(observed.fly(abs, [-7, 8], lambda: False), [7, 8])
+        (_, stats, elapsed, _), = observed.batches
+        self.assertTrue(all(0 <= item["delivery_seconds"] <= elapsed for item in stats))
+        local.reverse = True
+        with self.assertRaisesRegex(RuntimeError, "input order"):
+            observed.fly(abs, [7, -8], lambda: False)
+
+    def test_tail_is_last_finish_per_worker_and_saturation_counts_idle_workers(self):
+        rows = [dict(pid=pid, end=end, cpu_seconds=cpu, delivery_seconds=0.1, peak_bytes=peak)
+                for pid, end, cpu, peak in [(1, 8, 4, 3), (2, 6, 3, 1), (1, 2, 1, 7)]]
+        result = stages.stages(rows, elapsed=10, workers=4)
+        self.assertEqual(result["last_worker_delay"], 2)
+        self.assertEqual(result["after_last_worker"], 2)
+        self.assertEqual(result["worker_peak_bytes"], {1: 7, 2: 1})
+        self.assertEqual(result["worker_jobs"], {1: 2, 2: 1})
+        self.assertAlmostEqual(result["cpu_fraction"], 0.2)
+
+    def test_amdahl_uses_only_self_time_and_unreachable_target_is_absent(self):
+        rows = profile.exclusive({
+            ("src/toroidal.py", 8, "wrapped_delta"): (3, 3, 1, 1, {}),
+            ("src/toroidal.py", 22, "wrapped_distance"): (1, 1, 1, 2, {}),
+            ("src/training/observation.py", 115, "build_observation_context"): (1, 1, 48, 50, {}),
+            ("src/training/observation.py", 278, "encode_observation"): (2, 2, 50, 100, {}),
+        })
+        ranking = profile.ranked(rows)
+        self.assertEqual(profile.functions(rows + rows)[0]["calls"], 4)
+        self.assertEqual(sum(r["seconds"] for r in ranking), 100)
+        self.assertEqual(ranking[0]["group"], "observation encoding")
+        self.assertAlmostEqual(ranking[0]["speedup_at_2x"], 4/3)
+        self.assertAlmostEqual(ranking[1]["speed_for_2pct"], 48/46)
+        self.assertEqual(ranking[2]["calls"], 4)
+        self.assertIsNone(ranking[2]["speed_for_2pct"])
+
+    def test_instruments_preserve_a_short_flight_and_cover_all_four_modules(self):
+        job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Earthling", 131700), "player", frames=3)
+        pilot = inputs.fixture_pilot("Yehat")
+        with (
+            patch.object(rollout, "load_pilot", side_effect=lambda p: pilot if p else None),
+            patch.object(profile, "SAMPLE_CALLS", (1,)),
+        ):
+            expected = records.fight_record(job, rollout.rollout(job))
+            for mode in ("density", "profile", "calls"):
+                row = profile.observe((job, self.root, mode))
+                self.assertEqual(row["digest"], expected["digest"])
+                if mode == "density":
+                    self.assertEqual(sum(x["frames"] for x in row["objects"] if x["path"] == "mask"), 3)
+        functions = json.loads((self.root / "functions.json").read_text(encoding="utf-8"))
+        self.assertTrue({"src/" + path for path in profile.MODULES} <= {r["path"] for r in functions})
+        groups = {r["group"] for r in functions}
+        self.assertTrue({"observation context", "observation encoding", "wrapped geometry",
+                         "world bookkeeping", "collision candidates and phases", "neural inference"} <= groups)
