@@ -18,15 +18,15 @@ from .geometry import contact
 
 
 def earthling(f: Frame):
-    f.special = f.me.a2_ready and (f.ticks <= 4 or f.weapon is not None and f.weapon.ticks <= 2)
+    f.special = f.special_ready and (f.ticks <= 4 or f.weapon is not None and f.weapon.ticks <= 2)
     f.weapon = None
     f.standard()
-    f.fire = f.enemy is not None and f.me.a1_ready and (not f.turn or f.ticks <= 12)
+    f.fire = f.enemy is not None and f.primary_ready and (not f.turn or f.ticks <= 12)
 
 
 def spathi(f: Frame):
     f.standard()
-    if f.enemy and f.ticks <= 24 and f.me.a2_ready:
+    if f.enemy and f.ticks <= 24 and f.special_ready:
         rear = f.enemy.bearing + 180
         f.special = (near(rear, f.rotation, 90)
                      and (f.ticks <= 8 or near(rear, f.enemy_travel, 90))
@@ -41,13 +41,13 @@ def orz(f: Frame):
     if (f.ship.move == ENTICE and f.ticks < 24 and f.full_speed and not f.thrust
             and not near(f.travel, f.enemy.bearing, 67.5)):
         f.turn = 0
-    if (not f.fire and f.me.raw("a3_timer") <= 0 and f.me.crew > max(1, f.me.max_crew / 4)
+    if (not f.fire and f.combined_ready and f.me.crew > max(1, f.me.max_crew / 4)
             and f.other.trackable and f.foe not in POINT_DEFENSE
             and f.me.orz_marines < ABILITY_DEFINITIONS["OrzA3"].max_marines
             and (f.enemy_mi < SLOW or f.ticks <= 12 or f.me.orz_marines < 2)):
         f.special = f.fire = True
         f.turn = 0
-    elif not f.turn and not f.fire and f.me.a2_ready:
+    elif not f.turn and not f.fire and f.special_ready:
         # The turret still uses 16 positions relative to the 64-heading hull.
         delta = wrap_degrees(f.enemy.bearing - f.me.orz_turret_bearing)
         if abs(delta) > 180 / const.ASSET_SPRITE_DIRECTIONS:
@@ -98,7 +98,7 @@ def shield_ship(f: Frame):
         # during a paid Utwig cycle or refresh a paid Yehat shield early.
         if paid:
             f.special = utwig
-        elif f.me.a2_ready and shield_threat(f):
+        elif f.special_ready and shield_threat(f):
             f.special = bool(f.rng.getrandbits(2))
         if f.weapon and f.weapon.obj.group == "enemy_non_a1" and f.foe == "Orz":
             f.weapon.move = PURSUE
@@ -116,7 +116,7 @@ def arilou(f: Frame):
     f.thrust = True
     if f.me.battery <= 2 * f.spec.a2_cost:
         f.fire = False
-    if f.me.a2_ready and f.weapon and f.weapon.ticks <= 6:
+    if f.special_ready and f.weapon and f.weapon.ticks <= 6:
         obj = f.weapon.obj
         tracking = f.weapon.move == ENTICE and (f.weapon.ticks == 1 or obj.group == "enemy_non_a1")
         if (obj is f.enemy or tracking or
@@ -129,7 +129,7 @@ def arilou(f: Frame):
 
 def chmmr(f: Frame):
     f.standard()
-    f.special = (f.me.a2_ready and f.enemy is not None and not f.fire and f.ticks > 12
+    f.special = (f.special_ready and f.enemy is not None and not f.fire and f.ticks > 12
                  and near(f.travel, f.enemy_travel, 90))
 
 
@@ -162,7 +162,7 @@ def ilwrath(f: Frame):
         if not f.me.trackable:
             f.turn = 0
             f.thrust = True
-    elif f.me.a2_ready and f.me.trackable and not f.me.cloak_transition_direction and not f.fire:
+    elif f.special_ready and f.me.trackable and not f.me.cloak_transition_direction and not f.fire:
         f.special = True
 
 
@@ -179,22 +179,22 @@ def mycon(f: Frame):
     if f.weapon and f.weapon.move == PURSUE:
         f.thrust = False
     injured = f.me.crew < f.me.max_crew
-    if f.me.a1_ready and f.enemy and (f.ticks <= 16 or not injured):
+    if f.primary_ready and f.enemy and (f.ticks <= 16 or not injured):
         in_well = f.view.planet and f.view.planet.distance < const.GRAVITY_RANGE
         f.fire = near(f.enemy.bearing, f.rotation, 90) and (
             not (f.overspeed or in_well) or near(f.enemy.bearing, f.travel + 180))
-    f.special = injured and f.me.a2_ready and f.me.battery >= f.spec.a2_cost and not f.fire
+    f.special = injured and f.special_ready and f.me.battery >= f.spec.a2_cost and not f.fire
 
 
 def pkunk(f: Frame):
     if f.me.battery < f.me.max_battery:
-        f.special = f.me.a2_ready or f.rng.getrandbits(8) < 20
+        f.special = f.special_ready or f.rng.getrandbits(8) < 20
     f.standard()
 
 
 def shofixti(f: Frame):
     f.standard()
-    if f.me.a2_ready and not f.me.held("a2"):
+    if f.special_ready and not f.me.held("a2"):
         # StarAI arms computer ships on entry and guards the final press.
         f.special = f.ticks <= 4
         if not f.special and f.weapon:
@@ -210,7 +210,7 @@ def slylandro(f: Frame):
     if f.ship and f.ticks <= 6:
         f.ship.move = ENTICE
     f.standard()
-    if asteroid and not f.me.battery and not f.planet and f.me.a2_ready:
+    if asteroid and not f.me.battery and not f.planet and f.special_ready:
         f.steer(asteroid.bearing)
     f.thrust = False  # On the Probe a fresh press would reverse travel.
     f.fire = f.ticks <= 14
@@ -219,14 +219,14 @@ def slylandro(f: Frame):
 
 
 def supox(f: Frame):
-    if (f.ship and f.me.a2_ready and near(f.enemy.bearing, 0, 90)
+    if (f.ship and f.special_ready and near(f.enemy.bearing, 0, 90)
             and near(f.facing, 180) and (f.ticks <= 12 or f.ticks <= 20 and f.me.held("a2"))):
         f.special = True
         f.ship.move = PURSUE
     f.standard()
     if f.special:
         f.fire = f.thrust = True
-    if f.me.a2_ready and f.weapon and f.weapon.move == AVOID and f.steps:
+    if f.special_ready and f.weapon and f.weapon.move == AVOID and f.steps:
         f.thrust = False
         f.special = True
         f.turn = f.held or f.rng.choice((-1, 1))
@@ -234,7 +234,7 @@ def supox(f: Frame):
 
 def syreen(f: Frame):
     f.standard()
-    f.special = f.foe != "Slylandro" and f.me.a2_ready and f.other.crew > 1 and f.ticks <= 14
+    f.special = f.foe != "Slylandro" and f.special_ready and f.other.crew > 1 and f.ticks <= 14
 
 
 def kzer_za(f: Frame):
@@ -247,7 +247,7 @@ def kzer_za(f: Frame):
                      -obj.crew_effect >= 4 and f.weapon.ticks == 2 and f.ticks > 16)):
             f.weapon.move = PURSUE
     f.standard()
-    if f.ship and f.me.a2_ready and f.me.crew > f.me.max_crew / 4 and f.foe not in POINT_DEFENSE:
+    if f.ship and f.special_ready and f.me.crew > f.me.max_crew / 4 and f.foe not in POINT_DEFENSE:
         f.special = (f.me.kzer_za_fighters < 6 or
                      f.enemy_mi <= SLOW and f.other.speed <= f.other.max_thrust or
                      f.ticks <= 12 and f.turn != 0 and f.me.battery_fraction >= 0.5)
@@ -258,18 +258,18 @@ def vux(f: Frame):
         f.ship.move = PURSUE
     counter_seeker(f)
     f.standard()
-    f.special = f.me.a2_ready and f.ticks <= 12 and f.turn != 0 and f.me.battery_fraction >= 0.5
+    f.special = f.special_ready and f.ticks <= 12 and f.turn != 0 and f.me.battery_fraction >= 0.5
 
 
 def zoq_fot_pik(f: Frame):
-    tongue = f.me.a2_ready and f.ticks <= 4
+    tongue = f.special_ready and f.ticks <= 4
     if tongue:
         f.ship.move = PURSUE
     f.standard()
     if tongue:
         f.special = near(f.enemy.bearing, f.rotation, const.TURN_ANGLE / 2)
         f.fire = False
-    elif f.me.a1_ready:
+    elif f.primary_ready:
         f.fire = (f.hit(f.enemy, 80) or
                   f.weapon is not None and f.weapon.move != AVOID and f.hit(f.weapon.obj, 80))
 
@@ -285,14 +285,14 @@ def androsynth(f: Frame):
     charged = f.me.battery >= int(f.me.max_battery) // 3
     vulnerable = ((f.enemy_reach > CLOSE or f.other.crew <= 3)
                   and (f.other.crew <= 9 or f.enemy_mi <= SLOW))
-    if f.ship and f.ticks <= 16 and (not f.me.a2_ready or not charged or not vulnerable):
+    if f.ship and f.ticks <= 16 and (not f.special_ready or not charged or not vulnerable):
         f.ship.move = ENTICE
     f.standard()
-    if f.me.a2_ready and (f.weapon and f.weapon.ticks <= 4 or
+    if f.special_ready and (f.weapon and f.weapon.ticks <= 4 or
                           f.ship and charged and (f.enemy_reach >= 2 * f.reach
                                                   or f.ticks < 16 and vulnerable)):
         f.special = True
-    elif f.me.a1_ready and f.ship:
+    elif f.primary_ready and f.ship:
         closing = bearing_of(-f.enemy.velocity_forward, -f.enemy.velocity_right)
         f.fire = f.ticks <= 4 or (f.ship.move != PURSUE and f.ticks <= 12
                                   and near(closing, f.enemy.bearing))
@@ -300,7 +300,7 @@ def androsynth(f: Frame):
 
 def mmrnmrhm(f: Frame):
     f.standard()
-    if f.ship and not f.fire and f.me.a2_ready and f.me.battery >= f.spec.a2_cost:
+    if f.ship and not f.fire and f.special_ready and f.me.battery >= f.spec.a2_cost:
         direction = f.enemy.bearing + 180
         if f.me.mmrnmrhm_ywing:
             travel = bearing_of(f.enemy.velocity_forward, f.enemy.velocity_right)
@@ -326,9 +326,9 @@ def melnorme(f: Frame):
     # while charging. In StarAI release is the falling edge of the key.
     if charged:
         f.fire = not (f.hit(f.enemy) or f.weapon and f.weapon.move != AVOID and f.hit(f.weapon.obj))
-    elif f.me.a1_ready:
-        f.fire = f.fire or reserve or not f.me.a2_ready
-    f.special = f.me.a2_ready and f.me.battery >= f.spec.a2_cost and f.hit(f.enemy, action=2)
+    elif f.primary_ready:
+        f.fire = f.fire or reserve or not f.special_ready
+    f.special = f.special_ready and f.me.battery >= f.spec.a2_cost and f.hit(f.enemy, action=2)
 
 
 def hold_shot(f: Frame, *, crystal):
@@ -359,7 +359,7 @@ def chenjesu(f: Frame):
         target = f.weapon.obj
     if f.me.held("a1"):
         f.fire = hold_shot(f, crystal=True)
-    elif f.me.a1_ready:
+    elif f.primary_ready:
         f.fire = f.hit(target, 320)
     f.special = (target is not None and not f.fire and f.me.chenjesu_dogis < 4
                  and f.me.battery >= f.spec.a2_cost)
@@ -375,9 +375,9 @@ def kohr_ah(f: Frame):
     f.memory.saw_ticks = f.memory.saw_ticks + 1 if f.me.held("a1") else 0
     if f.memory.saw_ticks:
         f.fire = f.memory.saw_ticks < 16 and hold_shot(f, crystal=False)
-    elif f.me.a1_ready and f.enemy:
+    elif f.primary_ready and f.enemy:
         f.fire = f.fire or f.hit(f.enemy, 320)
-    if f.me.a2_ready and f.me.battery >= f.spec.a2_cost:
+    if f.special_ready and f.me.battery >= f.spec.a2_cost:
         f.special = bool(f.weapon and f.weapon.ticks <= 8 or
                          not f.fire and f.ticks <= 8 and f.turn)
 
@@ -386,7 +386,7 @@ def thraddash(f: Frame):
     if f.ship:
         f.ship.move = PURSUE if f.ticks > 8 or f.other.speed <= 16 else ENTICE
     f.standard()
-    if not f.me.a2_ready:
+    if not f.special_ready:
         return
     if f.weapon and f.weapon.move == ENTICE:
         f.special = f.thrust or (f.steps > 0 and not f.turn) or not near(f.weapon.facing + 180, 0)
@@ -411,7 +411,7 @@ def umgah(f: Frame):
     behind = f.enemy is not None and near(f.enemy.bearing, 180, 56.25)
     hop = ABILITY_DEFINITIONS["UmgahA2"].backup_speed * const.SPEED_SCALE
     can_reach = hop * f.me.battery / f.spec.a2_cost // 64 > f.ticks
-    retro = (f.me.a2_ready and not f.planet and can_reach and
+    retro = (f.special_ready and not f.planet and can_reach and
              (bursting or behind or f.ticks > 6 and f.enemy_mi <= SLOW or 16 <= f.ticks <= 24))
     f.reach = LONG * 8 if retro else CLOSE
     if f.ship:
@@ -429,7 +429,7 @@ def umgah(f: Frame):
             f.turn = 0
             f.thrust = True
     f.memory.burst_range = f.ticks if f.special else math.inf
-    if f.ticks < 16 and (not behind or f.planet or not f.me.a2_ready):
+    if f.ticks < 16 and (not behind or f.planet or not f.special_ready):
         f.fire = True
 
 

@@ -294,3 +294,24 @@ varies. Tested a temporary CPU learner with two real simulation workers,
 gave 114 Coded, 26 Original and 160 neural opponents. The policy updated
 on 19,054 decisions. Learning gains remain unmeasured.
 Full source suite passed (2,012 tests).
+
+### 2026-12-14. Cooldown and movement verification
+
+StarAI decrements action timers before trying the pilot's controls. Original
+now treats one remaining tick as ready for this frame. Utwig's shield field
+measures a paid cycle and keeps its separate check. Added regression tests
+for an Earthling launch, a Syreen call and an Orz marine launch. Predicted
+rotations matched the simulator for all 25 ships over six right turns and
+six left turns each, including taps, held turns and changes of direction.
+
+Flew each saved User-Trained pilot and each Coded pilot against Original
+for one deployment capped at 240 frames. Used seeds 94000–94024, alternating
+full and weak starts against the opponent three places ahead in catalog
+order. All 50 completed with finite harm scores. Loaded the existing weights
+read-only. These short deployments check compatibility only.
+
+Repeated the 625 ordered Original matchups after the cooldown fix. All
+completed and all 25 pilots requested both abilities. In 100 short rounds
+through the battle AI manager, Original flew both sides against Coded
+and User-Trained. The expected badges stayed in place for all 6,000
+frames without fallback. Full source suite passed (2,014 tests).

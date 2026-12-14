@@ -78,6 +78,34 @@ class OriginalTests(unittest.TestCase):
         self.other.position = [3000, 3300]
         self.assertTrue(self.action().a2)
 
+    def test_fire_on_the_tick_the_actual_cooldown_expires(self):
+        self.fight("Earthling", "Mycon", distance=600)
+        self.me.action1_timer = 2
+        wait = self.action()
+        self.assertFalse(wait.a1)
+        self.sim.step(actions={1: wait})
+        self.assertEqual(self.me.action1_timer, 1)
+        launch = self.action()
+        self.assertTrue(launch.a1)
+        self.sim.step(actions={1: launch})
+        self.assertTrue(any(obj.name == "EarthlingA1" for obj in self.sim.world.objects))
+        self.assertGreater(self.me.action1_timer, 1)
+
+    def test_special_and_combined_readiness_follow_their_own_timers(self):
+        self.fight("Syreen", distance=400)
+        self.me.action2_timer = 2
+        self.assertFalse(self.action().a2)
+        self.me.action2_timer = 1
+        self.assertTrue(self.action().a2)
+        self.fight("Orz", "Druuge")
+        self.me.action3_timer = 2
+        self.assertFalse(self.action().a2)
+        self.me.action3_timer = 1
+        launch = self.action()
+        self.assertTrue(launch.a1 and launch.a2)
+        self.sim.step(actions={1: launch})
+        self.assertEqual(len(self.me.active_marines), 1)
+
     def test_orz_launches_and_respects_point_defense(self):
         self.fight("Orz", "Druuge")
         action = self.action()

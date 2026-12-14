@@ -97,7 +97,7 @@ class Frame:
         self.immediate = foe in IMMEDIATE and not other.mmrnmrhm_ywing
         self.seeking = foe in SEEKING or other.mmrnmrhm_ywing
         self.mi, self.enemy_mi = maneuverability(me), maneuverability(other)
-        self.instant = me.raw("thrust_increment") * 10 == me.max_thrust
+        self.instant = math.isclose(me.raw("thrust_increment") * 10, me.max_thrust, abs_tol=1e-5)
         self.fast_turn = self.instant and self.mi >= MEDIUM
         self.full_speed = me.speed >= me.max_thrust - 1e-5
         self.overspeed = me.speed > me.max_thrust + 1e-5
@@ -105,15 +105,19 @@ class Frame:
         self.travel = bearing_of(*self.velocity)
         self.steps = round(view.readiness("turn_steps_next_frame") * const.DIRECTIONS_MULTIPLIER)
         self.held = int(me.held("right")) - int(me.held("left"))
+        # process_controls updates timers before it tries the requested
+        # action. Utwig's A2 field instead reports a paid shield cycle.
+        self.primary_ready = round(me.raw("a1_timer") * const.FPS) <= 1
+        self.special_ready = round(me.raw("a2_timer") * const.FPS) <= (0 if name == "Utwig" else 1)
+        self.combined_ready = round(me.raw("a3_timer") * const.FPS) <= 1
         self.turn = 0
         self.thrust = self.fire = self.special = False
         self.ship = self.crew = self.planet = self.weapon = None
-        self.distance = math.inf
         self.ticks = math.inf
         self.enemy_travel = 0.0
         self.facing = wrap_degrees(other.heading - me.heading)
         if enemy:
-            self.distance, self.ticks = enemy.distance, turns(enemy)
+            self.ticks = turns(enemy)
             self.enemy_travel = bearing_of(enemy.velocity_forward + self.velocity[0],
                                            enemy.velocity_right + self.velocity[1])
             chase = self.reach < LONG and (
@@ -276,7 +280,7 @@ class Frame:
         top = self.planet or threat or self.crew or self.ship
         if top:
             self.move(top)
-        if self.name not in SEEKING and not self.me.mmrnmrhm_ywing and self.me.a1_ready:
+        if self.name not in SEEKING and not self.me.mmrnmrhm_ywing and self.primary_ready:
             self.fire = bool(self.weapon and self.weapon.move != AVOID and self.hit(self.weapon.obj)
                              or self.ship and self.hit(self.ship.obj))
 
