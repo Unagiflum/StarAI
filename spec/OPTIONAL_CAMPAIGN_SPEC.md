@@ -1,8 +1,9 @@
 # Optional HD campaign and Original pilots
 
-**Status — Standalone Original pilots implemented, 2026-12-14.** The campaign,
-flagship and full comparison panel remain deferred. Track implementation
-and verification in [Progress](#progress).
+**Status — 2026-12-15.** Standalone Original pilots are implemented. The HD
+installation is available locally. Campaign implementation starts with the
+[resource inventory and playable introduction](#next-milestone). The flagship
+and full comparison panel remain deferred. Track work in [Progress](#progress).
 
 ## Player experience
 
@@ -20,6 +21,12 @@ spending and the decision to retreat.
 
 ## Scope and authority
 
+- Keep work within the scope of this spec. This includes integrating the
+  UQM campaign into StarAI, optional visual enhancements and mouse support.
+  Keep unrelated changes separate.
+- Review any bugs found in the original UQM game and discuss them with the
+  user before fixing them in StarAI. This requirement applies only to bugs
+  present in the original game.
 - Use UQM's campaign logic as the reference for story, events, economy and
   encounter consequences. Use StarAI's simulator for combat in every mode.
   Prefer a progressive native port. The internal division between translated
@@ -35,10 +42,9 @@ spending and the decision to retreat.
 
 ## Proposed phases
 
-Each of the first five phases has value in standalone battles or training.
-The order is a suggestion. Once Original pilots and the flagship are playable,
-the Sol sequence can proceed with Human and Original flagship control while
-neural training is still experimental.
+The numbers identify deliverables. Start phase 6 next. Phases 2 through 5
+are independent of the introduction. The first Sol encounters can use
+Human and Original flagship control while flagship training remains deferred.
 
 | Phase | Deliverable | Evidence for completion |
 | --- | --- | --- |
@@ -50,6 +56,58 @@ neural training is still experimental.
 | 6 | HD campaign support | Load the chosen content, play a voiced conversation and resume a saved campaign. |
 | 7 | Opening Sol sequence | Complete the starbase encounter and resume play with the correct consequences. |
 | 8 | Full campaign | Verify story branches, timed events, losses and a complete run through the finale. |
+
+## Next milestone
+
+Start phase 6 with a playable HD introduction and the foundations for a
+saved campaign. Work in this order.
+
+1. **Inventory the resources first.** Use the [local installation](#local-hd-installation)
+   to trace the base and add-on mappings. Compare loose files with archive
+   entries and existing StarAI assets. Record duplicates, overrides, missing
+   dependencies, attribution and unresolved licence questions. Trace the
+   introduction end to end, including fonts, artwork, timing and music.
+   Check the commander's dialogue, portraits, speech and timing as the next
+   example. Record the findings here before choosing how to resolve resources.
+2. **Load content on demand.** Read the existing archives directly and use
+   loose files where the supplied mappings require them. Avoid copying or
+   extracting the entire installation. Test lookup and precedence with small
+   fixtures so the source suite works without the local installation.
+3. **Add Campaign to the main menu.** Offer New Game, Load Game, Settings
+   and Back with keyboard and mouse controls. Explain missing content or
+   unavailable saves and keep the existing menus usable.
+4. **Play the HD introduction on New Game.** Follow the supplied PC script,
+   including its music synchronization, subtitles, fades and transitions.
+   Preserve the artwork's aspect ratio. Support skipping by keyboard and
+   mouse. Finishing and skipping must both stop the introduction audio and
+   reach the same initial campaign state exactly once.
+5. **Save and resume.** Establish versioned campaign saves with the initial
+   Sol state, clock, pending events and campaign settings. Verify a round
+   trip and confirm that Load Game resumes without replaying the introduction.
+   Expand the state as each [campaign system](#campaign-state-and-encounters)
+   is implemented.
+
+Verify the introduction against the supplied content in a source playthrough.
+Check natural completion, skipping, menu navigation and missing content.
+Record what was tested, what remains and the next step in [Progress](#progress).
+The voiced starbase commander conversation completes phase 6. Then work
+toward [the opening Sol sequence](#first-playable-sequence) through navigation,
+Moon exploration, lander and resource collection, flagship configuration
+and combat integration, and the starbase quest.
+
+### Working alongside live training
+
+The current run uses `dist/StarAI_Train/StarAI_Train.exe` and its bundled
+`_internal` files. Leave the running processes and distribution untouched.
+For source playthroughs and tests, set `STARAI_DATA_DIR` in the development
+process to a fresh temporary directory. Source and packaged runs otherwise
+share `%LOCALAPPDATA%/StarAI` by default. Keep development writes away from
+live pilots, opponent pools, schedules, logs and settings.
+
+Use focused source tests while the trainer is busy. Defer heavy simulation
+sweeps and training experiments. Follow [repository verification rules](../AGENTS.md)
+for packaging. The first milestone needs no changes to combat, the 25-ship
+catalogue, observation schema or training schedule.
 
 ## Original pilots
 
@@ -171,13 +229,6 @@ flagship separately and check for regressions against regular ships.
 
 ## HD adventure
 
-Identify the exact HD asset set available before choosing a loader. The
-[HD MegaMod project](https://uqm-mods.sourceforge.net/Readme) documents
-incompatibilities with the earlier HD mod. Record the chosen version,
-resource mappings, attribution and redistribution terms alongside the
-[project notices](../NOTICE.md). Check individual add-ons separately.
-HD artwork does not imply adopting a mod's gameplay or story changes.
-
 Cover the original conversations and response branches, synchronized
 voices, subtitles, animated portraits, music and effects. Match the HD
 presentation across the starmap, navigation, planets, lander, starbase,
@@ -190,6 +241,44 @@ slots, landing sites and destinations. Pan and zoom the starmap, inspect
 stars on hover, move equipment between valid slots and scroll through
 saves. Make travel costs visible before committing fuel. Verify hit areas
 at supported display scales and preserve keyboard navigation.
+
+### Local HD installation
+
+The user supplied **UQM 0.7.0 + HD Mod BETA**. The executable version and
+startup log identify the mod, and the log reports a September 22, 2013 build.
+Use this version's mappings. The later [HD MegaMod](https://uqm-mods.sourceforge.net/Readme)
+has compatibility differences. Keep UQM campaign logic as the gameplay
+reference and use the HD installation for presentation.
+
+The install root is `work/hd_assets/uqm-hd/Content/` relative to the checkout.
+The nested `content/` is the resource root. Keep the installation read-only
+and Git-ignored. These paths describe this development machine. Distribution
+and player installation remain open.
+
+| Location relative to the install root | What to inspect |
+| --- | --- |
+| `doc/devel/`, `AUTHORS`, `COPYING`, `license.txt` | Resource formats, dialogue, timing, credits and licence information |
+| `content/uqm.rmp`, `content/base/`, `content/base.uqm` | Resource identifiers, loose base files and the base archive |
+| `content/addons/hires2x.zip`, `content/addons/hires4x.zip` | Resolution-specific maps, fonts, portraits and cutscene artwork |
+| `content/addons/3dovoice.zip`, `content/addons/3domusic.zip` | Speech including the starbase commander, and music |
+| `content/addons/3dovideo.zip` | Resource map and metadata only |
+
+Use `uqm_src/sc2/` in the checkout for the original source and base content.
+See `src/uqm/fmv.c` and `src/uqm/intro.c` there for presentation playback.
+Check attribution and redistribution terms for each add-on separately.
+Record the version, mappings and applicable terms alongside the
+[project notices](../NOTICE.md) for any content selected for distribution.
+
+### Cutscenes
+
+Use the HD PC sequences. Under the resource root, `base/cutscene/intro/intro.txt`
+selects artwork by resolution and synchronizes the slides with `introx.mod`.
+The 4× pack includes 1280×800 slides. The script at
+`base/cutscene/ending/ending.txt` calls `victory1.txt`, `victory2.txt` and
+`final.txt`. Both HD packs contain artwork for the introduction, ending,
+credits and ship previews. The optional 3DO map references `intro.duk` and
+`victory.duk`. Neither local copy contains those movies. The PC sequences
+work independently of that add-on. Verify playback during implementation.
 
 ### Campaign state and encounters
 
@@ -236,7 +325,7 @@ verification.
 
 ## Open choices
 
-- Exact HD package, distribution method and compatibility with external UQM saves.
+- HD content distribution, player installation and compatibility with external UQM saves.
 - Individual escort overrides, mid-battle takeover and accelerated AI combat.
 - Optional mouse steering within the normal turn and thrust limits.
 - Flagship teaching strategy, automated retreat and a dedicated finale pilot.
@@ -330,3 +419,10 @@ opponents. With one temporary entry per ship it met 103 Coded, 45
 Original and 152 neural opponents. Both policy updates completed.
 This checks the training path only. The saved pilots and schedule were
 untouched.
+
+### 2026-12-15. Campaign preparation
+
+Confirmed the local HD version, archive layout and PC cutscene resources
+by inspecting files and archive entries. Recorded the scope, original bug
+review policy and precautions for live training. No campaign code or
+playback tests yet. Start with step 1 of the [next milestone](#next-milestone).
