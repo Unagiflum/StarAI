@@ -19,6 +19,7 @@ from work.ppo import performance_numbers as numbers
 from work.ppo import performance_profile as profile
 from work.ppo import performance_records as records
 from work.ppo import performance_stages as stages
+from work.ppo import performance_workers as workers
 from work.ppo import performance_world as worlds
 
 
@@ -164,7 +165,7 @@ class ReferenceTests(unittest.TestCase):
             observed.fly(abs, [7, -8], lambda: False)
 
     def test_tail_is_last_finish_per_worker_and_saturation_counts_idle_workers(self):
-        rows = [dict(pid=pid, end=end, cpu_seconds=cpu, delivery_seconds=0.1, peak_bytes=peak)
+        rows = [dict(pid=pid, end=end, seconds=cpu + 1, cpu_seconds=cpu, delivery_seconds=0.1, peak_bytes=peak)
                 for pid, end, cpu, peak in [(1, 8, 4, 3), (2, 6, 3, 1), (1, 2, 1, 7)]]
         result = stages.stages(rows, elapsed=10, workers=4)
         self.assertEqual(result["last_worker_delay"], 2)
@@ -172,6 +173,66 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(result["worker_peak_bytes"], {1: 7, 2: 1})
         self.assertEqual(result["worker_jobs"], {1: 2, 2: 1})
         self.assertAlmostEqual(result["cpu_fraction"], 0.2)
+        self.assertAlmostEqual(result["job_p95_seconds"], 4.9)
+
+    def test_pool_sizes_follow_topology_and_collapse_duplicates(self):
+        for physical, logical, expected in (
+            (16, 24, [24, 20, 16, 1]), (6, 12, [12, 9, 6, 1]), (8, 8, [8, 4, 1]), (1, 1, [1]),
+        ):
+            self.assertEqual(workers.counts(dict(logical=logical, core_masks=range(physical))), expected)
+        with self.assertRaisesRegex(ValueError, "topology"):
+            workers.counts(dict(logical=2, core_masks=[]))
+
+    def test_pool_probe_requires_every_pid_and_checks_loaded_library_independently_of_environment(self):
+        cold = dict(workers=[dict(pid=1), dict(pid=2)])
+        first = dict(pid=1, blas=1, threads=dict.fromkeys(workers.runner.THREADS, "1"),
+                     torch=False, cuda=False, below_normal=True)
+        second = dict(first, pid=2)
+        workers.validate(cold, [second, first], 2, 1, 16, 16)
+        with self.assertRaisesRegex(RuntimeError, "warmed"):
+            workers.validate(cold, [first, first], 2, 1, 16, 16)
+        with self.assertRaisesRegex(RuntimeError, "Learner"):
+            workers.validate(cold, [first, second], 2, 1, 16, 1)
+        for change in (dict(blas=2), dict(torch=True), dict(cuda=True), dict(below_normal=False),
+                       dict(threads=dict(first["threads"], OMP_NUM_THREADS="2"))):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "configuration"):
+                workers.validate(cold, [first, dict(second, **change)], 2, 1, 16, 16)
+        two = [dict(p, blas=2, threads=dict(p["threads"], OPENBLAS_NUM_THREADS="2")) for p in (first, second)]
+        workers.validate(cold, two, 2, 2, 16, 16)
+
+    def test_worker_comparison_alternates_orders_and_rejects_changed_outputs(self):
+        args = SimpleNamespace(counts=[4, 2], pairs=2, input="checkpoint", device="cpu", compare_blas=False)
+        info = dict(hardware=dict(logical=4, core_masks=[3, 12]), simulation=dict(threads={"OPENBLAS_NUM_THREADS": "1"}),
+                    torch_threads=2, source={}, packages={}, assets_sha256="assets", pilots={}, jobs={})
+        runs = []
+
+        def fake_spawn(root, function, options, count, blas):
+            runs.append((count, blas))
+            root.mkdir()
+            workers.runner.write_json(root / "manifest.json", info)
+
+        def result(root, manifest):
+            seconds = 5 if root.name.endswith("4w-1t") else 8
+            batch = dict(seconds=seconds, cpu_fraction=0.8, last_worker_delay=1, job_p95_seconds=2,
+                         worker_peak_bytes={1: 100})
+            return dict(seconds=dict(dispatch=seconds, update=2, iterate=seconds + 2), batch=batch, game="game",
+                        replay="changed" if root.name == changed else "same", cold_seconds=1,
+                        parent_peak_bytes=500, pause=dict(request_to_return=0.1))
+
+        changed = None
+        with (patch.object(workers.runner, "check_paths"), patch.object(records, "base_manifest", return_value=info),
+              patch.object(workers, "spawn", fake_spawn), patch.object(workers, "collect", result),
+              patch("builtins.print")):
+            workers.compare(self.root, args)
+            self.assertEqual(runs, [(4, 1), (2, 1), (2, 1), (4, 1)])
+            times = workers.read(self.root / "timing.json")["2w-1t"]
+            self.assertEqual(times["dispatch"]["pairs"], [[5, 8], [5, 8]])
+            self.assertEqual(times["iterate"]["median"], 10 / 7)
+            changed = "1-2w-1t"
+            other = self.root / "other"
+            other.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "ordered results"):
+                workers.compare(other, args)
 
     def test_amdahl_uses_only_self_time_and_unreachable_target_is_absent(self):
         rows = profile.exclusive({

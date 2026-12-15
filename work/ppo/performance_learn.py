@@ -167,7 +167,7 @@ def pause(pool, jobs):
     raise RuntimeError("Pause did not interrupt the batch")
 
 
-def benchmark(run, args):
+def benchmark(run, args, *, audit=None):
     manifest = manifest_for(run, args, "learn")
     from src.training.ppo import trainer
     from work.ppo import performance_inputs as inputs
@@ -210,6 +210,8 @@ def benchmark(run, args):
             write_json(run / "startup.json", cold)
             result, jobs = iterate(run, main, plan, pool)
             record(result)
+            if audit is not None:
+                audit(pool, cold, manifest, jobs)
             if not args.iteration_only:
                 fresh = check(run, main, pool, False)
                 record(fresh)

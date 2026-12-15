@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 20](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts).
+**Next chat** — Implement [training performance phase 21](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -32,8 +32,8 @@ optimization does not require another chat to undo.
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Inconclusive | [World lifetime, allocations and batch timings](TRAINING_PERFORMANCE_WORLD.md) |
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Measured, rejected | [Predictions, decisions, copy generation and full batches](TRAINING_PERFORMANCE_THREATS.md) |
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Measured, kept | [Original decisions and headless thrust](TRAINING_PERFORMANCE_ORIGINAL.md) |
-| 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Ready | Worker scaling and cancellation |
-| 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Planned | Transfer cost and memory bounds |
+| 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Measured, rejected | [Worker scaling, cancellation and learner timings](TRAINING_PERFORMANCE_WORKERS.md) |
+| 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Ready | Transfer cost and memory bounds |
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Planned | Learner and inference results |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Planned | Combined speed, replay and adoption report |
 | 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Planned | Documented build setup and static tests |
@@ -1390,4 +1390,50 @@ key. Earlier training checkpoints predate the change.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p20-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 20 — Tune worker and thread counts
+
+2026-12-14 · Started clean at `326fe4f9`. Kept one fight worker
+per logical processor and one OpenBLAS thread per worker. See the
+[worker report](TRAINING_PERFORMANCE_WORKERS.md) for commands,
+paired timings, memory, thread probes, manifests and tests.
+
+- Added `performance_workers.py`, per-job P95 timing in
+  `performance_stages.py` and post-run checks in the stage and Learn
+  runners. Detected 16 physical cores and 24 logical processors.
+  All 469 workers reported the requested OpenBLAS thread count
+  and below-normal priority. None loaded Torch or the CUDA driver.
+  All 23 pools passed cancellation, progress and retry checks.
+- With one fight worker the 300 jobs took 208.990 s on the
+  CUDA trainer. Across five alternating blocks, 24 workers took a
+  median 32.882 s for fights and **36.045 s** for the iteration.
+  Relative to 24, paired flight time increased 1.33% with 16 workers
+  and 1.58% with 20.
+  Using 16 reduced summed worker peaks by 1.68 GiB. Two OpenBLAS
+  threads saved 1.16% on Mixed (95% interval −2.00 to +1.71%).
+  No repeatable gain to justify changing the default.
+- Fresh CPU and CUDA saves replayed exactly within each device.
+  CPU took 80.343 and 79.946 s at 24 workers, including 46.708 and
+  46.669 s for learning. The CUDA update took a median 3.020 s.
+  Ordered fights, statistics, both optimizers and saved weights
+  matched. Cold and cached checks agreed. Timed the exploiter
+  separately. A single-thread CPU learner changed the
+  trained state. Keep learner threads fixed at resume.
+- Passed 193 targeted tests per installation and thread setting.
+  No skips. No changes to production code, requirements, PPO version
+  4 or game key `158103aebe401671`. No packaging, rollback or
+  changes to the 217 protected files.
+
+**Next** — Implement training performance phase 21. Start with
+`p19-serial` and the new `p20-input-cpu` and `p20-input-cuda`
+checkpoints. The 24-worker CUDA runs returned 486,792,675 pickled
+bytes per batch. Median local serialization and deserialization
+took 0.295 s for all 300 results. Median P95 delivery took 5.87 ms
+per job. Delivery overlaps flying. Measure assembly and recording
+on fixed inputs before considering shared memory. Start a fresh
+Python control from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p21-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

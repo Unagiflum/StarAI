@@ -76,6 +76,7 @@ def stages(stats, elapsed, workers):
                 worker_cpu_seconds=cpu, cpu_fraction=sum(cpu.values()) / (elapsed * workers),
                 last_worker_delay=max(finishes.values()) - min(finishes.values()),
                 after_last_worker=elapsed - max(finishes.values()),
+                job_p95_seconds=float(np.percentile([s["seconds"] for s in stats], 95)),
                 delivery_p50_p95=np.percentile([s["delivery_seconds"] for s in stats], [50, 95]).tolist())
 
 
@@ -99,7 +100,7 @@ def batch_summary(jobs, fights, rows, elapsed, workers, stats=None):
     return summary, details
 
 
-def arm(run, name, args):
+def arm(run, name, args, *, audit=None):
     """Every arm gets its own interpreter, inputs, warmup and worker pool."""
     check_paths(run)
     from src.training.ppo import rollout, trainer
@@ -121,6 +122,8 @@ def arm(run, name, args):
         result, details = batch_summary(jobs, fights, panel["rows"], elapsed, args.workers, stats)
         write_json(run / "jobs.json", details)
         write_json(run / "result.json", dict(**result, cold_seconds=cold["cold_seconds"]))
+        if audit is not None:
+            audit(pool, cold, manifest, jobs)
     if trainer.game_changed():
         raise RuntimeError("Game changed during noise measurement")
 
