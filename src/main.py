@@ -103,13 +103,37 @@ def preload_pilots(screen):
         traceback.print_exc()
 
 
-def package_smoke_test():
+def check_release_build(name):
+    """Fail the Windows build if its own checks would be ineligible at release."""
+    from importlib.util import find_spec
+
+    if name == "StarAI":
+        if TORCH_AVAILABLE or find_spec("numpy") is not None:
+            raise RuntimeError("The plain release must exclude Torch and NumPy")
+        return
+    if name not in ("StarAI_CPUAI", "StarAI_Train") or not TORCH_AVAILABLE:
+        raise RuntimeError(f"Expected an AI release with Torch, got {name}")
+    from src.training import torch_backend
+    from src.training.ppo import trainer
+
+    if bool(torch_backend.require_torch().version.cuda) != (name == "StarAI_Train"):
+        raise RuntimeError(f"Wrong Torch build for {name}")
+    if trainer._bundled_source_fingerprint() == trainer.game_fingerprint():
+        raise RuntimeError(
+            "Packaged checks would stay local. Check the release manifest, embedded "
+            "source identity, packaged assets and simulation dependencies."
+        )
+
+
+def package_smoke_test(release=None):
     """Exercise packaged resources and dynamic imports without opening a window."""
     const.initialize_user_data()
     apply_saved_game_settings()
     apply_saved_display_settings()
     log_path = const.USER_DATA_ROOT / "smoke-test-error.log"
     try:
+        if release is not None:
+            check_release_build(release)
         pygame.init()
         pygame.display.set_mode((1, 1))
         initialize_pygame_audio()
@@ -378,5 +402,6 @@ if __name__ == "__main__":
 
     multiprocessing.freeze_support()
     if "--smoke-test" in sys.argv:
-        sys.exit(package_smoke_test())
+        release = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--release=")), None)
+        sys.exit(package_smoke_test(release))
     main()

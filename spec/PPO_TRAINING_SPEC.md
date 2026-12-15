@@ -881,6 +881,8 @@ Decided 2026-12-06.
   A bundled check qualifies in the matching source only if the manifest
   matches the embedded digest and the running assets and simulation.
   Otherwise the executable's own hash keeps its checks local.
+  The Windows AI builds check this proof in the packaged executable
+  before publishing the ZIP. Even a build without Default pilots must pass.
   A ship that fails the release checks falls back
   to Coded for Default. Pilots aren't compared with each other or with earlier Default
   pilots, which may have trained under other conditions; every check is
@@ -1218,10 +1220,13 @@ to the local game fingerprint. Reject earlier or incompatible active runs,
 states and pools before continuing. Keep historical pilots playable.
 The simulation identity includes Python, NumPy, pygame-ce, SDL, the
 worker math libraries and CPU features, thread settings, precision and
-any external implementation actually loaded. Each fight worker must
-match its parent. A change during a batch invalidates it. Torch and the
-learner device remain separate resume requirements because fight workers
-use NumPy alone.
+any external implementation actually loaded. Ignore Python bytecode
+and Explorer's `desktop.ini` folder settings in file stamps and hashes.
+Explorer metadata is absent from the bundles and does not affect a
+fight. Other file changes still invalidate the identity. Each fight
+worker must match its parent. A change during a batch invalidates it.
+Torch and the learner device remain separate resume requirements because
+fight workers use NumPy alone.
 
 ## Suggestions (not decided)
 

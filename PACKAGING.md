@@ -91,6 +91,14 @@ after testing the same revision and interpreter.
 .\build.cmd -SkipTests
 ```
 
+The smoke test checks the requested flavor. For AI it imports the
+packaged Torch wheel and requires the packaged evaluation identity to
+match the source that selected the pilots. A mismatch stops publication
+even if there are zero Default pilots to load. Check the packaged assets,
+manifest and numerical libraries before rebuilding. Explorer's
+`desktop.ini` folder settings are excluded from both sides of the
+comparison. Other changes to game files still invalidate the check.
+
 ### Retry a failed ZIP step
 
 If the executable passed its smoke test and only the ZIP step failed,
@@ -135,12 +143,55 @@ running simulation agree. Missing proof keeps the check local to that
 executable. Training saves, opponent pools and baseline caches always
 use the local identity. See [PPO D20](spec/PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
 
+### Train for a later release
+
+Keep the training executable and its entire folder outside the `dist`
+tree that future builds replace. Start a fresh run with a new data
+directory. Reuse that path each time you resume and when you later run
+`.\buildcpu.cmd` or `.\buildgpu.cmd` to choose the Default pilots. These
+commands use the environment of the shell that launches them.
+
+```powershell
+$env:STARAI_DATA_DIR = Join-Path $env:LOCALAPPDATA 'StarAI-PPO-20261214'
+& 'D:\path\to\StarAI_Train\StarAI_Train.exe'
+```
+
+Keep the same source bytes, assets and simulation environment through
+the release build. Pause training before building. A later executable
+can use the qualifying pilots for play even though the original training
+state can only resume on its matching build. Keep the original ZIP and
+data directory if you want to return to an earlier run.
+
+### Select pilots without building
+
 This command runs the selection step alone and also replaces
 `pilots\release`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.training.release_pilots
 ```
+
+## Verify finished Windows distributions
+
+For scheduled packaging verification, keep each ZIP beside its original
+folder in `dist`. Run these commands from the matching checkout. Each
+command checks the archive against the folder, inspects the embedded
+imports and starts the executable with `--smoke-test`. The AI checks
+also compare a small packaged training run, including a pause and a
+restart, with uninterrupted training from source. The CUDA check needs
+a working CUDA device.
+
+```powershell
+$id = [guid]::NewGuid()
+.\.venv\Scripts\python.exe -B -m work.ppo.performance_package --device plain --run-id "plain-$id"
+.\.venv-cpuai\Scripts\python.exe -B -m work.ppo.performance_package --device cpu --run-id "cpu-$id"
+.\.venv\Scripts\python.exe -B -m work.ppo.performance_package --device cuda --run-id "cuda-$id"
+```
+
+For builds in another folder add `--dist <path-to-dist>` to each command.
+The checks use private data, pilots, schedules and results under
+`work\measurements\ppo\performance\<run-id>`. They leave the builds
+and `pilots\release` in place.
 
 ## Notes
 

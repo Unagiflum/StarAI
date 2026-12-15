@@ -12,6 +12,35 @@ from src import main
 
 
 class MainMenuItemsTests(unittest.TestCase):
+    def test_release_check_rejects_a_missing_ai_runtime_and_plain_dependency_leaks(self):
+        with mock.patch.object(main, "TORCH_AVAILABLE", False):
+            with self.assertRaisesRegex(RuntimeError, "AI release"):
+                main.check_release_build("StarAI_CPUAI")
+            with mock.patch("importlib.util.find_spec", return_value=object()):
+                with self.assertRaisesRegex(RuntimeError, "plain release"):
+                    main.check_release_build("StarAI")
+
+    def test_release_check_requires_the_correct_wheel_and_portable_identity(self):
+        from src.training.ppo import trainer
+
+        with (
+            mock.patch.object(main, "TORCH_AVAILABLE", True),
+            mock.patch("src.training.torch_backend.require_torch") as torch,
+            mock.patch.object(trainer, "_bundled_source_fingerprint", return_value="source") as proof,
+            mock.patch.object(trainer, "game_fingerprint", return_value="bundle"),
+        ):
+            for flavor, cuda in (("StarAI_CPUAI", None), ("StarAI_Train", "13.2")):
+                with self.subTest(flavor=flavor):
+                    torch.return_value.version.cuda = cuda
+                    proof.return_value = "source"
+                    main.check_release_build(flavor)
+                    proof.return_value = "bundle"
+                    with self.assertRaisesRegex(RuntimeError, "stay local"):
+                        main.check_release_build(flavor)
+                    torch.return_value.version.cuda = None if cuda else "13.2"
+                    with self.assertRaisesRegex(RuntimeError, "Wrong Torch"):
+                        main.check_release_build(flavor)
+
     def test_lightweight_smoke_does_not_require_training_dependencies(self):
         script = """
 import sys
@@ -24,7 +53,7 @@ assert not main.TORCH_AVAILABLE
 assert "Train AI" not in [
     label for label, _callback in main.main_menu_items(training_available=False)
 ]
-raise SystemExit(main.package_smoke_test())
+raise SystemExit(main.package_smoke_test("StarAI"))
 """
         with tempfile.TemporaryDirectory() as temp_dir:
             environment = os.environ.copy()

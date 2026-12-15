@@ -33,7 +33,9 @@ def _files(root):
             if entry.is_dir(follow_symlinks=False):
                 if entry.name != "__pycache__":
                     yield from _files(entry.path)
-            elif entry.is_file() and not entry.name.endswith(".pyc"):
+            # Explorer writes folder view settings even under asset directories.
+            # They are never shipped or read by the simulation.
+            elif entry.is_file() and not entry.name.endswith(".pyc") and entry.name.casefold() != "desktop.ini":
                 yield entry
 
 
@@ -56,7 +58,7 @@ def _tree_digests(root, tree, extra):
 
 
 def fingerprint_files(root, extra=()):
-    """Path-independent digest of relative names and bytes, excluding bytecode."""
+    """Digest relative names and bytes, excluding bytecode and Explorer metadata."""
     return digest(_tree_digests(Path(root), _game_files_stamp(root), extra))
 
 

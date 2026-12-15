@@ -1042,7 +1042,7 @@ class BaselineCheckStoreTests(unittest.TestCase):
         self.assertEqual(sum(job.pilot_path is None for job in second.jobs), 0)
         self.assertFalse(self.store.exists())
 
-    def test_the_fingerprint_follows_every_file_but_compiled_python(self):
+    def test_fingerprint_ignores_bytecode_and_explorer_settings_but_tracks_game_files(self):
         from src.training.ppo import trainer
 
         root = self.root / "src"
@@ -1055,6 +1055,8 @@ class BaselineCheckStoreTests(unittest.TestCase):
 
         (root / "__pycache__").mkdir()
         (root / "__pycache__" / "battle.cpython-312.pyc").write_bytes(b"compiled")
+        (root / "Objects" / "desktop.ini").write_bytes(b"[ViewState]")
+        (root / "Desktop.INI").write_bytes(b"changed")
         self.assertEqual(trainer.fingerprint_files(root, [executable]), first)
         with mock.patch.object(trainer.const, "SOURCE_ROOT", root):
             stamp = identity._game_files_stamp()
@@ -1065,8 +1067,11 @@ class BaselineCheckStoreTests(unittest.TestCase):
             self.assertNotEqual(identity._game_files_stamp(), stamp)
         second = trainer.fingerprint_files(root, [executable])
         self.assertNotEqual(second, first)
+        (root / "game.ini").write_bytes(b"rules")
+        third = trainer.fingerprint_files(root, [executable])
+        self.assertNotEqual(third, second)
         executable.write_bytes(b"other code")
-        self.assertNotEqual(trainer.fingerprint_files(root, [executable]), second)
+        self.assertNotEqual(trainer.fingerprint_files(root, [executable]), third)
         self.assertRegex(trainer.game_fingerprint(), r"^[0-9a-f]{64}$")
 
 

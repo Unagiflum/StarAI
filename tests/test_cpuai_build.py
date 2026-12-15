@@ -29,6 +29,12 @@ def _requirements(filename):
 
 
 class CpuAIBuildConfigurationTests(unittest.TestCase):
+    def test_windows_smoke_checks_the_selected_flavor_before_archiving(self):
+        script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
+        check = script.index('-ArgumentList "--smoke-test", "--release=$BuildName"')
+        self.assertLess(check, script.index("$SmokeProcess.ExitCode"))
+        self.assertLess(script.index("$SmokeProcess.ExitCode"), script.rindex("Write-DistributionArchive"))
+
     def test_archive_only_reuses_the_final_step_without_building_or_selecting_pilots(self):
         script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
         self.assertIn("[switch]$ArchiveOnly", script)

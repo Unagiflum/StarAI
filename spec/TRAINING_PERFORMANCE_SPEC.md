@@ -1,6 +1,13 @@
 # Training performance and reproducible simulation
 
-**Plan of 2026-12-14 · Reference checkout `b6fbed9a` · Planned**
+**2026-12-14 · Reference checkout `b6fbed9a` · Complete**
+
+The [integration report](TRAINING_PERFORMANCE_INTEGRATION.md) records
+the two Python improvements retained and the CPU and CUDA results.
+[Phase 25](TRAINING_PERFORMANCE_PROGRESS.md#phase-25--scheduled-packaging-verification)
+records Windows verification, the Explorer metadata correction and the
+release identities to use for fresh runs. Fleet training remains with
+the user.
 
 The goal is to shorten the time to train the fleet on Windows while doing
 the same training work. Measure CPU fight throughput, a complete PPO
@@ -10,12 +17,9 @@ costs separately too. There is no promised speedup.
 
 ## Running phases
 
-Ask for **“Implement training performance phase 1”** or give the next
-number in the [progress log](TRAINING_PERFORMANCE_PROGRESS.md). Smaller
-consecutive phases may be combined in one chat at the implementer's
-discretion, unless the request limits the scope. This lets related work
-share setup while keeping a separate result for each phase.
-Start with `AGENTS.md`, this document's shared rules,
+The [progress log](TRAINING_PERFORMANCE_PROGRESS.md) links each phase
+to its results and reproduction steps. For a repeat of a phase,
+start with `AGENTS.md`, this document's shared rules,
 the requested section and its predecessor's handoff. Check the current
 revision, local edits and relevant active specs. Reconcile intervening
 changes before comparing results. Read the actual code at the named entry

@@ -95,7 +95,7 @@ class RecordedPool:
         return results
 
 
-def verify_branch(root, branch, args, torch):
+def verify_branch(root, branch, args, torch, *, pool_factory=workers_for):
     from src.training.model_registry import PilotRepository
     from src.training.ppo import league, learner, schedule, trainer
     from work.ppo.performance_inputs import fixture_pilot
@@ -127,7 +127,7 @@ def verify_branch(root, branch, args, torch):
 
     result = {}
     with (
-        workers_for(root / "workers", max(1, args.workers // 2) if branch == "restore" else args.workers) as workers,
+        pool_factory(root / "workers", max(1, args.workers // 2) if branch == "restore" else args.workers) as workers,
         patch.object(trainer, "SHIP_TYPE_CATALOG_ORDER", OPPONENTS),
         patch.object(trainer, "COPY_FIRST_SEEDS", (0,)),
         patch.object(trainer, "COPY_SEEDS_PER_ROUND", 1),

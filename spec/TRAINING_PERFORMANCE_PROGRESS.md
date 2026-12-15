@@ -1,7 +1,8 @@
 # Training performance progress
 
-**Next** — Phases 1–24 are complete. [Phase 25](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only)
-is reserved for an explicit request for packaging verification.
+**Complete** — See the [integrated results](TRAINING_PERFORMANCE_INTEGRATION.md)
+and the [Windows verification](#phase-25--scheduled-packaging-verification).
+Use the corrected AI build and a fresh data directory for a new run.
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -38,7 +39,7 @@ optimization does not require another chat to undo.
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Learner and inference](TRAINING_PERFORMANCE_LEARNER.md), [D20 reassessment and follow-up fights](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse) |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Measured, kept | [Combined speed, replay and adoption report](TRAINING_PERFORMANCE_INTEGRATION.md) |
 | 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Complete | [Python releases and source training](../PACKAGING.md#simulation-and-source-training), [source checks](#phase-24--integrate-release-configuration-and-documentation) |
-| 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
+| 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Complete | [Three Windows builds, release identity and replay](#phase-25--scheduled-packaging-verification) |
 
 ## Handoff template
 
@@ -1656,3 +1657,181 @@ had cleared by inspection. Its owner is unknown.
   `PYTHONPATH` and isolated temporary and data directories. All 24
   tests passed per installation. The writer was mocked. Actual archive
   creation and phase 25 verification remain pending.
+
+## Phase 25 — Scheduled packaging verification
+
+2026-12-14 · Started clean at `508cf905`. The user requested checks on
+the existing builds, then authorized private builds of all three flavors
+for a fresh run. The user's original `dist`, pilots and schedule stayed
+in place. The private workspace used empty pilot data and its own
+`pilots/release`. No fleet training was started by the verifier.
+
+### Initial finding and correction
+
+All three original ZIPs matched their installed trees and all three
+applications passed their original smoke tests. Both AI executables
+selected the right device, started fight workers and resumed training.
+Both **failed release identity**. The source hash included the 46-byte
+`Objects/Ships/Orz/A3/desktop.ini` containing Explorer view settings.
+The packaged trees contained all 1,833 other assets with identical
+bytes. The simulation settings and all 11 dependency hashes matched.
+The correct D12 fallback kept checks local to each executable. Neither
+executable could supply a qualifying check to the next source build.
+
+On the original private checkpoints, the two champion hashes differed
+only in the evaluation fingerprint. Comparing the other champion fields
+and the ordered outputs identified no numerical difference. This was a
+diagnostic only. The corrected builds must pass exact replay including
+the evaluation fingerprint. No old score or checkpoint was converted.
+
+- `identity.py` now ignores Explorer's `desktop.ini` at any depth and
+  casing, alongside the existing bytecode exclusions. Other INI files,
+  code, game assets, dependencies and executable bytes remain covered.
+- `build.ps1` names the expected flavor in the packaged smoke test.
+  `src/main.py` checks the plain exclusions, CPU or CUDA wheel and the
+  embedded D12 proof on the build host before writing a new ZIP.
+  Ordinary runtime fallback on another machine is unchanged.
+- The source key is now `9ce20785b86b84ea`, assets `b8e6dd267b769b2b`
+  and normal Yehat evaluation `34d844e8f45060c9`. Keep version 4,
+  the same Python simulation, and the [phase 23 decisions](TRAINING_PERFORMANCE_INTEGRATION.md).
+  The changed files invalidate previous run identities. Use the same
+  executable, environment and data directory to resume a run.
+
+### Clean distributions
+
+The [scheduled verifier](../work/ppo/performance_package.py) checked
+every archive member by name and SHA-256 against the corresponding
+folder, including `base_library.zip`. It inspected embedded imports,
+notices, flavor and pilot choices, then launched each executable with
+dummy SDL drivers in a fresh data directory. Times below are one
+launch through smoke-test exit, including asset loading. All hashes
+in this section are SHA-256 prefixes.
+
+| Flavor | Files | Folder bytes | ZIP bytes | ZIP hash | Smoke (s) |
+| --- | ---: | ---: | ---: | --- | ---: |
+| StarAI | 1,963 | 96,598,986 | 74,502,037 | `17e8f8527425cd7b` | 3.927 |
+| StarAI_CPUAI | 4,605 | 559,723,220 | 235,171,447 | `8c533974f6e4bdc9` | 5.267 |
+| StarAI_Train | 4,633 | 3,180,904,943 | 2,222,801,651 | `bad1ca28a8c61129` | 5.378 |
+
+Plain started without NumPy, Torch or pilots. Both AI builds have the
+trainer and service, Python simulation, pygame-ce 2.5.8, NumPy 2.5.5
+and Torch 2.15.0 for their device. Both correctly selected Coded for
+all 25 ships. No trained Default weights were available in this fresh
+fixture. The source release tests separately exercised positive
+selection and pilot loading. CPU and CUDA Default manifest hashes
+were `92911762157803ce` and `95dde1980b9e27ac`.
+
+### Replay
+
+The verifier passes a private copy of the measurement scripts to the
+shipped executable through its multiprocessing entry point. Its import
+path includes the bundled libraries and the measurement scripts only.
+The executable selects its device automatically and opens the normal
+fight pool. Worker initialization verifies each child's local game.
+Only the measurement scripts run from outside the bundle.
+
+On each installation the uninterrupted source run used the phase 6
+Yehat fixture against Yehat and Vux, four copy rounds, seeds 0/10/11/12,
+check seeds 1000/1001 and training seeds starting at 100000. Two fight
+workers, one learner thread, 400-tick training cap. The packaged run
+paused after the first post-warmup policy update and before the check.
+The verifier checked that the three files from the previous save were
+unchanged. A fresh process restored the save with one worker and repeated
+the dropped step, then ran the next update and an exploiter. Compared
+32 copy fights, 48 evaluation fights and 144 training fights per reference,
+including ordered samples, weight and optimizer hashes, scores, opponent
+draws, champion and playable pilot. These are private correctness fixtures.
+
+| Build | Executable hash | Local game key | Replay digest | Result against source |
+| --- | --- | --- | --- | --- |
+| CPU | `bd603c7add0450b3` | `05c6d1dcacbcdb41` | `2001cd7f528855e0` | Exact |
+| CUDA on RTX 3090 | `e48e6b233b0a8263` | `adec0c294eea88f0` | `1158bd9174c421d8` | Exact |
+
+Both restored processes retained their own local game keys. Both matched
+the source proof, the normal evaluation key and all 11 library hashes.
+The comparison includes every check label from the reduced replay panel.
+It makes no comparison between CPU-trained and CUDA-trained weights.
+
+### Timing and reproduction
+
+Used the [phase 23 host](TRAINING_PERFORMANCE_INTEGRATION.md#comparison-conditions),
+64-bit CPython 3.15.3 and PyInstaller 6.22.3. Measured one pass per
+flavor with a stopwatch around PowerShell. The elapsed times include
+selection for AI, PyInstaller, smoke test and ZIP, excluding source
+tests. The second pass reused the analysis directories with no source
+edits. It still ran pilot selection and collection. PyInstaller reported
+changed exclusions during analysis. Some checks ran concurrently, so
+the timings describe this machine's runs only. No winning extension
+required compilation. The Python-only builds are the control.
+
+| Flavor | Clean total (s) | Incremental total (s) | PyInstaller clean / incremental (s) |
+| --- | ---: | ---: | ---: |
+| StarAI | 27.220 | 23.189 | 13.600 / 9.006 |
+| StarAI_CPUAI | 111.875 | 108.852 | 70.167 / 70.554 |
+| StarAI_Train | 157.215 | 154.173 | 69.920 / 67.997 |
+
+All six builds completed the release smoke test and wrote their ZIPs.
+The incremental AI runs regenerated the identity hook. The clean builds
+were used for the archive inventory and training replays above.
+
+**Source verification** — Each installation passed 145 targeted tests
+and 2,177 full tests without skips. Used the phase 24 isolation commands
+with new `p25-*-fixed` directories and OMP, MKL and OpenBLAS thread
+counts set to one. Targeted modules were `test_training_performance`,
+`test_cpuai_build`, `test_archive_distribution`, `test_release_pilots`,
+`test_ppo_training.LearnerThreadTests`, `test_main_menu` and
+`test_ppo_league`. PowerShell also parsed the build file cleanly.
+Repeated phase 24 Quick with four workers and phase 23 combat on both
+installations. Both reproduced `b1264d8b88f61009` twice and
+`e5d52985f0cfa05c` over all 125 comparisons and 10,065 ticks.
+
+**Scheduled reproduction only** — Use a fresh private copy of the
+matching `src` bytes, `LICENSES`, `LICENSE`, `NOTICE.md`, `StarAI.ico`,
+the three specs, `build.ps1` and `archive_distribution.py`. The example
+uses the same layout as this run. Start in the repository root in a new
+PowerShell session and test the same revision first.
+
+```powershell
+$base = 'work\measurements\ppo\performance'
+$project = (Resolve-Path "$base\p25-release").Path
+$gpu = (Resolve-Path .venv\Scripts\python.exe).Path
+$cpu = (Resolve-Path .venv-cpuai\Scripts\python.exe).Path
+$env:PYTHONPATH = $null
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:STARAI_DATA_DIR = (New-Item -ItemType Directory "$project\private-data" -ErrorAction Stop).FullName
+$env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory "$project\private-temp" -ErrorAction Stop).FullName
+$env:PYINSTALLER_CONFIG_DIR = (New-Item -ItemType Directory "$project\private-pyi" -ErrorAction Stop).FullName
+foreach ($name in 'StarAI','StarAI_Train','StarAI_CPUAI') {
+    $exe = if ($name -eq 'StarAI_CPUAI') { $cpu } else { $gpu }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$project\build.ps1" -SkipTests -BuildName $name -PythonPath $exe
+    if ($LASTEXITCODE) { throw "Build failed for $name" }
+    $timer.Elapsed.TotalSeconds
+}
+```
+
+For the incremental measurement only, a private copy of the script
+replaced `--clean` with `--distpath incremental/dist`, used fresh private
+data and temp directories and put the executable check, smoke data and
+ZIP under `incremental`. The repository build commands still clean
+intermediates. Verify the clean outputs in a new session using the
+[scheduled commands](../PACKAGING.md#verify-finished-windows-distributions)
+with `--dist work\measurements\ppo\performance\p25-release\dist`.
+Use fresh run IDs for repeats.
+
+Under `work/measurements/ppo/performance/`, the `p25-fixed-` manifest
+hashes were `6d3a24296ceb17ff` (plain), `5a8efb596dab1433` (CPU)
+and `6351b9c1da0ffb63` (CUDA). Verifier hash `98438046f03e257d`.
+Earlier `p25-plain-check`, `p25-cpu` and `p25-cuda` runs retain the
+original build evidence. The first CPU check stopped at the identity
+mismatch after pause, so the restore was run separately on that
+checkpoint. The verifier now exercises both branches before reporting
+an identity mismatch.
+
+**Closeout** — All 25 phases are accounted for. The [training and
+release instructions](../PACKAGING.md#train-for-a-later-release)
+describe how to preserve a matching build and reuse its data directory
+for selection. The existing fleet run can resume on its original
+executable, with local checks only. Use a new data directory with the
+corrected build for portable checks. Long-run memory, full fleet time
+and the eventual number of qualifying pilots remain unmeasured.

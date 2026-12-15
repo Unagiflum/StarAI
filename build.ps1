@@ -95,7 +95,7 @@ try {
         $env:STARAI_DATA_DIR = $SmokeData
         $SmokeProcess = Start-Process `
             -FilePath $Executable `
-            -ArgumentList "--smoke-test" `
+            -ArgumentList "--smoke-test", "--release=$BuildName" `
             -WindowStyle Hidden `
             -Wait `
             -PassThru

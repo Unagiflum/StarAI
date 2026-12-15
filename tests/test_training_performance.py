@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import replace
+import io
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ from work.ppo import performance_inputs as inputs
 from work.ppo import performance_integration as integration
 from work.ppo import performance_learning as learning
 from work.ppo import performance_original as original
+from work.ppo import performance_package as package
 from work.ppo import performance_records as records
 from work.ppo import performance_replay as replay
 from work.ppo import performance_verify as verify
@@ -31,6 +33,45 @@ from work.ppo import probe_environment, training_performance as runner
 class PerformanceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_release_inventory_requires_exact_names_and_bytes_without_extracting(self):
+        folder = self.root / "StarAI"
+        folder.mkdir()
+        (folder / "file").write_bytes(b"payload")
+        with patch.object(package.zipfile, "ZipFile") as reader:
+            bundle = reader.return_value.__enter__.return_value
+            item = package.zipfile.ZipInfo("StarAI/file")
+            item.file_size = 7
+            bundle.infolist.return_value = [package.zipfile.ZipInfo("StarAI/"), item]
+            names = [entry.filename for entry in bundle.infolist()]
+            bundle.namelist.return_value = names
+            bundle.open.return_value = io.BytesIO(b"payload")
+            self.assertEqual(package.check_zip(folder, self.root / "fake.zip"), (1, 7))
+            bundle.open.return_value = io.BytesIO(b"changed")
+            with self.assertRaisesRegex(ValueError, "content differs"):
+                package.check_zip(folder, self.root / "fake.zip")
+            for invalid in (names[:-1], names + names[1:], [names[0], "../file"]):
+                bundle.namelist.return_value = invalid
+                with self.assertRaisesRegex(ValueError, "ZIP entries"):
+                    package.check_zip(folder, self.root / "fake.zip")
+            bundle.extractall.assert_not_called()
+
+    def test_release_module_check_rejects_missing_imports_and_private_code(self):
+        plain = {"pygame": None}
+        ai = dict.fromkeys(("torch", "numpy", "src.training.ppo.trainer", "src.training.ppo.service"))
+        package.check_modules(self.root, plain, "plain")
+        for device in ("cpu", "cuda"):
+            package.check_modules(self.root, ai, device)
+            for missing in ai:
+                with self.assertRaisesRegex(ValueError, "Missing AI import"):
+                    package.check_modules(self.root, {k: None for k in ai if k != missing}, device)
+        for name in ("numpy", "torch.nn", "work.ppo", "Cython", "numba"):
+            with self.assertRaises(ValueError):
+                package.check_modules(self.root, {**plain, name: None}, "plain")
+        (self.root / "src").mkdir()
+        (self.root / "src/toroidal.pyd").touch()
+        with self.assertRaisesRegex(ValueError, "Private experiment"):
+            package.check_modules(self.root, ai, "cpu")
 
     def test_combat_matrix_covers_each_hull_on_each_side_at_all_five_rates(self):
         pairs = combat.pairings(inputs.CATALOG)
