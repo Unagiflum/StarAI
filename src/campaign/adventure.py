@@ -18,6 +18,7 @@ from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
 
 SCANS = {"Auto scan": lander.ALL, "Minerals": lander.MINERAL,
          "Energy": lander.ENERGY, "Biological": lander.BIOLOGICAL}
+COMMANDS = ("Scan", "Star Map", "Devices", "Cargo", "Roster", "Game", "Navigate")
 
 
 class Adventure:
@@ -31,6 +32,7 @@ class Adventure:
         self.view = SolView(content, screen)
         self.keys = campaign_keys()
         self.show_cargo = False
+        self.menu = self.page = None
         self.active_scan = None
         self.scan_started = None
         self.held = set()
@@ -80,9 +82,16 @@ class Adventure:
             return ("Launch", "Cancel")
         if self.state.flight.orbit == SHIELDED:
             return ("Leave orbit",)
-        return (*SCANS, "Dispatch lander", "Leave orbit")
+        # menustat.h, rotated to start on ScanSystem's default selection.
+        return ("Auto scan", "Dispatch lander", "Minerals", "Energy", "Biological", "Exit scan")
 
     def hint(self):
+        if self.page == "Star Map":
+            return "Select a local destination with arrows or click    Enter plots course    Esc goes back"
+        if self.page:
+            return "Enter, Esc or Back returns to the command menu"
+        if self.menu:
+            return "Arrows select    Enter confirms    Space or Esc goes back    F1 opens Game"
         if self.sortie:
             return "Click terrain or map to drive    Left / Right turn    Up moves    Esc returns to orbit"
         if self.report or self.state.stage:
@@ -92,13 +101,13 @@ class Adventure:
         if self.state.flight.orbit:
             if self.scan_started is not None:
                 return "Space finishes scan    Click another scan to switch    Click map to select site"
-            return "Up / Down select    Enter confirms    Click map to select site    Backspace leaves orbit"
+            return "Arrows select    Enter confirms    Click map to select site    Space menu    Backspace leaves orbit"
         return ("Click or Down + Enter    Left / Right turn    Up thrusts    End brakes    C cargo    Space menu"
                 + ("    Backspace exits system" if self.state.flight.system != "Sol" else ""))
 
     @property
     def scan_mask(self):
-        if self.active_scan is not None and not self.sortie:
+        if self.active_scan is not None and not (self.sortie or self.choosing):
             return self.active_scan
         return self.state.scans.get(self.state.flight.orbit, 0)
 
@@ -155,11 +164,64 @@ class Adventure:
             self.choosing = False
             self.focus = 0
             self.resume()
+        elif action == "Exit scan":
+            self.open_menu()
         elif action == "Leave orbit":
             self.active_scan = self.scan_started = None
             f.orbit = None
             self.focus = 0
             self.resume()
+
+    @property
+    def commands(self):
+        return COMMANDS if self.state.flight.orbit else COMMANDS[1:]
+
+    def open_menu(self):
+        self.held.clear()
+        self.scan_started = None
+        self.menu = self.commands[0]
+        self.page = None
+
+    def menu_input(self, action, step, select, back):
+        f = self.state.flight
+        if back or action == "back":
+            if self.page:
+                self.page = None
+            else:
+                self.menu = None
+            return
+        if self.page == "Star Map":
+            if step:
+                self.destination = f.destinations[(f.destinations.index(self.destination) + step) % len(f.destinations)]
+            if select or action and action.removeprefix("go ") in f.destinations:
+                if f.orbit:
+                    self.orbit_action("Leave orbit")
+                f.selected = f.target = action.removeprefix("go ") if action else self.destination
+                f.braking = False
+                self.menu = self.page = None
+            return
+        if self.page:
+            if select:
+                self.page = None
+            return
+        if step:
+            self.menu = self.commands[(self.commands.index(self.menu) + step) % len(self.commands)]
+        if action in self.commands:
+            self.menu = action
+        elif not select and action != "activate":
+            return
+        if self.menu == "Game":
+            self.menu = None
+            return "pause"
+        if self.menu in ("Navigate", "Scan"):
+            if self.menu == "Navigate" and f.orbit:
+                self.orbit_action("Leave orbit")
+            elif self.menu == "Scan":
+                self.focus = 0
+            self.menu = None
+        else:
+            self.page = self.menu
+            self.destination = f.selected
 
     def play_effects(self):
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
@@ -227,20 +289,25 @@ class Adventure:
             elif command in menu_keys.DIRECTIONS:
                 self.held.add(key)
             return
-        if self.scan_started is not None and key == pygame.K_SPACE:
+        if self.scan_started is not None and back:
             self.scan_started = None
             return
         if self.choosing and (back or key == pygame.K_BACKSPACE):
             self.orbit_action("Cancel")
             return
-        if back or action == "pause":
+        step = -1 if wheel > 0 or command in (menu_keys.UP, menu_keys.LEFT) else 1
+        if key in (pygame.K_F1, pygame.K_PAUSE) or action == "pause" or (back and self.state.stage):
             self.held.clear()
             return "pause"
+        if self.menu:
+            return self.menu_input(action, step if wheel or command in menu_keys.DIRECTIONS else 0, select, back)
+        if back or action == "menu":
+            self.open_menu()
+            return
         if self.state.stage:
             if select or action == "continue":
                 return "continue"
             return
-        step = -1 if wheel > 0 or command in (menu_keys.UP, menu_keys.LEFT) else 1
         if f.orbit:
             if click and MAP.collidepoint(point):
                 self.site = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
@@ -252,7 +319,7 @@ class Adventure:
                 self.orbit_action(self.actions()[self.focus])
             elif action in self.actions():
                 self.orbit_action(action)
-            elif key == pygame.K_BACKSPACE:
+            elif key == pygame.K_BACKSPACE or action == "Leave orbit":
                 self.orbit_action("Leave orbit")
             elif not self.choosing and (wheel or command in menu_keys.DIRECTIONS):
                 self.focus = (self.focus + step) % len(self.actions())
@@ -282,6 +349,8 @@ class Adventure:
 
     def tick(self):
         self.frame += 1
+        if self.menu:
+            return
         if self.scan_started is not None and self.frame - self.scan_started >= self.scan_mask.bit_count() * SCAN_TICKS:
             self.scan_started = None
         pressed = {self.keys[key][1] for key in self.held}

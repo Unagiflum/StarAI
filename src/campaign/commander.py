@@ -14,6 +14,7 @@ from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
 from .controls import campaign_keys
 from .media import campaign_music, load_png, text_mask, tinted
+from .planet_art import Art
 
 
 FIRST = ("ARE_YOU_SUPPLY_SHIP", ("no_but_well_help", "yes_this_is_supply_ship", "what_slave_planet"))
@@ -140,8 +141,19 @@ class Portrait:
         except (ValueError, IndexError) as exc:
             raise ContentError(f"Invalid HD {speaker} portrait frames.") from exc
         bounds = screen.get_rect()
-        bounds.height = int(bounds.height * 0.58)
+        bounds.height = int(bounds.height * 0.55)
         self.rect = self.frames[0][0].get_rect().fit(bounds)
+        art = Art(content)
+        size = max(1, round(screen.height * .033))
+        self.rail = pygame.transform.smoothscale(art.image("graphics.activity", 5), (screen.width, size))
+        self.markers = {i: pygame.transform.smoothscale(art.image("graphics.activity", i), (size, size))
+                        for i in (2, 8)}
+
+    def slider(self, screen, progress, playing):
+        top = int(screen.height * .55)
+        screen.blit(self.rail, (0, top))
+        marker = self.markers[2 if playing else 8]
+        screen.blit(marker, (round((screen.width - marker.width) * progress), top))
 
     def draw(self, screen, elapsed, speaking):
         image = self.frames[0][0].copy()
@@ -185,10 +197,11 @@ class Transmission:
         self.dialogue = Dialogue(content, speaker)
         self.reading = False
         self.skip_to_choices = False
+        self.group = []
         actor = "commander" if speaker == "starbase" else speaker
         self.portrait = Portrait(content, screen, actor)
         self.font = content.lookup(f"comm.{actor}.font", "FONTRES")
-        self.player_font = content.lookup("comm.commander.font", "FONTRES")
+        self.player_font = content.lookup("font.player", "FONTRES")
         self.glyphs = {}
         self.screen = screen
         self.sounds = sounds
@@ -199,17 +212,62 @@ class Transmission:
 
     def label(self, text, color, font=None):
         mask = text_mask(self.dialogue.content, font or self.font, text, self.glyphs)
-        scale = min(self.height * 0.036 / mask.get_height(), self.width * 0.94 / mask.get_width())
+        scale = min(self.height * 0.035 / mask.get_height(), self.width * 0.92 / mask.get_width())
         return pygame.transform.smoothscale_by(tinted(mask, color), scale)
 
     def exchange(self, phrase, choices, sound_enabled):
+        # Several recordings can form one answer. Keep their keys for
+        # history and replay without invoking the story callbacks again.
+        self.group.append(phrase)
         if self.skip_to_choices and not choices:
             return None
+        self.selection = 0
+        answer = self.play(phrase, choices, sound_enabled)
+        while answer == "replay":
+            for key in self.group[:-1]:
+                if not self.skip_to_choices:
+                    self.play(key, (), sound_enabled)
+            answer = self.play(phrase, choices, sound_enabled)
+        if choices:
+            self.group.clear()
+        return answer
+
+    def summary(self, keys):
+        rows = [self.label(line, (102, 255, 130)) for key in self.group
+                for line in self.dialogue.speech(key)[0]]
+        page = 0
+        pages = (len(rows) + 16) // 17
+        while True:
+            self.screen.fill((0, 34, 8))
+            for i, row in enumerate(rows[page * 17:page * 17 + 17]):
+                self.screen.blit(row, (self.width * .03, self.height * (.035 + i * .05)))
+            ui.draw_title(self.screen, f"{page + 1} / {pages}     Arrows or click to page     Esc returns",
+                          font=self.hint, y_pos=int(self.height * .95))
+            draw_training_cue(self.screen)
+            pygame.display.flip()
+            self.clock.tick(30)
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    quit_game(self.screen, self.sounds)
+                key = event.key if event.type == pygame.KEYDOWN else None
+                command = keys.get(key, (None, None))[1]
+                if command == menu_keys.BACK:
+                    return
+                if command in (menu_keys.LEFT, menu_keys.UP) or key in (pygame.K_PAGEUP, pygame.K_KP9):
+                    page = max(0, page - 1)
+                elif (command in (menu_keys.SELECT, menu_keys.DOWN, menu_keys.RIGHT)
+                      or key in (pygame.K_PAGEDOWN, pygame.K_KP3)
+                      or event.type == pygame.MOUSEBUTTONDOWN and event.button == 1):
+                    page += 1
+                    if page == pages:
+                        return
+
+    def play(self, phrase, choices, sound_enabled):
         skipped = self.skip_to_choices
         self.skip_to_choices = False
         lines, boundaries, audio = self.dialogue.speech(phrase)
         subtitles = [self.label(line, ui.WHITE) for line in lines]
-        answers = [self.label(self.dialogue.response(key), (142, 224, 255), self.player_font) for key in choices]
+        answers = [self.label(self.dialogue.response(key), ui.WHITE, self.player_font) for key in choices]
         step = min(.063, .25 / max(1, len(choices)))
         rects = {
             key: pygame.Rect(self.width * 0.02, self.height * (0.68 + i * step),
@@ -217,10 +275,8 @@ class Transmission:
             for i, key in enumerate(choices)
         }
         keys = campaign_keys()
-        # Space advances through speech, then confirms the highlighted reply.
-        keys[pygame.K_SPACE] = (1, menu_keys.SELECT)
-        focus = menu_keys.MenuFocus(rects, choices[0] if choices else None, key_map=keys)
-        focus.input_mode = menu_keys.KEYBOARD
+        controls = [pygame.Rect(self.width * x, self.height * .935, self.width * .22, self.height * .06)
+                    for x in (.02, .76)]
         channel = None
         caption = 0
         if sound_enabled and not self.reading and not skipped:
@@ -240,17 +296,30 @@ class Transmission:
                     return None
                 self.screen.fill(ui.BG_COLOR)
                 self.portrait.draw(self.screen, now - self.start, speaking)
+                if speaking:
+                    progress = min(1, (now - start) / max(1, voice.get_length() * 1000))
+                else:
+                    progress = caption / len(lines) if showing else 1
+                self.portrait.slider(self.screen, progress, showing)
                 subtitle = subtitles[caption if showing else -1]
                 self.screen.blit(subtitle, subtitle.get_rect(center=(self.width // 2, self.height * 0.63)))
                 if not showing:
-                    for answer, rect in zip(answers, rects.values()):
-                        hover = rect.collidepoint(pygame.mouse.get_pos())
-                        pygame.draw.rect(self.screen, (18, 61, 86) if hover else (11, 28, 54), rect)
-                        self.screen.blit(answer, answer.get_rect(center=rect.center))
-                    focus.draw(self.screen, border_radius=0)
+                    for i, (answer, rect) in enumerate(zip(answers, rects.values())):
+                        active = i == self.selection
+                        pygame.draw.rect(self.screen, (14, 49, 131) if active else (0, 0, 91), rect)
+                        if active:
+                            pygame.draw.rect(self.screen, (240, 221, 124), rect, 2)
+                        color = ui.WHITE if active else (68, 208, 208)
+                        x, y = rect.left + self.width * .014, rect.centery
+                        pygame.draw.circle(self.screen, color, (x, y), max(2, self.height // 175))
+                        self.screen.blit(tinted(answer, color), answer.get_rect(midleft=(x + self.width * .015, y)))
+                    for rect, text in zip(controls, ("Left   Replay", "Space   History")):
+                        pygame.draw.rect(self.screen, (20, 50, 104), rect)
+                        label = self.hint.render(text, True, ui.WHITE)
+                        self.screen.blit(label, label.get_rect(center=rect.center))
                 hint = ("Arrows or click for next caption     Space skips to responses" if showing
-                        else "Up / Down to choose     Enter or click to reply")
-                ui.draw_title(self.screen, hint, font=self.hint, y_pos=int(self.height * 0.95))
+                        else "Up / Down select     Enter replies")
+                ui.draw_title(self.screen, hint, font=self.hint, y_pos=int(self.height * 0.965))
                 draw_training_cue(self.screen)
                 pygame.display.flip()
                 self.clock.tick(30)
@@ -260,14 +329,14 @@ class Transmission:
                     click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                     key = event.key if event.type == pygame.KEYDOWN else None
                     command = keys.get(key, (None, None))[1]
-                    if command == menu_keys.BACK:
+                    if key == pygame.K_ESCAPE:
                         return None
                     if showing:
                         if click or command in menu_keys.DIRECTIONS:
                             self.reading = True
                             caption += 1
                             skipped = caption == len(subtitles)
-                        elif command == menu_keys.SELECT:
+                        elif command in (menu_keys.SELECT, menu_keys.BACK):
                             skipped = True
                             self.skip_to_choices = not choices
                         else:
@@ -276,12 +345,22 @@ class Transmission:
                             channel.stop()
                             channel = None
                         break
-                    if focus.handle(event, self.sounds):
-                        return focus.focus
-                    elif click:
-                        for key, rect in rects.items():
+                    if command == menu_keys.LEFT or click and controls[0].collidepoint(event.pos):
+                        return "replay"
+                    if command == menu_keys.BACK or click and controls[1].collidepoint(event.pos):
+                        self.summary(keys)
+                        break
+                    if command == menu_keys.SELECT:
+                        return choices[self.selection]
+                    if command in (menu_keys.UP, menu_keys.DOWN) or event.type == pygame.MOUSEWHEEL:
+                        step = -event.y if event.type == pygame.MOUSEWHEEL else 1 if command == menu_keys.DOWN else -1
+                        self.selection = (self.selection + step) % len(choices)
+                    elif click or event.type == pygame.MOUSEMOTION:
+                        for i, rect in enumerate(rects.values()):
                             if rect.collidepoint(event.pos):
-                                return key
+                                self.selection = i
+                                if click:
+                                    return choices[i]
         finally:
             if channel and pygame.mixer.get_init() and channel.get_sound() is voice:
                 channel.stop()

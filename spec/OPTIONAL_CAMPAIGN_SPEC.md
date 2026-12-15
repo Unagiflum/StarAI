@@ -808,6 +808,85 @@ course buttons, contact radii, thrust limiter and lander presentation
 still differ from UQM. Continue checking keyboard and mouse parity as
 more campaign screens are ported.
 
+### 2026-12-15. Phase 7 command menus and HD controls
+
+Compared the opening sequence with the local UQM source and both BETA
+packs before continuing beyond Sol. These controls update the earlier
+playthrough notes. Saves remain at version 4.
+
+- **Navigation.** Following `solarsys.c`, `planets.c`, `menu.c` and
+  `menustat.h`, Space, Right Shift, keypad 0 or Esc opens a command
+  menu over the paused system. Flight starts on Star Map and orbit on
+  Scan. Arrows wrap, Enter, Right Ctrl or keypad Enter selects, and
+  clicking a row or the large HD tile selects it. Game opens the existing
+  save and settings menu. F1 is a shortcut. Navigate returns to flight.
+  Star Map previews the local system without advancing time or changing
+  the active course until confirmation. Cargo, Roster and Devices show
+  current supplies, crews and the recovered lunar base.
+- **Orbit and landing.** The scan cycle starts on Auto and continues
+  through Dispatch, Minerals, Energy, Biological and Exit scan. As in
+  `scan.c`, each pass starts with a clean map. Contacts flash for eight
+  scan lines before resolving into the supplied mineral, energy and
+  biological symbols. Auto restores the combined map. Individual scans
+  retain their tint. Site selection uses all known contacts and the
+  pulsing HD cursor. The `lander.c` radar now shows the two rows of six
+  crew, launch lights and mineral gauge. Collection and crew losses
+  appear over the terrain. The 2× and 4× gauges have different spacing.
+- **Conversations.** Added the HD activity slider, left-aligned replies
+  and wrapping selection from `comm.c`. During speech, Space still skips
+  and arrows or a click step captions. At replies, Left replays the
+  current group of recordings and Space shows its paged transcript,
+  including skipped lines. Both have clickable controls. Returning
+  preserves the selected reply and never repeats quest actions.
+- **Earth Starbase.** `workshop.py` follows `shipyard.c`, `starbase.c`
+  and `outfit.c`. Choose Fleet to move among the flagship blueprint and
+  two rows of six bays. Select a ship to hire with Up or dismiss with
+  Down. Select an empty bay to build. In Modules, Up and Down switch
+  hardware groups and Left and Right wrap across slots. Either ship
+  view accepts clicks. Confirm the displayed sale or installation.
+  Fuel uses Up and Down for one unit or Page Up and Page Down for a
+  ten-unit bar, limited by budget and capacity. Game is available
+  from both service menus. Starbase transactions still use the opening
+  inventory, crew costs and capacity checks.
+
+**Source verification.** 168 focused tests passed, including 62 campaign
+tests. Checked menu pause and course cancellation, individual and Auto
+scan layers, skipped and replayed recordings, fuel limits, build and
+scrap confirmation, equipment compatibility and scaled slot hits.
+
+Played from initial Sol through departure from the established starbase
+at 800×500 with 2× and 1536×960 with 4×. Used fresh temporary
+`STARAI_DATA_DIR` profiles, hidden CUDA, dummy SDL drivers and scripted
+keyboard and mouse input. Rendered selected flight frames, scan passes,
+both lander transitions, surface pickups, reports, replies and the HD
+editors. Played the 4× Hayes greeting to completion. The first timed
+script sent input at audio stop before the response screen drew.
+Waiting for the visible replies verified history, replay and selection.
+Most other recordings were skipped. The defence used a seeded,
+headless StarAI battle with both pilots on Original.
+
+Both routes sold 13 radioactives, built and crewed a second Cruiser,
+traded fuel bars, installed a thruster and moved the bow gun to spread.
+Checkpoints restored the crew and equipment. Both departed on March 5
+with 1,001 RU, 9 fuel, 50 enlisted and two Cruisers. Separate Pluto
+visits in both packs verified the six-response layout, recruitment and
+reload with Fwiffo and 42 enlisted. Checked mixer cleanup. No physical
+monitor, speaker or packaged verification. Live training and its
+distribution remained untouched.
+
+**Remaining differences.** Sol still opens the survey directly on
+arrival. StarAI retains course buttons, mouse shortcuts, Backspace
+to depart, the gold uranium marker and its own framing and hints.
+The chart only covers the current system. The three inventories are
+read-only in flight. Landing drift, terrain, hazard collisions, radar
+warmup and transit timing remain approximations. Conversations retain
+StarAI's caption strip, Esc to leave and approximate portrait animation.
+There is no oscilloscope or continuous speech seeking. The hangar lacks
+animated doors and power lines, and the blueprint lacks capacity fills.
+Scrapping requires confirmation. The roster preserves ships and crew
+on reload but empty bay gaps last only for the current shipyard visit.
+Moving a module still involves selling and reinstalling at full value.
+
 **Next session** — Phase 7 covers the opening sequence. For phase 8,
 resume in Sol or docked via `Campaign.stage`. The next work includes
 HyperSpace travel, fleet simulation, later story events, Hayes's history

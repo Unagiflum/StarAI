@@ -6,7 +6,7 @@ import pygame
 
 from .commander import contact
 from .content import ContentError
-from .equipment import MOUNTS, MOUNT_NAMES, PRICES
+from .equipment import MOUNTS, PRICES
 from .media import campaign_music
 from .panel import choose
 from .sol_view import GOLD, ICE, MINT
@@ -98,102 +98,22 @@ def trade_module(state, slot, part):
     return "Installed " + part if part else "Sold " + old
 
 
-def modules(game, picture):
-    state = game.state
-    equipment = state.equipment
-    focus = 0
-    note = "Sell a module to move it at full value."
-    while True:
-        labels = [f"{MOUNT_NAMES.get(i, 'Slot ' + str(i + 1))}     {equipment.modules[i] or 'Empty'}"
-                  for i in reversed(range(16))]
-        selected = choose(game, "Module slots", [*labels, "Back"], stats(state, note),
-                          first=focus, picture=picture)
-        if selected is None or selected == 16:
-            return
-        focus = selected
-        slot = 15 - selected
-        old = equipment.modules[slot]
-        parts = [""] if old else [p for p in PRICES if p != "Ion bolt gun" or slot in MOUNTS]
-        labels = [f"Install {p}   {PRICES[p]} RU" if p else f"Sell {old}   +{PRICES[old]} RU" for p in parts]
-        action = choose(game, "Module slot " + str(slot + 1), [*labels, "Back"], stats(state, note), picture=picture)
-        if action is not None and action < len(parts):
-            note = trade_module(state, slot, parts[action])
-
-
-def stats(state, note):
-    e = state.equipment
-    return (f"{state.resource_units} RU    Fuel {state.fuel / 100:g} / {e.fuel_capacity // 100}",
-            f"Crew {state.crew} / {e.crew_capacity}    Cargo {sum(state.cargo)} / {e.storage}",
-            f"Thrusters {len(e.drives)} / 11    Jets {len(e.jets)} / 8    Landers {state.landers}",
-            f"Ion bolts per volley {len(e.arcs)}    Recharge delay {e.energy_wait}", note)
-
-
-def outfit_picture(game, background):
-    """BETA's two outfit diagrams have different slot origins and spacing."""
-    e = game.state.equipment
-    key = "graphics.outfitmodules"
-    art = game.view.art
-    picture = background.copy()
-    large = game.content.scale == 4
-    x, step, side, top = (123, 47, 48, 527) if large else (57, 22, 23, 248)
-    indices = {"Crew pod": 3, "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
-    for i, part in enumerate(e.modules):
-        if part:
-            index = indices[part]
-            picture.blit(art.image(key, index), (x + step * i, top))
-            piece = art.image(key, index + 25)
-            picture.blit(piece, (x + step * i, side + (145 if large else 68) // 2 - piece.height // 2))
-    for i in e.drives:
-        picture.blit(art.image(key, 1), (232 + i * 46, 272) if large else (108 + i * 21, 127))
-    for i in e.jets:
-        picture.blit(art.image(key, 2), (321 + i * 46, 270) if large else (149 + i * 21, 127))
-    for i in range(game.state.landers):
-        picture.blit(art.image(key, 0), (216 + i * 60, 340) if large else (100 + i * 28, 159))
-    return picture
+def change_fuel(state, units):
+    # ChangeFuelQuantity clamps a ten-unit bar to budget and tank limits.
+    room = (state.equipment.fuel_capacity - state.fuel) // 100
+    amount = max(-(state.fuel // 100), min(units, room, state.resource_units // 20))
+    if not amount:
+        return "No fuel left." if units < 0 else "Tank full." if not room else "Insufficient RU."
+    state.fuel += amount * 100
+    state.resource_units -= amount * 20
+    return f"Fuel {amount:+d}     RU {-20 * amount:+d}"
 
 
 def outfit(game, background):
-    state = game.state
-    e = state.equipment
-    # DoOutfit rounds the remaining fuel when entering the outfit screen.
-    state.fuel = (state.fuel + 50) // 100 * 100
-    labels = ["Module slots", "Buy 1 fuel    20 RU", "Sell 1 fuel    +20 RU"]
-    for part in ("thruster", "turning jet", "lander"):
-        labels.extend([f"Buy {part}    500 RU", f"Sell {part}    +500 RU"])
-    focus = 0
-    note = ""
-    while True:
-        picture = outfit_picture(game, background)
-        action = choose(game, "Outfit Vindicator", [*labels, "Back"], stats(state, note),
-                        first=focus, picture=picture)
-        if action is None or action == len(labels):
-            return
-        focus = action
-        if action == 0:
-            modules(game, lambda: outfit_picture(game, background))
-            continue
-        kind = (action - 1) // 2
-        delta = 1 if action % 2 else -1
-        cost = delta * (20 if kind == 0 else 500)
-        count, limit = ((state.fuel // 100, e.fuel_capacity // 100), (len(e.drives), 11),
-                        (len(e.jets), 8), (state.landers, 10))[kind]
-        if state.resource_units < cost or not 0 <= count + delta <= limit:
-            note = "Capacity reached." if delta > 0 else "None left."
-            if state.resource_units < cost:
-                note = "Insufficient RU."
-            continue
-        if kind == 0:
-            state.fuel += delta * 100
-        elif kind == 3:
-            state.landers += delta
-        else:
-            slots = e.drives if kind == 1 else e.jets
-            if delta > 0:
-                slots.append(next(i for i in range(limit) if i not in slots))
-            else:
-                slots.pop()
-        state.resource_units -= cost
-        note = "Purchase complete." if delta > 0 else "Sale complete."
+    # DoOutfit rounds the remaining fuel on entry.
+    from .workshop import Outfit
+    game.state.fuel = (game.state.fuel + 50) // 100 * 100
+    return Outfit(game.state).run(game, background)
 
 
 def crew_cost(state, delta):
@@ -221,64 +141,9 @@ def change_crew(state, index, delta):
     return "Crew hired." if delta > 0 else "Crew dismissed."
 
 
-def shipyard_picture(game, background):
-    picture = background.copy()
-    if game.content.scale == 4:
-        left, right, step, top, gap, width, height = 6, 575, 169, 40, 333, 156, 168
-    else:
-        left, right, step, top, gap, width, height = 3, 270, 78, 20, 168, 72, 78
-    for i, ship in enumerate(game.state.escorts):
-        row, column = divmod(i, 6)
-        x = (left if column < 3 else right) + step * (column % 3)
-        bay = pygame.Rect(x, top + row * gap, width, height)
-        picture.fill((8, 18, 30), bay)
-        icon = game.view.art.image("ship." + ship["ship"].lower() + ".icons", 1)
-        rect = icon.get_rect().fit(bay.inflate(-10, -10))
-        picture.blit(pygame.transform.smoothscale(icon, rect.size), rect)
-    return picture
-
-
 def shipyard(game, background):
-    state = game.state
-    focus = 0
-    note = ""
-    while True:
-        picture = shipyard_picture(game, background)
-        labels = [f"Vindicator    {state.crew} / {state.equipment.crew_capacity}"]
-        for entry in state.escorts:
-            name = entry["ship"]
-            title = "Fwiffo's Eluder" if name == "Spathi" else "Earthling Cruiser"
-            labels.append(f"{title}    {entry['crew']} / {ESCORT_CAPACITY[name]}")
-        build = len(labels)
-        index = choose(game, "Shipyard", [*labels, "Build Cruiser    1100 RU", "Back"],
-                       stats(state, note), first=focus, picture=picture)
-        if index is None or index > build:
-            return
-        focus = index
-        if index == build:
-            if state.resource_units < 1100 or len(state.escorts) >= 12:
-                note = "Insufficient RU." if state.resource_units < 1100 else "Fleet full."
-                continue
-            state.resource_units -= 1100
-            state.escorts.append({"ship": "Earthling", "crew": 1})
-            picture = shipyard_picture(game, background)
-        note = ""
-        action = 0
-        while True:
-            ship = state.escorts[index - 1] if index else None
-            crew = ship["crew"] if ship else state.crew
-            scrap = ship and crew == 1
-            dismiss = (f"Scrap ship    +{SHIP_COST[ship['ship']]} RU" if scrap
-                       else f"Dismiss one    +{crew_cost(state, -1)} RU")
-            title = (ship.get("captain", ship["ship"]) if ship else "Vindicator") + f"    Crew {crew}"
-            action = choose(game, title, [f"Hire one    {crew_cost(state, 1)} RU", dismiss, "Back"],
-                            stats(state, note), first=action, picture=picture)
-            if action is None or action == 2:
-                break
-            note = change_crew(state, index, 1 if action == 0 else -1)
-            if scrap and action == 1:
-                note = "Ship scrapped."
-                break
+    from .workshop import Shipyard
+    return Shipyard(game.state).run(game, background)
 
 
 def service(game, name, function):
@@ -334,9 +199,11 @@ def visit(game):
             with contact(game, "starbase") as say:
                 talk(state, say)
         elif selected == 1:
-            service(game, "outfit", outfit)
+            if service(game, "outfit", outfit):
+                return True
         elif selected == 2:
-            service(game, "shipyard", shipyard)
+            if service(game, "shipyard", shipyard):
+                return True
         elif selected == 3:
             if game.pause(state):
                 return True

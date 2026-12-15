@@ -15,6 +15,8 @@ from src.Battle.battle_ai import BattleAIManager
 from src.campaign import combat, commander, encounters, lander, starbase, state
 from src.campaign.adventure import Adventure
 from src.campaign.flagship import Flagship
+from src.campaign.sol_view import SolView
+from src.campaign.workshop import Outfit, Shipyard
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.persistence import atomic_write_json, read_json
 from src.resources import HeadlessAssetManager
@@ -185,15 +187,15 @@ class SolEncounterTests(Isolated):
         s = self.state
         s.resource_units = 2500
         s.escorts.clear()
-        game = SimpleNamespace(state=s)
-        with (patch.object(starbase, "choose", side_effect=[1, 0, 2, None]),
-              patch.object(starbase, "shipyard_picture")):
-            starbase.shipyard(game, None)
+        yard = Shipyard(s)
+        for command in ("select", "down", "select", "select", "up", "select"):
+            yard.handle(command)
         self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
         self.assertEqual(s.resource_units, 1397)
-        with (patch.object(starbase, "choose", side_effect=[3, 5, 1, None]),
-              patch.object(starbase, "outfit_picture")):
-            starbase.outfit(game, None)
+        outfit = Outfit(s)
+        for command in ("select", "up", "back", "down", "select", "up", "right", "select", "select",
+                        "up", "select", "select"):
+            outfit.handle(command)
         s = self.reload()
         self.assertEqual((s.resource_units, s.fuel, s.equipment.turn_wait), (377, 1100, 11))
         s.flight.tick(1, False, s.equipment)
@@ -201,6 +203,70 @@ class SolEncounterTests(Isolated):
         for _ in range(11):
             s.flight.tick(1, False, s.equipment)
         self.assertEqual(s.flight.heading, 4)
+
+    def test_bay_selection_build_and_cancel_scrap(self):
+        s = self.state
+        s.resource_units = 1100
+        yard = Shipyard(s)
+        yard.handle(None, (1, 5))
+        self.assertIsNone(yard.index)
+        self.assertEqual(len(s.escorts), 1)
+        yard.handle(None, "Build")
+        self.assertEqual((yard.index, s.resource_units), (2, 0))
+        yard.handle("down")
+        yard.handle("back")
+        self.assertEqual(len(s.escorts), 2)
+        yard.handle("select")
+        yard.handle("down")
+        yard.handle("select")
+        self.assertEqual((len(s.escorts), s.resource_units, yard.index), (1, 1100, None))
+        yard.handle("right")
+        yard.handle("up")
+        self.assertEqual(yard.index, 1)
+
+    def test_outfit_bar_limits_and_slot_trades(self):
+        s = self.state
+        s.resource_units = 71
+        outfit = Outfit(s)
+        outfit.handle(None, "Fuel")
+        outfit.handle("page up")
+        self.assertEqual((s.fuel, s.resource_units), (1300, 11))
+        outfit.handle(None, "Sell bar")
+        self.assertEqual((s.fuel, s.resource_units), (300, 211))
+        outfit.handle(None, (2, 2))
+        outfit.handle("select")
+        self.assertEqual(s.equipment.modules[2], "Crew pod")
+        outfit.handle(None, (2, 15))
+        outfit.handle("select")
+        outfit.handle(None, (2, 8))
+        self.assertEqual(outfit.options(), ("Sell",))
+        outfit.handle(None, (2, 9))
+        self.assertNotIn("Ion bolt gun", outfit.options())
+        outfit.handle(None, (2, 14))
+        outfit.handle(None, "Ion bolt gun")
+        self.assertEqual((s.resource_units, self.reload().equipment.arcs), (211, (-4, 4)))
+
+    def test_scaled_bay_and_equipment_hits(self):
+        view = object.__new__(SolView)
+        view.canvas = pygame.Surface((1344, 880))
+        view.text = Mock()
+        view.buttons = {}
+        for scale, size, hangar, ship in (
+                (2, (800, 500), (500, 315), (499, 385)),
+                (4, (1536, 960), (1076, 626), (1074, 820))):
+            view.frame = view.canvas.get_rect().fit(pygame.Rect(0, 0, *size))
+            def picture(key, i):
+                if key == "graphics.blueprints" and i == 22:
+                    return pygame.Surface((1062, 251) if scale == 4 else (499, 118))
+                return pygame.Surface((5 * scale, 5 * scale))
+            view.art = SimpleNamespace(content=SimpleNamespace(scale=scale), image=picture)
+            for editor, dimensions, count in ((Outfit(self.state), ship, 45), (Shipyard(self.state), hangar, 13)):
+                editor.diagram(view, pygame.Surface(dimensions))
+                self.assertEqual(len({slot for slot, rect in editor.targets}), count)
+                for slot, rect in editor.targets:
+                    point = (view.frame.x + round(rect.centerx * view.frame.w / 1344),
+                             view.frame.y + round(rect.centery * view.frame.h / 880))
+                    self.assertEqual(editor.hit(view.local(point), view), slot)
 
 
 class BattleTests(Isolated):

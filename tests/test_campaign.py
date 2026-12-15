@@ -147,6 +147,7 @@ class CommanderTests(unittest.TestCase):
         self.enterContext(patch.object(pygame.event, "get", side_effect=events))
         screen = pygame.Surface((800, 500))
         tx = commander.Transmission(Mock(), screen, None)
+        tx.hint.render.return_value = pygame.Surface((50, 10))
         tx.clock = Mock()
         def label(text, *args):
             image = pygame.Surface((10, 10))
@@ -169,6 +170,7 @@ class CommanderTests(unittest.TestCase):
             patch.object(pygame.time, "get_ticks", side_effect=[0, 0, 5000, 6000, 7000, 8000]),
         ):
             channel = sound.return_value.play.return_value
+            sound.return_value.get_length.return_value = 1
             channel.get_busy.return_value = True
             self.assertEqual(tx.exchange("HELLO", ("first", "second"), True), "first")
             channel.stop.assert_called_once()
@@ -187,6 +189,20 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
         self.assertFalse(tx.skip_to_choices)
         self.assertEqual(tx.portrait.draw.call_count, 2)
+
+    def test_history_and_replay_preserve_wrapped_selection(self):
+        def key(code):
+            return [pygame.event.Event(pygame.KEYDOWN, key=code)]
+
+        tx = self.transmission([key(code) for code in (
+            pygame.K_SPACE, pygame.K_UP, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_LEFT,
+            pygame.K_SPACE, pygame.K_RETURN)])
+        tx.exchange("ONE", (), False)
+        tx.exchange("TWO", (), False)
+        self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
+        self.assertEqual([call.args[0] for call in tx.dialogue.speech.call_args_list],
+                         ["ONE", "THREE", "ONE", "TWO", "THREE", "ONE", "THREE"])
+        self.assertFalse(tx.group)
 
     def test_speech_and_response_data(self):
         content = Mock()

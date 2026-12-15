@@ -87,6 +87,7 @@ class Sortie:
         }
         self.done = self.report = False
         self.notice = ""
+        self.feedback = None
         self.sounds = [10]
 
     def takeoff(self):
@@ -130,6 +131,7 @@ class Sortie:
             self.cargo[node.category] += amount
             self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << i)
             self.notice = f"+{amount} {node.element}  /  {CATEGORIES[node.category]}"
+            self.feedback = (f"+{amount} {node.element}", 0, (255, 236, 130))
             self.sounds.append(8)
 
     def hazards_tick(self):
@@ -167,6 +169,7 @@ class Sortie:
                   or rng.randrange(100) >= 25):
                 continue
             self.crew -= 1
+            self.feedback = ("Crew lost", 0, (255, 111, 86))
             self.sounds.append(4)
             if not self.crew:
                 self.takeoff()
@@ -177,6 +180,9 @@ class Sortie:
     def tick(self, turn=0, thrust=False):
         if self.done:
             return
+        if self.feedback:
+            text, age, color = self.feedback
+            self.feedback = (text, age + 1, color) if age < FPS else None
         if turn or thrust:
             self.target = None
         if self.target:

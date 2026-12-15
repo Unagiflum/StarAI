@@ -14,7 +14,7 @@ from src.campaign import commander, lander, navigation, sol, state
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.planet_art import Art
-from src.campaign.sol_view import MAP, SCAN_COLORS, SCAN_TICKS, SolView, map_point
+from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point
 from src.persistence import atomic_write_json, read_json
 
 
@@ -286,9 +286,10 @@ class SurveyTests(Isolated):
             view.map(game)
             self.assertEqual(self.game.scans["Moon"], lander.ALL)
             self.assertEqual(game.scan_mask, mask)
-            self.assertEqual(view.stamp.called, bool(mask & lander.MINERAL))
-            self.assertEqual(view.canvas.get_at(point)[:3] == SCAN_COLORS[lander.BIOLOGICAL], bool(mask & 4))
-            self.assertEqual(view.canvas.get_at((signal[0] + 9, signal[1]))[:3] == (255, 255, 255), bool(mask & 2))
+            icons = [(call.args[1], call.args[2]) for call in view.stamp.call_args_list]
+            self.assertEqual(any(index >= 8 for index, _ in icons), bool(mask & lander.MINERAL))
+            self.assertEqual((7, point) in icons, bool(mask & lander.BIOLOGICAL))
+            self.assertEqual((3, signal) in icons, bool(mask & lander.ENERGY))
         self.assertEqual(self.game.ticks, 0)
         game.orbit_action("Leave orbit")
         self.assertEqual(game.scan_mask, 0)
@@ -299,8 +300,15 @@ class SurveyTests(Isolated):
         def press(key):
             return game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
 
-        self.assertEqual(press(pygame.K_SPACE), "pause")
+        press(pygame.K_SPACE)
+        self.assertEqual(game.menu, "Star Map")
+        press(pygame.K_UP)
+        self.assertEqual(game.menu, "Navigate")
+        press(pygame.K_UP)
+        self.assertEqual(press(pygame.K_RETURN), "pause")
         self.game.flight.arrive("Mercury")
+        press(pygame.K_KP6)
+        self.assertEqual(game.actions()[game.focus], "Dispatch lander")
         press(pygame.K_KP6)
         press(pygame.K_KP_ENTER)
         self.assertEqual(game.scan_mask, lander.MINERAL)
@@ -308,8 +316,61 @@ class SurveyTests(Isolated):
         press(pygame.K_SPACE)
         self.assertIsNone(game.scan_started)
         press(pygame.K_LEFT)
+        press(pygame.K_LEFT)
         press(pygame.K_RCTRL)
         self.assertEqual(game.scan_mask, lander.ALL)
+
+    def test_auto_sweep_clears_previous_pass_and_flashes_contacts(self):
+        self.game.flight.arrive("Earth")
+        self.game.flight.arrive("Moon")
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        view = object.__new__(SolView)
+        view.canvas = pygame.Surface((1344, 880))
+        view.chart = "Moon", pygame.Surface(MAP.size)
+        view.stamp = Mock()
+        view.text = Mock()
+        game.scan("Auto scan")
+        signal = map_point(sol.BASE)
+        for offset, visible in ((0, False), (12, True), (SCAN_TICKS - 1, True)):
+            game.frame = SCAN_TICKS + offset
+            view.map(game)
+            self.assertEqual(view.canvas.get_at(signal).r > 100, visible and offset == 12)
+        self.assertEqual([c.args[1] for c in view.stamp.call_args_list], [3])
+        game.frame = 3 * SCAN_TICKS - 1
+        view.stamp.reset_mock()
+        view.map(game)
+        self.assertEqual([c.args[1] for c in view.stamp.call_args_list], [7] * 10)
+        game.tick()
+        self.assertIsNone(game.scan_started)
+        self.assertEqual(game.scan_mask, lander.ALL)
+
+    def test_local_chart_pauses_and_only_commits_on_selection(self):
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        f = self.game.flight
+        f.target = f.selected = "Earth"
+        def press(key):
+            game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+        for key in (pygame.K_UP, pygame.K_RSHIFT, pygame.K_KP_ENTER, pygame.K_DOWN):
+            press(key)
+        self.assertEqual((game.page, game.destination), ("Star Map", "Mars"))
+        game.tick()
+        self.assertEqual((self.game.ticks, f.target, f.vy), (0, "Earth", 0))
+        self.assertFalse(game.held)
+        press(pygame.K_ESCAPE)
+        press(pygame.K_RETURN)
+        self.assertEqual(game.destination, "Earth")
+        press(pygame.K_DOWN)
+        press(pygame.K_RETURN)
+        self.assertEqual(f.target, "Mars")
+        self.assertIsNone(game.menu)
+        f.arrive("Mars")
+        press(pygame.K_SPACE)
+        self.assertEqual(game.menu, "Scan")
+        press(pygame.K_UP)
+        press(pygame.K_RETURN)
+        self.assertIsNone(f.orbit)
 
 
 class LanderTests(Isolated):
