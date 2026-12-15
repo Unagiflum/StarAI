@@ -259,3 +259,23 @@ class ChartTests(unittest.TestCase):
         self.assertIsNone(self.game.menu)
         self.assertEqual(self.s.travel.course, [1806, 1507])
         self.assertEqual((self.s.ticks, self.s.travel.point, self.s.fuel), before)
+
+    def test_hyperspace_navigation_can_resume_or_stop_the_course(self):
+        self.press(pygame.K_ESCAPE)
+        self.s.flight.y, self.s.flight.vy = 0, -2
+        self.game.tick()
+        self.s.travel.course = [1806, 1507]
+        self.press(pygame.K_DOWN)
+        self.assertEqual(self.game.flight_focus, "brake")
+        before = self.s.ticks, self.s.travel.point
+        self.press(pygame.K_LEFT)
+        self.assertEqual(self.game.flight_focus, "chart")
+        self.game.tick()
+        self.assertEqual((self.s.ticks, self.s.travel.point), before)
+        self.press(pygame.K_RSHIFT)
+        self.assertEqual(self.s.travel.course, [1806, 1507])
+        self.press(pygame.K_DOWN)
+        self.press(pygame.K_RCTRL)
+        self.assertIsNone(self.s.travel.course)
+        self.assertIsNone(self.game.flight_focus)
+        self.assertIsNone(self.game.menu)

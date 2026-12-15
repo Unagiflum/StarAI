@@ -7,6 +7,7 @@ import pygame
 
 from src.resources import directional_sprite
 from .hyperspace import SPACE, coordinates, distance, estimate, label, logical
+from .planet_art import rotation_index
 from .starmap import CHART, FIELD
 from .frame import BLUE, GOLD, ICE, MINT, PANEL, font_for
 from .stars import BY_POINT, COLORS, STARS
@@ -111,8 +112,7 @@ class GalaxyView:
         if chart.search is not None:
             v.text(f"Find star    {chart.search}_      {len(chart.matches)} matches", (532, 68), 36, GOLD)
         else:
-            v.text(f"Star Map    {chart.zoom}x       Ship    {coordinates(chart.ship)}"
-                   "       Green rings mark visited systems", (532, 68), 32, ICE)
+            v.text(f"Star Map    {chart.zoom}x       Ship    {coordinates(chart.ship)}", (532, 68), 32, ICE)
         course = (f"Autopilot    {label(chart.course)}    {estimate(chart.ship, chart.course):.1f} fuel"
                   if chart.course else "Autopilot off")
         v.text(course, (532, 964), 36, GOLD)
@@ -190,7 +190,7 @@ class GalaxyView:
             if FIELD.inflate(240, 240).collidepoint(pos):
                 frame = game.frame % 32
                 v.stamp("graphics.hyperholes", star.size * 32 + frame, pos, 150 + 40 * star.size)
-                v.stamp("graphics.hypersuns", star.color * 96 + star.size * 32 + frame,
+                v.stamp("graphics.hypersuns", star.color * 96 + star.size * 32 + rotation_index(frame, 32),
                         pos, 55 + 24 * star.size)
                 v.text(star.name, (pos[0], pos[1] - 92 - star.size * 20), 27, GOLD, 260)
                 hit = pygame.Rect(0, 0, 140, 140)
@@ -219,5 +219,7 @@ class GalaxyView:
         pygame.draw.aacircle(canvas, MINT, RADAR.center, 5, 2)
         canvas.set_clip(None)
         pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
-        v.button("chart", "Star Map", 0, rect=pygame.Rect(1082, 897, 150, 44))
-        v.button("brake", "Stop", 0, rect=pygame.Rect(1232, 897, 102, 44))
+        if game.flight_focus:
+            v.text("Paused", (PANEL.centerx, 625), 35, GOLD)
+        v.button("chart", "Star Map", 0, game.flight_focus == "chart", pygame.Rect(1082, 897, 150, 44))
+        v.button("brake", "Stop", 0, game.flight_focus == "brake", pygame.Rect(1232, 897, 102, 44))

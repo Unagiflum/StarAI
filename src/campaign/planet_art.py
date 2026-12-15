@@ -1,4 +1,4 @@
-"""Project the supplied Sol texture maps onto illuminated, rotating spheres."""
+"""HD campaign globes and stellar animation."""
 
 from array import array
 from math import asin, atan2, cos, pi, radians, sin, sqrt, tau
@@ -11,10 +11,16 @@ from .media import load_png
 from .sol import WORLDS
 
 
+def rotation_index(frame, period):
+    # Advance surface features by sampling earlier longitudes. Wrap within
+    # the current body's strip, including the 32-frame HD sun sequences.
+    return -frame % period
+
+
 def sphere(name, size, width, height):
     """Precompute texture addresses and the fixed lighting for one projection."""
     # CreateSphereTiltMap adds the tilt to the screen-space angle.
-    tilt = -radians(WORLDS[name].tilt)
+    tilt = -radians(WORLDS[name].tilt) if name in WORLDS else 0
     c, s = cos(tilt), sin(tilt)
     offsets = array("I")
     light = pygame.Surface((size, size), pygame.SRCALPHA)
@@ -45,6 +51,33 @@ def sphere(name, size, width, height):
     return offsets, light, rim
 
 
+def planet_texture(image, width, height):
+    """Recover a longitude map from a single HD planet portrait outside Sol.
+
+    Sample the lit interior of the disc, avoiding its baked-in limb. The
+    unseen hemisphere continues the same terrain in reverse at the seam.
+    """
+    # Stretch each latitude uniformly so a single edge texel doesn't
+    # become a horizontal streak when the limb turns towards the viewer.
+    half = width // 2
+    face = pygame.Surface((half, height), pygame.SRCALPHA)
+    cx, cy = image.get_rect().center
+    radius = .82 * min(cx, cy)
+    for y in range(height):
+        lat = pi * ((y + .5) / height - .5)
+        row = round(cy + radius * sin(lat))
+        span = max(1, round(radius * cos(lat)))
+        band = image.subsurface(cx - span, row, 2 * span, 1)
+        face.blit(pygame.transform.smoothscale(band, (half, 1)), (0, y))
+    texture = pygame.Surface((width, height))
+    reverse = pygame.transform.flip(face, True, False)
+    left = width // 4
+    texture.blit(face, (left, 0))
+    texture.blit(reverse, (left - half, 0))
+    texture.blit(reverse, (left + half, 0))
+    return texture
+
+
 class Art:
     def __init__(self, content):
         self.content = content
@@ -52,6 +85,7 @@ class Art:
         self.images = {}
         self.geometry = {}
         self.globes = {}
+        self.rings = None
 
     def image(self, key, index=0):
         if key not in self.frames:
@@ -84,22 +118,44 @@ class Art:
         if key not in self.geometry:
             # Repeat each row so longitude wraps with one offset per frame.
             w, h = size * 3, size
-            texture = pygame.transform.smoothscale(self.texture(name), (w, h))
+            if name in WORLDS:
+                texture = pygame.transform.smoothscale(self.texture(name), (w, h))
+            else:
+                disc = self.image(f"planet.{name}.small")
+                if name == "redgas":
+                    # The red giant's portrait includes rings. Unwrap only
+                    # the unobstructed surface below the foreground arc.
+                    unit = disc.height / 10
+                    disc = disc.subsurface(round(unit * 6), round(unit * 4), round(unit * 4), round(unit * 4))
+                texture = planet_texture(disc, w, h)
             strip = pygame.Surface((2*w, h))
             strip.blit(texture, (0, 0))
             strip.blit(texture, (w, 0))
             pixels = memoryview(pygame.image.tobytes(strip, "RGBA")).cast("I")
             self.geometry[key] = pixels, *sphere(name, size, w, h)
         pixels, offsets, light, rim = self.geometry[key]
-        # plangen.c / pl_stuff.c step the source pointer backwards for
-        # odd axial tilts. Features move opposite to the sampling offset.
-        # HD Luna is observed to turn left-to-right like Earth, despite
-        # its zero tilt in gensol.c. Keep the actual tilt for projection.
-        direction = -1 if name == "Moon" else 1 - 2 * (WORLDS[name].tilt & 1)
-        shift = (direction * frame % 240) * size * 3 // 240
+        shift = rotation_index(frame, 240) * size * 3 // 240
         mapped = array("I", (pixels[offset + shift] for offset in offsets))
         result = pygame.image.frombuffer(mapped, (size, size), "RGBA")
         result.blit(light, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         result.blit(rim, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        if name == "redgas":
+            result = self.ringed_planet(result)
         self.globes[key] = frame, result
+        return result
+
+    def ringed_planet(self, globe):
+        # Keep the HD rings stationary and retain the original hit size.
+        if self.rings is None:
+            self.rings = self.image("planet.redgas.small").copy()
+            for y in range(self.rings.height):
+                for x in range(self.rings.width):
+                    pixel = self.rings.get_at((x, y))
+                    if pixel.r > 1.55 * pixel.g:
+                        self.rings.set_at((x, y), (0, 0, 0, 0))
+        size = globe.width
+        result = pygame.Surface((size, round(size * self.rings.height / self.rings.width)), pygame.SRCALPHA)
+        planet = pygame.transform.smoothscale_by(globe, .59)
+        result.blit(planet, planet.get_rect(center=(size // 2, round(.39 * size))))
+        result.blit(pygame.transform.smoothscale(self.rings, result.size), (0, 0))
         return result

@@ -11,6 +11,7 @@ from src.resources import directional_sprite
 from . import hyperspace, lander
 from .galaxy_view import GalaxyView
 from .navigation import FPS, position, radius_of
+from .planet_art import rotation_index
 from .frame import BLUE, GOLD, GREY, ICE, INK, LILAC, MINT, PANEL, WHITE, CampaignFrame, font_for, inset
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
 from .state import ESCORT_CAPACITY
@@ -110,9 +111,7 @@ class SolView(CampaignFrame):
         elif game.menu:
             self.commands(game)
             message = ""
-            if game.page == "Local map":
-                message = "Local courses use no fuel."
-            elif game.page == "Star Map":
+            if game.page == "Star Map":
                 self.present()
                 return
         elif f.orbit:
@@ -125,8 +124,9 @@ class SolView(CampaignFrame):
                 self.flight(game)
             if game.show_cargo:
                 self.manifest(s)
-            self.button("cargo", "Cargo", 0, game.show_cargo, pygame.Rect(PANEL.x, 950, 124, 42))
-            self.button("menu", "Menu", 0, rect=pygame.Rect(PANEL.x + 124, 950, 128, 42))
+            cargo = game.flight_focus == "cargo" if game.flight_focus else game.show_cargo
+            self.button("cargo", "Cargo", 0, cargo, pygame.Rect(PANEL.x, 950, 124, 42))
+            self.button("menu", "Menu", 0, game.flight_focus == "menu", pygame.Rect(PANEL.x + 124, 950, 128, 42))
             if s.location == hyperspace.SPACE and not s.fuel:
                 message = "Out of fuel. Rescue encounters are not available yet."
             elif s.travel.course:
@@ -164,12 +164,7 @@ class SolView(CampaignFrame):
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
-    def destinations(self, f, selected, local=False):
-        actions = list(f.destinations)
-        if not local:
-            if f.system not in BY_NAME:
-                actions.append("leave")
-            actions.append("brake")
+    def destinations(self, actions, selected, local=False):
         bottom = 936 if local else 897
         top = bottom - ((len(actions) + 1) // 2) * 42
         for i, name in enumerate(actions):
@@ -180,11 +175,12 @@ class SolView(CampaignFrame):
 
     def flight(self, game):
         f = game.state.flight
-        selected = "brake" if f.braking else f.target or f.selected
+        selected = game.flight_focus or ("brake" if f.braking else f.target or f.selected)
         self.draw_system(game, f, selected)
-        self.text(f"{game.state.resource_units} RU", (PANEL.centerx, 646), 35, GOLD)
-        self.destinations(f, selected)
-        self.command_button("chart", "Star Map", 897)
+        title = "Paused" if game.flight_focus else f"{game.state.resource_units} RU"
+        self.text(title, (PANEL.centerx, 646), 35, GOLD)
+        self.destinations(game.navigation_options, selected)
+        self.command_button("chart", "Star Map", 897, selected == "chart")
 
     def commands(self, game):
         state = game.state
@@ -195,7 +191,8 @@ class SolView(CampaignFrame):
         self.command_button("back", "Back", 948)
         if game.page == "Local map":
             self.draw_system(game, replace(f, zoom=1, target=game.destination), game.destination)
-            self.destinations(f, game.destination, local=True)
+            self.destinations(f.destinations, game.destination, local=True)
+            self.text("Fuel   0.00", (PANEL.centerx, 646), 35, MINT)
             return
         if game.page:
             self.canvas.fill(INK, FIELD.inflate(-58, -54))
@@ -243,7 +240,7 @@ class SolView(CampaignFrame):
         foreign = star and f.system != "Sol"
         if star:
             self.stamp("graphics.truespacesun" + COLORS[star.color],
-                       32 * min(4, star.size + level) + game.frame // 2 % 32,
+                       32 * min(4, star.size + level) + rotation_index(game.frame // 2, 32),
                        FIELD.center, (38, 60, 86, 110)[level] + 18 * star.size)
         top = FIELD.centery - 350
         sx, sy = f.project(f.x, f.y)
@@ -267,19 +264,18 @@ class SolView(CampaignFrame):
                 continue
             hits.append((name, hit, size))
             self.buttons["go " + name] = hit.clip(FIELD)
-            if foreign:
-                self.stamp(f"planet.{TYPES[kind]}.small", 0, center, size)
-            elif name == "Starbase":
+            if name == "Starbase":
                 self.stamp("graphics.orbitbackground", 16, center, 52)
             else:
                 if name == "Saturn":
                     ring = pygame.Rect(0, 0, size * 1.7, size * .5)
                     ring.center = center
                     pygame.draw.ellipse(self.canvas, (185, 166, 124), ring, max(2, size // 16))
-                globe = self.art.globe(name, size, game.frame // 6 % 240)
+                body = TYPES[kind] if foreign else name
+                globe = self.art.globe(body, size, game.frame // 6 % 240)
                 self.canvas.blit(globe, globe.get_rect(center=center))
         hovered = button_at(self.buttons, self.mouse)
-        highlight = hovered[3:] if hovered and hovered.startswith("go ") else selected
+        highlight = hovered[3:] if not game.flight_focus and hovered and hovered.startswith("go ") else selected
         for name, hit, size in hits:
             if name == highlight:
                 pygame.draw.aacircle(self.canvas, GOLD, hit.center, size // 2 + 5, 2)
@@ -407,6 +403,8 @@ class SolView(CampaignFrame):
         name = game.state.flight.orbit
         self.readings(game)
         self.map(game)
+        if name != SHIELDED and name not in GIANTS:
+            self.text(f"Landing fuel   {WORLDS[name].cost / 100:.2f}", (532, 663), 36, MINT)
         if game.choosing:
             self.lander_panel(game)
             self.command_button("Launch", "Launch", 897, True)
@@ -417,8 +415,6 @@ class SolView(CampaignFrame):
             self.command_button("menu", "Menu", 894)
             self.command_button("Leave orbit", "Leave orbit", 938, True)
         else:
-            if name not in GIANTS:
-                self.text(f"Landing fuel   {WORLDS[name].cost / 100:.2f}", (532, 663), 36, MINT)
             inset(self.canvas, pygame.Rect(PANEL.x, 616, PANEL.w, 132), BLUE)
             for i, worth in enumerate(WORTH):
                 x, y = PANEL.x + 29 + 124 * (i // 4), 633 + 32 * (i % 4)

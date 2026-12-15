@@ -9,6 +9,12 @@
 - Track implementation updates in the corresponding `*_PROGRESS.md` file
   under `spec\`, or in the spec itself if there is no separate progress file.
 
+## Player-facing text
+
+- Add tips, instructions, control hints or quest reminders only when the
+  user specifically requests them. Keep action labels, costs, warnings,
+  errors and original story dialogue.
+
 ## Verification
 
 - Do not run PyInstaller, full application builds, archive creation, or packaged

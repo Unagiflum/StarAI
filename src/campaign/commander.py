@@ -22,7 +22,9 @@ PORTRAIT = pygame.Rect(FIELD.x, FIELD.y, FIELD.w, 442)
 SLIDER = pygame.Rect(FIELD.x, PORTRAIT.bottom, FIELD.w, 56)
 RESPONSES = pygame.Rect(FIELD.x, SLIDER.bottom, FIELD.w, FIELD.bottom - SLIDER.bottom)
 SCOPE = pygame.Rect(PANEL.x + 12, 764, PANEL.w - 24, 212)
+SCOPE_FRAME = SCOPE.inflate(8, 8)
 REPLY_WIDTH = FIELD.w - 88
+REPLY_HEIGHT = 31
 
 
 FIRST = ("ARE_YOU_SUPPLY_SHIP", ("no_but_well_help", "yes_this_is_supply_ship", "what_slave_planet"))
@@ -263,7 +265,7 @@ class Transmission:
         return outline, rect.move(-4, -4)
 
     def answers(self, choices):
-        images = [self.label(self.dialogue.response(key), self.player_font, REPLY_WIDTH, 31, left=True)
+        images = [self.label(self.dialogue.response(key), self.player_font, REPLY_WIDTH, REPLY_HEIGHT, left=True)
                   for key in choices]
         height = sum(image.height + 24 for image in images)
         scale = min(1, (RESPONSES.h - 16) / max(1, height))
@@ -271,7 +273,8 @@ class Transmission:
         answers = []
         for key, image in zip(choices, images):
             rect = pygame.Rect(FIELD.x + 10, y, FIELD.w - 20, int((image.height + 24) * scale))
-            answers.append((key, rect, pygame.transform.smoothscale_by(image, scale)))
+            first_line_y = y + round((12 + REPLY_HEIGHT / 2) * scale)
+            answers.append((key, rect, pygame.transform.smoothscale_by(image, scale), first_line_y))
             y += rect.h
         return answers
 
@@ -291,18 +294,19 @@ class Transmission:
         v.canvas.blit(*subtitle)
         v.canvas.fill(BLUE, RESPONSES)
         if playing:
-            for i, (key, text) in enumerate((("prev", "Previous"), ("next", "Next"), ("skip", "Skip"))):
-                v.command_button(key, text, 616 + 44 * i)
+            controls = (("prev", "Previous"), ("next", "Next"), ("skip", "Skip"))
         else:
-            for i, (key, rect, answer) in enumerate(answers):
+            controls = (("replay", "Replay"), ("history", "History"))
+            for i, (key, rect, answer, first_line_y) in enumerate(answers):
                 active = i == self.selection
                 v.buttons[key] = rect
                 button_face(v.canvas, rect, active, rect.collidepoint(v.mouse))
                 color = WHITE if active else CYAN
-                pygame.draw.circle(v.canvas, color, (rect.x + 22, rect.centery), 5)
+                pygame.draw.circle(v.canvas, color, (rect.x + 22, first_line_y), 5)
                 v.canvas.blit(tinted(answer, color), answer.get_rect(midleft=(rect.x + 43, rect.centery)))
-            v.command_button("replay", "Replay", 660)
-            v.command_button("history", "History", 704)
+        for i, (key, text) in enumerate(controls):
+            y = SCOPE_FRAME.top - 12 - 44 * (len(controls) - i)
+            v.button(key, text, y, rect=pygame.Rect(SCOPE_FRAME.x, y, SCOPE_FRAME.w, 44))
         self.present()
 
     def hit(self, event):

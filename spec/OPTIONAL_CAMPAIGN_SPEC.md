@@ -288,8 +288,9 @@ source and the checkout's UQM code as the gameplay reference.
   on either side. Place escorts, including the starting Cruiser, inside
   the grid, with room for 12 escorts, six per side. Keep the grid clear
   of the crew label. Show one fill gauge per installed storage bay under
-  the crew count, alongside a numeric cargo readout. Reserve the lower
-  right for the current view.
+  the crew count. Use only the gauges for minerals on the HUD. Keep
+  numeric totals in Cargo and align the date frame with the ship grid.
+  Reserve the lower right for the current view.
 - **Readability and interaction.** Retain UQM's palette and visual
   hierarchy. Brighten dark blue text and adjust any other hard-to-read
   colours, including selected and unselected states. Give clickable text
@@ -298,31 +299,42 @@ source and the checkout's UQM code as the gameplay reference.
   welcome when they serve a clear purpose and fit the other screens.
 - **Remove control hints throughout the campaign.** Repeated instructions
   crowd the interface during ordinary play. Remove persistent key guides,
-  mouse instructions and shortcut reminders. Keep action labels, costs,
-  gameplay information, warnings, errors and story clues.
+  mouse instructions, shortcut reminders and quest prompts. Add tips and
+  instructions only by explicit request. Keep action labels, costs,
+  gameplay information, warnings, errors and original story dialogue.
 
 #### Views
 
 - **`UQM Navigation.png`.** Keep the starfield and orbital view clear.
   Put the compact command menu in the lower right. Preserve local and
   interstellar course selection, manual flight and visible travel costs.
+  In local flight and HyperSpace, Down pauses on the current selection. While paused,
+  the arrows cycle through the navigation options, including Leave where
+  available and Brake. Action 1 (A1) confirms. Action 2 (A2) leaves
+  selection without changing the current course. Enter and Esc are
+  secondary keys for A1 and A2. Retain direct clicks during flight.
+  This supersedes the earlier Down-to-cycle control.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
   commands in the lower right. Prefer the reference's legible text
   controls over StarAI's indistinct added scan icons. Revisit icons only
   if they clearly distinguish actions and fit the shared design. Preserve
-  the scan results and contact symbols on the surface map.
+  the scan results and contact symbols on the surface map. Keep landing
+  fuel visible during site selection without a touchdown tip.
 - **`UQM Convo.png`.** Use the portrait and captions above the playback
   strip, the blue response area below and the lower-right speech display.
-  Ignore the image corruption across the portrait in this capture.
+  Align bullets with each reply's first line and the playback buttons
+  with the width of the speech display. Ignore the image corruption
+  across the portrait in this capture.
 - **Rotation.** Earth and the Moon appeared to spin backwards in StarAI.
   Compare surface feature movement with UQM in navigation and survey,
   check the other rotating bodies and correct confirmed StarAI reversals.
   Surface features on both Earth and the Moon should move left to right,
-  as observed by the player in HD scan mode. Respect body-specific
-  rotation and discuss any suspected original UQM bug before changing
-  its behaviour.
+  as observed by the player in HD scan mode. Apply that same direction
+  of rotation about each body's own axis to all campaign planets, moons
+  and stars, including outside Sol. Keep their individual tilts. Discuss
+  any suspected original UQM bug before changing its behaviour.
 
 #### New Game and playback
 
@@ -1090,7 +1102,7 @@ mineral key beside the scan commands.
 **Flagship.** Followed `SUPPORT_SHIP_PTS` and `DrawStorageBays` in
 `sis.h` and `sis.c`. The 12 escort positions fill from the centre out.
 Each installed bay displays 500 units in four steps, filling from the
-bottom. The exact load and total capacity remain visible below the date.
+bottom. The initial revision also displayed totals below the date.
 Checked the starting Cruiser, a full roster and three bays at 750/1500
 with one full, one half full and one empty. The crew lettering stays
 inside the hull artwork's black area.
@@ -1104,7 +1116,7 @@ decoded voice at the caption's sample boundary, including when moving
 between recordings in a transmission. Releasing the arrow stops only
 the repeats. Replay and history remain available at response menus.
 
-**Rotation.** Compared the projection and texture offsets with
+**Initial rotation check.** Compared the projection and texture offsets with
 `CreateSphereTiltMap`, `RenderPlanetSphere`, `pl_stuff.c` and
 `gensol.c`. Visible features move opposite to the sampling offset.
 Corrected StarAI's projection and used UQM's axial tilt parity for the
@@ -1141,8 +1153,51 @@ focus, click targets, wrapping, lander, starbase and chart frames too.
 differ from the MegaMod captures. StarAI keeps brighter labels, bordered
 mouse actions and the checkout's scan order. Lighting, rotation speed,
 radar, transitions and portrait animation are approximate. Systems
-outside Sol still use static planet stamps. Text wraps differ by pack.
+outside Sol initially used static planet stamps. Text wraps differ by pack.
 Stepping the intro advances visuals while the module music continues.
 Recorded voices are unchanged for custom names. Check physical display
 readability, key feel and audible sync on actual hardware. No live
 training, distribution or packaging work was performed.
+
+### 2026-12-15. Follow-up playtest
+
+**Navigation.** Previously Down cycled only through celestial bodies,
+so Leave and Brake were unreachable in that cycle. Down now pauses
+flight and the calendar. Up or Left moves back and Down or Right moves
+forward through the visible controls. A1 confirms and A2 resumes the
+previous course unchanged. Enter and Esc are secondary. Leave is an
+explicit action for exiting a planet's local system. The selection is
+temporary and does not change save data. Direct mouse selection and
+manual steering remain available. HyperSpace uses the same pause
+behaviour for Star Map, Stop, Cargo and Menu.
+
+**Presentation.** Aligned the ship grid and date borders. The storage
+gauges are the only mineral indicators on the HUD. Cargo retains exact
+totals. Kept landing fuel visible through site selection and removed
+the drift tip and flight quest prompts. Recorded the player's preference
+against unsolicited tips and instructions in `AGENTS.md`. Aligned reply
+bullets with the first line, even for compressed lists, and matched the
+playback controls to the outer edges of the oscilloscope.
+
+**Rotation.** The HD playtest called for the same correction throughout
+the campaign. Replaced the initial tilt-parity rule and Moon exception
+with one direction of rotation about each world's own axis. A tilt past
+90° can still produce leftward motion on screen. The navigation and
+HyperSpace suns step backwards within their own 32-frame sequences.
+The 59 planet types outside Sol each have a single HD portrait. Their
+rotating globes use mirrored terrain for the unseen hemisphere, with
+the red gas giant's rings held stationary. This is an approximation
+until those worlds have full terrain maps. No change to orbital motion,
+the UQM checkout or the supplied assets.
+
+**Verification.** 181 focused source tests passed, including 86 campaign
+tests. Inspected renders at 800×500 with 2× and 1536×960 with 4× using
+isolated profiles and dummy SDL drivers. Checked the shared panel,
+wrapped replies, playback controls, landing screen and paused navigation.
+At both scales, flew to Jupiter by mouse, paused and cycled through all
+options without moving, resumed the course, visited Europa, selected
+Leave with A1 and launched on Mercury for 0.74 fuel. Checked A2 with
+an active HyperSpace course. Verified changing and repeating frames
+for all 16 Sol bodies and 59 other planet types in each pack, plus the
+frame ranges of 30 system and 18 HyperSpace sun sequences. Physical
+display and input feel remain for playtesting.

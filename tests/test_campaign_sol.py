@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 from datetime import date
-from math import hypot
+from math import cos, hypot, radians, sin
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -13,7 +13,7 @@ from src import const
 from src.campaign import commander, frame, lander, navigation, sol, state
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
-from src.campaign.planet_art import Art
+from src.campaign.planet_art import Art, rotation_index
 from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point
 from src.persistence import atomic_write_json, read_json
 
@@ -143,18 +143,23 @@ class FlightTests(Isolated):
             self.assertGreater(mask.count(), 0)
             return mask.centroid()
 
-        for body, size in (("Moon", 36), ("Earth", 146), ("Moon", 324), ("Earth", 324),
-                           ("Mars", 84), ("Venus", 84)):
+        portrait = pygame.Surface((75, 75))
+        pygame.draw.circle(portrait, "white", (37, 37), 4)
+        art.image = Mock(return_value=portrait)
+        cases = [(name, 84) for name in sol.WORLDS]
+        cases.extend([("Earth", 146), ("Moon", 36), ("Earth", 324), ("Moon", 324), ("water", 50)])
+        for body, size in cases:
             with self.subTest(body=body, size=size):
                 x, y = feature(body, size, 0)
                 xx, yy = feature(body, size, 9)
-                if body in ("Earth", "Moon"):
-                    self.assertGreater(xx, x)
-                else:
-                    self.assertLess(xx, x)
-                if body == "Earth":
-                    self.assertLess(yy, y)
+                # Measure motion along the equator. High tilts can make
+                # the same rotation look vertical or even leftward.
+                tilt = radians(sol.WORLDS[body].tilt) if body in sol.WORLDS else 0
+                self.assertGreater((xx - x) * cos(tilt) - (yy - y) * sin(tilt), 0)
                 self.assertEqual(feature(body, size, 240), (x, y))
+
+    def test_sun_sequences_reverse_within_each_size_and_colour(self):
+        self.assertEqual([rotation_index(i, 32) for i in range(34)], [0, *range(31, -1, -1), 31])
 
     def test_original_chart_and_64_headings(self):
         f = self.game.flight
@@ -299,17 +304,18 @@ class FrameTests(Isolated):
         panel = pygame.Surface(frame.STATUS.size)
         frame.storage_bays(panel, 1500, 501)
         # Full, one quarter, empty. A single unit must be visible.
-        full = panel.get_at((113, 514))
-        empty = panel.get_at((139, 514))
+        top = frame.SHIP_GRID.bottom - 22
+        full = panel.get_at((113, top))
+        empty = panel.get_at((139, top))
         self.assertGreater(full.r, empty.r)
         self.assertGreater(empty.r, 0)
-        self.assertEqual(panel.get_at((126, 525)), empty)
-        self.assertEqual(panel.get_at((126, 526)), full)
+        self.assertEqual(panel.get_at((126, top + 11)), empty)
+        self.assertEqual(panel.get_at((126, top + 12)), full)
         panel.fill("black")
         frame.storage_bays(panel, 500, 250)
-        self.assertEqual(panel.get_at((126, 521)), empty)
-        self.assertEqual(panel.get_at((126, 522)), full)
-        self.assertEqual(panel.get_at((113, 522)), pygame.Color("black"))
+        self.assertEqual(panel.get_at((126, top + 7)), empty)
+        self.assertEqual(panel.get_at((126, top + 8)), full)
+        self.assertEqual(panel.get_at((113, top + 8)), pygame.Color("black"))
 
     def test_escorts_fit_the_grid_and_buttons_keep_clear_at_both_scales(self):
         self.game.escorts = [{"ship": "Earthling", "crew": 1}] * 12
@@ -325,10 +331,15 @@ class FrameTests(Isolated):
                 return icon
 
             view.art.image = picture
-            with patch.object(frame, "label"), patch.object(pygame.mouse, "get_pos", return_value=(0, 0)):
+            with patch.object(frame, "label") as label, patch.object(pygame.mouse, "get_pos", return_value=(0, 0)):
                 view.begin(self.game)
                 view.command_button("menu", "Menu", frame.PANEL.y, True)
                 view.present()
+            self.assertFalse(any(c.args[1].startswith("Minerals") for c in label.call_args_list))
+            for x in (0, 2, frame.STATUS.width - 2):
+                border = view.status.get_at((x, frame.DATE.centery))
+                self.assertNotEqual(border, pygame.Color("black"))
+                self.assertEqual(view.status.get_at((x, frame.SHIP_GRID.bottom - 5)), border)
             marks = pygame.mask.from_threshold(view.status, "white", (1, 1, 1, 1)).get_bounding_rects()
             self.assertEqual(len(marks), 12)
             for rect in marks:
@@ -345,6 +356,66 @@ class FrameTests(Isolated):
 
 
 class SurveyTests(Isolated):
+    def test_navigation_pauses_and_all_jupiter_options_are_reachable(self):
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={
+                "Player 1: Action 1": pygame.K_v, "Player 1: Action 2": pygame.K_b}):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        f = self.game.flight
+        f.arrive("Jupiter")
+        f.target, f.vy = "Io", -2
+        def press(key):
+            game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+
+        press(pygame.K_UP)
+        press(pygame.K_DOWN)
+        self.assertFalse(game.held)
+        expected = (*sol.MOONS["Jupiter"], "Jupiter", "leave", "brake", "chart", "cargo", "menu")
+        for option in expected:
+            self.assertEqual(game.flight_focus, option)
+            press(pygame.K_RIGHT)
+            game.tick()
+        self.assertEqual(game.flight_focus, "Io")
+        press(pygame.K_LEFT)
+        self.assertEqual(game.flight_focus, "menu")
+        press(pygame.K_b)
+        self.assertIsNone(game.flight_focus)
+        self.assertIsNone(game.menu)
+        self.assertEqual((self.game.ticks, f.target, f.selected, f.vy, f.heading), (0, "Io", "Io", -2, 0))
+        press(pygame.K_DOWN)
+        press(pygame.K_UP)
+        press(pygame.K_ESCAPE)
+        self.assertEqual(f.target, "Io")
+        press(pygame.K_DOWN)
+        for _ in range(6):
+            press(pygame.K_DOWN)
+        press(pygame.K_RETURN)
+        self.assertTrue(f.braking)
+        self.assertIsNone(f.target)
+        press(pygame.K_DOWN)
+        press(pygame.K_LEFT)
+        press(pygame.K_v)
+        self.assertEqual((f.system, f.selected), ("Sol", "Jupiter"))
+        self.assertIsNone(game.flight_focus)
+        self.assertNotIn("leave", game.navigation_options)
+        game.tick()
+        self.assertEqual(self.game.ticks, 1)
+
+    def test_flight_has_no_quest_prompts_and_site_retains_landing_cost(self):
+        with patch("src.campaign.adventure.SolView"):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        self.assertEqual(game.message, "")
+        self.game.starbase_visited = True
+        for amount in (0, 13):
+            self.game.cargo[6] = amount
+            game.resume()
+            self.assertEqual(game.message, "")
+        self.game.flight.arrive("Mercury")
+        game.choose_site()
+        self.assertTrue(game.choosing)
+        self.assertEqual(game.message, "")
+        SolView.survey(game.view, game)
+        self.assertEqual([c.args[0] for c in game.view.text.call_args_list], ["Landing fuel   0.74"])
+
     def test_map_filters_previous_discoveries_and_auto_restores_all(self):
         self.game.flight.arrive("Earth")
         self.game.flight.arrive("Moon")
@@ -611,10 +682,12 @@ class OpeningTests(Isolated):
                                           pos=(MAP.x + 4*x, MAP.y + 4*y)))
 
         def fly(target):
-            for _ in s.flight.destinations:
-                if s.flight.selected == target:
+            key(pygame.K_DOWN)
+            for _ in range(len(game.navigation_options) + 3):
+                if game.flight_focus == target:
                     break
                 key(pygame.K_DOWN)
+            self.assertEqual(game.flight_focus, target)
             key(pygame.K_RETURN)
             for _ in range(600):
                 event = game.tick()

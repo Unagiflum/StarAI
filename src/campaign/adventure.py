@@ -12,7 +12,7 @@ from . import commander, encounters, hyperspace, lander, navigation
 from .content import ContentError
 from .controls import campaign_keys
 from .media import campaign_music
-from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORLD_TYPES
+from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
 from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
 from .starmap import Chart, STEPS
 from .stars import BY_NAME
@@ -34,6 +34,7 @@ class Adventure:
         self.view = SolView(content, screen)
         self.keys = campaign_keys()
         self.show_cargo = False
+        self.flight_focus = None
         self.menu = self.page = None
         self.chart = None
         self.active_scan = None
@@ -52,27 +53,12 @@ class Adventure:
     def resume(self):
         s = self.state
         self.held.clear()
-        if s.stage or s.location == hyperspace.SPACE:
-            self.message = ""
-        elif s.location != "Sol":
-            self.message = "Surveys outside Sol are not available yet."
-        elif s.flight.orbit:
-            self.message = ""
-            if s.flight.orbit == SHIELDED:
-                self.message = "Earth is enclosed in a slave shield."
-            elif s.flight.orbit in GIANTS:
-                self.message = "Gas giant. No solid surface for a landing."
-        elif s.established:
-            self.message = f"Starbase operational. {s.resource_units} RU. Approach Starbase for services."
-        elif s.radioactives_provided:
-            self.message = ("Report to Hayes at Starbase." if s.moonbase_destroyed
-                            else "Investigate the Moon near Earth.")
-        elif s.cargo[6]:
-            self.message = "Radioactives aboard. Approach Starbase near Earth."
-        elif s.starbase_visited:
-            self.message = "Hayes needs radioactives. Survey Mercury for uranium."
-        else:
-            self.message = "Approach Earth and rendezvous with Starbase."
+        self.flight_focus = None
+        self.message = ""
+        if s.flight.orbit == SHIELDED:
+            self.message = "Earth is enclosed in a slave shield."
+        elif s.flight.orbit in GIANTS:
+            self.message = "Gas giant. No solid surface for a landing."
         if s.flight.system == "Earth" and not s.probe_delivered and not s.flight.probe:
             s.flight.probe = list(navigation.CENTER)
 
@@ -106,16 +92,14 @@ class Adventure:
         if mask & lander.MINERAL:
             nodes = list(lander.remaining(self.state, name))
             results.append(f"{len(nodes)} deposits")
-            if any(node.category == 6 for _, node in nodes):
-                results.append("Radioactives in gold")
         if mask & lander.ENERGY:
             if ((name == "Moon" and not self.state.moonbase_destroyed)
                     or (name == "Pluto" and not self.state.pluto_found)):
-                results.append("Energy signal in white")
+                results.append("Energy signal")
             else:
                 results.append("No energy")
         if mask & lander.BIOLOGICAL:
-            results.append("10 moving objects in green" if name == "Moon" else "No life")
+            results.append("10 moving objects" if name == "Moon" else "No life")
         self.message = "    /    ".join(results)
         if action == "Auto scan":
             self.focus = self.actions().index("Dispatch lander")
@@ -128,8 +112,7 @@ class Adventure:
             return
         self.choosing = True
         self.focus = 0
-        cost = WORLDS[self.state.flight.orbit].cost
-        self.message = f"Launch costs {cost / 100:.2f} fuel. Touchdown may drift from the selected site."
+        self.message = ""
 
     def orbit_action(self, action):
         f = self.state.flight
@@ -160,6 +143,24 @@ class Adventure:
     @property
     def commands(self):
         return COMMANDS if self.state.flight.orbit else COMMANDS[1:]
+
+    @property
+    def navigation_options(self):
+        f = self.state.flight
+        return f.destinations + (("leave", "brake") if f.system not in BY_NAME else ("brake",))
+
+    def focus_navigation(self, step=0):
+        self.held.clear()
+        f = self.state.flight
+        if self.state.location == hyperspace.SPACE:
+            initial = "brake" if self.state.travel.course else "chart"
+            options = ("chart", "brake")
+        else:
+            initial = "brake" if f.braking else f.target or f.selected
+            options = self.navigation_options + ("chart",)
+        options += ("cargo", "menu")
+        index = options.index(self.flight_focus or initial)
+        self.flight_focus = options[(index + step) % len(options)]
 
     def open_menu(self):
         self.held.clear()
@@ -350,6 +351,20 @@ class Adventure:
             return self.chart_input(event, key, command, action, select, back, wheel)
         if self.menu:
             return self.menu_input(action, step if wheel or command in menu_keys.DIRECTIONS else 0, select, back)
+        # Browsing never changes the active course or the saved destination.
+        if self.flight_focus is not None:
+            if back:
+                self.flight_focus = None
+                return
+            if wheel or command in menu_keys.DIRECTIONS:
+                return self.focus_navigation(step)
+            if select:
+                action, select = self.flight_focus, False
+            elif not action:
+                return
+            self.flight_focus = None
+        elif not f.orbit and not self.state.stage and (command == menu_keys.DOWN or wheel):
+            return self.focus_navigation(step if wheel else 0)
         if back or action == "menu" or (select and self.state.location == hyperspace.SPACE):
             self.open_menu()
             return
@@ -401,9 +416,6 @@ class Adventure:
             self.state.travel.course = None
             f.braking = False
             f.selected = f.target = action.removeprefix("go ") if action else f.selected
-        elif command == menu_keys.DOWN or wheel:
-            f.selected = f.destinations[(f.destinations.index(f.selected) + step) % len(f.destinations)]
-            f.target = None
         elif command in menu_keys.DIRECTIONS:
             self.held.add(key)
 
@@ -413,6 +425,8 @@ class Adventure:
         self.site = (self.site[0] + dx) % WIDTH, min(HEIGHT - 1, max(0, self.site[1] + dy))
 
     def tick(self):
+        if self.flight_focus is not None:
+            return
         self.frame += 1
         if self.menu:
             if self.page == "Star Map":
@@ -519,7 +533,7 @@ class Adventure:
             if s.stage == "lost":
                 from .panel import choose
                 choose(self, "Flagship destroyed", ["Campaign menu"],
-                       (f"Captain {s.captain_name} was lost.", "Load a saved campaign to try again."))
+                       (f"Captain {s.captain_name} was lost.",))
                 return True
         elif stage in ("ready", "docked"):
             from .starbase import visit

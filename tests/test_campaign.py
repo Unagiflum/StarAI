@@ -269,6 +269,24 @@ class CommanderTests(unittest.TestCase):
         self.assertFalse(tx.skip_to_choices)
         self.assertEqual(tx.portrait.draw.call_count, 2)
 
+    def test_reply_bullets_follow_first_line_and_controls_match_scope(self):
+        tx = self.transmission([])
+        tx.selection = 0
+        tx.label = Mock(return_value=pygame.Surface((400, 3 * (commander.REPLY_HEIGHT + 4))))
+        subtitle = (pygame.Surface((1, 1)), (0, 0))
+        for count in (1, 5):  # Include the compressed layout for long lists.
+            answers = tx.answers(tuple(range(count)))
+            tx.draw(tx.start, None, subtitle, answers)
+            for key, rect, image, _ in answers:
+                y = rect.centery - image.height // 2 + image.height // 6
+                color = commander.WHITE if key == 0 else commander.CYAN
+                self.assertEqual(tx.view.canvas.get_at((rect.x + 22, y))[:3], color)
+                self.assertNotEqual(tx.view.canvas.get_at((rect.x + 22, rect.centery))[:3], color)
+        tx.draw(tx.start, Mock(), subtitle, [])
+        for key in ("prev", "next", "skip", "replay", "history"):
+            rect = tx.view.buttons[key]
+            self.assertEqual((rect.left, rect.right), (commander.SCOPE.left - 4, commander.SCOPE.right + 4))
+
     def test_history_and_replay_preserve_wrapped_selection(self):
         def key(code):
             return [pygame.event.Event(pygame.KEYDOWN, key=code)]

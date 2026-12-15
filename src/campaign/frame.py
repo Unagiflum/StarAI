@@ -24,6 +24,8 @@ LILAC = (231, 152, 255)
 GREY = (80, 80, 84)
 STATUS = pygame.Rect(1082, 8, 252, 592)
 PANEL = pygame.Rect(1082, 610, 252, 382)
+SHIP_GRID = pygame.Rect(4, 4, STATUS.w - 8, 540)
+DATE = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 36)
 MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion bolt gun": 12}
 
 
@@ -36,7 +38,7 @@ def storage_bays(panel, capacity, load):
     count = capacity // STORAGE_BAY_CAPACITY
     left = (panel.width - count * 13 + 4) // 2
     for i in range(count):
-        rect = pygame.Rect(left + 13 * i, 514, 9, 16)
+        rect = pygame.Rect(left + 13 * i, SHIP_GRID.bottom - 22, 9, 16)
         panel.fill((72, 78, 90), rect)
         used = min(STORAGE_BAY_CAPACITY, max(0, load - i * STORAGE_BAY_CAPACITY))
         quarters = (4 * used + STORAGE_BAY_CAPACITY - 1) // STORAGE_BAY_CAPACITY
@@ -155,8 +157,13 @@ class CampaignFrame:
         # horizontal grid lines above CREW and below FUEL intact.
         hull.fill("black", (64, 100, 64, 28))
         hull.fill("black", (65, 357, 61, 19))
+        # The grid, bay lights and date share the same bevel. Keep the
+        # black behind the lights inside the grid's vertical borders.
         panel = pygame.Surface(STATUS.size)
-        panel.blit(pygame.transform.smoothscale(hull, (252, 518)), (0, 0))
+        inset(panel, SHIP_GRID, "black")
+        inset(panel, DATE, (0, 51, 13))
+        grid = pygame.transform.smoothscale(hull, (STATUS.w, 518))
+        panel.blit(grid, SHIP_GRID, SHIP_GRID)
         for i, escort in enumerate(state.escorts):
             row = ESCORT_ROWS[i // 2]
             icon = self.art.image("ship." + escort["ship"].lower() + ".icons").copy()
@@ -164,10 +171,8 @@ class CampaignFrame:
             icon.fill((76, 84, 100), special_flags=pygame.BLEND_RGB_ADD)
             icon = pygame.transform.smoothscale_by(icon, 42 / max(icon.size))
             panel.blit(icon, icon.get_rect(center=(216 if i % 2 else 36, 187 + row * 54)))
-        panel.fill(BLUE, (4, 4, 244, 68))
+        panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))
         storage_bays(panel, state.equipment.storage, sum(state.cargo))
-        panel.fill((0, 51, 13), (2, 532, 248, 30))
-        panel.fill(BLUE, (2, 564, 248, 28))
         count = min(10, state.landers)
         for i in range(count):
             self.fit_stamp(panel, key, 1, (126 + (2 * i - count + 1) * 10, 121), 18)
@@ -176,9 +181,8 @@ class CampaignFrame:
                 ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
                 (state.flagship_name, 94, (255, 160, 55), 44),
                 (f"FUEL  {state.fuel / 100:g}", 156, (255, 97, 80), 38),
-                ("CREW", 479, (91, 244, 110), 34), (str(state.crew), 501, (91, 244, 110), 37),
-                (day.strftime("%b %d %Y").upper(), 547, (113, 255, 126), 37),
-                (f"Minerals  {sum(state.cargo)} / {state.equipment.storage}", 578, CYAN, 33)):
+                ("CREW", 480, (91, 244, 110), 34), (str(state.crew), 505, (91, 244, 110), 37),
+                (day.strftime("%b %d %Y").upper(), DATE.centery, (113, 255, 126), 39)):
             label(panel, text, (126, y), size, color, 232 if y != 156 else 136)
         return panel
 
