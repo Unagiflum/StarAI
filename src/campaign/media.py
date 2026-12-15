@@ -35,7 +35,7 @@ def load_png(content, path):
         raise ContentError(f"Invalid UQM HD image {path}") from exc
 
 
-def text_mask(content, font, text, glyphs):
+def text_mask(content, font, text, glyphs, *, line_spacing=2):
     """Compose the supplied alpha glyphs at native resolution, centred line by line."""
     if not text.strip():
         raise ContentError("Empty UQM HD caption.")
@@ -53,7 +53,7 @@ def text_mask(content, font, text, glyphs):
                 glyphs[path] = glyph
             row.append(glyphs[path])
         lines.append(row)
-    leading = max(g.get_height() for row in lines for g in row) + 2
+    leading = max(g.get_height() for row in lines for g in row) + line_spacing
     widths = [sum(g.get_width() + 1 for g in row) for row in lines]
     mask = pygame.Surface((max(widths), leading * len(lines)), pygame.SRCALPHA)
     for i, row in enumerate(lines):

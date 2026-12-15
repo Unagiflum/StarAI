@@ -236,6 +236,63 @@ class IntroTests(unittest.TestCase):
         self.assertAlmostEqual(cues[-1].end, 800 + 2 * intro.TEXT_MS + 100 + 350)
         self.assertEqual(cues[-1].effect, "black")
 
+    def test_league_card_and_its_delay_are_omitted_before_music(self):
+        script = SCRIPT.replace("MUSIC base/intro.mod", """FTB 2000
+#(pause)
+WAIT 500
+#(music)
+MUSIC base/intro.mod""").replace("WAIT 300", """DRAW 1
+#(fade in)
+FTC 200""")
+        self.content.text.side_effect = [
+            script, "title-001.png -1 -1 0 0\ntitle-002.png -1 -1 0 0",
+        ]
+        cues, music = intro.timeline(self.content)
+        self.assertEqual(music, (0, b"music"))
+        self.assertEqual((cues[0].start, cues[0].effect), (0, "FTC"))
+        self.assertEqual({cue.image for cue in cues}, {"addons/hires4x/title-002.png"})
+        credit = next(c for c in cues if c.effect == "TFI")
+        self.assertEqual((credit.start, credit.caption.text), (500, "A\nB"))
+
+    def test_black_persists_through_wait_and_music_sync_until_fade_in(self):
+        script = SCRIPT.replace("WAIT 300", """FTB 100
+#(wait after the first title)
+WAIT 200""").replace("SYNC 500", """SYNC 500
+#(next title)
+DRAW 0
+#(fade in)
+FTC 100""")
+        self.content.text.side_effect = [script, "first.png -1 -1 0 0"]
+        cues, (music_at, _) = intro.timeline(self.content)
+        self.assertEqual(music_at, 300)
+        # The fade ends at 400 ms. The extra 100 ms, WAIT and SYNC all stay black.
+        holds = [cue for cue in cues if 400 <= cue.start < 800]
+        self.assertEqual([cue.effect for cue in holds], ["black"] * 3)
+        self.assertEqual(next(cue.effect for cue in cues if cue.start == 800), "FTC")
+
+    def test_caption_rows_have_clear_space_and_rounded_outlines(self):
+        screen = pygame.Surface((240, 160))
+        slides = intro.Slides(self.content, screen)
+        cue = next(c for c in intro.timeline(self.content)[0] if c.effect == "TFI")
+        glyph = pygame.Surface((24, 34), pygame.SRCALPHA)
+        glyph.fill("white")
+        image = Mock()
+        image.get_rect.return_value = screen.get_rect()
+        image.get_width.return_value = screen.get_width()
+        image.convert.return_value = screen
+        with (
+            patch.object(intro, "load_png", return_value=image),
+            patch("src.campaign.media.load_png", return_value=glyph),
+        ):
+            slides.draw(cue, cue.end)
+        rows = pygame.mask.from_surface(slides.outline).get_bounding_rects()
+        self.assertEqual(len(rows), 2)
+        top, bottom = sorted(rows, key=lambda rect: rect.top)
+        self.assertGreater(bottom.top - top.bottom, 0)
+        # The rounded border covers diagonals without filling the square corner.
+        self.assertEqual(slides.outline.get_at((top.left + 1, top.top + 1)).a, 255)
+        self.assertEqual(slides.outline.get_at(top.topleft).a, 0)
+
     def test_image_fits_without_stretching(self):
         screen = pygame.Surface((800, 600))
         slides = intro.Slides(self.content, screen)

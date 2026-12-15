@@ -77,8 +77,10 @@ saved campaign. The implementation order and verification criteria follow.
 3. **Add Campaign to the main menu.** Offer New Game, Load Game, Settings
    and Back with keyboard and mouse controls. Explain missing content or
    unavailable saves and keep the existing menus usable.
-4. **Play the HD introduction on New Game.** Follow the supplied PC script,
-   including its music synchronization, subtitles, fades and transitions.
+4. **Play the HD introduction on New Game.** Start with the UQM title,
+   omitting the Interstellar Frungy League splash and its delay. Keep the
+   PC script's creator credits, music synchronization, subtitles, fades
+   and transitions.
    Preserve the artwork's aspect ratio. Support skipping by keyboard and
    mouse. Finishing and skipping must both stop the introduction audio and
    reach the same initial campaign state exactly once.
@@ -534,10 +536,45 @@ Settings record pilot and deployment choices for future encounters.
   persistence. No builds, packaged tests, simulator sweeps or training
   runs. HD files remained external and read-only.
 
+### 2026-12-15. Isolated campaign launcher
+
+For manual play alongside training, `runCampaign.cmd` calls `runGPU.cmd`
+with CUDA hidden and a separate profile at `%TEMP%\StarAI-Campaign`.
+It reuses that profile across launches until the temporary folder is
+cleared. The environment overrides end when the launcher returns.
+Development tests still use fresh temporary directories.
+
+### 2026-12-15. Intro fades and captions
+
+Fixed two StarAI rendering issues. A fade to black now persists across
+WAIT and SYNC until fade-in. Previously the League card reappeared for
+500 ms and the UQM title for 900 ms. Intro captions now leave space
+for both rows' outlines and use a cached circular expansion of the glyph
+alpha to cover corners. Commander text keeps its own spacing.
+
+All 16 campaign tests passed. Rendered all 32 captions with 2× and
+4× packs at 1536×960 and 1280×960. All 28 line gaps per run were
+clear. Compared the “Who vanished” slide with the supplied screenshots.
+The reference shows MegaMod 0.8.2. StarAI retains HD BETA's artwork,
+typeface and music synchronization. A real-time 4× source run with
+isolated data and dummy SDL drivers verified both black intervals and
+audio cleanup on skipping at the first story caption.
+
+### 2026-12-15. Start at the UQM title
+
+Omitted the League / Team 6014 studio card from StarAI's opening to
+avoid implying that the team produced StarAI. New Game starts the UQM
+title fade and music together, 6.3 seconds earlier. Both HD packs retain
+all 153 cues from the music start, including the creator credits and
+all 32 captions, with unchanged relative timing. All 17 campaign tests
+passed. An isolated real-time 4× source check reached the first story
+caption and verified the black interval and audio cleanup on skip.
+
 **Next session** — Start [phase 7](#first-playable-sequence) with
 in-system movement in Sol and approach to Earth. Persist position and
-clock advancement, dispatch due events once, and connect the encounter
-to Contact Starbase. Then implement exploration, landers, radioactives
+clock advancement, dispatch due events once, and replace the temporary
+Contact Starbase shortcut with the encounter at Earth's starbase.
+Then implement exploration, landers, radioactives
 and Moon progress. Expand Hayes's response conditions as fuel, landers,
 cargo and quest flags change. Flagship equipment, deployment, combat
 and post-battle consequences remain ahead. Discuss any confirmed

@@ -44,6 +44,7 @@ def timeline(content):
     frames = []
     font = image = caption = music = None
     now = anchor = 0
+    black = False
     placement = "B"
     colors = {}
     scale = content.scale
@@ -51,6 +52,9 @@ def timeline(content):
     def hold(duration, effect=""):
         nonlocal now
         if duration > 0:
+            # A fade to black persists across WAIT and SYNC until the next fade-in.
+            if black and not effect:
+                effect = "black"
             cues.append(Cue(now, now + duration, image, caption, effect))
             now += duration
 
@@ -62,7 +66,7 @@ def timeline(content):
         arg = arg.strip()
         try:
             if op in ("DIMS", "CLS") or (op == "TE" and arg == "TRACED"):
-                # The actual HD PNG dimensions include a taller first title.
+                # Fit each HD image using its native dimensions.
                 continue
             if op == f"FONT{scale}X":
                 index, path = arg.split()
@@ -81,6 +85,12 @@ def timeline(content):
                 image = frames[int(arg)]
                 caption = None
             elif op == "MUSIC":
+                # In both HD BETA packs the pre-music card is the League logo.
+                # Keep the script's font and colour setup, but start at the UQM title.
+                if image and PurePosixPath(image).name == "title-001.png":
+                    cues.clear()
+                    now = anchor = 0
+                    image = None
                 music = (now, content.read(arg))
             elif op == "RESYNC":
                 anchor = now
@@ -90,7 +100,8 @@ def timeline(content):
                 hold(int(arg))
             elif op in ("FTC", "FTB"):
                 hold(int(arg), op)
-                hold(100, "black" if op == "FTB" else "")
+                black = op == "FTB"
+                hold(100)
             elif op in ("TC", "TBC", "TFC"):
                 colors[op] = pygame.Color("#" + arg)
             elif op == "TVA":
@@ -108,6 +119,16 @@ def timeline(content):
     if not music or not image or not any(c.caption for c in cues):
         raise ContentError("Incomplete HD introduction script.")
     return cues, music
+
+
+def outline_mask(mask, radius):
+    """Expand the glyph alpha by a filled disk, including diagonal neighbours."""
+    result = pygame.Surface(mask.get_rect().inflate(2 * radius, 2 * radius).size, pygame.SRCALPHA)
+    for y in range(-radius, radius + 1):
+        for x in range(-radius, radius + 1):
+            if x * x + y * y <= (radius + 0.5) ** 2:
+                result.blit(mask, (radius + x, radius + y), special_flags=pygame.BLEND_RGBA_MAX)
+    return result
 
 
 class Slides:
@@ -133,8 +154,13 @@ class Slides:
         self.screen.blit(self.slide, self.rect)
         if cue.caption:
             if self.caption != cue.caption:
-                mask = text_mask(self.content, cue.caption.font, cue.caption.text, self.glyphs)
+                # Leave room for both rows' outlines and a clear gap between them.
+                mask = text_mask(
+                    self.content, cue.caption.font, cue.caption.text, self.glyphs,
+                    line_spacing=6 * self.content.scale,
+                )
                 self.mask = pygame.transform.smoothscale_by(mask, self.factor)
+                self.outline = outline_mask(self.mask, max(1, round(self.factor * self.content.scale)))
                 self.caption = cue.caption
             strength = {"TFI": fraction, "TFO": 1 - fraction}.get(cue.effect, 1)
             self.draw_text(strength, opacity)
@@ -143,17 +169,15 @@ class Slides:
         caption = self.caption
         rect = self.mask.get_rect()
         rect.centerx = self.rect.centerx
-        margin = max(2, round(self.factor * self.content.scale))
         if caption.placement == "T":
-            rect.top = self.rect.top + margin
+            rect.top = self.rect.top
         else:
             rect.bottom = self.rect.bottom - rect.height // len(caption.text.splitlines())
-        outline = tinted(self.mask, caption.fade.lerp(caption.outline, strength))
+        outline = tinted(self.outline, caption.fade.lerp(caption.outline, strength))
         text = tinted(self.mask, caption.fade.lerp(caption.foreground, strength))
         outline.set_alpha(round(255 * opacity))
         text.set_alpha(round(255 * opacity))
-        for x, y in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            self.screen.blit(outline, rect.move(x * margin, y * margin))
+        self.screen.blit(outline, outline.get_rect(center=rect.center))
         self.screen.blit(text, rect)
 
 
