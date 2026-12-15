@@ -22,6 +22,7 @@ WORLD_TYPES = {
 }
 SHIELDED = "Earth"
 BASE = (WIDTH * 3 // 4, HEIGHT // 4)
+WORTH = (1, 2, 3, 4, 5, 6, 8, 25)
 CATEGORIES = ("Common", "Corrosive", "Base metals", "Noble", "Rare earth", "Precious", "Radioactives", "Exotic")
 
 

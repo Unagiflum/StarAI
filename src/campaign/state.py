@@ -18,7 +18,10 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 5
+VERSION = 6
+CAPTAIN = "Zelnick"
+FLAGSHIP = "Vindicator"
+NAME_LIMIT = 15  # SIS_NAME_SIZE includes the terminating byte.
 STAGES = ("", "fwiffo", "spathi", "ilwrath", "defend", "alliance", "ready", "docked", "lost")
 ESCORT_CAPACITY = {"Earthling": 18, "Spathi": 30}
 EVENTS = {"HYPERSPACE_ENCOUNTER_EVENT", "ARILOU_ENTRANCE_EVENT", "ARILOU_EXIT_EVENT",
@@ -67,6 +70,8 @@ class Campaign:
     crew_bought: int = 0
     mineral_loads: list[int] = field(default_factory=lambda: [0, 0, 0])
     travel: Travel = field(default_factory=Travel)
+    captain_name: str = CAPTAIN
+    flagship_name: str = FLAGSHIP
 
     @property
     def ilwrath_pending(self):
@@ -142,7 +147,7 @@ def save_game(state: Campaign) -> Path:
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, 4, VERSION):
+        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, 4, 5, VERSION):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
@@ -154,6 +159,11 @@ def load_game(path: Path) -> Campaign:
                                "crew", "fuel", "landers", "resource_units", "escorts", "starbase_visited"}:
                 raise ValueError
             data = {**asdict(new_game({})), **data}
+        if record["version"] < 6:
+            data.update(captain_name=CAPTAIN, flagship_name=FLAGSHIP)
+        for name in (data["captain_name"], data["flagship_name"]):
+            if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name.encode()) > NAME_LIMIT:
+                raise ValueError
         if record["version"] < 5:
             if data["location"] != "Sol":
                 raise ValueError

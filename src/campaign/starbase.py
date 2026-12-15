@@ -9,11 +9,12 @@ from .content import ContentError
 from .equipment import MOUNTS, PRICES
 from .media import campaign_music
 from .panel import choose
-from .sol_view import GOLD, ICE, MINT
+from .frame import GOLD, MINT, PANEL
+from .sol import WORTH
+from .starmap import FIELD
 from .state import ESCORT_CAPACITY
 
 
-WORTH = (1, 2, 3, 4, 5, 6, 8, 25)
 SHIP_COST = {"Earthling": 1100, "Spathi": 1800}
 FUNCTIONS = (("modules",), ("fuel",), ("ships", "crew"), ("ru", "minerals", "life"))
 
@@ -165,8 +166,8 @@ def base_menu(game, background):
     frame = background.copy()
     view = game.view
     # Place the four actions on the plates built into the HD background.
-    rects = [pygame.Rect(109, 457 + i * 68, 280, 47) for i in range(4)]
-    rects.insert(3, pygame.Rect(1104, 741, 227, 54))
+    rects = [pygame.Rect(142, 508 + i * 70, 286, 50) for i in range(4)]
+    rects.insert(3, pygame.Rect(PANEL.x, 880, PANEL.w, 54))
     start = pygame.time.get_ticks()
     previous = 0
 
@@ -177,15 +178,13 @@ def base_menu(game, background):
             i = 1 + previous % (len(offsets) - 1)
             frame.blit(view.art.image("graphics.starbase", i), offsets[i])
             previous += 1
-        view.canvas.blit(pygame.transform.smoothscale(frame, (1152, 864)), (0, 0))
-        pygame.draw.rect(view.canvas, (9, 21, 39), (1090, 0, 254, 880))
-        view.text("Earth Starbase", (1217, 66), 32, GOLD, 226)
-        view.text(state.day, (1217, 121), 29, ICE)
-        view.flagship_status(state, (1217, 383))
-        view.text(f"{state.resource_units} RU", (1217, 618), 30, GOLD, 226)
-        view.text(f"Landers {state.landers}", (1217, 660), 27, MINT, 226)
-        view.text(f"Minerals {sum(state.cargo)}", (1217, 699), 27, MINT, 226)
-        view.text("Up / Down select     Enter confirms     Esc departs", (541, 825), 26, ICE)
+        view.begin(state)
+        view.canvas.set_clip(FIELD)
+        view.canvas.blit(pygame.transform.smoothscale(frame, (1180, 885)), FIELD.topleft)
+        view.canvas.set_clip(None)
+        view.text("Earth Starbase", (FIELD.centerx, 953), 44, GOLD)
+        view.text(f"{state.resource_units} RU", (PANEL.centerx, 708), 42, GOLD, 242)
+        view.text(f"Landers {state.landers}", (PANEL.centerx, 762), 36, MINT, 242)
 
     return choose(game, "Earth Starbase", ["Talk to Hayes", "Outfit starship", "Shipyard",
                                             "Menu / Save", "Depart starbase"], layout=(rects, rotate))

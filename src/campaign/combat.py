@@ -49,7 +49,8 @@ class Encounter:
             ship.current_hp = entry["crew"]
             ship.captain_name = entry.get("captain", ship.captain_name)
             self.escorts.append(ship)
-        self.flagship = Flagship(state.equipment, state.crew, FlagshipAssets(game.content, game.audio), game.audio)
+        self.flagship = Flagship(state.equipment, state.crew, FlagshipAssets(game.content, game.audio),
+                                 game.audio, state.captain_name, state.flagship_name)
         settings = state.settings
         enemy = controller(settings["Enemy pilot"])
         self.managers = {}
@@ -69,16 +70,16 @@ class Encounter:
         ships = [*available, self.flagship]
         labels = []
         for ship in ships:
-            label = "Vindicator" if ship is self.flagship else f"{ship.name} {ship.ship_type}"
+            label = self.game.state.flagship_name if ship is self.flagship else f"{ship.name} {ship.ship_type}"
             if ship.name == "Spathi":
                 label += " (Fwiffo)"
             labels.append(f"{label}    {ship.current_hp} crew    {pilot_label(self.manager(ship), 1, ship)}")
         enemy = self.enemy
         details = (f"{enemy.name} {enemy.ship_type}     {enemy.current_hp} crew",
                    "Enemy pilot   " + pilot_label(self.manager(enemy), 2, enemy),
-                   "Flagship crew includes Captain Zelnick.",
+                   f"Flagship crew includes Captain {self.game.state.captain_name}.",
                    "Losing the flagship ends the campaign.",
-                   "Esc for emergency warp" if self.game.state.established else "Emergency warp unavailable")
+                   "Emergency warp available" if self.game.state.established else "Emergency warp unavailable")
         index = choose(self.game, "Deploy a ship", [*labels, "Cancel battle"], details, picture=enemy.sprites[0])
         if index is not None and index < len(ships):
             return ships[index]

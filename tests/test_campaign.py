@@ -11,7 +11,7 @@ import pygame
 
 from src import const, main
 from src.Menus import campaign
-from src.campaign import commander, intro, state
+from src.campaign import commander, intro, naming, state
 from src.campaign.content import ContentError
 from src.persistence import read_json, atomic_write_json
 
@@ -49,6 +49,52 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(len(state.checkpoints()), 2)
         self.assertEqual(state.load_game(path), game)
 
+    def test_custom_names_round_trip_and_legacy_flight_keeps_defaults(self):
+        game = state.new_game(defaults())
+        game.flight.target = "Mars"
+        game.flight.tick()
+        game.captain_name, game.flagship_name = "Amin", "ORCA"
+        path = state.save_game(game)
+        self.assertEqual(state.load_game(path), game)
+        data = read_json(path)
+        del data["campaign"]["captain_name"], data["campaign"]["flagship_name"]
+        atomic_write_json(path, data)
+        with self.assertRaises(state.SaveError):
+            state.load_game(path)
+        data["version"] = 5
+        atomic_write_json(path, data)
+        game.captain_name, game.flagship_name = "Zelnick", "Vindicator"
+        self.assertEqual(state.load_game(path), game)
+
+    def test_naming_replaces_edits_and_accepts_defaults(self):
+        game = state.new_game(defaults())
+
+        def key(code, char=""):
+            return pygame.event.Event(pygame.KEYDOWN, key=code, unicode=char)
+
+        enter = key(pygame.K_RETURN)
+        with (
+            patch.object(naming, "CampaignFrame") as frame,
+            patch.object(naming, "draw_training_cue"),
+            patch.object(naming, "button_face"),
+            patch.object(naming, "font_for") as font,
+            patch.object(pygame.display, "flip"),
+            patch.object(pygame.event, "get", side_effect=[
+                [enter, enter, enter],
+                [*[key(ord(c), c) for c in "Ain"], key(pygame.K_LEFT), key(pygame.K_LEFT),
+                 key(pygame.K_m, "m"), enter],
+                [*[key(ord(c), c) for c in "ORCA"], enter, enter],
+                [key(pygame.K_x, "x"), key(pygame.K_ESCAPE)],
+            ]),
+        ):
+            frame.return_value.mouse = (0, 0)
+            font.return_value.size.return_value = (10, 20)
+            self.assertTrue(naming.name_crew(None, None, None, game))
+            self.assertEqual((game.captain_name, game.flagship_name), ("Zelnick", "Vindicator"))
+            self.assertTrue(naming.name_crew(None, None, None, game))
+            self.assertFalse(naming.name_crew(None, None, None, game))
+            self.assertEqual((game.captain_name, game.flagship_name), ("Amin", "ORCA"))
+
     def test_missing_and_incompatible_saves(self):
         self.assertFalse(state.checkpoints())
         path = state.save_game(state.new_game(defaults()))
@@ -78,12 +124,14 @@ class CheckpointTests(unittest.TestCase):
             patch.object(campaign, "open_content"),
             patch.object(campaign, "Adventure", side_effect=play_sol),
             patch.object(campaign, "play_intro") as play,
+            patch.object(campaign, "name_crew", return_value=True) as name,
             patch.object(campaign, "new_game", wraps=state.new_game) as begin,
             patch.object(menu, "sol", wraps=menu.sol) as sol,
         ):
             menu.run()
         begin.assert_called_once()
         play.assert_called_once()
+        name.assert_called_once()
         self.assertEqual(sol.call_count, 2)
         self.assertEqual(sol.call_args_list[0], sol.call_args_list[1])
 
@@ -138,8 +186,6 @@ class CommanderTests(unittest.TestCase):
         self.enterContext(patch.object(commander, "Portrait"))
         dialogue = self.enterContext(patch.object(commander, "Dialogue")).return_value
         dialogue.speech.return_value = (["One", "Two", "Three"], [100, 200], b"voice")
-        self.enterContext(patch.object(commander.ui, "uqm_font"))
-        self.enterContext(patch.object(commander.ui, "draw_title"))
         self.enterContext(patch.object(commander.menu_keys, "load_bindings", return_value={}))
         self.enterContext(patch.object(commander, "draw_training_cue"))
         self.enterContext(patch.object(pygame.display, "flip"))
@@ -147,9 +193,11 @@ class CommanderTests(unittest.TestCase):
         self.enterContext(patch.object(pygame.event, "get", side_effect=events))
         screen = pygame.Surface((800, 500))
         tx = commander.Transmission(Mock(), screen, None)
-        tx.hint.render.return_value = pygame.Surface((50, 10))
+        tx.view.begin = Mock()
+        tx.view.text = Mock()
+        tx.view.mouse = (-1, -1)
         tx.clock = Mock()
-        def label(text, *args):
+        def label(text, *args, **kwargs):
             image = pygame.Surface((10, 10))
             image.fill(({"One": 1, "Two": 2, "Three": 3}.get(text, 0), 0, 0))
             return image
@@ -157,27 +205,58 @@ class CommanderTests(unittest.TestCase):
         tx.label = label
         return tx
 
-    def test_step_captions_stops_audio_and_waits_for_reader(self):
-        def key(code):
-            return pygame.event.Event(pygame.KEYDOWN, key=code)
+    def test_seek_taps_mouse_and_release_resume_on_the_selected_sample(self):
+        def tap(key):
+            return [pygame.event.Event(t, key=key) for t in (pygame.KEYDOWN, pygame.KEYUP)]
 
-        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(400, 300))
-        tx = self.transmission([[key(pygame.K_DOWN)], [], [click], [key(pygame.K_LEFT)], [key(pygame.K_RETURN)]])
-        captions = []
-        tx.clock.tick.side_effect = lambda fps: captions.append(tx.screen.get_at((400, 315)).r)
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(400, 200))
+        tx = self.transmission([tap(pygame.K_RIGHT), [click], tap(pygame.K_LEFT), [],
+                                tap(pygame.K_SPACE), tap(pygame.K_RETURN)])
+        ticks = iter([0, 20, 40, 160, 180, 200])
+        time = 0
+        frames = []
+
+        def draw(now, recording, *_):
+            nonlocal time
+            if recording:
+                frames.append((recording.caption, recording.elapsed))
+            time = next(ticks)
+
+        tx.draw = draw
+        raw = bytes(range(250)) * 16
         with (
+            patch.object(pygame.mixer, "get_init", return_value=(1000, -16, 2)),
             patch.object(pygame.mixer, "Sound") as sound,
-            patch.object(pygame.time, "get_ticks", side_effect=[0, 0, 5000, 6000, 7000, 8000]),
+            patch.object(pygame.time, "get_ticks", side_effect=lambda: time),
         ):
-            channel = sound.return_value.play.return_value
-            sound.return_value.get_length.return_value = 1
-            channel.get_busy.return_value = True
+            voice = sound.return_value
+            voice.get_raw.return_value = raw
+            channel = voice.play.return_value
+            channel.get_sound.return_value = voice
             self.assertEqual(tx.exchange("HELLO", ("first", "second"), True), "first")
-            channel.stop.assert_called_once()
-        self.assertEqual(captions, [1, 2, 2, 3, 3])
-        self.assertTrue(tx.reading)
-        self.assertEqual([call.args[2] for call in tx.portrait.draw.call_args_list],
-                         [True, False, False, False, False])
+            self.assertEqual([bytes(c.kwargs["buffer"]) for c in sound.call_args_list[1:]],
+                             [raw[400:], raw[800:], raw[400:]])
+            self.assertEqual(channel.stop.call_count, 4)
+        self.assertEqual(frames, [(0, 0), (1, 100), (2, 200), (1, 100), (2, 220)])
+
+    def test_hold_across_recordings_and_rewind_without_a_reply(self):
+        def down(key):
+            return pygame.event.Event(pygame.KEYDOWN, key=key)
+
+        def up(key):
+            return pygame.event.Event(pygame.KEYUP, key=key)
+
+        tx = self.transmission([[down(pygame.K_RIGHT)], [], [], [up(pygame.K_RIGHT)],
+                                [down(pygame.K_LEFT)], [], [up(pygame.K_LEFT)],
+                                [down(pygame.K_SPACE)], [down(pygame.K_RETURN)]])
+        tx.dialogue.speech.side_effect = lambda key: ([key+"1", key+"2", key+"3"], [100, 200], b"")
+        frames = []
+        tx.draw = lambda now, rec, *_: frames.append(rec.lines[rec.caption] if rec else "choices")
+        with patch.object(pygame.time, "get_ticks", side_effect=[0, 350, 510, 670, 720, 1070, 1090, 1110, 1130]):
+            self.assertIsNone(tx.exchange("A", (), False))
+            self.assertEqual(tx.exchange("B", ("yes", "no"), False), "yes")
+        self.assertEqual(frames, ["A1", "A2", "A3", "B1", "B1", "A3", "A2", "A2", "choices"])
+        self.assertFalse(tx.group)
 
     def test_space_crosses_recordings_until_choices_then_arrows_select(self):
         def key(code):
@@ -225,6 +304,22 @@ class CommanderTests(unittest.TestCase):
         content.lookup.return_value = "base/script"
         with self.assertRaisesRegex(ContentError, "3dovoice"):
             commander.Dialogue(content)
+
+    def test_custom_names_in_speech_and_player_text(self):
+        game = state.new_game(defaults())
+        game.captain_name, game.flagship_name = "Amin", "ORCA"
+        content = Mock()
+        content.lookup.return_value = "script:voice/:time"
+        content.text.side_effect = [
+            "#(we_are_vindicator0)\nI am Captain\n#(we_are_vindicator1)\nof the starship\n"
+            "#(we_are_vindicator2)\n.\n#(NORMAL_HELLO_A0) hi.ogg\nCaptain\n"
+            "#(NORMAL_HELLO_A1)\n!\n#(ABOUT_CREW0) crew.ogg\nAboard\n#(ABOUT_CREW1)\n.",
+            "#(NORMAL_HELLO_A0)\n#(ABOUT_CREW0)\n",
+        ]
+        dialogue = commander.Dialogue(content, state=game)
+        self.assertEqual(dialogue.response("we_are_vindicator"), "I am Captain Amin of the starship ORCA.")
+        self.assertEqual(dialogue.speech("NORMAL_HELLO_A0")[0], ["Captain Amin!"])
+        self.assertEqual(dialogue.speech("ABOUT_CREW0")[0], ["Aboard ORCA."])
 
     def test_request_mercury_hint_and_return_visit(self):
         game = state.new_game(defaults())
@@ -378,6 +473,28 @@ FTC 100""")
         with patch.object(intro, "load_png", return_value=image):
             slides.draw(intro.timeline(self.content)[0][0], 100)
         self.assertEqual(slides.rect, pygame.Rect(0, 50, 800, 500))
+
+    def test_steps_skip_waits_and_fades_without_losing_same_image_text(self):
+        cues = [intro.Cue(i * 100, (i + 1) * 100, image, caption, effect)
+                for i, (image, caption, effect) in enumerate([
+                    ("a", None, "FTC"), ("a", None, ""), ("a", "one", "TFI"),
+                    ("a", "one", ""), ("a", "one", "TFO"), ("a", None, ""),
+                    ("a", "two", "TFI"), ("a", "two", ""), ("a", "two", "FTB"),
+                    ("a", None, "black"), ("b", None, "FTC"), ("b", None, ""),
+                ])]
+        event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)
+        with (
+            patch.object(intro, "timeline", return_value=(cues, (0, b"music"))),
+            patch.object(intro, "Slides") as slides,
+            patch.object(intro.menu_keys, "menu_key_map", return_value={}),
+            patch.object(intro, "draw_training_cue"),
+            patch.object(pygame.display, "flip"),
+            patch.object(pygame.time, "get_ticks", side_effect=[0, 0, 10, 20, 30, 40, 50]),
+            patch.object(pygame.event, "get", side_effect=[[], [event], [], [event], [event], [event]]),
+        ):
+            intro.play_intro(self.content, None, None, None)
+        self.assertEqual([c.args[1] for c in slides.return_value.draw.call_args_list],
+                         [0, 300, 310, 700, 1100])
 
     def test_finish_skip_and_failure_release_audio(self):
         for event in (None, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),

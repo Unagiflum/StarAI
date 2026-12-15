@@ -20,6 +20,7 @@ from src.training.original.cyborg import Frame
 from src.training.original.geometry import intercept, rotate
 from .content import ContentError
 from .planet_art import Art
+from .state import CAPTAIN, FLAGSHIP
 
 
 BOLT = AbilityDefinition(
@@ -98,17 +99,17 @@ class IonBolt(Ability):
 
 
 class Flagship(SpaceShip):
-    def __init__(self, equipment, crew, resources, audio):
+    def __init__(self, equipment, crew, resources, audio, captain=CAPTAIN, name=FLAGSHIP):
         self.equipment = equipment
         self.definition = ShipDefinition(
-            ship_type="Vindicator", cost=0, max_hp=equipment.crew_capacity + 1, start_hp=crew + 1,
+            ship_type=name, cost=0, max_hp=equipment.crew_capacity + 1, start_hp=crew + 1,
             max_energy=42, start_energy=42, energy_regen=1, energy_wait=equipment.energy_wait,
             max_thrust=equipment.max_thrust, thrust_increment=4, thrust_wait=equipment.thrust_wait,
             turn_wait=equipment.turn_wait, a1_cost=equipment.weapon_cost, a2_cost=0, a3_cost=0,
             a1_wait=6, a2_wait=9, a3_wait=0, mass=10, inertia=True, sprite_path="",
         )
         super().__init__("Flagship", 1, resources, audio, definition=self.definition)
-        self.captain_name = "Zelnick"
+        self.captain_name = captain
         self.fleet_icon = self.sprites[0]
 
     def _intrinsic_movement_definition(self):

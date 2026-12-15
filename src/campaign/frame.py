@@ -1,0 +1,188 @@
+"""The 4:3 campaign display, shared by flight, survey and communications."""
+
+from datetime import date
+
+import pygame
+
+from src.UI import ui
+from src.resources import TINY_FONT
+from .equipment import STORAGE_BAY_CAPACITY
+from .hyperspace import SPACE, coordinates
+from .planet_art import Art
+from .starmap import FIELD
+from .stars import BY_NAME
+
+
+GOLD = (255, 221, 107)
+ICE = (143, 202, 255)
+MINT = (107, 255, 196)
+WHITE = (240, 248, 255)
+INK = (6, 14, 29)
+BLUE = (4, 7, 150)
+CYAN = (76, 241, 255)
+LILAC = (231, 152, 255)
+GREY = (80, 80, 84)
+STATUS = pygame.Rect(1082, 8, 252, 592)
+PANEL = pygame.Rect(1082, 610, 252, 382)
+MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion bolt gun": 12}
+
+
+# SUPPORT_SHIP_PTS in sis.h places the first pair near the centre.
+ESCORT_ROWS = (2, 3, 1, 4, 0, 5)
+
+
+def storage_bays(panel, capacity, load):
+    """DrawStorageBays fills each installed bay from the bottom in quarters."""
+    count = capacity // STORAGE_BAY_CAPACITY
+    left = (panel.width - count * 13 + 4) // 2
+    for i in range(count):
+        rect = pygame.Rect(left + 13 * i, 514, 9, 16)
+        panel.fill((72, 78, 90), rect)
+        used = min(STORAGE_BAY_CAPACITY, max(0, load - i * STORAGE_BAY_CAPACITY))
+        quarters = (4 * used + STORAGE_BAY_CAPACITY - 1) // STORAGE_BAY_CAPACITY
+        if quarters:
+            rect.top = rect.bottom - 4 * quarters
+            rect.height = 4 * quarters
+            panel.fill((194, 209, 224), rect)
+
+
+def inset(surface, rect, color):
+    edge = rect.inflate(8, 8)
+    pygame.draw.rect(surface, (151, 151, 155), edge)
+    pygame.draw.lines(surface, (40, 40, 46), False, (edge.bottomleft, edge.topleft, edge.topright), 4)
+    surface.fill(color, rect)
+
+
+def font_for(text, size):
+    font = ui.uqm_font(size, TINY_FONT)
+    return font if all(ch in font.font.glyphs for ch in text) else ui.key_name_font(size)
+
+
+def label(surface, text, center, size, color, limit):
+    if not text:
+        return
+    image = font_for(text, size).render(text, True, color)
+    if image.width > limit:
+        image = pygame.transform.smoothscale_by(image, limit / image.width)
+    surface.blit(image, image.get_rect(center=center))
+
+
+def button_face(surface, rect, selected, hover):
+    fill = (65, 76, 220) if selected else (25, 55, 185) if hover else BLUE
+    surface.fill(fill, rect)
+    pygame.draw.rect(surface, GOLD if selected else WHITE if hover else (100, 145, 226),
+                     rect, 3 if selected else 2)
+
+
+class CampaignFrame:
+    def __init__(self, content, screen):
+        self.screen = screen
+        self.canvas = pygame.Surface((1344, 1008))
+        self.frame = self.canvas.get_rect().fit(screen.get_rect())
+        self.art = Art(content)
+        self.buttons = {}
+        self.status_key = None
+
+    def local(self, point):
+        return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
+                (point[1] - self.frame.y) * self.canvas.height // self.frame.h)
+
+    def present(self):
+        self.screen.fill("black")
+        self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
+
+    def text(self, text, center, size=34, color=WHITE, limit=980):
+        label(self.canvas, text, center, size, color, limit)
+
+    def stamp(self, key, i, center, size):
+        self.fit_stamp(self.canvas, key, i, center, size)
+
+    def button(self, key, text, y, selected=False, rect=None):
+        if rect is None:
+            rect = pygame.Rect(1046, y, 268, 43)
+        self.buttons[key] = rect
+        button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse))
+        self.text(text, rect.center, 39, WHITE if selected else CYAN, rect.w - 14)
+
+    def command_button(self, key, text, y, selected=False, height=44):
+        self.button(key, text, y, selected, pygame.Rect(PANEL.x, y, PANEL.w, height))
+
+    def begin(self, state):
+        self.mouse = self.local(pygame.mouse.get_pos())
+        self.buttons.clear()
+        self.canvas.fill(GREY)
+        inset(self.canvas, FIELD, "black")
+        pygame.draw.line(self.canvas, (35, 35, 40), (1059, 0), (1059, 1007), 6)
+        pygame.draw.line(self.canvas, (157, 157, 160), (1064, 0), (1064, 1007), 4)
+        pygame.draw.line(self.canvas, (36, 36, 39), (1066, 605), (1343, 605), 4)
+        flight = state.flight
+        place = flight.system if flight.system not in BY_NAME else flight.orbit or ""
+        if state.location == SPACE:
+            place = coordinates(state.travel.point)
+        for rect, title in ((pygame.Rect(FIELD.x, 2, 716, 34), state.location),
+                            (pygame.Rect(FIELD.right - 240, 2, 240, 34), place)):
+            inset(self.canvas, rect, BLUE)
+            self.text(title, rect.center, 41, LILAC, rect.w - 8)
+        self.flagship_status(state, STATUS.center)
+
+    def flagship_status(self, state, center, width=STATUS.w):
+        equipment = state.equipment
+        key = (state.captain_name, state.flagship_name, state.day, state.crew, state.fuel,
+               state.landers, sum(state.cargo), tuple(equipment.modules), tuple(equipment.drives),
+               tuple(equipment.jets), tuple(ship["ship"] for ship in state.escorts), width)
+        if self.status_key != key:
+            panel = self.build_status(state)
+            self.status = pygame.transform.smoothscale_by(panel, width / STATUS.w)
+            self.status_key = key
+        self.canvas.blit(self.status, self.status.get_rect(center=center))
+
+    def build_status(self, state):
+        # The BETA packs use different scales and bottom margins. Place the
+        # equipment on the 4x hull before fitting the entire grid to the column.
+        key = "graphics.flagshipstatus"
+        base = self.art.image(key)
+        hull = pygame.transform.smoothscale_by(base, 191 / base.width).subsurface((0, 0, 191, 396))
+        for i, part in enumerate(state.equipment.modules):
+            if part:
+                self.fit_stamp(hull, key, MODULES[part], (96, 320 - 9 * i), 32)
+        for slots, index, offset, top in ((state.equipment.drives, 2, 38, 304),
+                                          (state.equipment.jets, 4, 27, 276)):
+            for slot in slots:
+                for side in (0, 1):
+                    self.fit_stamp(hull, key, index + side,
+                                   (96 + (2 * side - 1) * offset, top - 9 * slot), 6)
+        # Clear just the baked-in lettering at native scale. Keep the
+        # horizontal grid lines above CREW and below FUEL intact.
+        hull.fill("black", (64, 100, 64, 28))
+        hull.fill("black", (65, 357, 61, 19))
+        panel = pygame.Surface(STATUS.size)
+        panel.blit(pygame.transform.smoothscale(hull, (252, 518)), (0, 0))
+        for i, escort in enumerate(state.escorts):
+            row = ESCORT_ROWS[i // 2]
+            icon = self.art.image("ship." + escort["ship"].lower() + ".icons").copy()
+            # The BETA silhouettes otherwise disappear into the blue grid.
+            icon.fill((76, 84, 100), special_flags=pygame.BLEND_RGB_ADD)
+            icon = pygame.transform.smoothscale_by(icon, 42 / max(icon.size))
+            panel.blit(icon, icon.get_rect(center=(216 if i % 2 else 36, 187 + row * 54)))
+        panel.fill(BLUE, (4, 4, 244, 68))
+        storage_bays(panel, state.equipment.storage, sum(state.cargo))
+        panel.fill((0, 51, 13), (2, 532, 248, 30))
+        panel.fill(BLUE, (2, 564, 248, 28))
+        count = min(10, state.landers)
+        for i in range(count):
+            self.fit_stamp(panel, key, 1, (126 + (2 * i - count + 1) * 10, 121), 18)
+        day = date.fromisoformat(state.day)
+        for text, y, color, size in (
+                ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
+                (state.flagship_name, 94, (255, 160, 55), 44),
+                (f"FUEL  {state.fuel / 100:g}", 156, (255, 97, 80), 38),
+                ("CREW", 479, (91, 244, 110), 34), (str(state.crew), 501, (91, 244, 110), 37),
+                (day.strftime("%b %d %Y").upper(), 547, (113, 255, 126), 37),
+                (f"Minerals  {sum(state.cargo)} / {state.equipment.storage}", 578, CYAN, 33)):
+            label(panel, text, (126, y), size, color, 232 if y != 156 else 136)
+        return panel
+
+    def fit_stamp(self, surface, key, index, center, size):
+        image = self.art.image(key, index)
+        image = pygame.transform.smoothscale_by(image, size / max(image.size))
+        surface.blit(image, image.get_rect(center=center))

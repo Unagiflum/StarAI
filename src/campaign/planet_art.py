@@ -13,7 +13,8 @@ from .sol import WORLDS
 
 def sphere(name, size, width, height):
     """Precompute texture addresses and the fixed lighting for one projection."""
-    tilt = radians(WORLDS[name].tilt)
+    # CreateSphereTiltMap adds the tilt to the screen-space angle.
+    tilt = -radians(WORLDS[name].tilt)
     c, s = cos(tilt), sin(tilt)
     offsets = array("I")
     light = pygame.Surface((size, size), pygame.SRCALPHA)
@@ -90,7 +91,12 @@ class Art:
             pixels = memoryview(pygame.image.tobytes(strip, "RGBA")).cast("I")
             self.geometry[key] = pixels, *sphere(name, size, w, h)
         pixels, offsets, light, rim = self.geometry[key]
-        shift = (frame % 240) * size * 3 // 240
+        # plangen.c / pl_stuff.c step the source pointer backwards for
+        # odd axial tilts. Features move opposite to the sampling offset.
+        # HD Luna is observed to turn left-to-right like Earth, despite
+        # its zero tilt in gensol.c. Keep the actual tilt for projection.
+        direction = -1 if name == "Moon" else 1 - 2 * (WORLDS[name].tilt & 1)
+        shift = (direction * frame % 240) * size * 3 // 240
         mapped = array("I", (pixels[offset + shift] for offset in offsets))
         result = pygame.image.frombuffer(mapped, (size, size), "RGBA")
         result.blit(light, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)

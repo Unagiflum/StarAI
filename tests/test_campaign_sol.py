@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 import pygame
 
 from src import const
-from src.campaign import commander, lander, navigation, sol, state
+from src.campaign import commander, frame, lander, navigation, sol, state
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.planet_art import Art
@@ -126,6 +126,35 @@ class FlightTests(Isolated):
             rotated = art.globe("Moon", 48, 120)
             self.assertGreater(rotated.get_at((24, 24)).r, 100)
             image.assert_called_once_with("graphics.lunamask")
+
+    def test_globe_surface_motion_in_navigation_and_survey(self):
+        # Track an actual texture feature. A positive sampling offset moves
+        # the feature left and a half turn alone cannot detect a reversal.
+        art = Art(None)
+        texture = pygame.Surface((360, 120))
+        pygame.draw.circle(texture, "white", (180, 60), 6)
+        art.texture = Mock(return_value=texture)
+
+        def feature(name, size, frame):
+            image = art.globe(name, size, frame)
+            # The bright mark is the only green above the rim glow,
+            # including through Earth's red shield.
+            mask = pygame.mask.from_threshold(image, (128, 200, 128, 255), (255, 146, 255, 1))
+            self.assertGreater(mask.count(), 0)
+            return mask.centroid()
+
+        for body, size in (("Moon", 36), ("Earth", 146), ("Moon", 324), ("Earth", 324),
+                           ("Mars", 84), ("Venus", 84)):
+            with self.subTest(body=body, size=size):
+                x, y = feature(body, size, 0)
+                xx, yy = feature(body, size, 9)
+                if body in ("Earth", "Moon"):
+                    self.assertGreater(xx, x)
+                else:
+                    self.assertLess(xx, x)
+                if body == "Earth":
+                    self.assertLess(yy, y)
+                self.assertEqual(feature(body, size, 240), (x, y))
 
     def test_original_chart_and_64_headings(self):
         f = self.game.flight
@@ -256,13 +285,63 @@ class FlightTests(Isolated):
 
     def test_scaled_pointer_mapping(self):
         view = object.__new__(SolView)
-        view.canvas = pygame.Surface((1344, 880))
+        view.canvas = pygame.Surface((1344, 1008))
         for size in ((800, 500), (1280, 960), (1536, 960), (1920, 1080)):
             view.frame = view.canvas.get_rect().fit(pygame.Rect(0, 0, *size))
             for point in (MAP.center, (1180, 169), (1180, 686)):
                 px = view.frame.x + round(point[0] * view.frame.width / 1344)
-                py = view.frame.y + round(point[1] * view.frame.height / 880)
+                py = view.frame.y + round(point[1] * view.frame.height / 1008)
                 self.assertLessEqual(max(abs(a-b) for a, b in zip(view.local((px, py)), point)), 1)
+
+
+class FrameTests(Isolated):
+    def test_storage_bays_show_installed_capacity_and_partial_load(self):
+        panel = pygame.Surface(frame.STATUS.size)
+        frame.storage_bays(panel, 1500, 501)
+        # Full, one quarter, empty. A single unit must be visible.
+        full = panel.get_at((113, 514))
+        empty = panel.get_at((139, 514))
+        self.assertGreater(full.r, empty.r)
+        self.assertGreater(empty.r, 0)
+        self.assertEqual(panel.get_at((126, 525)), empty)
+        self.assertEqual(panel.get_at((126, 526)), full)
+        panel.fill("black")
+        frame.storage_bays(panel, 500, 250)
+        self.assertEqual(panel.get_at((126, 521)), empty)
+        self.assertEqual(panel.get_at((126, 522)), full)
+        self.assertEqual(panel.get_at((113, 522)), pygame.Color("black"))
+
+    def test_escorts_fit_the_grid_and_buttons_keep_clear_at_both_scales(self):
+        self.game.escorts = [{"ship": "Earthling", "crew": 1}] * 12
+        for size, hull in (((800, 500), (127, 282)), ((1536, 960), (191, 554))):
+            view = frame.CampaignFrame(Mock(), pygame.Surface(size))
+
+            def picture(key, index=0):
+                if key == "graphics.flagshipstatus" and not index:
+                    return pygame.Surface(hull)
+                icon = pygame.Surface((30, 30))
+                if key == "ship.earthling.icons":
+                    icon.fill("white")
+                return icon
+
+            view.art.image = picture
+            with patch.object(frame, "label"), patch.object(pygame.mouse, "get_pos", return_value=(0, 0)):
+                view.begin(self.game)
+                view.command_button("menu", "Menu", frame.PANEL.y, True)
+                view.present()
+            marks = pygame.mask.from_threshold(view.status, "white", (1, 1, 1, 1)).get_bounding_rects()
+            self.assertEqual(len(marks), 12)
+            for rect in marks:
+                self.assertTrue(0 < rect.x < rect.right < 70 or 182 < rect.x < rect.right < 252)
+                self.assertTrue(140 < rect.y < rect.bottom < 495)
+            self.assertLessEqual(abs(view.frame.width - 4 * view.frame.height / 3), 1)
+            self.assertEqual(view.screen.get_at((0, 0)), pygame.Color("black"))
+            rect = view.buttons["menu"]
+            self.assertFalse(rect.colliderect(frame.STATUS))
+            self.assertEqual(view.canvas.get_at(rect.topleft)[:3], frame.GOLD)
+            center = (view.frame.x + round(rect.centerx * view.frame.w / view.canvas.width),
+                      view.frame.y + round(rect.centery * view.frame.h / view.canvas.height))
+            self.assertTrue(rect.collidepoint(view.local(center)))
 
 
 class SurveyTests(Isolated):
@@ -272,7 +351,7 @@ class SurveyTests(Isolated):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
             game = Adventure(Mock(), None, None, None, self.game, None)
         view = object.__new__(SolView)
-        view.canvas = pygame.Surface((1344, 880))
+        view.canvas = pygame.Surface((1344, 1008))
         view.chart = "Moon", pygame.Surface(MAP.size)
         view.stamp = Mock()
         point = map_point(lander.tractors("Moon")[0][:2])
@@ -326,7 +405,7 @@ class SurveyTests(Isolated):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
             game = Adventure(Mock(), None, None, None, self.game, None)
         view = object.__new__(SolView)
-        view.canvas = pygame.Surface((1344, 880))
+        view.canvas = pygame.Surface((1344, 1008))
         view.chart = "Moon", pygame.Surface(MAP.size)
         view.stamp = Mock()
         view.text = Mock()

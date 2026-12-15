@@ -1,45 +1,34 @@
 """The flight chart, orbital survey and scrolling lander viewport share one HD canvas."""
 
 from dataclasses import replace
+from math import cos, sin, tau
 from random import Random
 from textwrap import wrap
 
 import pygame
 
-from src.UI import ui
 from src.resources import directional_sprite
 from . import hyperspace, lander
 from .galaxy_view import GalaxyView
 from .navigation import FPS, position, radius_of
-from .planet_art import Art
-from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS
+from .frame import BLUE, GOLD, GREY, ICE, INK, LILAC, MINT, PANEL, WHITE, CampaignFrame, font_for, inset
+from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
 from .state import ESCORT_CAPACITY
 from .starmap import FIELD
 from .stars import BY_NAME, COLORS
 from .systems import TYPES, planets
 
 
-MAP = pygame.Rect(32, 464, 968, 300)
-SURFACE = pygame.Rect(32, 96, 968, 348)
-PANEL = pygame.Rect(1032, 80, 296, 700)
-GLOBE = FIELD.centerx, 270
-GOLD = (255, 214, 102)
-ICE = (146, 215, 244)
-MINT = (111, 239, 194)
-WHITE = (229, 241, 255)
+MAP = pygame.Rect(48, 692, 968, 300)
+SURFACE = pygame.Rect(48, 56, 968, 550)
+GLOBE = FIELD.centerx, 348
 DIM = (44, 74, 99)
-INK = (6, 14, 29)
 ZOOM = 16
 SCAN_TICKS = round(FPS * 1.75)
 SCAN_COLORS = {lander.MINERAL: (255, 75, 65), lander.ENERGY: (255, 255, 255),
                lander.BIOLOGICAL: (52, 255, 80)}
-MENU_ICONS = {"Scan": 0, "Star Map": 1, "Devices": 2, "Cargo": 3, "Roster": 4,
-              "Game": 5, "Navigate": 6, "Minerals": 7, "Energy": 8, "Biological": 9,
-              "Exit scan": 10, "Auto scan": 11, "Dispatch lander": 12, "Leave orbit": 6,
-              "Fuel": 21, "Modules": 22, "Fleet": 25, "Exit": 24}
 SCAN_LABELS = {lander.MINERAL: "Mineral scan", lander.ENERGY: "Energy scan",
                lander.BIOLOGICAL: "Biological scan"}
-MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion bolt gun": 12}
 
 
 def button_at(buttons, point):
@@ -68,82 +57,38 @@ def diameter(name, system):
     return 36
 
 
-class SolView:
+class SolView(CampaignFrame):
     def __init__(self, content, screen):
-        self.screen = screen
-        self.canvas = pygame.Surface((1344, 880))
-        self.frame = self.canvas.get_rect().fit(screen.get_rect())
-        self.art = Art(content)
-        self.sky = pygame.transform.smoothscale(self.art.image("graphics.nebulae"), (1000, 1000))
-        self.sky.fill((170, 170, 190), special_flags=pygame.BLEND_RGB_MULT)
+        super().__init__(content, screen)
+        self.sky = pygame.Surface(FIELD.size)
         rng = Random(334241042)
-        for _ in range(570):
-            color = rng.choice(((74, 91, 132), (144, 171, 209), (223, 211, 189)))
-            pygame.draw.circle(self.sky, color, (rng.randrange(1000), rng.randrange(700)),
-                               1 if rng.randrange(15) else 2)
+        for _ in range(470):
+            color = rng.choice(((22, 59, 132), (98, 31, 119), (24, 89, 115), (43, 24, 142)))
+            x, y = rng.randrange(FIELD.w), rng.randrange(FIELD.h)
+            pygame.draw.aacircle(self.sky, color, (x, y), 2)
+            if rng.randrange(12) == 0:
+                pygame.draw.line(self.sky, color, (x-5, y), (x+5, y), 2)
+                pygame.draw.line(self.sky, color, (x, y-5), (x, y+5), 2)
+                pygame.draw.aacircle(self.sky, ICE, (x, y), 1)
         # Preserve the source hull's proportions through turns, including
         # the smaller bounding boxes at diagonal headings.
         hulls = [self.art.image("graphics.flagship", i) for i in range(16)]
         scale = 47 / hulls[0].height
         self.ship = [pygame.transform.smoothscale_by(directional_sprite(hulls, i * 360 / 64), scale)
                      for i in range(64)]
+        for hull in self.ship:
+            hull.fill((55, 65, 72), special_flags=pygame.BLEND_RGB_ADD)
         self.orbits = None
-        self.buttons = {}
         self.chart = None
         self.terrain = None
         self.galaxy = GalaxyView(self)
 
-    def local(self, point):
-        return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
-                (point[1] - self.frame.y) * self.canvas.height // self.frame.h)
-
-    def text(self, text, center, size=28, color=WHITE, limit=980):
-        label = ui.uqm_font(size).render(text, True, color)
-        if label.width > limit:
-            label = pygame.transform.smoothscale_by(label, limit / label.width)
-        rect = label.get_rect(center=center)
-        self.canvas.blit(label, rect)
-
-    def stamp(self, key, i, center, size):
-        pic = self.art.image(key, i)
-        pic = pygame.transform.smoothscale_by(pic, size / max(pic.get_size()))
-        self.canvas.blit(pic, pic.get_rect(center=center))
-
-    def button(self, key, label, y, selected=False, rect=None):
-        if rect is None:
-            rect = pygame.Rect(1046, y, 268, 43)
-        self.buttons[key] = rect
-        hover = rect.collidepoint(self.mouse)
-        fill = (24, 61, 138) if selected else (22, 44, 83) if hover else (12, 24, 49)
-        pygame.draw.rect(self.canvas, fill, rect)
-        pygame.draw.rect(self.canvas, GOLD if selected else ICE if hover else DIM, rect, 2)
-        if key in MENU_ICONS:
-            icon = self.art.image("graphics.playmenu", MENU_ICONS[key])
-            icon = icon.subsurface((0, icon.height - icon.width, icon.width, icon.width))
-            size = min(39, rect.h - 4)
-            self.canvas.blit(pygame.transform.smoothscale(icon, (size, size)), (rect.x + 2, rect.y + 2))
-            rect = pygame.Rect(rect.x + 40, rect.y, rect.w - 40, rect.h)
-        self.text(label, rect.center, 27, GOLD if selected else WHITE, rect.w - 18)
-
     def draw(self, game, transit=None):
-        self.mouse = self.local(pygame.mouse.get_pos())
-        self.buttons = {}
-        self.canvas.fill((38, 48, 65))
-        self.canvas.fill(INK, (16, 10, 1000, 60))
-        self.canvas.fill(INK, (16, 790, 1312, 82))
-        self.canvas.blit(self.sky, FIELD, (0, 0, *FIELD.size))
-        pygame.draw.rect(self.canvas, (9, 21, 39), PANEL)
         s, f = game.state, game.state.flight
-        title = s.location if s.location != "Sol" else f.orbit or f.system
-        self.text(title, (148, 40), 50, GOLD, 260)
-        self.text(s.day, (385, 40), 30, WHITE)
-        if f.orbit or s.stage or game.menu:
-            summary = f"Crew {s.crew}     Fuel {s.fuel / 100:.2f}     Landers {s.landers}     Escorts {len(s.escorts)}"
-            self.text(summary, (756, 40), 27, MINT, 494)
-        else:
-            self.button("cargo", f"Cargo   {sum(s.cargo)} / {s.equipment.storage}", 0, game.show_cargo,
-                        pygame.Rect(516, 18, 245, 44))
-            self.text(f"Landers {s.landers}    {s.resource_units} RU", (888, 40), 27, MINT, 230)
+        self.begin(s)
+        self.canvas.blit(self.sky, FIELD)
+        message = game.message
+        message_y = 940
         if transit:
             self.map(game)
             self.draw_globe(game)
@@ -151,91 +96,54 @@ class SolView:
             self.stamp(*transit, GLOBE, 640)
             self.canvas.set_clip(None)
             self.lander_panel(game, transit[1])
+            message = ""
         elif game.sortie:
             self.surface(game)
+            message_y = 644
         elif game.report:
             self.report(game.report, f.orbit)
+            message = ""
         elif s.stage:
             self.text(game.stage_title(), FIELD.center, 46, GOLD)
-            self.button("continue", "Continue", 395, True)
+            self.command_button("continue", "Continue", 844, True)
+            self.command_button("pause", "Game", 888)
         elif game.menu:
             self.commands(game)
-        elif s.location == hyperspace.SPACE:
-            self.galaxy.space(game)
+            message = ""
+            if game.page == "Local map":
+                message = "Local courses use no fuel."
+            elif game.page == "Star Map":
+                self.present()
+                return
         elif f.orbit:
             self.survey(game)
+            message_y = 626
         else:
-            self.flight(game)
-        if not game.sortie and not game.report and not transit:
-            key = "back" if game.menu else "pause" if s.stage or game.choosing else "menu"
-            label = {"back": "Back   Esc", "pause": "Game   F1", "menu": "Menu   Space"}[key]
-            self.button(key, label, 0, rect=pygame.Rect(1032, 10, 296, 60))
-        for area in (FIELD, PANEL, pygame.Rect(16, 10, 1000, 60), pygame.Rect(16, 790, 1312, 82)):
-            edge = area.inflate(4, 4)
-            pygame.draw.rect(self.canvas, (111, 128, 148), edge, 2)
-            pygame.draw.lines(self.canvas, (10, 16, 29), False,
-                              (edge.bottomleft, edge.topleft, edge.topright), 2)
-        message = game.message
-        if game.menu:
-            message = {"Star Map": "Chart a HyperSpace course or view the local system.", "Navigate": "Return to flight",
-                       "Game": "Save game, settings and campaign menu"}.get(game.menu, game.menu)
-            if game.page == "Star Map":
-                chart = game.chart
-                if chart.search is not None:
-                    message = f"Find star    {chart.search}_      {len(chart.matches)} matches"
-                else:
-                    message = f"Ship    {hyperspace.coordinates(chart.ship)}       Green rings mark visited systems"
-            elif game.page == "Local map":
-                message = "Local courses use no fuel."
-        elif s.location == hyperspace.SPACE or s.travel.course:
-            prefix = ""
             if s.location == hyperspace.SPACE:
-                prefix = hyperspace.coordinates(s.travel.point) + "     "
-            if not s.fuel:
-                message = "Out of fuel. Rescue encounters are not available yet. F1 opens Game."
+                self.galaxy.space(game)
+            else:
+                self.flight(game)
+            if game.show_cargo:
+                self.manifest(s)
+            self.button("cargo", "Cargo", 0, game.show_cargo, pygame.Rect(PANEL.x, 950, 124, 42))
+            self.button("menu", "Menu", 0, rect=pygame.Rect(PANEL.x + 124, 950, 128, 42))
+            if s.location == hyperspace.SPACE and not s.fuel:
+                message = "Out of fuel. Rescue encounters are not available yet."
             elif s.travel.course:
                 cost = hyperspace.estimate(hyperspace.origin(s), s.travel.course)
                 message = f"Autopilot    {hyperspace.label(s.travel.course)}     Fuel required   {cost:.1f}"
-            message = prefix + message
-        self.text(message, (672, 811), 30, GOLD, 1296)
-        self.text(game.hint(), (672, 851), 24, ICE, 1296)
-        self.screen.fill((0, 0, 0))
-        self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
+        if message:
+            self.text(message, (FIELD.centerx, message_y), 35, GOLD, 968)
+        self.present()
 
-    def cargo(self, state, y):
-        self.text(f"Cargo   {sum(state.cargo)} / {state.equipment.storage}", (1180, y), 27, MINT)
-        for i, count in enumerate(state.cargo):
-            if count:
-                y += 25
-                self.text(f"{CATEGORIES[i]}   {count}", (1180, y), 24, WHITE, 266)
-
-    def flagship_status(self, state, center):
-        key = "graphics.flagshipstatus"
-        base = self.art.image(key)
-        # The 2x and 4x 3DO panels have different amounts of blank space
-        # below the crew gauge. Normalize using the width of the ship.
-        panel = pygame.transform.smoothscale_by(base, 191 / base.width)
-        panel = panel.subsurface((0, 0, 191, 406))
-        rect = pygame.Rect(0, 0, 284, 406)
-        rect.center = center
-        self.canvas.fill("black", rect)
-        self.canvas.blit(panel, panel.get_rect(center=center))
-        x, y = center[0], rect.top
-        self.text("ZELNICK", (x, y + 41), 24)
-        self.text(f"{state.fuel / 100:.2f}", (x, y + 80), 37, (255, 98, 78))
-        self.text(str(state.crew), (x, y + 389), 31, (93, 255, 105))
-        for i, part in enumerate(state.equipment.modules):
-            if part:
-                self.stamp(key, MODULES[part], (x, y + 320 - 9 * i), 32)
-        for slots, index, offset, top in ((state.equipment.drives, 2, 38, 304),
-                                          (state.equipment.jets, 4, 27, 276)):
-            for slot in slots:
-                for side in (0, 1):
-                    self.stamp(key, index + side, (x + (2 * side - 1) * offset, y + top - 9 * slot), 6)
-        for i, escort in enumerate(state.escorts):
-            row = (2, 3, 1, 4, 0, 5)[i // 2]
-            self.stamp("ship." + escort["ship"].lower() + ".icons", 0,
-                       (x + (104 if i % 2 else -104), y + 119 + 47 * row), 44)
+    def manifest(self, state):
+        rect = pygame.Rect(50, 65, 330, 375)
+        self.buttons = {key: hit for key, hit in self.buttons.items() if not hit.colliderect(rect)}
+        inset(self.canvas, rect, BLUE)
+        self.text(f"Hold   {sum(state.cargo)} / {state.equipment.storage}", (215, 97), 34, GOLD)
+        for i, n in enumerate(state.cargo):
+            self.text(CATEGORIES[i], (170, 150 + 37*i), 32, ICE, 217)
+            self.text(str(n), (320, 150 + 37*i), 32, WHITE, 76)
 
     def orbit_paths(self, f):
         # Supersample once per zoom level. Draw only the visible field,
@@ -246,33 +154,37 @@ class SolView:
             for name in f.destinations:
                 if name == f.system:
                     continue
-                radius = round(radius_of(name, f.system) * f.zoom * 3)
-                ellipse = pygame.Rect(0, 0, radius * 2, radius)
-                ellipse.center = paths.width // 2, paths.height // 2 + radius // 4
-                temp = WORLDS[name].temperature if name in WORLDS else 0
-                color = (118, 61, 44) if temp > 100 else (46, 79, 122) if temp < -50 else (68, 112, 104)
-                pygame.draw.ellipse(paths, color, ellipse, 4)
+                radius = radius_of(name, f.system) * f.zoom * 3
+                count = max(24, round(tau * radius / 27))
+                for i in range(count):
+                    angle = tau * i / count
+                    x = paths.width / 2 + radius * cos(angle)
+                    y = paths.height / 2 + radius * (.25 + sin(angle) / 2)
+                    pygame.draw.circle(paths, (8, 116, 39), (x, y), 6)
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
+    def destinations(self, f, selected, local=False):
+        actions = list(f.destinations)
+        if not local:
+            if f.system not in BY_NAME:
+                actions.append("leave")
+            actions.append("brake")
+        bottom = 936 if local else 897
+        top = bottom - ((len(actions) + 1) // 2) * 42
+        for i, name in enumerate(actions):
+            rect = pygame.Rect(PANEL.x + i % 2 * 126, top + i // 2 * 42, 126, 42)
+            if i == len(actions) - 1 and i % 2 == 0:
+                rect.width = PANEL.w
+            self.button(name, {"leave": "Leave", "brake": "Brake"}.get(name, name), 0, name == selected, rect)
+
     def flight(self, game):
         f = game.state.flight
-        if game.show_cargo:
-            self.stamp("graphics.playmenu", 3, (1180, 167), 145)
-            self.cargo(game.state, 267)
-        else:
-            self.flagship_status(game.state, (1180, 290))
-        self.button("chart", "Star Map", 0, rect=pygame.Rect(1046, 496, 268, 39))
-        actions = list(f.destinations)
-        if f.system not in BY_NAME:
-            actions.append("leave")
-        actions.append("brake")
         selected = "brake" if f.braking else f.target or f.selected
-        for i, name in enumerate(actions):
-            rect = pygame.Rect(1039 + (i % 2) * 144, 541 + (i // 2) * 47, 138, 42)
-            label = {"leave": "Leave", "brake": "Brake"}.get(name, name)
-            self.button(name, label, 0, name == selected, rect)
         self.draw_system(game, f, selected)
+        self.text(f"{game.state.resource_units} RU", (PANEL.centerx, 646), 35, GOLD)
+        self.destinations(f, selected)
+        self.command_button("chart", "Star Map", 897)
 
     def commands(self, game):
         state = game.state
@@ -280,18 +192,14 @@ class SolView:
         if game.page == "Star Map":
             self.galaxy.map(game)
             return
-        self.flagship_status(state, (1180, 290))
+        self.command_button("back", "Back", 948)
         if game.page == "Local map":
             self.draw_system(game, replace(f, zoom=1, target=game.destination), game.destination)
-            self.text(f.system, (1180, 518), 28, ICE)
-            for i, name in enumerate(f.destinations):
-                rect = pygame.Rect(1039 + i % 2 * 144, 541 + i // 2 * 47, 138, 42)
-                self.button(name, name, 0, name == game.destination, rect)
+            self.destinations(f, game.destination, local=True)
             return
         if game.page:
-            self.stamp("graphics.playmenu", MENU_ICONS[game.page], (1180, 625), 204)
             self.canvas.fill(INK, FIELD.inflate(-58, -54))
-            self.text(game.page, (516, 154), 42, GOLD)
+            self.text(game.page, (FIELD.centerx, 154), 49, GOLD)
             if game.page == "Cargo":
                 for i, category in enumerate(CATEGORIES):
                     y = 230 + i * 53
@@ -300,13 +208,14 @@ class SolView:
                     self.text(str(state.cargo[i]), (717, y), 30, MINT)
                 self.text(f"Hold   {sum(state.cargo)} / {state.equipment.storage}", (516, 692), 32, GOLD)
             elif game.page == "Roster":
-                self.text(f"Vindicator    {state.crew} / {state.equipment.crew_capacity}", (516, 239), 34, MINT)
+                self.text(f"{state.flagship_name}    Captain {state.captain_name}    "
+                          f"{state.crew} / {state.equipment.crew_capacity}", (532, 239), 37, MINT, 870)
                 for i, ship in enumerate(state.escorts):
                     x, y = 134 + i % 2 * 428, 332 + i // 2 * 69
                     name = ship["ship"]
                     self.stamp("ship." + name.lower() + ".icons", 0, (x, y), 53)
                     label = f"{ship.get('captain', name)}    {ship['crew']} / {ESCORT_CAPACITY[name]}"
-                    self.text(label, (x + 195, y), 28, WHITE, 305)
+                    self.text(label, (x + 195, y), 34, WHITE, 305)
             elif state.moonbase_on_ship:
                 self.stamp("graphics.moonbase", 0, (516, 375), 217)
                 self.text("Lunar base aboard", (516, 566), 34, MINT)
@@ -315,18 +224,16 @@ class SolView:
             return
         if state.location == hyperspace.SPACE:
             self.galaxy.space(game, menu=True)
-            self.buttons.clear()
         elif f.orbit:
-            self.draw_globe(game)
+            self.readings(game)
             self.map(game)
         else:
             self.draw_system(game, f, f.target or f.selected)
-            self.buttons.clear()
-        tile = pygame.Rect(32, 96, 178, 220)
-        self.stamp("graphics.playmenu", MENU_ICONS[game.menu], tile.center, 220)
+        self.buttons.clear()
         for i, action in enumerate(game.commands):
-            self.button(action, action, 0, game.menu == action, pygame.Rect(1046, 497 + i * 40, 268, 39))
-        self.buttons["activate"] = tile
+            y = 940 - (len(game.commands) - i) * 44
+            self.command_button(action, action, y, game.menu == action)
+        self.command_button("back", "Back", 948)
 
     def draw_system(self, game, f, selected):
         self.canvas.set_clip(FIELD)
@@ -338,15 +245,16 @@ class SolView:
             self.stamp("graphics.truespacesun" + COLORS[star.color],
                        32 * min(4, star.size + level) + game.frame // 2 % 32,
                        FIELD.center, (38, 60, 86, 110)[level] + 18 * star.size)
+        top = FIELD.centery - 350
         sx, sy = f.project(f.x, f.y)
-        ship = FIELD.x + round(sx), FIELD.y + round(sy)
+        ship = FIELD.x + round(sx), top + round(sy)
         if f.target:
             dx, dy = f.project(*position(f.target, f.system))
-            pygame.draw.aaline(self.canvas, MINT, ship, (FIELD.x + dx, FIELD.y + dy))
+            pygame.draw.aaline(self.canvas, MINT, ship, (FIELD.x + dx, top + dy))
         hits = []
         for name in f.destinations:
             x, y = f.project(*position(name, f.system))
-            center = (round(FIELD.x + x), round(FIELD.y + y))
+            center = (round(FIELD.x + x), round(top + y))
             size = diameter(name, f.system)
             if foreign:
                 kind = planets(f.system)[name].kind
@@ -368,7 +276,7 @@ class SolView:
                     ring = pygame.Rect(0, 0, size * 1.7, size * .5)
                     ring.center = center
                     pygame.draw.ellipse(self.canvas, (185, 166, 124), ring, max(2, size // 16))
-                globe = self.art.globe(name, size, game.frame // 6 % 240 if name == f.system else 0)
+                globe = self.art.globe(name, size, game.frame // 6 % 240)
                 self.canvas.blit(globe, globe.get_rect(center=center))
         hovered = button_at(self.buttons, self.mouse)
         highlight = hovered[3:] if hovered and hovered.startswith("go ") else selected
@@ -380,7 +288,7 @@ class SolView:
                     label_y = hit.centery - size // 2 - 22
                 self.text(name, (min(FIELD.right - 65, max(FIELD.left + 65, hit.centerx)), label_y), 25, GOLD)
         if f.probe:
-            self.stamp("ship.drone.meleeicons", 0, (FIELD.x + f.probe[0], FIELD.y + f.probe[1]), 36)
+            self.stamp("ship.drone.meleeicons", 0, (FIELD.x + f.probe[0], top + f.probe[1]), 36)
         hull = self.ship[f.heading]
         self.canvas.blit(hull, hull.get_rect(center=ship))
         self.canvas.set_clip(None)
@@ -391,6 +299,8 @@ class SolView:
         mask = game.scan_mask
         if not self.chart or self.chart[0] != name:
             self.chart = name, pygame.transform.smoothscale(self.art.texture(name), MAP.size)
+        self.canvas.fill(GREY, (FIELD.x, MAP.y - 6, FIELD.w, MAP.h + 6))
+        inset(self.canvas, MAP, "black")
         self.canvas.blit(self.chart[1], MAP)
         self.canvas.set_clip(MAP)
         sweep = None
@@ -449,8 +359,8 @@ class SolView:
         self.canvas.set_clip(None)
         pygame.draw.rect(self.canvas, ICE if game.choosing else DIM, MAP, 2)
         if sweep:
-            self.canvas.fill(INK, (365, 418, 302, 43))
-            self.text(SCAN_LABELS[sweep], (516, 439), 30, SCAN_COLORS[sweep])
+            self.canvas.fill(INK, (365, 543, 330, 43))
+            self.text(SCAN_LABELS[sweep], (532, 564), 36, SCAN_COLORS[sweep])
 
     def draw_globe(self, game):
         name = game.state.flight.orbit
@@ -459,50 +369,73 @@ class SolView:
         if name == SHIELDED:
             pygame.draw.aacircle(self.canvas, (225, 35, 48), GLOBE, 165, 4)
 
-    def survey(self, game):
-        state = game.state
-        name = state.flight.orbit
+    def readings(self, game):
+        name = game.state.flight.orbit
         w = WORLDS[name]
         self.draw_globe(game)
-        # PrintCoarseScanPC in scan.c lists conditions on the left and
-        # physical properties in Earth units on the right.
+        # Dim the stars behind the reading columns and the scan report.
+        for area in ((32, 224, 330, 248), (702, 224, 330, 248), (32, 598, 1000, 88)):
+            self.canvas.fill((58, 58, 58), area, pygame.BLEND_RGB_MULT)
+        self.text("Luna" if name == "Moon" else name, (GLOBE[0], 103), 67, ICE)
+        # PrintCoarseScanPC in scan.c, hundredths of Earth units.
         atmo = "Super thick" if w.atmosphere is None else f"{w.atmosphere / 100:.2f} atm"
         mass = max(1, (w.radius ** 3 // 100 * w.density + 5000) // 10000)
         rows = [
             ("Orbit", f"{w.au:.2f} AU"),
-            ("Atmosphere", "Vacuum" if w.atmosphere == 0 else atmo),
-            ("Temperature", f"{w.temperature} C"),
+            ("Atmo", "Vacuum" if w.atmosphere == 0 else atmo),
+            ("Temp", f"{w.temperature}° C"),
             ("Weather", "None" if w.atmosphere == 0 else f"Class {w.weather + 1}"),
             ("Tectonics", "None" if name in GIANTS else f"Class {w.tectonics + 1}"),
-            ("Mass", f"{mass / 100:.2f} Earth"),
-            ("Radius", f"{w.radius / 100:.2f} Earth"),
+            ("Mass", f"{mass / 100:.2f} e.s."),
+            ("Radius", f"{w.radius / 100:.2f} e.s."),
             ("Gravity", f"{w.gravity / 100:.2f} g"),
             ("Day", f"{w.rotation * 10 // 24 / 100:.2f} days"),
-            ("Axial tilt", f"{abs(w.tilt)} deg"),
+            ("Tilt", f"{abs(w.tilt)}°"),
         ]
-        for i, (label, value) in enumerate(rows):
-            x = 187 if i < 5 else 845
-            y = 124 + (i % 5) * 67
-            self.text(label, (x, y), 24, ICE, 288)
-            self.text(value, (x, y + 28), 30, WHITE, 288)
+        for i, (title, value) in enumerate(rows):
+            x = 43 if i < 5 else 713
+            y = GLOBE[1] + (i % 5 - 2) * 47
+            title = font_for(title + ":", 38).render(title + ":", True, ICE)
+            self.canvas.blit(title, title.get_rect(midleft=(x, y)))
+            value = font_for(value, 38).render(value, True, LILAC)
+            width = 299 - title.width
+            if value.width > width:
+                value = pygame.transform.smoothscale_by(value, width / value.width)
+            self.canvas.blit(value, value.get_rect(midleft=(x + title.width + 10, y)))
+
+    def survey(self, game):
+        name = game.state.flight.orbit
+        self.readings(game)
         self.map(game)
-        self.text("Orbital survey", (1180, 114), 31, ICE)
-        for i, action in enumerate(game.actions()):
-            self.button(action, action, 140 + i * 46, game.focus == i)
-        if not game.choosing and name != SHIELDED:
-            self.button("Leave orbit", "Leave orbit", 421)
-        if name not in GIANTS and name != SHIELDED:
-            self.text(f"Landing fuel   {w.cost / 100:.2f}", (1180, 485), 26, GOLD)
         if game.choosing:
             self.lander_panel(game)
+            self.command_button("Launch", "Launch", 897, True)
+            self.button("Cancel", "Cancel", 0, rect=pygame.Rect(PANEL.x, 941, 126, 44))
+            self.button("pause", "Game", 0, rect=pygame.Rect(PANEL.x + 126, 941, 126, 44))
+            return
+        if name == SHIELDED:
+            self.command_button("menu", "Menu", 894)
+            self.command_button("Leave orbit", "Leave orbit", 938, True)
         else:
-            self.cargo(state, 525)
+            if name not in GIANTS:
+                self.text(f"Landing fuel   {WORLDS[name].cost / 100:.2f}", (532, 663), 36, MINT)
+            inset(self.canvas, pygame.Rect(PANEL.x, 616, PANEL.w, 132), BLUE)
+            for i, worth in enumerate(WORTH):
+                x, y = PANEL.x + 29 + 124 * (i // 4), 633 + 32 * (i % 4)
+                self.stamp("graphics.miscdata", 11 + 5 * i, (x, y), 28)
+                self.text(f"x{worth}", (x + 57, y), 38, MINT)
+            actions = game.actions()
+            # Rotate the list without breaking keyboard wraparound.
+            for i, key in enumerate(actions[2:] + actions[:2]):
+                text = "Dispatch" if key == "Dispatch lander" else key
+                self.command_button(key, text, 757 + i * 39, actions[game.focus] == key, 39)
+            self.button("menu", "Menu", 0, rect=pygame.Rect(60, 643, 154, 42))
+            self.button("Leave orbit", "Leave orbit", 0, rect=pygame.Rect(820, 643, 180, 42))
 
     def lander_panel(self, game, launch_frame=None):
         trip = game.sortie
         if launch_frame is not None and not trip:
-            self.flagship_status(game.state, (1180, 300))
-            self.text("Returning to orbit", (1180, 584), 28, ICE)
+            self.text("Returning to orbit", (PANEL.centerx, 780), 29, ICE)
             return
         crew = trip.crew if trip else min(12, game.state.crew)
         load = sum(trip.cargo) if trip else 0
@@ -523,21 +456,17 @@ class SolView:
                 radar.blit(self.art.image(key, 33 + i), pos)
         for i in range(load):
             radar.blit(self.art.image(key, 43 + i % 2), (1, 147 - i * 3) if large else (2, 99 - i * 2))
-        panel = pygame.transform.smoothscale_by(radar, 221 / radar.width)
-        self.canvas.blit(panel, panel.get_rect(center=(1180, 286 if trip else 360)))
+        panel = pygame.transform.smoothscale_by(radar, 177 / radar.width)
+        self.canvas.blit(panel, panel.get_rect(center=(PANEL.centerx, 721)))
         if not trip:
-            self.text(f"Crew   {crew}     Hold   {capacity}", (1180, 555), 27, MINT)
-            self.text(f"Site   {int(game.site[0])}, {int(game.site[1])}", (1180, 606), 27, ICE)
+            self.text(f"Crew   {crew}     Hold   {capacity}", (PANEL.centerx, 826), 29, MINT, 252)
+            self.text(f"Site   {int(game.site[0])}, {int(game.site[1])}", (PANEL.centerx, 864), 31, ICE)
             return
-        self.text("Planet lander", (1180, 134), 34, GOLD)
-        self.text(f"Crew   {crew}     Hold   {load} / {capacity}", (1180, 425), 27, MINT, 270)
-        y = 464
-        for i, n in enumerate(trip.cargo):
-            if n:
-                self.text(f"{CATEGORIES[i]}   {n}", (1180, y), 25)
-                y += 29
+        self.text(f"Crew   {crew}     Hold   {load} / {capacity}", (PANEL.centerx, 838), 33, MINT, 250)
+        cargo = "    ".join(f"{CATEGORIES[i]}  {n}" for i, n in enumerate(trip.cargo) if n)
+        self.text(cargo, (532, 670), 30, WHITE)
         if launch_frame is None:
-            self.button("takeoff", "Return to orbit", 712, True)
+            self.command_button("takeoff", "Return to orbit", 924, True)
 
     def surface(self, game):
         trip = game.sortie
@@ -581,9 +510,10 @@ class SolView:
     def report(self, report, orbit):
         self.canvas.fill((7, 27, 33), FIELD.inflate(-32, -32))
         lines = [row for line in report.splitlines() for row in (wrap(line.strip(), 74) or [""])]
-        spacing = min(30, 605 // len(lines))
+        spacing = min(42, 858 // len(lines))
         for i, line in enumerate(lines):
             if line:
-                self.text(line, (516, 430 + (i - (len(lines) - 1) / 2) * spacing), 24, MINT, 922)
-        self.stamp("graphics.fwiffo" if orbit == "Pluto" else "graphics.moonbase", 0, (1180, 278), 210)
-        self.button("continue", "Continue", 600, True)
+                y = FIELD.centery + (i - (len(lines) - 1) / 2) * spacing
+                self.text(line, (FIELD.centerx, y), min(35, spacing), MINT, 922)
+        self.stamp("graphics.fwiffo" if orbit == "Pluto" else "graphics.moonbase", 0, (PANEL.centerx, 750), 210)
+        self.command_button("continue", "Continue", 924, True)

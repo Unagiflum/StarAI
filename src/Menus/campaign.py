@@ -7,6 +7,7 @@ from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
 from src.campaign.controls import campaign_keys
 from src.campaign.intro import play_intro
+from src.campaign.naming import name_crew
 from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game, save_game
 from src.UI import menu_keys, ui, ui_button
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -45,6 +46,7 @@ class CampaignMenu:
             ui.draw_title(self.screen, title, y_pos=int(height * 0.18), font=self.title)
             for button in buttons:
                 button.draw(self.screen, self.label)
+                pygame.draw.rect(self.screen, (116, 182, 255), button.rect, 2, border_radius=5)
             focus.draw(self.screen)
             for i, line in enumerate(details):
                 text = self.detail.render(line, True, ui.WHITE)
@@ -87,8 +89,7 @@ class CampaignMenu:
             labels = [f"{name}   {settings[name]}" for name in OPTIONS]
             first, direction = self.choose(
                 "Campaign Settings", [*labels, "Back"],
-                ("Click or use Left and Right to change a choice.",
-                 "Missing pilots fall back from User-Trained to Default to Coded."),
+                ("Missing pilots fall back from User-Trained to Default to Coded.",),
                 first=first, steppers=range(len(labels)),
             )
             if first == len(labels):
@@ -100,7 +101,7 @@ class CampaignMenu:
     def load(self):
         paths = checkpoints()
         if not paths:
-            raise SaveError("No saved campaigns yet. Choose Save Game when you reach Sol.")
+            raise SaveError("No saved campaigns yet.")
         start = 0
         while True:
             visible = paths[start:start + 3]
@@ -147,22 +148,21 @@ class CampaignMenu:
             else:
                 try:
                     save_game(state)
-                    message = "Campaign saved. Choose Load Game to resume here."
+                    message = "Campaign saved."
                 except SaveError as exc:
                     message = str(exc)
 
     def run(self):
         settings = {key: values[0] for key, values in OPTIONS.items()}
         first = 0
-        hint = ("Press Esc or click to skip the introduction.",)
-        details = hint
+        details = ()
         while True:
             first, _ = self.choose(
                 "Campaign", ["New Game", "Load Game", "Settings", "Back"], details, first=first
             )
             if first == 3:
                 return
-            details = hint
+            details = ()
             if first == 2:
                 self.settings(settings)
                 continue
@@ -170,7 +170,9 @@ class CampaignMenu:
                 if first == 0:
                     with open_content() as content:
                         play_intro(content, self.screen, self.sounds, self.audio)
-                    state = new_game(settings)
+                        state = new_game(settings)
+                        if not name_crew(content, self.screen, self.sounds, state):
+                            continue
                 else:
                     state = self.load()
                     if state is None:

@@ -5,11 +5,12 @@ import pygame
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import MOUNTS, MOUNT_NAMES, PRICES
-from .sol_view import GOLD, ICE, INK, MINT, WHITE, MENU_ICONS
+from .frame import GOLD, ICE, INK, MINT, WHITE
 from .starbase import SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
 
+MENU_ICONS = {"Game": 5, "Fuel": 21, "Modules": 22, "Fleet": 25, "Exit": 24}
 PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
 GROUPS = ("Thruster", "Turning jet", "Module", "Lander")
@@ -91,9 +92,9 @@ class Workshop:
         view.mouse = view.local(pygame.mouse.get_pos())
         view.buttons.clear()
         view.canvas.fill(INK)
-        view.canvas.fill((12, 29, 50), (1026, 0, 318, 880))
+        view.canvas.fill((12, 29, 50), (1026, 0, 318, 1008))
         view.text(self.title, (153, 39), 36, GOLD, 278)
-        view.text(f"Vindicator    Crew {s.crew} / {s.equipment.crew_capacity}    "
+        view.text(f"{s.flagship_name}    Crew {s.crew} / {s.equipment.crew_capacity}    "
                   f"Fuel {s.fuel / 100:g} / {s.equipment.fuel_capacity // 100}",
                   (657, 40), 29, WHITE, 684)
         view.text(f"{s.resource_units} RU", (1185, 40), 37, GOLD, 280)
@@ -109,14 +110,11 @@ class Workshop:
             view.stamp("graphics.playmenu", MENU_ICONS[options[self.focus]], (1180, 202), 219)
             for i, name in enumerate(options):
                 view.button(name, name, 369 + 54 * i, i == self.focus)
-            hint = "Click a slot or use arrows and Enter    Esc exits"
         else:
-            hint = self.controls(view)
+            self.controls(view)
             view.button("Back", "Back", 700)
-        view.text(self.note or self.summary(), (672, 804), 29, GOLD, 1300)
-        view.text(hint, (672, 848), 26, ICE, 1300)
-        game.screen.fill("black")
-        game.screen.blit(pygame.transform.smoothscale(view.canvas, view.frame.size), view.frame)
+        view.text(self.note or self.summary(), (672, 943), 34, GOLD, 1300)
+        view.present()
 
     def hit(self, point, view):
         for slot, rect in self.targets:
@@ -171,7 +169,7 @@ class Workshop:
                 repeat_at = now + 80
 
     def plate(self, view, image, area, targets):
-        dest = image.get_rect().fit(area)
+        dest = image.get_rect().fit(area).move(0, 65)
         view.canvas.blit(pygame.transform.smoothscale(image, dest.size), dest)
         for slot, rect in targets:
             self.targets.append((slot, pygame.Rect(
@@ -246,7 +244,7 @@ class Outfit(Workshop):
             for i, (key, label) in enumerate((("Buy", "Buy 1"), ("Sell", "Sell 1"),
                                                ("Buy bar", "Buy up to 10"), ("Sell bar", "Sell up to 10"))):
                 view.button(key, label, 403 + i * 55)
-            return "Up buys    Down sells    Page Up / Page Down change one bar    Enter or Esc finishes"
+            return
         group, i = self.slot
         title = MOUNT_NAMES.get(i) if group == 2 else None
         view.text(title or f"{GROUPS[group]} {i+1}", (1180, 102), 29, MINT)
@@ -259,12 +257,11 @@ class Outfit(Workshop):
             view.text("Empty", (1180, 241), 31, ICE)
         if self.mode == "slots":
             view.button("Select", "Remove" if old else "Install", 425, True)
-            return "Up / Down change row    Left / Right change slot    Enter selects    Esc goes back"
+            return
         for j, option in enumerate(options):
             price = PRICES.get(old or option, 500)
             label = f"Sell   +{price} RU" if old else f"{option}   {price} RU"
             view.button(option, label, 372 + j * 53, j == self.focus)
-        return "Arrows choose equipment    Enter confirms    Esc cancels"
 
     def diagram(self, view, background):
         picture = background.copy()
@@ -317,7 +314,8 @@ class Shipyard(Workshop):
         self.bays = list(range(len(state.escorts)))
 
     def summary(self):
-        return f"Vindicator     {len(self.bays)} / 12 escorts     Hire crew for {crew_cost(self.state, 1)} RU each"
+        return (f"{self.state.flagship_name}     {len(self.bays)} / 12 escorts     "
+                f"Hire crew for {crew_cost(self.state, 1)} RU each")
 
     @property
     def index(self):
@@ -371,7 +369,7 @@ class Shipyard(Workshop):
         ship = s.escorts[index - 1] if index else None
         name = ship["ship"] if ship else "Earthling"
         if index == 0:
-            view.flagship_status(s, (1180, 293))
+            view.flagship_status(s, (1180, 293), width=180)
         else:
             title = "Fwiffo's Eluder" if name == "Spathi" else "Earthling Cruiser"
             view.text(title, (1180, 157), 31, MINT, 280)
@@ -383,15 +381,14 @@ class Shipyard(Workshop):
             dismiss = "Scrap ship..." if index and ship["crew"] == 1 else f"Dismiss   +{crew_cost(s, -1)} RU"
             view.button("Sell", dismiss, 570)
             view.button("Done", "Done", 624)
-            return "Up hires    Down dismisses    Enter or Esc finishes"
+            return
         if self.mode == "trade":
             if index is None:
                 view.button("Build", f"Build   {SHIP_COST[name]} RU", 543, True)
             else:
                 view.button("Scrap", f"Scrap   +{SHIP_COST[name]} RU", 543, True)
-            return "Enter confirms    Esc cancels"
+            return
         view.button("Select", "Build ship" if index is None else "Edit crew", 543, True)
-        return "Arrows select ship or bay    Enter edits    Esc goes back"
 
     def diagram(self, view, background):
         large = view.art.content.scale == 4

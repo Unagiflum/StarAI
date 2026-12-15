@@ -4,7 +4,7 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .sol_view import GOLD, ICE, INK, MINT, WHITE
+from .frame import GOLD, INK, MINT, WHITE
 
 
 def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None):
@@ -37,10 +37,7 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
             view.text(line, (330, 550 + i * 42), 29, MINT if i == 0 else WHITE, 595)
         for i, (rect, label) in enumerate(zip(rects, labels)):
             view.button(i, label, 0, i == focus, rect)
-        if not layout:
-            view.text("Up / Down select     Enter confirms     Esc goes back", (672, 829), 26, ICE)
-        screen.fill("black")
-        screen.blit(pygame.transform.smoothscale(view.canvas, view.frame.size), view.frame)
+        view.present()
         draw_training_cue(screen)
         pygame.display.flip()
         clock.tick(30)

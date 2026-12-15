@@ -68,3 +68,13 @@ def tinted(mask, color):
     surface = mask.copy()
     surface.fill(color, special_flags=pygame.BLEND_RGB_MULT)
     return surface
+
+
+def outline_mask(mask, radius):
+    """Expand the glyph alpha by a filled disk, including diagonal neighbours."""
+    result = pygame.Surface(mask.get_rect().inflate(2 * radius, 2 * radius).size, pygame.SRCALPHA)
+    for y in range(-radius, radius + 1):
+        for x in range(-radius, radius + 1):
+            if x * x + y * y <= (radius + 0.5) ** 2:
+                result.blit(mask, (radius + x, radius + y), special_flags=pygame.BLEND_RGBA_MAX)
+    return result

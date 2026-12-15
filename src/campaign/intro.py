@@ -10,7 +10,7 @@ from src import const
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
-from .media import campaign_music, load_png, text_mask, tinted
+from .media import campaign_music, load_png, outline_mask, text_mask, tinted
 
 
 # ScreenTransition is synchronous in libs/graphics/gfx_common.c.
@@ -121,16 +121,6 @@ def timeline(content):
     return cues, music
 
 
-def outline_mask(mask, radius):
-    """Expand the glyph alpha by a filled disk, including diagonal neighbours."""
-    result = pygame.Surface(mask.get_rect().inflate(2 * radius, 2 * radius).size, pygame.SRCALPHA)
-    for y in range(-radius, radius + 1):
-        for x in range(-radius, radius + 1):
-            if x * x + y * y <= (radius + 0.5) ** 2:
-                result.blit(mask, (radius + x, radius + y), special_flags=pygame.BLEND_RGBA_MAX)
-    return result
-
-
 class Slides:
     def __init__(self, content, screen):
         self.content = content
@@ -181,6 +171,17 @@ class Slides:
         self.screen.blit(text, rect)
 
 
+def next_cue(cues, index):
+    """Skip transition frames and waits, stopping on each new slide or text."""
+    current = cues[index].image
+    for i in range(index + 1, len(cues)):
+        cue = cues[i]
+        if cue.effect == "TFI" or (cue.image and cue.image != current and cue.effect != "black"):
+            # Arrive with the image or caption fully visible.
+            return cue.end if cue.effect in ("FTC", "TFI") else cue.start
+    return cues[-1].end
+
+
 def play_intro(content, screen, sounds, audio):
     cues, (music_at, module) = timeline(content)
     slides = Slides(content, screen)
@@ -190,12 +191,17 @@ def play_intro(content, screen, sounds, audio):
         start = pygame.time.get_ticks()
         playing = False
         index = 0
+        offset = 0
         while True:
+            steps = 0
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     quit_game(screen, sounds)
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     return
+                if event.type == pygame.KEYDOWN and event.key in (pygame.K_RIGHT, pygame.K_KP6):
+                    steps += 1
+                    continue
                 if event.type == pygame.KEYDOWN and (
                     event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_SPACE)
                     or keys.get(event.key, (None, None))[1] in (menu_keys.SELECT, menu_keys.BACK)
@@ -220,8 +226,19 @@ def play_intro(content, screen, sounds, audio):
                     # anchor for the final fade if the module ends first.
                     now = music_at + position
                     start = ticks - now
-            while index < len(cues) and now >= cues[index].end:
-                index += 1
+            # Keep following the live mixer clock after a jump. The MOD
+            # position is a pattern order, not a millisecond seek target.
+            now += offset
+            while index < len(cues):
+                if steps:
+                    target = next_cue(cues, index)
+                    offset += target - now
+                    now = target
+                    steps -= 1
+                while index < len(cues) and now >= cues[index].end:
+                    index += 1
+                if not steps:
+                    break
             if index == len(cues):
                 if music and music.get_busy():
                     music.fadeout(1000)

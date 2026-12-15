@@ -52,14 +52,12 @@ class Adventure:
     def resume(self):
         s = self.state
         self.held.clear()
-        if s.stage:
-            self.message = "Space or Esc opens the campaign menu. You can save here."
-        elif s.location == hyperspace.SPACE:
-            self.message = "Release thrust to slow down. Fly into a star to enter its system."
+        if s.stage or s.location == hyperspace.SPACE:
+            self.message = ""
         elif s.location != "Sol":
-            self.message = "Fly to a planet for a closer look. Surveys outside Sol are not available yet."
+            self.message = "Surveys outside Sol are not available yet."
         elif s.flight.orbit:
-            self.message = "Choose a scan or select a landing site."
+            self.message = ""
             if s.flight.orbit == SHIELDED:
                 self.message = "Earth is enclosed in a slave shield."
             elif s.flight.orbit in GIANTS:
@@ -91,32 +89,6 @@ class Adventure:
             return ("Leave orbit",)
         # menustat.h, rotated to start on ScanSystem's default selection.
         return ("Auto scan", "Dispatch lander", "Minerals", "Energy", "Biological", "Exit scan")
-
-    def hint(self):
-        if self.page == "Star Map":
-            if self.chart.search is not None:
-                return "Type a star name    Tab next match    Enter ends search    Esc closes search"
-            return "Arrows move    PgUp / PgDn or wheel zoom    Drag to pan    / search    Click or Enter plots    Esc exits map"
-        if self.page == "Local map":
-            return "Select a local destination with arrows or click    Enter plots course    Esc goes back"
-        if self.page:
-            return "Enter, Esc or Back returns to the command menu"
-        if self.menu:
-            return "Arrows select    Enter confirms    Space or Esc goes back    F1 opens Game"
-        if self.sortie:
-            return "Click terrain or map to drive    Left / Right turn    Up moves    Esc returns to orbit"
-        if self.report or self.state.stage:
-            return "Press Enter or click to continue"
-        if self.choosing:
-            return "Click map or use arrows to select site    Enter launches    Esc cancels"
-        if self.state.flight.orbit:
-            if self.scan_started is not None:
-                return "Space finishes scan    Click another scan to switch    Click map to select site"
-            return "Arrows select    Enter confirms    Click map to select site    Space menu    Backspace leaves orbit"
-        if self.state.location == hyperspace.SPACE:
-            return "Left / Right turn    Up thrusts    Steering cancels autopilot    Space menu    F1 Game"
-        return ("Click or Down + Enter    Left / Right turn    Up thrusts    End brakes    Space menu"
-                + ("    Backspace exits system" if self.state.flight.system not in BY_NAME else "    Fly off edge to leave"))
 
     @property
     def scan_mask(self):
@@ -171,7 +143,7 @@ class Adventure:
             self.transit = "graphics.landerlaunch"
             self.choosing = False
             self.held.clear()
-            self.message = "Drive over deposits and energy signals."
+            self.message = ""
             self.play_effects()
         elif action == "Cancel":
             self.choosing = False
@@ -274,7 +246,7 @@ class Adventure:
             self.menu = self.commands[(self.commands.index(self.menu) + step) % len(self.commands)]
         if action in self.commands:
             self.menu = action
-        elif not select and action != "activate":
+        elif not select:
             return
         if self.menu == "Game":
             self.menu = None
@@ -547,7 +519,7 @@ class Adventure:
             if s.stage == "lost":
                 from .panel import choose
                 choose(self, "Flagship destroyed", ["Campaign menu"],
-                       ("Captain Zelnick was lost.", "Load a saved campaign to try again."))
+                       (f"Captain {s.captain_name} was lost.", "Load a saved campaign to try again."))
                 return True
         elif stage in ("ready", "docked"):
             from .starbase import visit

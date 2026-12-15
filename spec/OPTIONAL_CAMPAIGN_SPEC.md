@@ -6,7 +6,9 @@ introduction, the optional Pluto encounter, the defence of Earth and
 the opening starbase services. Phase 8 now includes the galaxy map,
 HyperSpace travel and entry into other systems. Surveys remain within Sol.
 The standalone flagship and full comparison panel remain deferred.
-See [Progress](#progress).
+The [campaign UI playtest revision](#campaign-ui-playtest-revision)
+is implemented and checked in source at both HD scales.
+See [Progress](#progress) for implemented features.
 
 ## Player experience
 
@@ -252,16 +254,104 @@ at supported display scales and preserve keyboard navigation.
 Prioritize UQM's HD layout and keyboard conventions alongside clickable
 controls. In Sol, use the original projected orbit spacing and automatic
 zoom with smooth orbit lines. Match battle's 64 flagship headings. Derive
-travel speed and turning from the installed drives and jets. A plotted
+travel speed and turning from the installed drives and jets. A local
 course uses the same steering, inertia and thrust limits as manual flight
 and must stay in the current system until contact or manual override.
 
 Keep discoveries in the save. Show the selected scan channel on the map,
 or all three for Auto scan. Use UQM's red mineral, white energy and green
-biological sweeps. During speech, Space skips ahead to the next response
-menu or the end of the transmission. Arrows and left click step through
-individual captions at the reader's pace. Keep synchronized speech until
-the player takes control.
+biological sweeps.
+
+### Campaign UI playtest revision
+
+**Implemented in source.** The first Phase 8 playtest identified
+readability, layout and playback issues. These requirements supersede
+the earlier progress notes on control hints, manual caption stepping
+and screen layout.
+
+#### Visual references and shared layout
+
+Review the three user-supplied screenshots in
+`C:\Users\Murtaza\Desktop\` before implementing the views. They show
+UQM 0.8.2 MegaMod. Use them for composition, proportions and style.
+Keep the [HD BETA installation](#local-hd-installation) as the asset
+source and the checkout's UQM code as the gameplay reference.
+
+- **Shared frame.** Follow the 4:3 game area inside the window. Keep
+  the large scene on the left, blue location headers, grey dividers
+  and a narrow right column. Preserve proportions at both HD scales.
+  Leave any unused space at the sides black for now.
+- **Ship status.** Keep the same upper-right panel visible in navigation,
+  scans and conversations. Show captain and flagship names, fuel, crew,
+  installed equipment, escorts, date, mineral capacity and current load.
+  Fit the blue grid to the panel without StarAI's extra black padding
+  on either side. Place escorts, including the starting Cruiser, inside
+  the grid, with room for 12 escorts, six per side. Keep the grid clear
+  of the crew label. Show one fill gauge per installed storage bay under
+  the crew count, alongside a numeric cargo readout. Reserve the lower
+  right for the current view.
+- **Readability and interaction.** Retain UQM's palette and visual
+  hierarchy. Brighten dark blue text and adjust any other hard-to-read
+  colours, including selected and unselected states. Give clickable text
+  a visible button border. Adjacent buttons can share edges to preserve
+  UQM's compact menus. Keep keyboard focus visible. Design changes are
+  welcome when they serve a clear purpose and fit the other screens.
+- **Remove control hints throughout the campaign.** Repeated instructions
+  crowd the interface during ordinary play. Remove persistent key guides,
+  mouse instructions and shortcut reminders. Keep action labels, costs,
+  gameplay information, warnings, errors and story clues.
+
+#### Views
+
+- **`UQM Navigation.png`.** Keep the starfield and orbital view clear.
+  Put the compact command menu in the lower right. Preserve local and
+  interstellar course selection, manual flight and visible travel costs.
+- **`UQM ScanView.png`.** Centre the named globe between aligned columns
+  of planetary readings. Use distinct, readable colours for labels and
+  values. Put the surface map below, with the mineral value key and scan
+  commands in the lower right. Prefer the reference's legible text
+  controls over StarAI's indistinct added scan icons. Revisit icons only
+  if they clearly distinguish actions and fit the shared design. Preserve
+  the scan results and contact symbols on the surface map.
+- **`UQM Convo.png`.** Use the portrait and captions above the playback
+  strip, the blue response area below and the lower-right speech display.
+  Ignore the image corruption across the portrait in this capture.
+- **Rotation.** Earth and the Moon appeared to spin backwards in StarAI.
+  Compare surface feature movement with UQM in navigation and survey,
+  check the other rotating bodies and correct confirmed StarAI reversals.
+  Surface features on both Earth and the Moon should move left to right,
+  as observed by the player in HD scan mode. Respect body-specific
+  rotation and discuss any suspected original UQM bug before changing
+  its behaviour.
+
+#### New Game and playback
+
+- Offer editable captain and flagship names when starting a new campaign,
+  following UQM's naming flow. Carry both through status displays, roster,
+  dialogue text, responses and saves. Older checkpoints should retain
+  Zelnick and Vindicator without prompting on load.
+- In cinematics, Right Arrow advances one text cue or slide, including
+  successive text on the same image. Keep automatic playback and the
+  existing whole-sequence skip. Finishing or skipping the introduction
+  must reach the same New Game flow exactly once.
+- During speech, Left Arrow seeks to the previous caption and Right
+  Arrow to the next. Match the voice to the selected caption. Support
+  taps and holding either direction. On release, continue synchronized
+  audio and captions from that position. Keep mouse caption advance
+  synchronized too.
+- Space still skips to the next response menu or transmission end.
+  Preserve reply selection, replay and transcript controls at responses.
+  Seeking and replay must never select a reply or repeat quest effects.
+
+#### Verification
+
+Compare rendered navigation, scan and conversation frames with all
+three references at 800×500 with 2× and 1536×960 with 4×. Check text
+contrast, button focus and hit areas, escort placement and rotation.
+Exercise automatic and stepped cinematics, voiced caption taps, holds
+and releases across recording boundaries, custom names, legacy saves
+and mid-flight reloads. Record source test results and remaining visual
+or audio differences here, including what still needs human verification.
 
 ### Local HD installation
 
@@ -985,3 +1075,74 @@ events reschedule but do not yet generate fleets, probes or Melnorme
 rescue. Running out of fuel in deep space can require an earlier save.
 Fleet spheres, QuasiSpace and portal travel remain deferred. Continue
 phase 8 with these systems and the outstanding story and starbase work.
+
+### 2026-12-15. Campaign UI playtest results
+
+Implemented the [campaign UI playtest revision](#campaign-ui-playtest-revision)
+before adding further Phase 8 content. Compared the three desktop
+references with the local UQM source and both HD BETA packs. Navigation,
+survey and dialogue share a 4:3 frame and flagship panel. The compact
+menus use brighter text, borders, hover and keyboard focus. Removed
+persistent control hints while retaining costs, warnings and story clues.
+Survey places readings around the globe, with the map below and the
+mineral key beside the scan commands.
+
+**Flagship.** Followed `SUPPORT_SHIP_PTS` and `DrawStorageBays` in
+`sis.h` and `sis.c`. The 12 escort positions fill from the centre out.
+Each installed bay displays 500 units in four steps, filling from the
+bottom. The exact load and total capacity remain visible below the date.
+Checked the starting Cruiser, a full roster and three bays at 750/1500
+with one full, one half full and one empty. The crew lettering stays
+inside the hull artwork's black area.
+
+**Names and playback.** Completing or skipping the introduction opens
+one name editor with UQM's 15-byte limit per name. Version 6 saves both
+names. Versions 1–5 load Zelnick and Vindicator without prompting.
+Custom names appear in the panel, roster, deployment and dialogue text.
+Right advances the next intro cue or image. Speech seeking starts the
+decoded voice at the caption's sample boundary, including when moving
+between recordings in a transmission. Releasing the arrow stops only
+the repeats. Replay and history remain available at response menus.
+
+**Rotation.** Compared the projection and texture offsets with
+`CreateSphereTiltMap`, `RenderPlanetSphere`, `pl_stuff.c` and
+`gensol.c`. Visible features move opposite to the sampling offset.
+Corrected StarAI's projection and used UQM's axial tilt parity for the
+direction. The checkout's zero tilt for Luna would move its features
+left. For Luna only, follow the player's HD observation in both views,
+keeping zero tilt and moving features right like Earth. Tracked a
+surface marker across all 16 textured Sol bodies and inspected Earth
+and Luna at successive rotation steps in both packs. No change to
+world data or the UQM checkout.
+
+**Verification.** 176 focused source tests passed, including 81 campaign
+tests plus menu, font and audio coverage. Used isolated temporary
+profiles, hidden CUDA and dummy SDL video and audio. Visually compared
+navigation, survey and conversation with the three references at
+800×500 with 2× and 1536×960 with 4×. For the same state the status
+pixels matched across all three views at each resolution. Inspected
+focus, click targets, wrapping, lander, starbase and chart frames too.
+
+- Let the 4× intro finish automatically. At both scales stepped through
+  all 32 text cues, checked whole-intro skip and entered Amin and ORCA.
+- Exercised voiced `FUEL_UP0` and `FUEL_UP1` at both scales. Checked
+  sample offsets, taps, holds across recordings in both directions,
+  continued playback on release, mouse advance, natural completion,
+  Space, replay, history, reply selection and audio cleanup.
+- Accelerated keyboard and mouse playthroughs at both scales covered
+  Mercury's scan and landing, 13 uranium, the drone warning, transfer
+  to Hayes, the lunar report and the Ilwrath warning on February 18
+  with 8.96 fuel. Checked orbit and encounter reloads. On a separate
+  branch, searched for Sirius, zoomed, plotted and reloaded during
+  HyperSpace travel. Continuous and resumed arrivals matched in full
+  on February 20 with 8.23 fuel.
+
+**Remaining differences.** HD BETA hulls, lunar art and Earth shielding
+differ from the MegaMod captures. StarAI keeps brighter labels, bordered
+mouse actions and the checkout's scan order. Lighting, rotation speed,
+radar, transitions and portrait animation are approximate. Systems
+outside Sol still use static planet stamps. Text wraps differ by pack.
+Stepping the intro advances visuals while the module music continues.
+Recorded voices are unchanged for custom names. Check physical display
+readability, key feel and audible sync on actual hardware. No live
+training, distribution or packaging work was performed.

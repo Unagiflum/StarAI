@@ -6,17 +6,14 @@ from random import Random
 import pygame
 
 from src.resources import directional_sprite
-from src.UI import ui
 from .hyperspace import SPACE, coordinates, distance, estimate, label, logical
-from .starmap import FIELD
+from .starmap import CHART, FIELD
+from .frame import BLUE, GOLD, ICE, MINT, PANEL, font_for
 from .stars import BY_POINT, COLORS, STARS
 
 
-GOLD = (255, 214, 102)
-ICE = (146, 215, 244)
-MINT = (111, 239, 194)
 WARN = (255, 128, 104)
-RADAR = pygame.Rect(1046, 495, 268, 209)
+RADAR = pygame.Rect(1082, 645, 252, 222)
 
 
 class GalaxyView:
@@ -44,12 +41,12 @@ class GalaxyView:
         key = (chart.center, chart.zoom, chart.ship, state.fuel, tuple(state.travel.visited))
         if self.background and self.background[0] == key:
             return self.background[1]
-        sky = pygame.Surface(FIELD.size)
+        sky = pygame.Surface(CHART.size)
         sky.fill((1, 4, 15))
 
         def local(point):
             x, y = chart.project(point)
-            return x - FIELD.x, y - FIELD.y
+            return x - CHART.x, y - CHART.y
 
         left, top = local((0, 9999))
         right, bottom = local((9999, 0))
@@ -86,8 +83,8 @@ class GalaxyView:
     def map(self, game):
         v, chart, state = self.view, game.chart, game.state
         canvas = v.canvas
-        canvas.blit(self.grid(chart, state), FIELD)
-        canvas.set_clip(FIELD)
+        canvas.blit(self.grid(chart, state), CHART)
+        canvas.set_clip(CHART)
         ship = chart.project(chart.ship)
         cursor = chart.project(chart.target)
         if chart.course:
@@ -103,36 +100,46 @@ class GalaxyView:
         star = BY_POINT.get(chart.target)
         if star:
             x = max(150, min(876, cursor[0]))
-            y = cursor[1] + (40 if cursor[1] < 138 else -40)
-            width = min(260, ui.uqm_font(26).size(star.name)[0]) + 14
+            y = cursor[1] + (40 if cursor[1] < 160 else -40)
+            width = min(260, font_for(star.name, 26).size(star.name)[0]) + 14
             canvas.fill((3, 11, 25), (x - width // 2, y - 16, width, 32))
             v.text(star.name, (x, y), 26, GOLD, 260)
         canvas.set_clip(None)
 
-        v.text(f"Star Map    {chart.zoom}x", (1180, 113), 34, ICE)
-        v.text(star.name if star else "Deep space", (1180, 170), 31, GOLD, 270)
-        v.text(coordinates(chart.target), (1180, 208), 31)
+        canvas.fill(BLUE, (FIELD.x, FIELD.y, FIELD.w, 56))
+        canvas.fill(BLUE, (FIELD.x, CHART.bottom + 2, FIELD.w, 56))
+        if chart.search is not None:
+            v.text(f"Find star    {chart.search}_      {len(chart.matches)} matches", (532, 68), 36, GOLD)
+        else:
+            v.text(f"Star Map    {chart.zoom}x       Ship    {coordinates(chart.ship)}"
+                   "       Green rings mark visited systems", (532, 68), 32, ICE)
+        course = (f"Autopilot    {label(chart.course)}    {estimate(chart.ship, chart.course):.1f} fuel"
+                  if chart.course else "Autopilot off")
+        v.text(course, (532, 964), 36, GOLD)
+        x = PANEL.centerx
+        canvas.fill(BLUE, (PANEL.x, 616, PANEL.w, 169))
+        v.text(star.name if star else "Deep space", (x, 636), 36, GOLD, 243)
+        v.text(coordinates(chart.target), (x, 669), 35)
         if star:
             kind = ("dwarf", "giant", "supergiant")[star.size]
-            v.text(f"{COLORS[star.color].title()} {kind}", (1180, 244), 26, ICE)
+            v.text(f"{COLORS[star.color].title()} {kind}", (x, 701), 33, ICE, 242)
         cost = estimate(chart.ship, chart.target)
         enough = distance(chart.ship, chart.target) <= state.fuel
-        v.text(f"Fuel required   {cost:.1f}", (1180, 295), 28, MINT if enough else WARN, 268)
-        v.text(f"On board   {state.fuel / 100:.2f}", (1180, 330), 25, ICE)
+        v.text(f"Fuel required   {cost:.1f}", (x, 733), 35, MINT if enough else WARN, 242)
         if not enough:
-            v.text("Outside fuel range", (1180, 368), 26, WARN)
+            v.text("Outside fuel range", (x, 765), 33, WARN, 242)
         elif distance(chart.ship, chart.target) * 2 > state.fuel:
-            v.text("One way only", (1180, 368), 26, GOLD)
-        course = f"Autopilot    {estimate(chart.ship, chart.course):.1f} fuel" if chart.course else "Autopilot"
-        v.text(course, (1180, 415), 25, ICE, 265)
-        v.text(label(chart.course) if chart.course else "Off", (1180, 449), 29, GOLD, 270)
-        for i, (action, text) in enumerate((("zoom out", "-  PgDn"), ("zoom in", "+  PgUp"))):
-            v.button(action, text, 0, rect=pygame.Rect(1046 + i * 137, 487, 131, 44))
-        v.button("search", "Find star    /    F6", 542, chart.search is not None)
-        v.button("clear", "Clear course", 598)
+            v.text("One way only", (x, 765), 33, GOLD)
+        if chart.search is not None:
+            v.command_button("search", "Done", 832, True, 40)
+            return
+        for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
+            v.button(action, text, 0, rect=pygame.Rect(PANEL.x + i * 126, 792, 126, 40))
+        v.command_button("search", "Find star", 832, height=40)
+        v.command_button("clear", "Clear course", 872, height=40)
         if state.location != SPACE:
-            v.button("local", "Local map    L", 654)
-        v.button("fly", "Fly course" if chart.course else "Resume", 719, bool(chart.course))
+            v.command_button("local", "Local map", 912, height=40)
+        v.command_button("fly", "Fly course" if chart.course else "Resume", 952, bool(chart.course), 40)
 
     def prepare_space(self):
         art = self.view.art
@@ -194,10 +201,6 @@ class GalaxyView:
         canvas.set_clip(None)
         if menu:
             return
-        if game.show_cargo:
-            v.cargo(game.state, 145)
-        else:
-            v.flagship_status(game.state, (1180, 289))
         canvas.fill((0, 42, 24), RADAR)
         canvas.set_clip(RADAR)
         for i in range(1, 5):
@@ -216,5 +219,5 @@ class GalaxyView:
         pygame.draw.aacircle(canvas, MINT, RADAR.center, 5, 2)
         canvas.set_clip(None)
         pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
-        v.button("chart", "Star Map", 0, rect=pygame.Rect(1046, 718, 157, 45))
-        v.button("brake", "Stop", 0, rect=pygame.Rect(1210, 718, 104, 45))
+        v.button("chart", "Star Map", 0, rect=pygame.Rect(1082, 897, 150, 44))
+        v.button("brake", "Stop", 0, rect=pygame.Rect(1232, 897, 102, 44))

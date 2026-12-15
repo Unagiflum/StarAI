@@ -7,7 +7,8 @@ from .hyperspace import LIMIT, origin
 from .stars import STARS
 
 
-FIELD = pygame.Rect(16, 80, 1000, 700)
+FIELD = pygame.Rect(32, 40, 1000, 952)
+CHART = FIELD.inflate(0, -116)
 CENTER = (LIMIT // 2, LIMIT // 2)
 STEPS = {menu_keys.LEFT: (-1, 0), menu_keys.RIGHT: (1, 0),
          menu_keys.UP: (0, -1), menu_keys.DOWN: (0, 1)}
@@ -33,21 +34,21 @@ class Chart:
 
     @property
     def scale(self):
-        return (FIELD.w - 16) * self.zoom / 10000, (FIELD.h - 16) * self.zoom / 10000
+        return (CHART.w - 16) * self.zoom / 10000, (CHART.h - 16) * self.zoom / 10000
 
     def project(self, point):
         sx, sy = self.scale
-        return (round(FIELD.centerx + (point[0] - self.center[0]) * sx),
-                round(FIELD.centery - (point[1] - self.center[1]) * sy))
+        return (round(CHART.centerx + (point[0] - self.center[0]) * sx),
+                round(CHART.centery - (point[1] - self.center[1]) * sy))
 
     def unproject(self, pos):
         sx, sy = self.scale
-        return (bound(self.center[0] + (pos[0] - FIELD.centerx) / sx),
-                bound(self.center[1] - (pos[1] - FIELD.centery) / sy))
+        return (bound(self.center[0] + (pos[0] - CHART.centerx) / sx),
+                bound(self.center[1] - (pos[1] - CHART.centery) / sy))
 
     def focus(self, point):
         self.pinned = self.target = self.cursor = point
-        if not FIELD.inflate(-8, -8).collidepoint(self.project(point)):
+        if not CHART.inflate(-8, -8).collidepoint(self.project(point)):
             self.center = point
 
     def magnify(self, direction):
@@ -72,7 +73,7 @@ class Chart:
         x, y = self.project(self.cursor)
         self.point_at((x + dx * 4, y + dy * 4))
         self.pinned = self.target
-        if not FIELD.collidepoint(self.project(self.cursor)):
+        if not CHART.collidepoint(self.project(self.cursor)):
             self.center = self.cursor
 
     def tick(self, pressed):
@@ -85,7 +86,7 @@ class Chart:
                 self.step(dx, dy)
 
     def pointer(self, event, pos):
-        if event.type == pygame.MOUSEBUTTONDOWN and FIELD.collidepoint(pos):
+        if event.type == pygame.MOUSEBUTTONDOWN and CHART.collidepoint(pos):
             if event.button in (1, 2, 3):
                 self.drag = pos, self.center
                 if event.button == 1:
@@ -97,14 +98,14 @@ class Chart:
                 sx, sy = self.scale
                 if self.zoom > 1:
                     self.center = bound(cx - (pos[0] - x) / sx), bound(cy + (pos[1] - y) / sy)
-            if FIELD.collidepoint(pos):
+            if CHART.collidepoint(pos):
                 self.point_at(pos)
             elif not self.drag:
                 # Crossing to the side panel should not shift the zoom
                 # focus to the last star under the mouse at the edge.
                 self.cursor = self.target = self.pinned
         elif event.type == pygame.MOUSEBUTTONUP and self.drag:
-            if (event.button == 1 and FIELD.collidepoint(pos)
+            if (event.button == 1 and CHART.collidepoint(pos)
                     and pygame.Vector2(pos).distance_to(self.drag[0]) < 5):
                 self.point_at(pos)
                 self.plot()

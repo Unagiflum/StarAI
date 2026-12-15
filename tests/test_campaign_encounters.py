@@ -248,7 +248,7 @@ class SolEncounterTests(Isolated):
 
     def test_scaled_bay_and_equipment_hits(self):
         view = object.__new__(SolView)
-        view.canvas = pygame.Surface((1344, 880))
+        view.canvas = pygame.Surface((1344, 1008))
         view.text = Mock()
         view.buttons = {}
         for scale, size, hangar, ship in (
@@ -265,7 +265,7 @@ class SolEncounterTests(Isolated):
                 self.assertEqual(len({slot for slot, rect in editor.targets}), count)
                 for slot, rect in editor.targets:
                     point = (view.frame.x + round(rect.centerx * view.frame.w / 1344),
-                             view.frame.y + round(rect.centery * view.frame.h / 880))
+                             view.frame.y + round(rect.centery * view.frame.h / 1008))
                     self.assertEqual(editor.hit(view.local(point), view), slot)
 
 
