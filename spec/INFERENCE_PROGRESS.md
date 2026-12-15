@@ -295,3 +295,21 @@ Checked headless renders of all 25 ships on both sides with a three-digit
 limpet count and enough boarded marines to show the overflow count.
 All 25 defeated sprites were darker and fit their slots at both sizes.
 All 1,994 source tests passed with dummy SDL video and audio.
+
+## Battle shortcuts and exit confirmation, 2026-12-15
+
+F10 replaces Esc for ending a melee match. This leaves Esc available
+for UQM campaign withdrawal and keeps it inactive in live melee.
+The red Exit button now reads Exit (F10). F1 and F10 work while
+AI pilots fly and during the resume countdown. Cancelling the prompt
+preserves a paused game. Ship selection accepts F10 during automation.
+
+Input Keys reserves Esc, F1 and F10. Old bindings remain on disk and
+are flagged in the editor. Enter selects the focused control only when
+unassigned. F10 in outer menus asks to exit StarAI and reuses the
+existing quit prompt if background training is active.
+
+444 focused source tests passed with isolated data and dummy SDL.
+Verified mouse and keyboard parity, paused and active cancellations,
+held keys, AI control, ship selection and the countdown. Inspected
+the full-size battle controls and both compact campaign layouts.

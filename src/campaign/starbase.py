@@ -168,12 +168,12 @@ def base_menu(game, background):
     # Place the four actions on the plates built into the HD background.
     rects = [pygame.Rect(142, 508 + i * 70, 286, 50) for i in range(4)]
     rects.insert(3, pygame.Rect(PANEL.x, 880, PANEL.w, 54))
-    start = pygame.time.get_ticks()
+    start = view.controls.ticks()
     previous = 0
 
     def rotate():
         nonlocal previous
-        elapsed = (pygame.time.get_ticks() - start) // 50
+        elapsed = (view.controls.ticks() - start) // 50
         while previous < elapsed and len(offsets) > 1:
             i = 1 + previous % (len(offsets) - 1)
             frame.blit(view.art.image("graphics.starbase", i), offsets[i])

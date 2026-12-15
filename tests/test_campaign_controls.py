@@ -1,0 +1,111 @@
+"""Campaign system keys and the compact HD margin controls."""
+
+import unittest
+from unittest.mock import Mock, patch
+
+import pygame
+
+from src import const
+from src.campaign import controls
+from src.UI import battle_buttons, match_dialog, menu_keys, training_cue
+
+
+def key(code):
+    return pygame.event.Event(pygame.KEYDOWN, key=code)
+
+
+def click(rect):
+    return [pygame.event.Event(event, button=1, pos=rect.center)
+            for event in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)]
+
+
+class CampaignControlsTests(unittest.TestCase):
+    def setUp(self):
+        self.screen = pygame.Surface((800, 500))
+        self.controls = controls.CampaignControls(self.screen, 67)
+        self.pause, self.exit = self.controls.buttons.rects.values()
+        self.enterContext(patch.object(menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS))
+        self.enterContext(patch.object(pygame.mouse, "get_pos", return_value=(0, 0)))
+        self.enterContext(patch.object(pygame.display, "flip"))
+        self.enterContext(patch.object(controls, "draw_training_cue"))
+
+    def test_compact_buttons_stay_in_the_margins_at_both_scales(self):
+        for size in ((800, 500), (1536, 960)):
+            screen = pygame.Surface(size)
+            frame = pygame.Rect(0, 0, 4, 3).fit(screen.get_rect())
+            buttons = controls.CampaignControls(screen, frame.left).buttons
+            self.assertEqual(list(buttons.rects), [pygame.K_F1, pygame.K_F10])
+            left, right = buttons.rects.values()
+            self.assertEqual(left.size, right.size)
+            self.assertEqual(left.left, size[0] - right.right)
+            for rect in (left, right):
+                self.assertTrue(screen.get_rect().contains(rect))
+                self.assertFalse(frame.colliderect(rect))
+                self.assertLess(rect.w, battle_buttons.BUTTON_SIZE[0])
+                self.assertLess(rect.h, battle_buttons.BUTTON_SIZE[1])
+
+    def test_pause_stays_paused_after_declined_exit_and_excludes_time_from_speech(self):
+        with (
+            patch.object(pygame.time, "get_ticks", side_effect=[100, 120, 3120, 3130]),
+            patch.object(pygame, "mixer") as mixer,
+            patch.object(pygame.event, "get", side_effect=[
+                click(self.pause), [key(pygame.K_F10)], [key(pygame.K_RETURN)], click(self.pause)
+            ]) as polls,
+        ):
+            self.assertEqual(self.controls.ticks(), 100)
+            events = list(self.controls.events(None))
+            self.assertEqual(self.controls.ticks(), 130)
+        self.assertEqual(polls.call_count, 4)
+        self.assertEqual([event.type for event in events], [pygame.WINDOWFOCUSLOST])
+        for device in (mixer, mixer.music):
+            device.pause.assert_called_once()
+            device.unpause.assert_called_once()
+
+    def test_button_press_does_not_reach_scene_and_drag_out_does_not_activate(self):
+        down, up = click(self.exit)
+        up.pos = (400, 250)
+        with patch.object(pygame.event, "get", return_value=[down, up]):
+            self.assertEqual(list(self.controls.events(None)), [up])
+        self.assertIsNone(self.controls.buttons.pressed)
+
+    def test_exit_defaults_to_no_and_either_horizontal_key_toggles(self):
+        with patch.object(pygame.event, "get", side_effect=[
+            click(self.exit), [key(pygame.K_RETURN)],
+            [key(pygame.K_F10)], [key(pygame.K_LEFT), key(pygame.K_RSHIFT)],
+            [key(pygame.K_F10)], [key(pygame.K_LEFT), key(pygame.K_ESCAPE)],
+            click(self.exit), [key(pygame.K_RIGHT), key(pygame.K_RCTRL)],
+        ]):
+            for _ in range(3):
+                list(self.controls.events(None))
+            with self.assertRaises(controls.CampaignExit):
+                list(self.controls.events(None))
+
+    def test_rebound_enter_moves_focus_instead_of_answering(self):
+        bindings = {**const.DEFAULT_KEYS, "Player 1: Left": pygame.K_RETURN}
+        with (
+            patch.object(menu_keys, "load_bindings", return_value=bindings),
+            patch.object(pygame.event, "get", return_value=[key(pygame.K_RETURN), key(pygame.K_TAB)]),
+            self.assertRaises(controls.CampaignExit),
+        ):
+            controls.request_exit(self.screen, None)
+
+    def test_menu_exit_requires_confirmation_and_uses_existing_quit_path(self):
+        session = Mock(running=False)
+        with (
+            patch.object(training_cue.training_session, "current", return_value=session),
+            patch.object(pygame, "quit") as quit_app,
+            patch.object(match_dialog, "confirm_exit", side_effect=[False, True]) as ask,
+            patch.object(training_cue, "_confirm_quit", return_value=False) as ask_busy,
+        ):
+            self.assertFalse(match_dialog.exit_menu(key(pygame.K_ESCAPE), self.screen))
+            self.assertTrue(match_dialog.exit_menu(key(pygame.K_F10), self.screen))
+            session.running = True
+            self.assertTrue(match_dialog.exit_menu(key(pygame.K_F10), self.screen))
+            ask_busy.assert_called_once()
+            ask.assert_called_once()
+            session.pause.assert_not_called()
+            quit_app.assert_not_called()
+            session.running = False
+            with self.assertRaises(SystemExit):
+                match_dialog.exit_menu(key(pygame.K_F10), self.screen)
+            quit_app.assert_called_once()

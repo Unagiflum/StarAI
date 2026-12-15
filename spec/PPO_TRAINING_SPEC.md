@@ -418,16 +418,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   other screen shows a small cue in its lower right, in the screen's light
   blue: "Currently Training: Orz" (or "Exploiters", "Pausing Training...",
   and "Training Stopped" after an error until the screen is opened); in
-  battle it hangs under the Exit (Esc) button in the upper right, clear of
+  battle it hangs under the Exit (F10) button in the upper right, clear of
   player 2's fleet plate (`src/UI/training_cue.py`).
   - A battle loads its pilots as it begins, and keeps them to its end: the
     game flies the best checked pilot, which a save may change for the next
     battle. Saves replace files whole, and a replacement is tried again for
     up to a second while the game holds the file open, as Windows requires.
     While training runs the game flies its pilots on one thread.
-  - Quitting while training runs (the main menu's Quit, or closing the window
-    on any screen) asks first, then shows "Pausing Training..." until it has
-    stopped. An exit hook pauses it on any other way out, a crash say:
+  - Quitting while training runs (the main menu's Quit, F10 in an outer
+    menu or closing the window) asks first, then shows "Pausing Training..."
+    until it has stopped. The 2026-12-15 change to F10 reuses that prompt.
+    An exit hook pauses it on any other way out, a crash say:
     otherwise the game would wait, unseen, for the rest of the run.
   - Fights always have the default 5 asteroids, whatever the player chooses;
     pilots train over the perception delay's range and with the AI's key

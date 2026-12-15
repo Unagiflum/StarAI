@@ -10,6 +10,7 @@ from src import const
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
+from .controls import CampaignControls, campaign_keys
 from .media import campaign_music, load_png, outline_mask, text_mask, tinted
 
 
@@ -185,30 +186,29 @@ def next_cue(cues, index):
 def play_intro(content, screen, sounds, audio):
     cues, (music_at, module) = timeline(content)
     slides = Slides(content, screen)
-    keys = menu_keys.menu_key_map()
+    keys = campaign_keys()
+    controls = CampaignControls(screen)
     clock = pygame.time.Clock()
     with campaign_music(audio, module, const.BATTLE_MUSIC_VOLUME) as music:
-        start = pygame.time.get_ticks()
+        start = controls.ticks()
         playing = False
         index = 0
         offset = 0
         while True:
             steps = 0
-            for event in pygame.event.get():
+            for event in controls.events(sounds):
                 if event.type == pygame.QUIT:
                     quit_game(screen, sounds)
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     return
-                if event.type == pygame.KEYDOWN and event.key in (pygame.K_RIGHT, pygame.K_KP6):
-                    steps += 1
-                    continue
-                if event.type == pygame.KEYDOWN and (
-                    event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_SPACE)
-                    or keys.get(event.key, (None, None))[1] in (menu_keys.SELECT, menu_keys.BACK)
-                ):
-                    return
+                if event.type == pygame.KEYDOWN:
+                    command = keys.get(event.key, (None, None))[1]
+                    if command == menu_keys.RIGHT:
+                        steps += 1
+                    elif command in (menu_keys.SELECT, menu_keys.BACK):
+                        return
 
-            ticks = pygame.time.get_ticks()
+            ticks = controls.ticks()
             now = ticks - start
             if not playing and now >= music_at:
                 if music:
@@ -242,7 +242,7 @@ def play_intro(content, screen, sounds, audio):
             if index == len(cues):
                 if music and music.get_busy():
                     music.fadeout(1000)
-                    while music.get_busy() and pygame.time.get_ticks() - ticks < 1000:
+                    while music.get_busy() and controls.ticks() - ticks < 1000:
                         pygame.event.pump()
                         clock.tick(60)
                 return

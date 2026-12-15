@@ -210,7 +210,7 @@ class CueAndQuitTests(unittest.TestCase):
     def test_confirming_the_quit_pauses_training_and_waits_for_it(self):
         process = self.session.process = FakeProcess(polls_to_stop=3)
         with mock.patch.object(training_cue.pygame, "quit") as quit_pygame, self.events(
-            [self.key(pygame.K_RETURN)]
+            [self.key(pygame.K_LEFT), self.key(pygame.K_RETURN)]
         ):
             with self.assertRaises(SystemExit):
                 training_cue.quit_game(self.surface)

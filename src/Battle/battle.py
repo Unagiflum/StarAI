@@ -33,6 +33,7 @@ from src.frame_timing import PresentationClock
 from src.training.event_ledger import damage_source_owner
 from src.UI.battle_buttons import BattleButtons
 from src.UI.match_dialog import confirm_end_match
+from src.UI.menu_keys import RESERVED_KEYS
 from src.UI.training_cue import quit_game
 from src.UI.ui import MOVE_SOUND
 import src.const as const
@@ -1147,6 +1148,16 @@ def run(
     star_field = DisplayStarField(resources=simulation.resources)
     buttons = BattleButtons(screen.get_width())
 
+    def request_exit():
+        if encounter is not None:
+            # An accepted exit unwinds the whole campaign session.
+            encounter.request_exit()
+            return False
+        if confirm_end_match(screen, menu_sound_manager):
+            simulation.audio.stop_music()
+            return True
+        return False
+
     running = True
     is_paused = False
     resume_countdown_pending = False
@@ -1187,27 +1198,19 @@ def run(
                     if menu_sound_manager:
                         menu_sound_manager.play_sound(MOVE_SOUND)
                 elif key == pygame.K_ESCAPE:
-                    was_paused = is_paused
+                    if encounter is not None and not is_paused and not resume_countdown_pending:
+                        encounter.start_warp(simulation)
+                elif key == pygame.K_F10:
                     frozen_battle_frame = screen.copy()
-                    if not was_paused:
+                    if not is_paused:
                         simulation.audio.pause()
-                    leave = (encounter.leave(simulation) if encounter is not None
-                             else confirm_end_match(screen, menu_sound_manager))
-                    if encounter is not None and isinstance(leave, tuple):
-                        selected, ai_manager = leave
-                        stop_tracking_projectiles(simulation.world)
-                        simulation.select_next_round(selected)
-                        ai_manager.bind_round(simulation)
-                        reset_ai_player_inputs(simulation, ai_manager)
-                        is_paused = False
-                        resume_countdown_pending = True
-                    elif leave:
-                        simulation.audio.stop_music()
-                        running = False
-                    elif not was_paused:
+                    if request_exit():
+                        return
+                    if not is_paused:
                         resume_countdown_pending = True
                         resume_countdown_background = frozen_battle_frame
                     clock.reset()
+                    break
                 elif key in simulation.key_states:
                     accumulated_key_changes.append((key, True))
             elif event.type == pygame.KEYUP:
@@ -1220,6 +1223,14 @@ def run(
         accumulated_key_changes.extend(
             held_key_changes(simulation, ai_manager, accumulated_key_changes)
         )
+
+        if encounter is not None and encounter.warp_frame is not None:
+            # Discard even short taps, which the ship remembers for one
+            # frame after release. Opponent controls are unaffected.
+            accumulated_key_changes = [
+                change for change in accumulated_key_changes
+                if (binding := simulation._binding_for_key(change[0])) and binding[0] != 1
+            ]
 
         if is_paused or resume_countdown_pending:
             for key, pressed in filter_ai_key_changes(
@@ -1239,13 +1250,18 @@ def run(
                     accumulated_key_changes,
                     ai_manager,
                 )
-                state = simulation.step(
-                    actions=ai_manager.actions_for_frame(simulation),
-                    key_changes=filtered_key_changes,
-                )
+                actions = ai_manager.actions_for_frame(simulation)
+                # A hit can interrupt warp between ticks in the same frame.
+                warping = encounter is not None and encounter.warp_frame is not None
+                if warping:
+                    # Campaign withdrawal overrides either pilot while
+                    # collisions, damage and the opponent keep running.
+                    actions[1] = {}
+                state = simulation.step(actions=actions, key_changes=filtered_key_changes)
                 accumulated_key_changes.clear()
+                withdrawn = warping and encounter.advance_warp(simulation)
 
-                if state["needs_selection"]:
+                if withdrawn or state["needs_selection"]:
                     from src.Menus import pick_ship
 
                     stop_tracking_projectiles(simulation.world)
@@ -1297,7 +1313,7 @@ def run(
         if not running:
             continue
 
-        # Preserve the exact frame behind an Escape confirmation. Redrawing it
+        # Preserve the exact frame behind an exit confirmation. Redrawing it
         # here can move interpolation forward even though simulation is paused.
         if resume_countdown_background is None:
             draw_battle(
@@ -1324,16 +1340,23 @@ def run(
             reset_ship_controls(simulation.player1)
             reset_ship_controls(simulation.player2)
             accumulated_key_changes.clear()
-            pick_ship.show_battle_countdown(
+            shortcut = pick_ship.show_battle_countdown(
                 screen,
                 background=resume_countdown_background or screen.copy(),
                 overlay_alpha=128,
+                buttons=buttons,
+                on_exit=request_exit,
             )
+            if shortcut == pygame.K_F10:
+                return
             pygame.event.clear(pygame.KEYDOWN)
             pygame.event.clear(pygame.KEYUP)
             fixed_step.reset()
             clock.reset()
-            simulation.audio.unpause()
+            if shortcut == pygame.K_F1:
+                is_paused = True
+            else:
+                simulation.audio.unpause()
             resume_countdown_pending = False
             resume_countdown_background = None
 
@@ -1374,7 +1397,7 @@ def held_key_changes(simulation, ai_manager, pending=(), pressed=None):
             continue
         for control in CONTROL_NAMES:
             key = simulation.settings.get(f"Player {player}: {control}")
-            if key not in states or states[key]:
+            if key in RESERVED_KEYS or key not in states or states[key]:
                 continue
             try:
                 held = bool(pressed[key])

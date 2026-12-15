@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 import unittest
 
+import pygame
+
 from src.Battle.battle import held_key_changes
 from src.Battle.battle_ai import BattleAIManager
 
@@ -58,6 +60,15 @@ class HeldKeyTests(unittest.TestCase):
         manager = BattleAIManager({1: True, 2: False})
         changes = held_key_changes(_simulation(), manager, pressed=_keyboard(10, 20))
         self.assertEqual(changes, [(20, True)])
+
+    def test_old_system_key_bindings_never_become_held_flight_controls(self):
+        simulation = _simulation()
+        held = {}
+        for name, key in (("Left", pygame.K_ESCAPE), ("Right", pygame.K_F1), ("Forward", pygame.K_F10)):
+            simulation.settings[f"Player 1: {name}"] = key
+            simulation.key_states[key] = False
+            held[key] = True
+        self.assertEqual(held_key_changes(simulation, self.humans, pressed=held), [])
 
     def test_keys_beyond_the_keyboard_state_count_as_released(self):
         simulation = _simulation()

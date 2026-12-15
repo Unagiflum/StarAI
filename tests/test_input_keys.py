@@ -44,15 +44,23 @@ class KeyEditorTests(unittest.TestCase):
         self.assertIsNone(self.editor.waiting)
         self.assertIsNone(self.editor.press(pygame.K_k))
 
-    def test_escape_gives_up_waiting_and_f1_is_refused(self):
+    def test_escape_gives_up_waiting_and_system_keys_are_refused(self):
         self.editor.wait_for(P1_LEFT)
 
         self.assertEqual(self.editor.press(pygame.K_F1), REFUSED)
+        self.assertEqual(self.editor.press(pygame.K_F10), REFUSED)
         self.assertEqual(self.editor.waiting, P1_LEFT)
         self.assertEqual(self.editor.press(pygame.K_ESCAPE), CANCELLED)
 
         self.assertIsNone(self.editor.waiting)
         self.assertEqual(self.editor.codes, dict(const.DEFAULT_KEYS))
+
+    def test_legacy_f10_is_flagged_and_reassignable_to_enter(self):
+        editor = KeyEditor({**const.DEFAULT_KEYS, P2_LEFT: pygame.K_F10})
+        self.assertEqual(editor.conflicts(), {P2_LEFT})
+        editor.wait_for(P2_LEFT)
+        self.assertEqual(editor.press(pygame.K_RETURN), BOUND)
+        self.assertEqual(editor.conflicts(), frozenset())
 
     def test_a_key_another_control_has_is_swapped(self):
         self.editor.wait_for(P2_LEFT)

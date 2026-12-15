@@ -9,7 +9,8 @@ from .content import ContentError
 
 
 class Recording:
-    def __init__(self, speech, voiced):
+    def __init__(self, speech, voiced, *, ticks=None):
+        self.ticks = ticks or pygame.time.get_ticks
         self.lines, self.boundaries, audio = speech
         self.caption = self.elapsed = 0
         self.channel = None
@@ -41,7 +42,7 @@ class Recording:
             self.channel = self.playing.play()
             if self.channel is None:
                 raise ContentError("No audio channel available for speech.")
-            self.start = pygame.time.get_ticks() - self.elapsed
+            self.start = self.ticks() - self.elapsed
 
     def update(self, now):
         if not self.voiced:

@@ -5,12 +5,13 @@ import pygame
 from src import const
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
-from src.campaign.controls import campaign_keys
+from src.campaign.controls import CampaignExit, campaign_keys, request_exit
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
 from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game, save_game
 from src.UI import menu_keys, ui, ui_button
-from src.UI.training_cue import draw_training_cue, quit_game
+from src.UI.match_dialog import exit_menu
+from src.UI.training_cue import draw_training_cue
 
 
 class CampaignMenu:
@@ -18,6 +19,7 @@ class CampaignMenu:
         self.screen = screen
         self.sounds = sounds
         self.audio = audio
+        self.playing = False
         width, height = screen.get_size()
         self.background = ui.load_background(const.MAIN_BG_PATH, width, height)
         self.title = ui.uqm_font(int(height * 0.105))
@@ -59,8 +61,11 @@ class CampaignMenu:
             self.clock.tick(60)
 
             for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    quit_game(self.screen, self.sounds)
+                if self.playing and event.type == pygame.KEYDOWN and event.key == pygame.K_F10:
+                    request_exit(self.screen, self.sounds)
+                    break
+                if exit_menu(event, self.screen, self.sounds):
+                    break
                 command = focus.handle(event, self.sounds)
                 if scroll and event.type == pygame.KEYDOWN:
                     if event.key in (pygame.K_PAGEUP, pygame.K_KP9):
@@ -74,8 +79,6 @@ class CampaignMenu:
                         if button.rect.collidepoint(event.pos):
                             command = (menu_keys.SELECT, i)
                             break
-                if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN and not command:
-                    command = (menu_keys.SELECT, focus.focus)
                 if command:
                     if command[0] == menu_keys.BACK:
                         return len(labels) - 1, 0
@@ -129,7 +132,7 @@ class CampaignMenu:
 
     def pause(self, state):
         first = 0
-        message = "Time paused. Save before leaving the campaign."
+        message = ""
         while True:
             first, direction = self.choose(
                 (state.flight.orbit or state.flight.system) if state.location == "Sol" else state.location,
@@ -144,7 +147,7 @@ class CampaignMenu:
                 return True
             if first == 2:
                 self.settings(state.settings)
-                message = "Save Game records these settings with the campaign."
+                message = ""
             else:
                 try:
                     save_game(state)
@@ -177,10 +180,15 @@ class CampaignMenu:
                     state = self.load()
                     if state is None:
                         continue
+                self.playing = True
                 self.sol(state)
                 settings = state.settings.copy()
+            except CampaignExit:
+                first = 0
             except (ContentError, SaveError) as exc:
                 details = (str(exc),)
+            finally:
+                self.playing = False
 
 
 def run(screen, menu_sound_manager=None, audio_service=None):

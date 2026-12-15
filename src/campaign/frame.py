@@ -6,6 +6,7 @@ import pygame
 
 from src.UI import ui
 from src.resources import TINY_FONT
+from .controls import CampaignControls
 from .equipment import STORAGE_BAY_CAPACITY
 from .hyperspace import SPACE, coordinates
 from .planet_art import Art
@@ -81,6 +82,7 @@ class CampaignFrame:
         self.screen = screen
         self.canvas = pygame.Surface((1344, 1008))
         self.frame = self.canvas.get_rect().fit(screen.get_rect())
+        self.controls = CampaignControls(screen, self.frame.left)
         self.art = Art(content)
         self.buttons = {}
         self.status_key = None
@@ -92,6 +94,7 @@ class CampaignFrame:
     def present(self):
         self.screen.fill("black")
         self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
+        self.controls.buttons.draw(self.screen, False)
 
     def text(self, text, center, size=34, color=WHITE, limit=980):
         label(self.canvas, text, center, size, color, limit)

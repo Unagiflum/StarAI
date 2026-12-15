@@ -81,7 +81,7 @@ def draw_training_cue(
         y = rect.top - CUE_LINE_GAP
 
 
-def quit_game(screen, menu_sound_manager=None) -> None:
+def quit_game(screen, menu_sound_manager=None, *, confirm=None) -> None:
     """Quit the game, which pauses training first: while it runs, ask, and
     return to the screen if the player cancels."""
 
@@ -91,6 +91,9 @@ def quit_game(screen, menu_sound_manager=None) -> None:
         if not _confirm_quit(screen, menu_sound_manager):
             return
         _pause_training(screen, session)
+    elif confirm and not confirm():
+        # F10 needs only one prompt. The running session has its own.
+        return
     pygame.quit()
     sys.exit()
 

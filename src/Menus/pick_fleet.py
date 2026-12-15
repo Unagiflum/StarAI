@@ -2,7 +2,8 @@ import pygame
 
 from src.UI import menu_keys, ui, ui_button, ui_box
 from src.UI.player_type import PlayerTypeButton, PlayerTypePicker
-from src.UI.training_cue import draw_training_cue, quit_game
+from src.UI.match_dialog import exit_menu
+from src.UI.training_cue import draw_training_cue
 from src.UI.ship_sprites import (
     fit_ship_sprites,
     load_menu_ship_sprites,
@@ -974,9 +975,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         clock.tick()
 
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                quit_game(screen, menu_sound_manager)
-                continue
+            if exit_menu(event, screen, menu_sound_manager):
+                break
 
             input_mode = menu_keys.last_input(event, input_mode)
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -984,6 +984,10 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 if any(overlays.values()):
                     play_sound(ui.MOVE_SOUND)
                     overlays.update({1: None, 2: None})
+                else:
+                    play_sound(ui.MOVE_SOUND)
+                    cancel_callback()
+                    break
                 continue
             command = menu_keys.menu_command(event, key_map)
             if command is not None:

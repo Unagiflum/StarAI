@@ -130,8 +130,8 @@ class Workshop:
             draw_training_cue(game.screen)
             pygame.display.flip()
             clock.tick(30)
-            now = pygame.time.get_ticks()
-            for event in pygame.event.get():
+            now = game.view.controls.ticks()
+            for event in game.view.controls.events(game.sounds):
                 hit = command = None
                 if event.type == pygame.QUIT:
                     quit_game(game.screen, game.sounds)

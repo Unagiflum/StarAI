@@ -219,7 +219,7 @@ class Transmission:
         self.screen = screen
         self.sounds = sounds
         self.clock = pygame.time.Clock()
-        self.start = pygame.time.get_ticks()
+        self.start = self.view.controls.ticks()
         self.keys = campaign_keys()
 
     def label(self, text, font, width, height, *, left=False):
@@ -338,7 +338,7 @@ class Transmission:
                 v.command_button("next", "Next", 838)
             v.command_button("back", "Back", 899)
             self.present()
-            for event in pygame.event.get():
+            for event in self.view.controls.events(self.sounds):
                 if event.type == pygame.QUIT:
                     quit_game(self.screen, self.sounds)
                 key = event.key if event.type == pygame.KEYDOWN else None
@@ -378,7 +378,7 @@ class Transmission:
 
     def input(self, now, showing, choices):
         delta = 0
-        for event in pygame.event.get():
+        for event in self.view.controls.events(self.sounds):
             if event.type == pygame.QUIT:
                 quit_game(self.screen, self.sounds)
             if event.type == pygame.WINDOWFOCUSLOST or (
@@ -429,12 +429,12 @@ class Transmission:
         previous = None
         while True:
             speech = self.dialogue.speech(self.group[index])
-            recording = Recording(speech, sound_enabled and not skipped)
+            recording = Recording(speech, sound_enabled and not skipped, ticks=self.view.controls.ticks)
             try:
                 if not skipped:
                     recording.seek(caption % len(recording.lines))
                 while True:
-                    now = pygame.time.get_ticks()
+                    now = self.view.controls.ticks()
                     showing = not skipped and recording.update(now)
                     if not showing:
                         if index < last:

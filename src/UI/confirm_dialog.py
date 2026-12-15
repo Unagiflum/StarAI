@@ -117,7 +117,8 @@ class ConfirmDialog:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 self.close()
-            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and (
+                    self.focus is None or event.key not in self.focus.key_map):
                 self._confirm()
             elif event.key == pygame.K_BACKSPACE and self.typed:
                 self.entry = self.entry[:-1]

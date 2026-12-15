@@ -45,8 +45,10 @@ def show_battle_countdown(
     *,
     background=None,
     overlay_alpha=128,
+    buttons=None,
+    on_exit=None,
 ):
-    """Show a responsive wall-clock countdown before battle resumes."""
+    """Return the shortcut if the player pauses or ends the countdown."""
     steps = Const.COUNT_DOWN_STEPS if steps is None else steps
     step_time = Const.COUNT_DOWN_TIME if step_time is None else step_time
     if steps < 0 or step_time < 0:
@@ -76,6 +78,19 @@ def show_battle_countdown(
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     quit_game(screen)
+                key = event.key if event.type == pygame.KEYDOWN else None
+                if key is None and buttons:
+                    key = buttons.handle_event(event)
+                if key == pygame.K_F1 and buttons:
+                    return key
+                if key == pygame.K_F10 and on_exit:
+                    if on_exit():
+                        return key
+                    # The dialog restored the countdown frame. Exclude
+                    # the time spent in it from the current count.
+                    pygame.display.flip()
+                    clock.reset()
+                    break
             elapsed_seconds += clock.tick()
 
     pygame.mouse.set_pos((0, screen.get_height() - 1))
@@ -542,11 +557,11 @@ def run(
     outcome_seconds = 0.0
 
     def outcome_dismissed(event):
-        """Whether ``event`` answers the outcome: a click on it, Escape, or
-        either player's Action 1 or Action 2 once it has been up a moment."""
+        """Dismiss a finished match by click, Escape or F10. Delay the
+        action keys so held fire cannot skip the result."""
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             return outcome_button.rect.collidepoint(event.pos)
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+        if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_F10):
             return True
         command = menu_keys.menu_command(event, key_map)
         return (
@@ -558,8 +573,8 @@ def run(
     running = True
 
     def activate_continue():
-        if start_battle:
-            show_battle_countdown(screen)
+        if start_battle and show_battle_countdown(screen, on_exit=request_end_match) == pygame.K_F10:
+            return None, None
         return confirm_callback()
 
     def request_end_match():
@@ -567,6 +582,9 @@ def run(
         nonlocal running
         if confirm_end_match(screen, menu_sound_manager):
             running = False
+            return True
+        clock.reset()
+        return False
 
     def play_sound(name):
         if menu_sound_manager:
@@ -675,9 +693,9 @@ def run(
                     play_sound(ui.SUCCESS_SOUND)
                     return None, None
                 continue
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_F10):
                 request_end_match()
-                continue
+                break
 
             command = menu_keys.menu_command(event, key_map)
             if command is not None:

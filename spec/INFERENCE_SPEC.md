@@ -135,7 +135,7 @@ When a side is AI-controlled:
   seconds, then automatically activate Continue.
 - Preserve the existing lock rules. A human who can still edit a choice
   controls Continue. With all choices locked, auto-Continue after the delay.
-- Escape/cancel/end-match behavior must remain available during automation.
+- F10 end-match confirmation must remain available during automation.
 
 Timing requirements:
 
@@ -149,11 +149,17 @@ When a side is AI-controlled:
 
 - Human movement/action inputs must not affect that side's ship.
 - F1 pause must still work.
-- Escape/end-match must still work.
+- F10 requests end-match confirmation with No selected, including
+  during a resume countdown. Esc has no effect during active melee.
+  In campaign battles Esc orders emergency warp when available, even
+  under AI control. F10 confirms exit from the campaign session.
+- Reserve Esc, F1 and F10 in Input Keys. Preserve existing key files
+  and flag conflicts in the editor. An assigned Enter keeps the mapped
+  action. Otherwise Enter selects the focused item.
 - The battle can still be paused, resumed, and exited by the user.
 - Center the mouse controls horizontally at the top of their respective
   sidebars, Pause on the left and Exit on the right. Yellow Pause (F1)
-  becomes Resume (F1) when paused. Red Exit (Esc) opens the end-match
+  becomes Resume (F1) when paused. Red Exit (F10) opens the end-match
   dialog even while paused. Both buttons keep identical fixed dimensions
   and positions through label and interaction changes.
 - AI-controlled ship controls must be reset when AI ownership starts for a
@@ -363,7 +369,7 @@ During each physics step:
    ignored.
 2. Ask the AI manager for per-frame actions.
 3. Pass both human key changes and AI actions into `simulation.step()`.
-4. Continue to allow F1 and Escape before filtering action keys.
+4. Continue to allow F1, F10 and campaign withdrawal before filtering action keys.
 
 When `state["needs_selection"]`:
 

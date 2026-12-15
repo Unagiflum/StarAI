@@ -14,6 +14,7 @@ from src.UI.loading_screen import (
     show_loading_progress,
     wait_with_progress,
 )
+from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue, quit_game
 from src.audio import initialize_pygame_audio
 from src.configuration import DisplaySettingsRepository, GameSettingsRepository
@@ -332,9 +333,8 @@ def main():
         elapsed_seconds = clock.tick()
 
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                quit_game(screen, menu_sound_manager)
-                continue
+            if exit_menu(event, screen, menu_sound_manager):
+                break
             command = focus.handle(event, menu_sound_manager)
             if command is not None:
                 if command[0] == menu_keys.SELECT:

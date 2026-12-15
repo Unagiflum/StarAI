@@ -114,6 +114,12 @@ class MenuKeyTests(unittest.TestCase):
             menu_command(pygame.event.Event(pygame.KEYUP, key=pygame.K_TAB), keys)
         )
 
+    def test_enter_is_only_a_fallback_and_old_system_bindings_are_ignored(self):
+        self.assertEqual(menu_key_map({})[pygame.K_RETURN], (1, SELECT))
+        keys = menu_key_map({"Player 1: Action 1": pygame.K_F10, "Player 1: Action 2": pygame.K_ESCAPE,
+                             "Player 2: Right": pygame.K_RETURN, "Player 2: Forward": pygame.K_F1})
+        self.assertEqual(keys, {pygame.K_RETURN: (2, RIGHT)})
+
     def test_a_key_bound_twice_is_player_ones(self):
         bindings = dict(const.DEFAULT_KEYS)
         bindings["Player 2: Action 1"] = pygame.K_TAB
@@ -515,8 +521,8 @@ class FleetScreenKeyboardTests(unittest.TestCase):
             (P2[SELECT], SUCCESS), (P1[LEFT], MOVE), (P1[SELECT], SUCCESS),
             (P2[BACK], MOVE),
             # ...and Escape both at once, so Action 2 on Fill does nothing;
-            # nor does Escape with none open.
-            (P2[SELECT], SUCCESS), (ESCAPE, MOVE), (P1[BACK], None), (ESCAPE, None),
+            # Escape with none open returns to the main menu.
+            (P2[SELECT], SUCCESS), (ESCAPE, MOVE), (P1[BACK], None), (ESCAPE, MOVE),
         ]
         heard = []
         save, _ = self._run(_presses(*(code for code, _ in presses)), heard)

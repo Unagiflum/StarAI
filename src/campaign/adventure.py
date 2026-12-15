@@ -317,7 +317,7 @@ class Adventure:
                 self.page == "Star Map" and event.type == pygame.MOUSEBUTTONDOWN):
             return
         command = self.keys.get(key, (None, None))[1]
-        select = command == menu_keys.SELECT or key == pygame.K_RETURN
+        select = command == menu_keys.SELECT
         back = command == menu_keys.BACK or key == pygame.K_ESCAPE
         point = self.view.local(event.pos) if click else None
         action = button_at(self.view.buttons, point) if click else None
@@ -344,7 +344,7 @@ class Adventure:
             self.orbit_action("Cancel")
             return
         step = -1 if wheel > 0 or command in (menu_keys.UP, menu_keys.LEFT) else 1
-        if key in (pygame.K_F1, pygame.K_PAUSE) or action == "pause" or (back and self.state.stage):
+        if action == "pause" or (key == pygame.K_PAUSE and not command) or (back and self.state.stage):
             self.held.clear()
             return "pause"
         if self.page == "Star Map":
@@ -485,7 +485,7 @@ class Adventure:
             draw_training_cue(self.screen)
             pygame.display.flip()
             clock.tick(22)
-            for event in pygame.event.get():
+            for event in self.view.controls.events(self.sounds):
                 if event.type == pygame.QUIT:
                     quit_game(self.screen, self.sounds)
                 if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
@@ -504,7 +504,7 @@ class Adventure:
             pygame.display.flip()
             rate = hyperspace.FPS if location == hyperspace.SPACE else navigation.FPS
             clock.tick(lander.FPS if self.sortie else rate)
-            for event in pygame.event.get():
+            for event in self.view.controls.events(self.sounds):
                 result = self.handle(event)
                 if result:
                     return result

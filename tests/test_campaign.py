@@ -87,6 +87,7 @@ class CheckpointTests(unittest.TestCase):
                 [key(pygame.K_x, "x"), key(pygame.K_ESCAPE)],
             ]),
         ):
+            frame.return_value.controls.events = lambda sounds: pygame.event.get()
             frame.return_value.mouse = (0, 0)
             font.return_value.size.return_value = (10, 20)
             self.assertTrue(naming.name_crew(None, None, None, game))
@@ -134,6 +135,26 @@ class CheckpointTests(unittest.TestCase):
         name.assert_called_once()
         self.assertEqual(sol.call_count, 2)
         self.assertEqual(sol.call_args_list[0], sol.call_args_list[1])
+
+    def test_campaign_exit_returns_to_campaign_menu_and_never_overwrites_checkpoint(self):
+        menu = object.__new__(campaign.CampaignMenu)
+        menu.choose = Mock(side_effect=[(1, 1), (3, 1)])
+        path = state.save_game(state.new_game(defaults()))
+        saved = path.read_bytes()
+        menu.load = Mock(return_value=state.load_game(path))
+
+        def abort(game):
+            game.crew = 0
+            self.assertTrue(menu.playing)
+            raise campaign.CampaignExit
+
+        menu.sol = abort
+        with patch.object(campaign, "save_game") as save:
+            menu.run()
+        save.assert_not_called()
+        self.assertFalse(menu.playing)
+        self.assertEqual(menu.choose.call_args.args[0], "Campaign")
+        self.assertEqual(path.read_bytes(), saved)
 
     def test_menu_stays_usable_without_content_or_saves(self):
         menu = object.__new__(campaign.CampaignMenu)

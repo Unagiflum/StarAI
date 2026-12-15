@@ -28,6 +28,7 @@ RIGHT = "right"
 SELECT = "select"
 BACK = "back"
 DIRECTIONS = (UP, DOWN, LEFT, RIGHT)
+RESERVED_KEYS = {pygame.K_ESCAPE: "Esc", pygame.K_F1: "F1", pygame.K_F10: "F10"}
 
 # Each player's control, as named in the key settings, and its menu command.
 MENU_CONTROLS = {
@@ -73,8 +74,10 @@ def menu_key_map(bindings=None) -> dict[int, tuple[int, str]]:
     for player in (1, 2):
         for control, command in MENU_CONTROLS.items():
             code = bindings.get(f"Player {player}: {control}")
-            if code is not None:
+            if code is not None and code not in RESERVED_KEYS:
                 keys.setdefault(code, (player, command))
+    # An assigned Enter key always wins over the menu shortcut.
+    keys.setdefault(pygame.K_RETURN, (1, SELECT))
     return keys
 
 

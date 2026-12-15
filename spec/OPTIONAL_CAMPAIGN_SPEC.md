@@ -280,7 +280,8 @@ source and the checkout's UQM code as the gameplay reference.
 - **Shared frame.** Follow the 4:3 game area inside the window. Keep
   the large scene on the left, blue location headers, grey dividers
   and a narrow right column. Preserve proportions at both HD scales.
-  Leave any unused space at the sides black for now.
+  Leave the side margins black except for compact clickable Pause (F1)
+  and Exit (F10) controls at the upper left and upper right.
 - **Ship status.** Keep the same upper-right panel visible in navigation,
   scans and conversations. Show captain and flagship names, fuel, crew,
   installed equipment, escorts, date, mineral capacity and current load.
@@ -300,8 +301,9 @@ source and the checkout's UQM code as the gameplay reference.
 - **Remove control hints throughout the campaign.** Repeated instructions
   crowd the interface during ordinary play. Remove persistent key guides,
   mouse instructions, shortcut reminders and quest prompts. Add tips and
-  instructions only by explicit request. Keep action labels, costs,
-  gameplay information, warnings, errors and original story dialogue.
+  instructions only by explicit request. The player requested the F1 and
+  F10 margin buttons. Keep action labels, costs, gameplay information,
+  warnings, errors and original story dialogue.
 
 #### Views
 
@@ -311,8 +313,8 @@ source and the checkout's UQM code as the gameplay reference.
   In local flight and HyperSpace, Down pauses on the current selection. While paused,
   the arrows cycle through the navigation options, including Leave where
   available and Brake. Action 1 (A1) confirms. Action 2 (A2) leaves
-  selection without changing the current course. Enter and Esc are
-  secondary keys for A1 and A2. Retain direct clicks during flight.
+  selection without changing the current course. Unassigned Enter and
+  Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
   This supersedes the earlier Down-to-cycle control.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
@@ -354,6 +356,25 @@ source and the checkout's UQM code as the gameplay reference.
 - Space still skips to the next response menu or transmission end.
   Preserve reply selection, replay and transcript controls at responses.
   Seeking and replay must never select a reply or repeat quest effects.
+
+#### System controls and campaign exit
+
+Reserve Esc, F1 and F10 in Input Keys. Keep Enter assignable. In menus
+it confirms only when unassigned, with normal text entry in edit fields.
+Keep player A1 and A2 as Select and Back. Esc backs out of menus.
+
+- F1 pauses and resumes play. Freeze the simulation, music and speech
+  together. Retain the separate Game menu for saves and settings.
+- F10 requests confirmation with No selected. It exits the active
+  campaign to the Campaign menu, ends a standalone match or requests
+  application exit in the outer menus. No restores the prior state.
+- As in UQM, aborting a campaign battle ends the session. Never restore
+  the pre-fight fleet and return to deployment. Deployment requires
+  a ship choice or a confirmed campaign exit. Leave checkpoints intact.
+- In active campaign combat Esc orders emergency warp for the ship in
+  play, including under AI control, when the encounter permits retreat.
+  A surviving escort withdraws from this encounter. Flagship withdrawal
+  ends it and costs up to five fuel. Esc has no effect in active melee.
 
 #### Verification
 
@@ -807,10 +828,10 @@ verification follow.
   to the voiced Ilwrath challenge, then deploy a ship. Manual deployment
   shows current crew and resolved pilots. Automatic selection uses the
   first available escort before the flagship. The HUD shows the current
-  flight controller. Esc or Exit during battle offers cancellation back
-  to deployment with the entire pre-battle fleet restored. Withdrawal
-  becomes available only after establishment, relevant in Sol if the
-  player leaves Pluto for later and fights Fwiffo.
+  flight controller. The later system controls revision replaces the
+  original cancellation back to deployment with a confirmed session
+  exit. Withdrawal becomes available only after establishment, relevant
+  in Sol if the player leaves Pluto for later and fights Fwiffo.
 - The defence awards no salvage. Surviving escorts keep their crew.
   The SIS counts Zelnick in battle and removes him from the enlisted
   total on return. His death ends play even with surviving escorts.
@@ -861,7 +882,7 @@ an isolated copy of the existing Earthling inference files, loss of the
 Cruiser followed by an Original flagship victory with seven enlisted
 left, and loss of the flagship back to Campaign. Checked withdrawal of
 an escort and the five-fuel flagship escape against hostile Fwiffo after
-the refit. The simulated withdrawal is immediate. No packaging, training
+the refit. Withdrawal was immediate in this build. No packaging, training
 experiments, broad sweeps or writes to live training data or distribution.
 
 ### 2026-12-15. Sol controls and HD presentation
@@ -922,7 +943,8 @@ playthrough notes. Saves remain at version 4.
   menu over the paused system. Flight starts on Star Map and orbit on
   Scan. Arrows wrap, Enter, Right Ctrl or keypad Enter selects, and
   clicking a row or the large HD tile selects it. Game opens the existing
-  save and settings menu. F1 is a shortcut. Navigate returns to flight.
+  save and settings menu. The later system controls revision assigns F1
+  to pause. Navigate returns to flight.
   Star Map previews the local system without advancing time or changing
   the active course until confirmation. Cargo, Roster and Devices show
   current supplies, crews and the recovered lunar base.
@@ -1201,3 +1223,45 @@ an active HyperSpace course. Verified changing and repeating frames
 for all 16 Sol bodies and 59 other planet types in each pack, plus the
 frame ranges of 30 system and 18 HyperSpace sun sequences. Physical
 display and input feel remain for playtesting.
+
+### 2026-12-15. Pause, exit and campaign battle cancellation
+
+Followed UQM's `menu.key`, `uqm.key`, `confirm.c`, `gameinp.c`,
+`starcon.c` and `pickship.c`. The earlier fleet rollback made it
+possible to erase battle losses without leaving play. F10 now asks
+“Exit campaign?” with No selected. Either horizontal key toggles
+the answer. Yes ends the session at StarAI's Campaign menu without
+writing a checkpoint. No keeps the current ship, battle and pause state.
+Deployment requires a selection or a confirmed exit. With no escorts
+at the start, the flagship enters directly.
+
+F1 pauses play, music, speech and scene timers. The shared 4:3 frame
+has smaller versions of the battle buttons, with a two-line label
+at 800×500 and a single line at 1536×960. The widescreen introduction
+has no side margins and accepts the shortcuts by keyboard. Game still
+opens saves and settings. A1 selects and A2 backs out of menus. Enter
+selects when unassigned and retains its usual role in text fields.
+
+Esc follows `RunAwayAllowed`, `DoRunAway` and `flee_preprocess` in
+`battle.c` and `tactrans.c`. The ship loses thrust and weapon control
+for 131 simulation ticks and can take damage. An escaped escort keeps
+its surviving crew and sits out the rest of the encounter. Flagship
+escape costs the lesser of five fuel or the amount aboard. StarAI
+uses its own round transition after the UQM colour cycle. The current
+campaign covers the starbase prerequisite. The later bomb-carrier
+restriction will apply when that story state exists.
+
+**Verification.** 444 focused source tests passed, including 95 campaign
+tests. Checked navigation, speech, pause and exit renders with both
+HD BETA packs and the battle HUD at 1536×960. Scripted mouse and key
+input covered deployment, declining F10 during battle and while paused,
+confirmed session exit, the introduction and resuming a voiced line
+after opening and dismissing the exit prompt while paused. In separate
+human and Original AI Pluto battles both ships withdrew. The flagship
+lost four crew during the charge and paid five fuel in each run.
+The defence before establishment rejected withdrawal. Checked that
+a lethal hit interrupts warp even when the simulation processes
+multiple ticks in one frame. Tests used temporary profiles and dummy
+SDL drivers. Physical input, display and audible sync remain for
+playtesting. Save formats, live training and distribution are unchanged.
+No packaging builds ran.

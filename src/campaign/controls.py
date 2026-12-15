@@ -2,7 +2,10 @@
 
 import pygame
 
-from src.UI import menu_keys
+from src.UI import menu_keys, ui
+from src.UI.battle_buttons import BattleButtons
+from src.UI.match_dialog import confirm_exit
+from src.UI.training_cue import draw_training_cue, quit_game
 
 
 def campaign_keys():
@@ -18,3 +21,91 @@ def campaign_keys():
         for code in codes:
             keys.setdefault(code, (1, command))
     return keys
+
+
+class CampaignExit(Exception):
+    """Unwind the active session, including any nested HD or battle scene."""
+
+
+def request_exit(screen, sounds):
+    if confirm_exit(screen, sounds, "Exit campaign?", keys=campaign_keys(), wrap=True):
+        raise CampaignExit
+
+
+class CampaignControls:
+    """System keys and margin buttons shared by the HD scenes."""
+
+    def __init__(self, screen, margin=0):
+        self.screen = screen
+        self.buttons = BattleButtons(screen.get_width() if margin else 0, margin=margin)
+        self.paused_ms = 0
+
+    def ticks(self):
+        return pygame.time.get_ticks() - self.paused_ms
+
+    def shortcut(self, event):
+        if event.type == pygame.KEYDOWN:
+            if not getattr(event, "repeat", False):
+                return event.key
+        elif self.buttons.rects:
+            return self.buttons.handle_event(event)
+
+    def events(self, sounds):
+        for event in pygame.event.get():
+            key = self.shortcut(event)
+            if key in (pygame.K_F1, pygame.K_F10):
+                self.suspend(sounds, exiting=key == pygame.K_F10)
+                # Releases during the modal loop must not leave a turn,
+                # drag, text repeat or speech seek held on resume.
+                yield pygame.event.Event(pygame.WINDOWFOCUSLOST)
+                return
+            if event.type == pygame.MOUSEBUTTONDOWN and self.buttons.pressed:
+                continue
+            yield event
+
+    def suspend(self, sounds, *, exiting):
+        start = pygame.time.get_ticks()
+        audio = pygame.mixer.get_init()
+        music = audio and pygame.mixer.music.get_busy()
+        if audio:
+            pygame.mixer.pause()
+            if music:
+                pygame.mixer.music.pause()
+        try:
+            if exiting:
+                request_exit(self.screen, sounds)
+            else:
+                self.pause(sounds)
+        finally:
+            self.buttons.pressed = None
+            if audio and pygame.mixer.get_init():
+                if music:
+                    pygame.mixer.music.unpause()
+                pygame.mixer.unpause()
+            self.paused_ms += pygame.time.get_ticks() - start
+
+    def pause(self, sounds):
+        screen = self.screen
+        frozen = screen.copy()
+        frozen.fill((145, 145, 145), special_flags=pygame.BLEND_RGB_MULT)
+        title = ui.uqm_font(round(screen.get_height() * .07)).render("Paused", True, ui.WHITE)
+        rect = title.get_rect(center=frozen.get_rect().center)
+        frozen.fill((8, 12, 48), rect.inflate(40, 20))
+        frozen.blit(title, rect)
+        clock = pygame.time.Clock()
+        keys = campaign_keys()
+        while True:
+            screen.blit(frozen, (0, 0))
+            self.buttons.draw(screen, True)
+            draw_training_cue(screen)
+            pygame.display.flip()
+            clock.tick(30)
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    quit_game(screen, sounds)
+                key = self.shortcut(event)
+                if key == pygame.K_F1 or keys.get(key, (None, None))[1] == menu_keys.BACK:
+                    return
+                if key == pygame.K_F10:
+                    request_exit(screen, sounds)
+                    break

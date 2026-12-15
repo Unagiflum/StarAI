@@ -71,7 +71,8 @@ from src.training.ppo.schedule import (
 from src.UI import loading_screen, ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
 from src.UI.history_chart import HistoryChart
-from src.UI.training_cue import LEFT_IN_BACKGROUND, quit_game
+from src.UI.match_dialog import exit_menu
+from src.UI.training_cue import LEFT_IN_BACKGROUND
 
 
 TITLE = "Train AI Pilots"
@@ -952,8 +953,7 @@ class TrainingScreen:
             training_service.write_log(schedule_path(), text)
 
     def handle_event(self, event):
-        if event.type == pygame.QUIT:
-            quit_game(self.screen, self.sounds)
+        if exit_menu(event, self.screen, self.sounds):
             return
         if self.dialog is not None:
             self.dialog.handle_event(event, self.sounds)

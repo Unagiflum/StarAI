@@ -316,16 +316,15 @@ class BattleTests(Isolated):
         encounter.next_round()
         self.assertEqual(self.reload().escorts[1]["crew"], 1)
 
-    def test_losses_cancel_and_flagship_victory(self):
+    def test_losses_force_deployment_and_flagship_victory(self):
         s = self.state
         encounter = combat.Encounter(self.game)
         encounter.escorts[0].current_hp = 0
         encounter.enemy.current_hp = 3
-        with patch.object(combat, "choose", return_value=None):
-            self.assertIsNone(encounter.next_round())
-        self.assertEqual(s.escorts[0]["crew"], 18)
-        s.settings["Ship selection"] = "Automatic"
-        (ship, enemy), ai = encounter.next_round()
+        with patch.object(combat, "choose", return_value=0) as deploy:
+            (ship, enemy), ai = encounter.next_round()
+        self.assertTrue(deploy.call_args.kwargs["required"])
+        self.assertEqual(len(deploy.call_args.args[2]), 1)
         self.assertIs(ship, encounter.flagship)
         self.assertEqual(enemy.current_hp, 3)
         self.assertFalse(ai.is_ai_player(1))
@@ -347,14 +346,62 @@ class BattleTests(Isolated):
         encounter = combat.Encounter(self.game)
         self.assertIs(encounter.deploy(), encounter.escorts[0])
         sim = SimpleNamespace(player1=encounter.escorts[0], aftermath=None, entry=None)
-        with patch.object(combat, "choose", return_value=0) as orders:
-            self.assertFalse(encounter.leave(sim))
-            self.assertEqual(len(orders.call_args.args[2]), 2)
+        encounter.start_warp(sim)
+        self.assertIsNone(encounter.warp_frame)
         sim.player1.current_hp = 4
         encounter.enemy.current_hp = 0
         encounter.next_round()
         s = self.reload()
         self.assertEqual((s.stage, s.escorts[0]["crew"], s.resource_units), ("alliance", 4, 0))
+
+    def test_no_escort_first_deployment_and_failed_warp(self):
+        self.state.escorts.clear()
+        self.state.stage = "spathi"
+        self.state.established = self.state.day
+        encounter = combat.Encounter(self.game)
+        self.assertIs(encounter.deploy(), encounter.flagship)
+        sim = SimpleNamespace(player1=encounter.flagship, aftermath=None, entry=object())
+        encounter.start_warp(sim)
+        self.assertIsNone(encounter.warp_frame)
+        sim.entry = None
+        encounter.start_warp(sim)
+        self.assertFalse(encounter.advance_warp(sim))
+        sim.player1.current_hp = 0
+        self.assertFalse(encounter.advance_warp(sim))
+        self.assertFalse(encounter.escaped)
+        self.assertIsNone(encounter.next_round())
+        self.assertEqual((self.state.stage, self.state.fuel), ("lost", 1000))
+
+    def test_escort_warp_preserves_losses_and_only_flagship_charges_fuel(self):
+        s = self.state
+        s.stage = "spathi"
+        s.established = s.day
+        s.settings["Ship selection"] = "Automatic"
+        s.fuel = 140
+        encounter = combat.Encounter(self.game)
+        escort = encounter.deploy()
+        sim = SimpleNamespace(player1=escort, aftermath=None, entry=None)
+        escort.velocity = [14, 7]
+        escort.set_control_state("thrust", True, 0)
+        encounter.start_warp(sim)
+        self.assertEqual(escort.velocity, [0, 0])
+        self.assertFalse(escort.thrust_active)
+        self.assertFalse(encounter.advance_warp(sim))
+        encounter.start_warp(sim)
+        self.assertEqual(encounter.warp_frame, 1)
+        escort.current_hp -= 3
+        for _ in range(130):
+            withdrawn = encounter.advance_warp(sim)
+        self.assertTrue(withdrawn)
+        (sim.player1, enemy), _ = encounter.next_round()
+        self.assertIs(enemy, encounter.enemy)
+        self.assertIs(sim.player1, encounter.flagship)
+        self.assertEqual(s.fuel, 140)
+        encounter.start_warp(sim)
+        for _ in range(131):
+            encounter.advance_warp(sim)
+        self.assertIsNone(encounter.next_round())
+        self.assertEqual((s.stage, s.fuel, s.escorts[0]["crew"], s.resource_units), ("", 0, 15, 0))
 
     def test_pluto_salvage_and_retreat_cost(self):
         s = self.state
@@ -369,6 +416,9 @@ class BattleTests(Isolated):
         s.established = s.day
         encounter = combat.Encounter(self.game)
         sim = SimpleNamespace(player1=encounter.flagship, aftermath=None, entry=None)
-        with patch.object(combat, "choose", return_value=2):
-            self.assertTrue(encounter.leave(sim))
+        encounter.start_warp(sim)
+        for _ in range(130):
+            self.assertFalse(encounter.advance_warp(sim))
+        self.assertTrue(encounter.advance_warp(sim))
+        self.assertIsNone(encounter.next_round())
         self.assertEqual((s.fuel, s.stage, s.resource_units), (500, "", 225))

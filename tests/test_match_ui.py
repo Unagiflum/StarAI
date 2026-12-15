@@ -71,7 +71,7 @@ class BattleButtonTests(unittest.TestCase):
                 screen.fill((0, 0, 0, 0))
                 buttons.draw(screen, paused)
                 self.assertEqual(get_font.return_value.render.call_args_list[-2:], [
-                    mock.call(label, True, (0, 0, 0)), mock.call("Exit (Esc)", True, (255, 255, 255))
+                    mock.call(label, True, (0, 0, 0)), mock.call("Exit (F10)", True, (255, 255, 255))
                 ])
                 self.assertEqual(pygame.mask.from_surface(screen).get_bounding_rects(), list(original))
                 self.assertGreater(screen.get_at((pause.left + 6, pause.top + 6)).g, battle_buttons.YELLOW[1])
@@ -89,6 +89,19 @@ class BattleButtonTests(unittest.TestCase):
 
 
 class ResumeCountdownTests(unittest.TestCase):
+    def test_exit_and_pause_are_available_during_resume_countdown(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        buttons = battle_buttons.BattleButtons(screen.get_width())
+        pause, exit_rect = buttons.rects.values()
+        ask = mock.Mock(side_effect=(False, True))
+        with mock.patch("pygame.event.get", side_effect=[
+            click(exit_rect), click(pause), [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)]
+        ]):
+            for expected in (pygame.K_F1, pygame.K_F10):
+                self.assertEqual(show_battle_countdown(
+                    screen, steps=1, step_time=2, buttons=buttons, on_exit=ask), expected)
+        self.assertEqual(ask.call_count, 2)
+
     def test_translucent_overlay_preserves_the_battle_frame(self):
         screen = pygame.Surface((320, 180))
         background = pygame.Surface(screen.get_size())
@@ -150,8 +163,8 @@ class EndMatchDialogTests(unittest.TestCase):
 
         self.assertIs(self.dialog.handle_event(confirm), True)
         self.assertIs(self.dialog.handle_event(cancel), False)
-        self.assertEqual(self.dialog.confirm_button.text, "Confirm (end match)")
-        self.assertEqual(self.dialog.cancel_button.text, "Cancel (continue match)")
+        self.assertEqual(self.dialog.confirm_button.text, "Yes")
+        self.assertEqual(self.dialog.cancel_button.text, "No")
 
     def test_panel_is_opaque_and_background_is_darkened(self):
         first_background = pygame.Surface(self.screen.get_size())
@@ -974,7 +987,7 @@ class BattleResumeFlowTests(unittest.TestCase):
         }[player]
         repository = mock.Mock()
         model_cache = mock.Mock()
-        escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        exit_key = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)
 
         with (
             mock.patch("src.Battle.battle.BattleSimulation", return_value=simulation),
@@ -992,7 +1005,7 @@ class BattleResumeFlowTests(unittest.TestCase):
             mock.patch("src.Battle.battle.confirm_end_match", return_value=True),
             mock.patch(
                 "src.Battle.battle.pygame.event.get",
-                side_effect=([], [escape]),
+                side_effect=([pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)], [exit_key]),
             ),
             mock.patch("src.Battle.battle.pygame.event.clear"),
             mock.patch("src.Battle.battle.draw_battle") as draw,
@@ -1034,7 +1047,7 @@ class BattleResumeFlowTests(unittest.TestCase):
             reset=mock.Mock(),
         )
         f1 = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F1)
-        escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        exit_key = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)
         order = mock.Mock()
         simulation.audio = order.audio
         sounds = order.sounds
@@ -1042,11 +1055,11 @@ class BattleResumeFlowTests(unittest.TestCase):
         with (
             mock.patch("src.Battle.battle.BattleSimulation", return_value=simulation),
             mock.patch("src.Battle.battle.PresentationClock", return_value=fake_clock),
-            # The prompt Escape opens sounds for itself.
+            # The prompt F10 opens sounds for itself.
             mock.patch("src.Battle.battle.confirm_end_match", return_value=True),
             mock.patch(
                 "src.Battle.battle.pygame.event.get",
-                side_effect=([f1], [f1], [escape]),
+                side_effect=([f1], [f1], [exit_key]),
             ),
             mock.patch("src.Battle.battle.pygame.event.clear"),
             mock.patch("src.Battle.battle.draw_battle"),
@@ -1087,7 +1100,83 @@ class BattleResumeFlowTests(unittest.TestCase):
         simulation.audio.unpause.assert_called_once()
         simulation.audio.stop_music.assert_called_once()
 
-    def test_canceling_escape_does_not_step_or_redraw_before_countdown(self):
+    def test_interrupted_warp_is_not_advanced_twice_in_one_display_frame(self):
+        from src.campaign.controls import CampaignExit
+
+        sim = mock.Mock(world=[], key_states={})
+        sim.step.return_value = {"needs_selection": False}
+        pilot = mock.Mock()
+        pilot.is_ai_player.return_value = False
+        pilot.actions_for_frame.side_effect = [{}, {}]
+        encounter = mock.Mock(warp_frame=100)
+        encounter.request_exit.side_effect = CampaignExit
+
+        def interrupt(simulation):
+            encounter.warp_frame = None
+            return False
+
+        encounter.advance_warp.side_effect = interrupt
+        with (
+            mock.patch.object(battle, "BattleSimulation", return_value=sim),
+            mock.patch.object(battle, "PresentationClock") as clock,
+            mock.patch.object(battle, "draw_battle"),
+            mock.patch("pygame.event.get", side_effect=[[], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)]]),
+            self.assertRaises(CampaignExit),
+        ):
+            clock.return_value.tick.return_value = 1 / const.FPS
+            battle.run(pygame.Surface((800, 500)), mock.Mock(), mock.Mock(),
+                       ai_manager=pilot, encounter=encounter)
+        self.assertEqual(sim.step.call_count, 2)
+        encounter.advance_warp.assert_called_once_with(sim)
+
+    def test_warp_suppresses_both_ai_actions_and_human_taps_without_stopping_opponent(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        sim = mock.Mock(world=[], key_states={pygame.K_TAB: False})
+        sim._binding_for_key.return_value = (1, "action1")
+        sim.step.return_value = {"needs_selection": False}
+        pilot = mock.Mock()
+        pilot.is_ai_player.return_value = False
+        pilot.actions_for_frame.return_value = {1: {"action1": True}, 2: {"thrust": True}}
+        encounter = mock.Mock(warp_frame=0)
+        encounter.advance_warp.return_value = True
+        encounter.next_round.return_value = None
+        tap = [pygame.event.Event(kind, key=pygame.K_TAB) for kind in (pygame.KEYDOWN, pygame.KEYUP)]
+        with (
+            mock.patch.object(battle, "BattleSimulation", return_value=sim),
+            mock.patch("pygame.event.get", side_effect=[tap]),
+        ):
+            battle.run(screen, mock.Mock(), mock.Mock(), ai_manager=pilot, encounter=encounter)
+        sim.step.assert_called_once_with(actions={1: {}, 2: {"thrust": True}}, key_changes=[])
+        encounter.next_round.assert_called_once()
+
+    def test_declined_campaign_exit_preserves_the_fight_and_escape_reaches_the_pilot(self):
+        from src.campaign.controls import CampaignExit
+
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        sim = mock.Mock(world=[], key_states={})
+        sim.step.return_value = {"needs_selection": False}
+        encounter = mock.Mock(warp_frame=None)
+        encounter.request_exit.side_effect = (None, CampaignExit)
+        exit_key = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)
+        escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        with (
+            mock.patch.object(battle, "BattleSimulation", return_value=sim),
+            mock.patch.object(battle, "confirm_end_match") as melee_exit,
+            mock.patch.object(battle, "draw_battle"),
+            mock.patch("pygame.event.get", side_effect=([exit_key], [escape], [exit_key])),
+            mock.patch("src.Menus.pick_ship.show_battle_countdown") as countdown,
+            self.assertRaises(CampaignExit),
+        ):
+            battle.run(screen, mock.Mock(), mock.Mock(), encounter=encounter)
+        melee_exit.assert_not_called()
+        encounter.start_warp.assert_called_once_with(sim)
+        self.assertEqual(encounter.request_exit.call_count, 2)
+        countdown.assert_called_once()
+        sim.audio.unpause.assert_called_once()
+        encounter.next_round.assert_not_called()
+        sim.select_next_round.assert_not_called()
+
+    def test_canceling_exit_does_not_step_or_redraw_before_countdown(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         simulation = mock.Mock()
         simulation.world = []
@@ -1105,7 +1194,7 @@ class BattleResumeFlowTests(unittest.TestCase):
             tick=mock.Mock(return_value=1 / const.FPS),
             reset=mock.Mock(),
         )
-        escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+        exit_key = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F10)
 
         with (
             mock.patch("src.Battle.battle.BattleSimulation", return_value=simulation),
@@ -1115,7 +1204,7 @@ class BattleResumeFlowTests(unittest.TestCase):
             ),
             mock.patch(
                 "src.Battle.battle.pygame.event.get",
-                side_effect=([escape], [escape]),
+                side_effect=([exit_key], [exit_key]),
             ),
             mock.patch("src.Battle.battle.pygame.event.clear"),
             mock.patch("src.Battle.battle.draw_battle") as draw,

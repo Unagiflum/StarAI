@@ -3,7 +3,8 @@ import pygame
 import src.const as const
 from src.UI import menu_keys, ui, ui_button, ui_slider
 from src.UI.key_display import draw_pressed_keys
-from src.UI.training_cue import draw_training_cue, quit_game
+from src.UI.match_dialog import exit_menu
+from src.UI.training_cue import draw_training_cue
 from src.configuration import GameSettings, GameSettingsRepository
 from src.frame_timing import PresentationClock
 from src.persistence import PersistenceValidationError
@@ -44,9 +45,7 @@ def save_key_codes(codes):
     return None
 
 
-# Keys battle keeps for itself, before any ship's: Escape asks to end the
-# match and F1 pauses, so a control bound to either would never work.
-RESERVED_KEYS = {pygame.K_ESCAPE: "Esc", pygame.K_F1: "F1"}
+RESERVED_KEYS = menu_keys.RESERVED_KEYS
 
 # A player's controls in the order the page lists them, and the name each
 # is shown by where it differs from the key settings': Forward and the
@@ -68,7 +67,7 @@ class KeyEditor:
     """The keys being edited on the Input Keys page, by control: one
     control at a time waits for a key, and a key does one thing. A key
     another control has is swapped, that control taking the waiting
-    control's key; Escape gives up waiting, and F1 and a key with no name
+    control's key; Escape gives up waiting, and F1, F10 and a key with no name
     are refused."""
 
     def __init__(self, codes):
@@ -144,14 +143,9 @@ def _draw_background(screen, background):
         screen.fill(ui.BG_COLOR)
 
 
-def _exit_on_quit(event, screen, menu_sound_manager=None):
-    if event.type == pygame.QUIT:
-        quit_game(screen, menu_sound_manager)
-
-
 FLASH_SECONDS = 1.0
-CONFLICT_MESSAGE = "Change the keys in red: each key does one thing, and Esc and F1 are kept for battle."
-REFUSED_MESSAGE = "Esc and F1 are kept for battle's End Match and Pause."
+CONFLICT_MESSAGE = "Red keys are duplicates or reserved keys (Esc, F1, F10)."
+REFUSED_MESSAGE = "Esc, F1 and F10 are reserved."
 
 
 def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
@@ -329,7 +323,10 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
     while not finished[0]:
         elapsed_seconds = clock.tick()
         for event in pygame.event.get():
-            _exit_on_quit(event, screen, menu_sound_manager)
+            if event.type == pygame.QUIT or editor.waiting is None:
+                if exit_menu(event, screen, menu_sound_manager):
+                    pressed_keys.clear()
+                    break
             if event.type == pygame.KEYDOWN:
                 pressed_keys.setdefault(event.key, None)
                 if editor.waiting is not None:
@@ -516,7 +513,8 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
         for command in focus.update(elapsed_seconds):
             menu_keys.step_slider(sliders[command[1]], command[2], menu_sound_manager)
         for event in pygame.event.get():
-            _exit_on_quit(event, screen, menu_sound_manager)
+            if exit_menu(event, screen, menu_sound_manager):
+                break
             command = focus.handle(event, menu_sound_manager)
             if command is not None:
                 menu_keys.use_menu_command(command, sliders, buttons, cancel, menu_sound_manager)
@@ -597,7 +595,8 @@ def run(screen, menu_sound_manager=None, audio_service=None):
     while not finished[0]:
         clock.tick()
         for event in pygame.event.get():
-            _exit_on_quit(event, screen, menu_sound_manager)
+            if exit_menu(event, screen, menu_sound_manager):
+                break
             command = focus.handle(event, menu_sound_manager)
             if command is not None:
                 menu_keys.use_menu_command(command, {}, buttons, go_back, menu_sound_manager)

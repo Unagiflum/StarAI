@@ -834,6 +834,11 @@ class SpaceShip(PlayerObject):
 
     def draw(self, screen, scale_factor, translation, interp_t=0.0):
         sprite = self.set_sprite(interp_t)
+        warp_color = getattr(self, "warp_color", None)
+        if warp_color is not None:
+            sprite = sprite.copy()
+            sprite.fill((255, 255, 255), special_flags=pygame.BLEND_RGB_MAX)
+            sprite.fill(warp_color, special_flags=pygame.BLEND_RGB_MULT)
 
         from src.Battle.interpolation import interpolated_position
 

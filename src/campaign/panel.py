@@ -7,7 +7,7 @@ from src.UI.training_cue import draw_training_cue, quit_game
 from .frame import GOLD, INK, MINT, WHITE
 
 
-def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None):
+def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None, required=False):
     view = game.view
     screen = game.screen
     clock = pygame.time.Clock()
@@ -41,7 +41,7 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
         draw_training_cue(screen)
         pygame.display.flip()
         clock.tick(30)
-        for event in pygame.event.get():
+        for event in view.controls.events(game.sounds):
             if event.type == pygame.QUIT:
                 quit_game(screen, game.sounds)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -52,9 +52,9 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
                 focus = (focus - event.y) % len(labels)
             if event.type == pygame.KEYDOWN:
                 command = game.keys.get(event.key, (None, None))[1]
-                if event.key == pygame.K_ESCAPE or command == menu_keys.BACK:
+                if command == menu_keys.BACK and not required:
                     return None
-                if event.key == pygame.K_RETURN or command == menu_keys.SELECT:
+                if command == menu_keys.SELECT:
                     return focus
                 if command in menu_keys.DIRECTIONS:
                     focus = (focus + (1 if command in (menu_keys.DOWN, menu_keys.RIGHT) else -1)) % len(labels)

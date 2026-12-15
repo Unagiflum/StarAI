@@ -4,7 +4,9 @@ from dataclasses import replace
 
 import pygame
 
+from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
+from .controls import campaign_keys
 from .frame import CampaignFrame, GOLD, ICE, LILAC, WHITE, button_face, font_for
 from .state import NAME_LIMIT
 
@@ -39,6 +41,7 @@ def edit_name(text, cursor, event):
 
 def name_crew(content, screen, sounds, state):
     view = CampaignFrame(content, screen)
+    keys = campaign_keys()
     clock = pygame.time.Clock()
     defaults = [state.captain_name, state.flagship_name]
     names = defaults.copy()
@@ -74,7 +77,7 @@ def name_crew(content, screen, sounds, state):
         draw_training_cue(screen)
         pygame.display.flip()
         clock.tick(30)
-        for event in pygame.event.get():
+        for event in view.controls.events(sounds):
             if event.type == pygame.QUIT:
                 quit_game(screen, sounds)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -94,20 +97,25 @@ def name_crew(content, screen, sounds, state):
                     continue
             elif event.type == pygame.KEYDOWN:
                 key = event.key
-                if key == pygame.K_ESCAPE:
+                command = keys.get(key, (None, None))[1]
+                editing = focus < 2
+                if key == pygame.K_ESCAPE or (not editing and command == menu_keys.BACK):
                     return False
-                if key in (pygame.K_UP, pygame.K_DOWN, pygame.K_TAB):
-                    reverse = key == pygame.K_UP or (key == pygame.K_TAB and getattr(event, "mod", 0) & pygame.KMOD_SHIFT)
+                if ((editing and key in (pygame.K_UP, pygame.K_DOWN, pygame.K_TAB))
+                        or (not editing and command in (menu_keys.UP, menu_keys.DOWN))):
+                    reverse = (key == pygame.K_UP or (not editing and command == menu_keys.UP)
+                               or (key == pygame.K_TAB and getattr(event, "mod", 0) & pygame.KMOD_SHIFT))
                     focus = (focus + (-1 if reverse else 1)) % 4
                     cursor = None
                     continue
-                if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL):
+                if ((editing and key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL))
+                        or (not editing and command == menu_keys.SELECT)):
                     if focus < 2:
                         focus += 1
                         cursor = None
                         continue
                 elif focus >= 2:
-                    if key in (pygame.K_LEFT, pygame.K_RIGHT):
+                    if command in (menu_keys.LEFT, menu_keys.RIGHT):
                         focus = 5 - focus
                     continue
                 else:

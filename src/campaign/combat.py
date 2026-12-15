@@ -5,8 +5,16 @@ import pygame
 from src.Battle import battle
 from src.Battle.battle_ai import CONTROLLER_LABELS
 from src.Objects.Ships.registry import create_ship
+from .controls import CampaignExit, request_exit
 from .flagship import Flagship, FlagshipAssets
 from .panel import choose
+
+
+# UQM's flee_preprocess uses 5-bit colour channels. DoRunAway starts
+# one shade above the darkest red in the repeating sequence.
+WARP_COLORS = tuple((r * 255 // 31, g * 255 // 31, g * 255 // 31)
+                    for r, g in ((10, 0), (14, 0), (19, 0), (23, 0), (27, 0), (31, 0),
+                                 (31, 4), (31, 10), (31, 15), (31, 19), (31, 25)))
 
 
 def controller(label):
@@ -32,6 +40,7 @@ class Encounter:
         state = game.state
         self.stage = state.stage
         self.escaped = set()
+        self.warp_frame = None
         if self.stage == "defend":
             self.enemy = create_ship("Ilwrath", 2, audio_service=game.audio)
             self.enemy.current_hp = 7
@@ -65,6 +74,8 @@ class Encounter:
 
     def deploy(self):
         available = [ship for ship in self.escorts if ship.current_hp > 0 and ship not in self.escaped]
+        if not self.escorts:
+            return self.flagship
         if self.game.state.settings["Ship selection"] == "Automatic":
             return available[0] if available else self.flagship
         ships = [*available, self.flagship]
@@ -80,9 +91,9 @@ class Encounter:
                    f"Flagship crew includes Captain {self.game.state.captain_name}.",
                    "Losing the flagship ends the campaign.",
                    "Emergency warp available" if self.game.state.established else "Emergency warp unavailable")
-        index = choose(self.game, "Deploy a ship", [*labels, "Cancel battle"], details, picture=enemy.sprites[0])
-        if index is not None and index < len(ships):
-            return ships[index]
+        # UQM's DoPickBattleShip requires a selection unless the session ends.
+        index = choose(self.game, "Deploy a ship", labels, details, picture=enemy.sprites[0], required=True)
+        return ships[index]
 
     def finish(self, *, retreat=False):
         # All changes remain on the combat hulls until the encounter ends.
@@ -107,41 +118,57 @@ class Encounter:
             state.stage = ""
 
     def next_round(self):
-        if self.enemy.current_hp <= 0 or self.flagship.current_hp <= 0:
-            self.finish()
+        if self.enemy.current_hp <= 0 or self.flagship.current_hp <= 0 or self.flagship in self.escaped:
+            self.finish(retreat=self.flagship in self.escaped)
             return None
         selected = self.deploy()
-        if selected is not None:
-            return (selected, self.enemy), self.manager(selected)
+        return (selected, self.enemy), self.manager(selected)
 
-    def leave(self, simulation):
-        if simulation.aftermath:
-            return False
-        labels = ["Resume", "Cancel battle and restore pre-fight fleet"]
-        flagship = simulation.player1 is self.flagship
-        if self.game.state.established and not simulation.entry:
-            labels.append("Warp flagship out (5 fuel)" if flagship else "Withdraw escort")
-        answer = choose(self.game, "Battle orders", labels, picture=simulation.player1.sprites[0])
-        if answer == 2:
-            if flagship:
-                self.finish(retreat=True)
-            else:
-                self.escaped.add(simulation.player1)
-                replacement = self.next_round()
-                if replacement:
-                    return replacement
-        return answer in (1, 2)
+    def request_exit(self):
+        request_exit(self.game.screen, self.game.sounds)
+
+    def start_warp(self, simulation):
+        ship = simulation.player1
+        if (not self.game.state.established or simulation.entry or simulation.aftermath
+                or ship.current_hp <= 0 or self.warp_frame is not None):
+            return
+        self.warp_mass = ship.mass
+        ship.mass = 100  # MAX_SHIP_MASS * 10 in DoRunAway
+        ship.velocity = [0.0, 0.0]
+        ship.reset_controls()
+        self.warp_frame = 0
+        ship.warp_color = (11 * 255 // 31, 0, 0)
+
+    def advance_warp(self, simulation):
+        """Follow DoRunAway and flee_preprocess while the ship is vulnerable."""
+        ship = simulation.player1
+        self.warp_frame += 1
+        # First colour change at tick 3. Two cycles at two ticks per
+        # colour, then two and a half cycles at one tick per colour.
+        frame = self.warp_frame
+        step = max(0, (frame - 1) // 2) if frame <= 81 else 40 + frame - 81
+        interrupted = simulation.aftermath is not None or ship.current_hp <= 0
+        if interrupted or step == 90:
+            ship.mass = self.warp_mass
+            self.warp_frame = ship.warp_color = None
+            if interrupted:
+                return False
+            self.escaped.add(ship)
+            return True
+        if step:
+            ship.warp_color = WARP_COLORS[10 - abs(10 - step % 20)]
+        return False
 
     def run(self):
         selected = self.deploy()
-        if selected is None:
-            return
         try:
             battle.run(self.game.screen, selected, self.enemy, [*self.escorts, self.flagship], [self.enemy],
                        audio_service=self.game.audio, menu_sound_manager=self.game.sounds,
                        ai_manager=self.manager(selected), encounter=self)
+        except CampaignExit:
+            if self.game.audio:
+                self.game.audio.stop_music()
+            raise
         finally:
-            # Escape pauses the effect channels too. Release them before
-            # the next transmission needs a voice channel.
             if self.game.audio and self.game.audio.enabled and pygame.mixer.get_init():
                 pygame.mixer.stop()

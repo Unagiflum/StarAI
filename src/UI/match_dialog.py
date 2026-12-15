@@ -12,13 +12,13 @@ PANEL_BORDER_COLOR = (190, 190, 190)
 
 
 class EndMatchDialog:
-    """Opaque end-match confirmation displayed over a darkened snapshot.
+    """A Yes/No prompt over a darkened snapshot, initially focused on No.
+    Either player's Action 1 selects the answer and Action 2 cancels.
+    """
 
-    Either player's keys answer it too: their direction keys move the
-    focus, on Cancel to start with, Action 1 presses the focused button and
-    Action 2 cancels."""
-
-    def __init__(self, screen, key_map=None):
+    def __init__(self, screen, key_map=None, *, question="End Match?", wrap=False):
+        self.question = question
+        self.wrap = wrap
         screen_rect = screen.get_rect()
         panel_width = min(int(screen_rect.width * 0.56), 800)
         panel_height = min(int(screen_rect.height * 0.30), 290)
@@ -50,7 +50,7 @@ class EndMatchDialog:
             button_y,
             button_width,
             button_height,
-            "Confirm (end match)",
+            "Yes",
             None,
             bg_color=ui.CAN_RED_HI,
             hover_color=(220, 45, 45, 255),
@@ -60,7 +60,7 @@ class EndMatchDialog:
             button_y,
             button_width,
             button_height,
-            "Cancel (continue match)",
+            "No",
             None,
             bg_color=(70, 110, 70, 255),
             hover_color=(90, 155, 90, 255),
@@ -68,23 +68,24 @@ class EndMatchDialog:
         # The popup's text is in UQM's StarCon font, as the menus' is.
         self.title_font = ui.uqm_font(max(42, int(panel_height * 0.22)))
         self.button_font = ui.uqm_font(max(28, int(button_height * 0.55)))
-        self.key_map = {} if key_map is None else key_map
+        self.key_map = dict(key_map or {})
+        self.key_map[pygame.K_ESCAPE] = (1, menu_keys.BACK)
         self.focus = "cancel"
 
     def focus_rects(self):
         return {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect}
 
     def handle_event(self, event, sound_manager=None):
-        """True to end the match, False to go on with it, None while
-        undecided. A choice sounds, by key or a click on either button:
-        ending the match as a success, going on with it as a move, as does
-        a key's focus move, unless the edge keeps the focus."""
+        """True for Yes, False for No, and None while undecided."""
         command = menu_keys.menu_command(event, self.key_map)
         if command is not None:
             _player, command = command
             if command in menu_keys.DIRECTIONS:
                 was = self.focus
-                self.focus = menu_keys.next_focus(self.focus_rects(), was, command)
+                if self.wrap and command in (menu_keys.LEFT, menu_keys.RIGHT):
+                    self.focus = "confirm" if was == "cancel" else "cancel"
+                else:
+                    self.focus = menu_keys.next_focus(self.focus_rects(), was, command)
                 if self.focus != was and sound_manager:
                     sound_manager.play_sound(ui.MOVE_SOUND)
                 return None
@@ -104,7 +105,9 @@ class EndMatchDialog:
         screen.blit(self.scrim, (0, 0))
         screen.blit(self.panel, self.panel_rect)
 
-        title = self.title_font.render("End Match?", True, ui.WHITE)
+        title = self.title_font.render(self.question, True, ui.WHITE)
+        if title.width > self.panel_rect.w - 24:
+            title = pygame.transform.smoothscale_by(title, (self.panel_rect.w - 24) / title.width)
         title_rect = title.get_rect(
             centerx=self.panel_rect.centerx,
             top=self.panel_rect.top + int(self.panel_rect.height * 0.12),
@@ -117,17 +120,29 @@ class EndMatchDialog:
 
 
 def _sound_decision(sound_manager, decision):
-    """The prompt's answer: ending the match is a success, going on with it
-    closes the prompt unchanged."""
     if sound_manager:
         sound_manager.play_sound(ui.SUCCESS_SOUND if decision else ui.MOVE_SOUND)
 
 
 def confirm_end_match(screen, menu_sound_manager=None):
-    """Block on an end-match prompt and return True only when confirmed.
-    It sounds as it opens."""
+    return confirm_exit(screen, menu_sound_manager, "End Match?")
+
+
+def exit_menu(event, screen, sounds=None):
+    """Route F10 through confirmation and the usual training-aware shutdown."""
+    if event.type == pygame.QUIT:
+        quit_game(screen, sounds)
+    elif event.type == pygame.KEYDOWN and event.key == pygame.K_F10:
+        quit_game(screen, sounds, confirm=lambda: confirm_exit(screen, sounds, "Exit StarAI?"))
+    else:
+        return False
+    return True
+
+
+def confirm_exit(screen, menu_sound_manager, question, *, keys=None, wrap=False):
     background = screen.copy()
-    dialog = EndMatchDialog(screen, menu_keys.menu_key_map())
+    dialog = EndMatchDialog(screen, menu_keys.menu_key_map() if keys is None else keys,
+                            question=question, wrap=wrap)
     if menu_sound_manager:
         menu_sound_manager.play_sound(ui.SUCCESS_SOUND)
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
@@ -139,6 +154,7 @@ def confirm_end_match(screen, menu_sound_manager=None):
                 continue
             decision = dialog.handle_event(event, menu_sound_manager)
             if decision is not None:
+                screen.blit(background, (0, 0))
                 return decision
 
         dialog.draw(screen, background)

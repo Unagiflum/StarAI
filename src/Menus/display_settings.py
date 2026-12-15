@@ -3,7 +3,8 @@ import pygame
 import src.const as const
 from src.UI import menu_keys, ui, ui_button, ui_slider
 from src.UI.loading_screen import preload_assets
-from src.UI.training_cue import draw_training_cue, quit_game
+from src.UI.match_dialog import exit_menu
+from src.UI.training_cue import draw_training_cue
 from src.configuration import DisplaySettingsRepository
 from src.frame_timing import PresentationClock
 from src.persistence import PersistenceValidationError
@@ -178,9 +179,8 @@ def run(screen, menu_sound_manager=None, audio_service=None):
         for command in focus.update(elapsed_seconds):
             menu_keys.step_slider(frame_rate, command[2], menu_sound_manager)
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                quit_game(screen, menu_sound_manager)
-                continue
+            if exit_menu(event, screen, menu_sound_manager):
+                break
             command = focus.handle(event, menu_sound_manager)
             if command is not None:
                 use(command)
