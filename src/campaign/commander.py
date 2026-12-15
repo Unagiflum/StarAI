@@ -1,6 +1,7 @@
-"""Earth's drone warning and Hayes through the Ilwrath alert (comandr.c)."""
+"""HD transmissions, Earth's drone warning and the opening Hayes conversation."""
 
 from bisect import bisect_right
+from contextlib import contextmanager
 from io import BytesIO
 from itertools import accumulate
 from pathlib import PurePosixPath
@@ -71,7 +72,7 @@ class Dialogue:
         self.content = content
         paths = content.lookup(f"comm.{speaker}.dialogue", "CONVERSATION").split(":")
         if len(paths) != 3:
-            raise ContentError("Commander speech requires the UQM HD 3dovoice.zip pack.")
+            raise ContentError("Speech requires the UQM HD 3dovoice.zip pack.")
         script, self.folder, timing = paths
         self.phrases = {}
         for entry in re.split(r"(?m)^#\(", content.text(script))[1:]:
@@ -82,6 +83,9 @@ class Dialogue:
 
     def response(self, key):
         try:
+            if key in ("name_4", "tell_me_about_fuel", "tell_me_about_modules"):
+                name = "Zelnick" if key == "name_4" else "Vindicator"
+                return self.phrases[key + "0"][1] + " " + name + self.phrases[key + "1"][1]
             if key == "no_but_well_help":
                 return (self.phrases[key + "0"][1] + " Vindicator" + self.phrases[key + "1"][1])
             if key == "we_are_vindicator":
@@ -89,11 +93,23 @@ class Dialogue:
                         + " Vindicator" + self.phrases[key + "2"][1])
             return self.phrases[key][1]
         except KeyError as exc:
-            raise ContentError(f"Missing commander response {key}") from exc
+            raise ContentError(f"Missing response {key}") from exc
 
     def speech(self, key):
         try:
             filename, body = self.phrases[key]
+            # BETA splits captions around the player names. Timing spans
+            # the entire recording, including the unvoiced text fragments.
+            if key == "STARBASE_IS_READY_A":
+                body += " Vindicator" + self.phrases["STARBASE_IS_READY_B"][1]
+                body += " Vindicator " + self.phrases["STARBASE_IS_READY_C"][1]
+            elif key == "ABOUT_CREW0":
+                body += " Vindicator" + self.phrases["ABOUT_CREW1"][1]
+            elif key.endswith("0") and key.startswith(
+                    ("OK_THE_NAME_IS_EMPIRE", "NORMAL_HELLO_", "NORMAL_GOODBYE_",
+                     "LIGHT_LOAD_", "MEDIUM_LOAD_", "HEAVY_LOAD_")):
+                tail_voice, tail = self.phrases[key[:-1] + "1"]
+                body += " Zelnick" + ("" if tail_voice else tail)
             lines = body.splitlines()
             intervals = self.timing[key].strip()
             durations = [int(n) for n in intervals.split(",")] if intervals else []
@@ -101,19 +117,22 @@ class Dialogue:
                 raise ValueError
             return lines, list(accumulate(durations)), self.content.read(self.folder + filename)
         except (KeyError, ValueError) as exc:
-            raise ContentError(f"Invalid commander speech or timing for {key}") from exc
+            raise ContentError(f"Invalid speech or timing for {key}") from exc
 
 
 class Portrait:
     def __init__(self, content, screen, speaker):
         path = content.lookup(f"comm.{speaker}.graphics", "GFXRES")
         rows = [r for r in content.text(path).splitlines() if r.strip()]
-        self.drone = speaker == "urquan"
+        self.speaker = speaker
         self.powered = False
         self.frames = {}
         try:
             # Index by ANI order, since the HD animation skips some PNG numbers.
-            for i in (range(13) if self.drone else (*range(37), *range(78, 84))):
+            indices = {"urquan": range(13), "spathi": (*range(7), *range(16, 20), *range(29, 34)),
+                       "ilwrath": range(27),
+                       "commander": (*range(37), *range(78, 84))}
+            for i in indices[speaker]:
                 filename, _, _, x, y = rows[i].split()
                 image = load_png(content, str(PurePosixPath(path).parent / filename))
                 self.frames[i] = image, (-int(x), -int(y))
@@ -125,7 +144,21 @@ class Portrait:
 
     def draw(self, screen, elapsed, speaking):
         image = self.frames[0][0].copy()
-        if self.drone:
+        if self.speaker in ("ilwrath", "spathi"):
+            if self.speaker == "ilwrath":
+                for start, count in ((6, 5), (11, 5), (16, 5), (21, 6)):
+                    image.blit(*self.frames[start + (elapsed // 125 + start) % count])
+                mouth = 1
+            else:
+                image.blit(*self.frames[1 + (elapsed // 115) % 6])
+                if elapsed % 3800 < 360:
+                    image.blit(*self.frames[16 + (elapsed % 3800) // 90])
+                mouth = 29
+            if speaking:
+                image.blit(*self.frames[mouth + (elapsed // 125) % 5])
+            screen.blit(pygame.transform.smoothscale(image, self.rect.size), self.rect)
+            return
+        if self.speaker == "urquan":
             image.blit(*self.frames[7 + (elapsed // 100) % 6])
             if speaking:
                 image.blit(*self.frames[2 + (elapsed // 145) % 5])
@@ -149,8 +182,10 @@ class Portrait:
 class Transmission:
     def __init__(self, content, screen, sounds, speaker="commander"):
         self.dialogue = Dialogue(content, speaker)
-        self.portrait = Portrait(content, screen, speaker)
-        self.font = content.lookup(f"comm.{speaker}.font", "FONTRES")
+        actor = "commander" if speaker == "starbase" else speaker
+        self.portrait = Portrait(content, screen, actor)
+        self.font = content.lookup(f"comm.{actor}.font", "FONTRES")
+        self.player_font = content.lookup("comm.commander.font", "FONTRES")
         self.glyphs = {}
         self.screen = screen
         self.sounds = sounds
@@ -159,27 +194,30 @@ class Transmission:
         self.clock = pygame.time.Clock()
         self.start = pygame.time.get_ticks()
 
-    def label(self, text, color):
-        mask = text_mask(self.dialogue.content, self.font, text, self.glyphs)
+    def label(self, text, color, font=None):
+        mask = text_mask(self.dialogue.content, font or self.font, text, self.glyphs)
         scale = min(self.height * 0.036 / mask.get_height(), self.width * 0.94 / mask.get_width())
         return pygame.transform.smoothscale_by(tinted(mask, color), scale)
 
     def exchange(self, phrase, choices, sound_enabled):
         lines, boundaries, audio = self.dialogue.speech(phrase)
         subtitles = [self.label(line, ui.WHITE) for line in lines]
-        answers = [self.label(self.dialogue.response(key), (142, 224, 255)) for key in choices]
+        answers = [self.label(self.dialogue.response(key), (142, 224, 255), self.player_font) for key in choices]
+        step = min(.063, .25 / max(1, len(choices)))
         rects = {
-            key: pygame.Rect(self.width * 0.02, self.height * (0.68 + i * 0.063),
-                             self.width * 0.96, self.height * 0.055)
+            key: pygame.Rect(self.width * 0.02, self.height * (0.68 + i * step),
+                             self.width * 0.96, self.height * (step - .006))
             for i, key in enumerate(choices)
         }
         focus = menu_keys.MenuFocus(rects, choices[0] if choices else None)
+        focus.key_map.setdefault(pygame.K_UP, (1, menu_keys.UP))
+        focus.key_map.setdefault(pygame.K_DOWN, (1, menu_keys.DOWN))
         channel = None
         if sound_enabled:
             voice = pygame.mixer.Sound(file=BytesIO(audio))
             channel = voice.play()
             if channel is None:
-                raise ContentError("No audio channel available for commander speech.")
+                raise ContentError("No audio channel available for speech.")
         start = pygame.time.get_ticks()
         silent_end = (boundaries[-1] if boundaries else 0) + 4000
         skipped = False
@@ -228,6 +266,18 @@ class Transmission:
         finally:
             if channel and pygame.mixer.get_init() and channel.get_sound() is voice:
                 channel.stop()
+
+
+@contextmanager
+def contact(game, speaker):
+    transmission = Transmission(game.content, game.screen, game.sounds, speaker)
+    transmission.portrait.powered = True
+    actor = "commander" if speaker == "starbase" else speaker
+    track = game.content.lookup(f"comm.{actor}.music", "MUSICRES")
+    with campaign_music(game.audio, game.content.read(track), .12) as music:
+        if music:
+            music.play(loops=-1)
+        yield lambda phrase, choices=(): transmission.exchange(phrase, tuple(choices), bool(music))
 
 
 def drone_warning(content, screen, sounds, audio, state):
@@ -283,7 +333,7 @@ def converse(state, transmission, sound):
         if answer in REACTIONS:
             transmission.exchange(REACTIONS[answer], (), sound)
             transmission.exchange("HERE_COMES_ILWRATH", (), sound)
-            state.ilwrath_pending = True
+            state.stage = "ilwrath"
             return
         if answer == "we_will_transfer_now":
             transmission.exchange("FUEL_UP0", (), sound)

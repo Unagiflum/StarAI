@@ -12,7 +12,7 @@ from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SEEDS, SHIELDED, WIDTH, WORLD
 FPS = 35
 MINERAL, ENERGY, BIOLOGICAL = 1, 2, 4
 ALL = MINERAL | ENERGY | BIOLOGICAL
-STORAGE = 500
+FWIFFO = (20, HEIGHT - 8)
 HOLD = 50
 
 
@@ -67,7 +67,7 @@ class Sortie:
         state.fuel -= world.cost
         self.crew = min(state.crew, 12)
         state.crew -= self.crew
-        self.capacity = min(STORAGE - sum(state.cargo), HOLD)
+        self.capacity = min(state.equipment.storage - sum(state.cargo), HOLD)
         self.cargo = [0] * len(CATEGORIES)
         state.sorties += 1
         self.rng = Random(SEEDS[self.name] + state.sorties)
@@ -105,6 +105,15 @@ class Sortie:
         self.notice = f"Recovered {sum(self.cargo)} units. {self.crew} crew returned."
 
     def collect(self):
+        if self.name == "Pluto" and not self.state.pluto_found and hypot(*delta(self.point, FWIFFO)) <= 5:
+            # gensol.c only removes the signal if someone survives the ambush.
+            self.crew = max(0, self.crew - 8)
+            self.sounds.append(4)
+            if self.crew:
+                self.report = self.state.pluto_found = True
+                self.state.stage = "fwiffo"
+            self.takeoff()
+            return
         if self.name == "Moon" and not self.state.moonbase_destroyed and hypot(*delta(self.point, BASE)) <= 5:
             self.report = self.state.moonbase_destroyed = self.state.moonbase_on_ship = True
             self.takeoff()

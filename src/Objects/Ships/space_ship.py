@@ -38,9 +38,8 @@ CONTROL_STATE_ATTRIBUTES = {
 class SpaceShip(PlayerObject):
     action_factories = {}
 
-    def __init__(self, ship_name, player_num, resources=None, audio_service=None):
-        # Get ship-specific data from cached data
-        ship_definition = SHIP_DEFINITIONS[ship_name]
+    def __init__(self, ship_name, player_num, resources=None, audio_service=None, *, definition=None):
+        ship_definition = SHIP_DEFINITIONS[ship_name] if definition is None else definition
         sprite_location = const.source_path(ship_definition.sprite_path)
 
         # Initialize the PlayerObject base class

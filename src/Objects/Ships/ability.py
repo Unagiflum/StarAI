@@ -50,8 +50,8 @@ class Ability(PlayerObject):
     sound_enabled = True
     survives_parent_cleanup = False
 
-    def __init__(self, ability_name, parent):
-        ability_definition = ABILITY_DEFINITIONS[ability_name]
+    def __init__(self, ability_name, parent, *, definition=None):
+        ability_definition = ABILITY_DEFINITIONS[ability_name] if definition is None else definition
 
         # Initialize with temporary size, will be set after sprite loading
         super().__init__(
@@ -76,7 +76,6 @@ class Ability(PlayerObject):
         self.masks = assets.masks
         self.anchor_offsets = assets.anchor_offsets
         self.death_animation = assets.end_animation
-        ability_definition = ABILITY_DEFINITIONS[ability_name]
         self.launch_sound = None
         if ability_definition.has_sound:
             self.launch_sound = self.audio_service.load_effect(

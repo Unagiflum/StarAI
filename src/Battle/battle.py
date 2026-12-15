@@ -1129,6 +1129,7 @@ def run(
     player2_ai=False,
     *,
     ai_manager=None,
+    encounter=None,
 ):
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     simulation = BattleSimulation(
@@ -1190,7 +1191,17 @@ def run(
                     frozen_battle_frame = screen.copy()
                     if not was_paused:
                         simulation.audio.pause()
-                    if confirm_end_match(screen, menu_sound_manager):
+                    leave = (encounter.leave(simulation) if encounter is not None
+                             else confirm_end_match(screen, menu_sound_manager))
+                    if encounter is not None and isinstance(leave, tuple):
+                        selected, ai_manager = leave
+                        stop_tracking_projectiles(simulation.world)
+                        simulation.select_next_round(selected)
+                        ai_manager.bind_round(simulation)
+                        reset_ai_player_inputs(simulation, ai_manager)
+                        is_paused = False
+                        resume_countdown_pending = True
+                    elif leave:
                         simulation.audio.stop_music()
                         running = False
                     elif not was_paused:
@@ -1239,28 +1250,34 @@ def run(
 
                     stop_tracking_projectiles(simulation.world)
                     simulation.audio.stop_music()
-                    selected = pick_ship.run(
-                        screen,
-                        player1_ships,
-                        player2_ships,
-                        start_battle=False,
-                        preselect_player1=(
-                            simulation.player1
-                            if simulation.player1.currently_alive
-                            else None
-                        ),
-                        preselect_player2=(
-                            simulation.player2
-                            if simulation.player2.currently_alive
-                            else None
-                        ),
-                        choose_second_player=simulation.aftermath.choose_second_player,
-                        audio_service=simulation.audio,
-                        menu_sound_manager=menu_sound_manager,
-                        player1_ai=player1_ai,
-                        player2_ai=player2_ai,
-                        ai_manager=ai_manager,
-                    )
+                    if encounter is not None:
+                        replacement = encounter.next_round()
+                        if replacement is None:
+                            return
+                        selected, ai_manager = replacement
+                    else:
+                        selected = pick_ship.run(
+                            screen,
+                            player1_ships,
+                            player2_ships,
+                            start_battle=False,
+                            preselect_player1=(
+                                simulation.player1
+                                if simulation.player1.currently_alive
+                                else None
+                            ),
+                            preselect_player2=(
+                                simulation.player2
+                                if simulation.player2.currently_alive
+                                else None
+                            ),
+                            choose_second_player=simulation.aftermath.choose_second_player,
+                            audio_service=simulation.audio,
+                            menu_sound_manager=menu_sound_manager,
+                            player1_ai=player1_ai,
+                            player2_ai=player2_ai,
+                            ai_manager=ai_manager,
+                        )
                     simulation.select_next_round(selected)
                     ai_manager.bind_round(simulation)
                     reset_ai_player_inputs(simulation, ai_manager)

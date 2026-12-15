@@ -214,6 +214,12 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
             max(1, ship_room.width),
             defeated=not alive,
         )
+        # The campaign flagship supplies its art outside the melee catalogue.
+        if sprite is None and getattr(ship, "fleet_icon", None) is not None:
+            icon = ship.fleet_icon
+            sprite = pygame.transform.smoothscale(icon, icon.get_rect().fit(ship_room).size)
+            if not alive:
+                sprite = defeated_ship.outlined(sprite)
         if sprite is not None:
             surface.blit(sprite, sprite.get_rect(center=slot.center))
         if alive and ship is current:

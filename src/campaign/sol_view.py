@@ -103,12 +103,10 @@ class SolView:
         elif game.sortie:
             self.surface(game)
         elif game.report:
-            self.report(game.report)
-        elif s.ilwrath_pending:
-            self.text("Ilwrath Avenger incoming", FIELD.center, 46, GOLD)
-            self.text("Combat is the next campaign milestone. Save here to resume.",
-                      (516, 500), 27)
-            self.button("pause", "Campaign menu", 395, True)
+            self.report(game.report, f.orbit)
+        elif s.stage:
+            self.text(game.stage_title(), FIELD.center, 46, GOLD)
+            self.button("continue", "Continue", 395, True)
         elif f.orbit:
             self.survey(game)
         else:
@@ -123,7 +121,7 @@ class SolView:
         self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
 
     def cargo(self, state, y):
-        self.text(f"Cargo   {sum(state.cargo)} / 500", (1180, y), 27, MINT)
+        self.text(f"Cargo   {sum(state.cargo)} / {state.equipment.storage}", (1180, y), 27, MINT)
         for i, count in enumerate(state.cargo):
             if count:
                 y += 25
@@ -186,6 +184,9 @@ class SolView:
                 self.stamp("graphics.miscdata", 10 + 5 * node.category + int(node.amount > 15), point, 15)
                 if node.category == 6:
                     pygame.draw.circle(self.canvas, GOLD, point, 10, 2)
+        if name == "Pluto" and mask & lander.ENERGY and not state.pluto_found:
+            pygame.draw.circle(self.canvas, INK, map_point(lander.FWIFFO), 12)
+            pygame.draw.circle(self.canvas, MINT, map_point(lander.FWIFFO), 10, 3)
         if name == "Moon":
             if mask & lander.ENERGY and not state.moonbase_destroyed:
                 pygame.draw.circle(self.canvas, INK, map_point(BASE), 12)
@@ -245,6 +246,8 @@ class SolView:
                 pygame.draw.circle(self.canvas, GOLD, p, 25, 2)
         if trip.name == "Moon" and not game.state.moonbase_destroyed:
             self.stamp("graphics.moonbase", game.frame // 5 % 10, surface_point(trip.point, BASE), 171)
+        if trip.name == "Pluto" and not game.state.pluto_found:
+            self.stamp("graphics.fwiffo", game.frame // 5 % 4, surface_point(trip.point, lander.FWIFFO), 130)
         for x, y, _ in trip.tractors:
             self.stamp("graphics.life.24", game.frame // 4 % 4, surface_point(trip.point, (x, y)), 70)
         for hazard in trip.hazards:
@@ -265,12 +268,12 @@ class SolView:
                 self.text(f"{CATEGORIES[i]}   {n}", (1180, 300 + i * 36), 25)
         self.button("takeoff", "Return to orbit", 665, True)
 
-    def report(self, report):
+    def report(self, report, orbit):
         self.canvas.fill((7, 27, 33), FIELD.inflate(-32, -32))
         lines = [row for line in report.splitlines() for row in (wrap(line.strip(), 74) or [""])]
         spacing = min(30, 605 // len(lines))
         for i, line in enumerate(lines):
             if line:
                 self.text(line, (516, 430 + (i - (len(lines) - 1) / 2) * spacing), 24, MINT, 922)
-        self.stamp("graphics.moonbase", 0, (1180, 278), 210)
+        self.stamp("graphics.fwiffo" if orbit == "Pluto" else "graphics.moonbase", 0, (1180, 278), 210)
         self.button("continue", "Continue", 600, True)

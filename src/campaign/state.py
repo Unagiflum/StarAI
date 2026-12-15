@@ -6,6 +6,7 @@ from pathlib import Path
 
 from src import const
 from src.persistence import atomic_write_json, read_json
+from .equipment import Equipment
 from .navigation import Flight
 from .sol import CATEGORIES, WORLDS, deposits
 
@@ -16,7 +17,9 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 2
+VERSION = 3
+STAGES = ("", "fwiffo", "spathi", "ilwrath", "defend", "alliance", "ready", "docked", "lost")
+ESCORT_CAPACITY = {"Earthling": 18, "Spathi": 30}
 DAY_TICKS = 24 * 30  # clock.c base framerate times INTERPLANETARY_CLOCK_RATE
 EVENTS = {"HYPERSPACE_ENCOUNTER_EVENT", "ARILOU_ENTRANCE_EVENT", "ARILOU_EXIT_EVENT",
           "SLYLANDRO_RAMP_UP", "KOHR_AH_VICTORIOUS_EVENT"}
@@ -56,7 +59,17 @@ class Campaign:
     will_destroy_base: bool = False
     moonbase_destroyed: bool = False
     moonbase_on_ship: bool = False
-    ilwrath_pending: bool = False
+    stage: str = ""
+    pluto_found: bool = False
+    equipment: Equipment = field(default_factory=Equipment)
+    alliance: str = ""
+    established: str = ""
+    crew_bought: int = 0
+    mineral_loads: list[int] = field(default_factory=lambda: [0, 0, 0])
+
+    @property
+    def ilwrath_pending(self):
+        return self.stage in ("ilwrath", "defend")
 
     def advance(self, ticks=1):
         """Advance flight time, including each intervening day's events."""
@@ -128,7 +141,7 @@ def save_game(state: Campaign) -> Path:
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] not in (1, VERSION):
+        if type(record["version"]) is not int or record["version"] not in (1, 2, VERSION):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
@@ -140,13 +153,31 @@ def load_game(path: Path) -> Campaign:
                                "crew", "fuel", "landers", "resource_units", "escorts", "starbase_visited"}:
                 raise ValueError
             data = {**asdict(new_game({})), **data}
+        elif record["version"] == 2:
+            pending = data.pop("ilwrath_pending")
+            defaults = asdict(new_game({}))
+            added = {"stage", "pluto_found", "equipment", "alliance", "established", "crew_bought", "mineral_loads"}
+            if type(pending) is not bool or data.keys() != defaults.keys() - added:
+                raise ValueError
+            data = {**defaults, **data, "stage": "ilwrath" if pending else ""}
         if data.keys() != {f.name for f in fields(Campaign)}:
             raise ValueError
         if not isinstance(data["flight"], dict) or data["flight"].keys() != {f.name for f in fields(Flight)}:
             raise ValueError
         data["flight"] = Flight(**data["flight"])
         data["flight"].validate()
+        if not isinstance(data["equipment"], dict) or data["equipment"].keys() != {f.name for f in fields(Equipment)}:
+            raise ValueError
+        data["equipment"] = Equipment(**data["equipment"])
+        data["equipment"].validate()
         state = Campaign(**data)
+        if state.stage not in STAGES or state.alliance not in ("", "name_1", "name_2", "name_3", "name_4"):
+            raise ValueError
+        if state.established != "" and date.fromisoformat(state.established) > date.fromisoformat(state.day):
+            raise ValueError
+        if (not isinstance(state.mineral_loads, list) or len(state.mineral_loads) != 3
+                or any(type(n) is not int or n not in range(7) for n in state.mineral_loads)):
+            raise ValueError
         if any(type(getattr(state, f.name)) is not bool for f in fields(Campaign) if f.type is bool):
             raise ValueError
         if not isinstance(state.visited, list) or any(n not in WORLDS for n in state.visited):
@@ -160,7 +191,8 @@ def load_game(path: Path) -> Campaign:
             if name not in WORLDS or type(mask) is not int or not 0 <= mask < 1 << len(deposits(name)):
                 raise ValueError
         if (not isinstance(state.cargo, list) or len(state.cargo) != len(CATEGORIES)
-                or any(type(v) is not int or v < 0 for v in state.cargo) or sum(state.cargo) > 500):
+                or any(type(v) is not int or v < 0 for v in state.cargo)
+                or sum(state.cargo) > state.equipment.storage):
             raise ValueError
         if state.location != "Sol" or not isinstance(state.settings, dict):
             raise ValueError
@@ -169,17 +201,20 @@ def load_game(path: Path) -> Campaign:
         if any(state.settings[k] not in options for k, options in OPTIONS.items()):
             raise ValueError
         for value in (state.ticks, state.slylandro_multiplier, state.crew, state.fuel,
-                      state.landers, state.resource_units, state.sorties):
+                      state.landers, state.resource_units, state.sorties, state.crew_bought):
             if type(value) is not int or value < 0:
                 raise ValueError
-        if state.ticks >= DAY_TICKS or not isinstance(state.events, list) or not isinstance(state.escorts, list):
+        if (state.ticks >= DAY_TICKS or not isinstance(state.events, list)
+                or not isinstance(state.escorts, list) or len(state.escorts) > 12):
             raise ValueError
         day = date.fromisoformat(state.day)
         for event in state.events:
             if date.fromisoformat(event["day"]) < day or event["event"] not in EVENTS:
                 raise ValueError
         for escort in state.escorts:
-            if escort["ship"] != "Earthling" or type(escort["crew"]) is not int or escort["crew"] < 0:
+            if (not isinstance(escort, dict) or escort["ship"] not in ESCORT_CAPACITY
+                    or type(escort["crew"]) is not int or not 0 <= escort["crew"] <= ESCORT_CAPACITY[escort["ship"]]
+                    or not isinstance(escort.get("captain", ""), str)):
                 raise ValueError
         return state
     except (OSError, ValueError, KeyError, TypeError) as exc:

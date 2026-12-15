@@ -59,10 +59,10 @@ class Flight:
                            for v, limit in zip(self.probe, (1000, 700)))):
                 raise ValueError
         for number, low, high in ((self.x, 0, 1000), (self.y, 0, 700),
-                                  (self.vx, -8, 8), (self.vy, -8, 8)):
+                                  (self.vx, -16, 16), (self.vy, -16, 16)):
             if type(number) not in (int, float) or not low <= number <= high:
                 raise ValueError
-        for n, limit in ((self.heading, 16), (self.turn_wait, 14), (self.thrust_wait, 2)):
+        for n, limit in ((self.heading, 16), (self.turn_wait, 18), (self.thrust_wait, 2)):
             if type(n) is not int or not 0 <= n < limit:
                 raise ValueError
 
@@ -90,9 +90,11 @@ class Flight:
             self.orbit = name
         return name
 
-    def tick(self, turn=0, thrust=False):
+    def tick(self, turn=0, thrust=False, equipment=None):
         if self.orbit:
             return
+        # solarsys.c uses one 8-unit chart step per installed drive plus five.
+        maximum = 5 + len(equipment.drives) if equipment else 7
         if turn or thrust:
             self.target = None
         if self.target:
@@ -110,23 +112,21 @@ class Flight:
                 self.vx *= .7
                 self.vy *= .7
             else:
-                speed = min(7, speed + .5)
+                speed = min(maximum, speed + .5)
                 self.vx, self.vy = speed * dx / distance, speed * dy / distance
 
-        # solarsys.c, two starting jets and drives. 8 velocity units per
-        # thrust impulse, maximum 56. One chart unit represents 8 units.
         if self.turn_wait:
             self.turn_wait -= 1
         elif turn:
             self.heading = (self.heading + turn) % 16
-            self.turn_wait = 13
+            self.turn_wait = equipment.turn_wait if equipment else 13
         if self.thrust_wait:
             self.thrust_wait -= 1
         elif thrust:
             dx, dy = vector(self.heading * 4)
             self.vx += dx
             self.vy += dy
-            divisor = max(1, hypot(self.vx, self.vy) / 7)
+            divisor = max(1, hypot(self.vx, self.vy) / maximum)
             self.vx /= divisor
             self.vy /= divisor
             self.thrust_wait = 1

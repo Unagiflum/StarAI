@@ -1,9 +1,9 @@
 # Optional HD campaign and Original pilots
 
-**Status — 2026-12-15.** Standalone Original pilots, phase 6 and the
-opening of phase 7 are implemented in source. The local HD installation
-supports the PC introduction and play in Sol through the Moon report
-and Hayes's Ilwrath alert. The encounter is saved pending combat.
+**Status — 2026-12-15.** Standalone Original pilots and phases 6 and 7
+are playable in source. The local HD installation supports the PC
+introduction, the optional Pluto encounter, the defence of Earth and
+the opening starbase services. Exploration remains within Sol.
 The standalone flagship and full comparison panel remain deferred.
 See [Progress](#progress).
 
@@ -319,6 +319,10 @@ separately. Offer manual control when a pilot cannot handle the objective.
 4. After victory, establish the starbase, recruit crew and change equipment.
    Save and reload before and after battle. Verify the roster, supplies,
    conversation state, clock and next available actions.
+5. As an optional route, visit Pluto before meeting Hayes. Find the
+   energy signal, survive the ambush and recruit Fwiffo through his
+   voiced conversation. Save, reload and deploy his one-crew Eluder
+   against the Avenger. Preserve the route that skips Pluto.
 
 Before calling the campaign complete, compare representative quest branches,
 timed events and failure conditions against the chosen UQM reference. Check
@@ -641,7 +645,7 @@ sixteen worlds and checked new voice timing, decoding and glyphs in
 both packs. Speech was skipped after playback began. No physical
 monitor or speaker check, builds, packaged runs or training changes.
 
-**Next session** — Continue [phase 7](#first-playable-sequence) at
+**Previous handoff** — Continue [phase 7](#first-playable-sequence) at
 `Campaign.ilwrath_pending`. Follow `starbase.c` for Ilwrath dialogue,
 the seven-crew Avenger, suppression of salvage and the return to Hayes.
 Prepare the starting flagship, Cruiser deployment and loss paths, then
@@ -656,4 +660,96 @@ and recruit Fwiffo before meeting Hayes. Follow `gensol.c`, `scan.c` and
 `comm/spathi/spathic.c` for the energy signal, lander casualties, report,
 voiced dialogue and recruitment. Verify that his one-crew Eluder persists
 across save and reload and can deploy against the Ilwrath. Keep the
-opening playable without visiting Pluto. The encounter is still pending.
+opening playable without visiting Pluto.
+
+### 2026-12-15. Phase 7 encounter integration
+
+The Sol work was already committed at `63790aff`. Version 3 checkpoints
+read versions 1 and 2 and map the saved Ilwrath warning to the challenge.
+Pluto's energy contact at (20, map height − 8) costs up to eight crew.
+Only survivors trigger the report and transmission. Follow the Moon base,
+other Spathi and crew questions through the monsters response to unlock
+recruitment. Fwiffo occupies a single berth in his Eluder. Hostile answers
+lead to combat with that same one-crew ship.
+
+The starting SIS uses the slots in `globdata.c`, with its captain added for
+battle only. Its local HD assets and pilot sit outside the 25-ship catalogue.
+The live battle loop accepts campaign deployment and orders. Hulls retain
+damage between rounds and the campaign receives the result at encounter
+end. The Ilwrath Original pilot omits the cloak decision per `ilwrath.c`.
+An isolated source fight with Original on both sides reached flagship
+victory. The 33 earlier campaign tests passed. Starbase services and broader
+verification follow.
+
+### 2026-12-15. Defence of Earth and establishment
+
+- Continue from Hayes's alert with Enter or the on-screen button.
+  Esc still opens the campaign menu between stages. Choose an answer
+  to the voiced Ilwrath challenge, then deploy a ship. Manual deployment
+  shows current crew and resolved pilots. Automatic selection uses the
+  first available escort before the flagship. The HUD shows the current
+  flight controller. Esc or Exit during battle offers cancellation back
+  to deployment with the entire pre-battle fleet restored. Withdrawal
+  becomes available only after establishment, relevant in Sol if the
+  player leaves Pluto for later and fights Fwiffo.
+- The defence awards no salvage. Surviving escorts keep their crew.
+  The SIS counts Zelnick in battle and removes him from the enlisted
+  total on return. His death ends play even with surviving escorts.
+  Hostile Pluto uses one enemy crew and 225 RU salvage on victory.
+  The repeated `what_about_other_spathi` conditional in `spathic.c`
+  still gives the first reachable answer, SPATHI_ARE. No original
+  behaviour changed to address a suspected UQM bug.
+- Victory leads to Hayes's alliance questions. The selected name
+  persists. The refit advances 14 days, including daily events, then
+  resets the partial day per `MoveGameClockDays`. The separate voiced
+  starbase greeting grants 2,500 RU once and clears MOONBASE_ON_SHIP.
+  Hayes takes minerals and answers base operations questions. Visit
+  Shipyard to hire or dismiss crew, build Cruisers or scrap an escort.
+  Outfit starship offers fuel, landers, drives, jets and the initial
+  module inventory. Sell and reinstall modules at full value to change
+  slots. The configuration determines capacities, combat statistics,
+  ion bolt mounts and Sol flight. Save via Menu / Save while docked,
+  or depart to continue exploring.
+
+### 2026-12-15. Phase 7 verification and handoff
+
+353 focused source tests passed, including 48 campaign tests. Coverage
+includes v1 and v2 migration, encounter cancellation, fatal and surviving
+Pluto contacts, recruitment, hostile responses, crew and equipment limits,
+deployment, controller fallback, actual Original flagship flight, losses,
+simultaneous destruction, salvage, refit events and one-time rewards.
+
+Source playthroughs used fresh temporary `STARAI_DATA_DIR` profiles, hidden
+CUDA, dummy SDL and scripted keyboard and mouse events. The battle ran
+with fixed 24 Hz steps and accelerated presentation. At 1536×960 with
+the 4× pack, visited Pluto before Earth, played WILL_JOIN to completion
+in real time and saved and loaded with Fwiffo aboard. Continued through
+Mercury, the Moon and Hayes, reloading at the warning, deployment,
+victory and refit. Fwiffo won under Original with one crew. Named the
+alliance, sold 13 radioactives, hired one crew member and bought a
+thruster. Departed on March 4 with 43 enlisted, two escorts and 2,101 RU.
+
+The 2× route without Pluto reached March 3 using the Human Cruiser.
+Keyboard input moved the bow gun to spread and the mounts survived
+reload. Also checked both packs' new dialogue recordings, timing and
+glyphs. Most speech was skipped after playback began. The battle HUD
+uses StarAI's normal 1536×960 window. A smaller 800×500 test surface
+worked for campaign controls but cropped the fixed-size battle viewport.
+No physical monitor or speaker check.
+
+Separate rendered battles verified a User-Trained Cruiser victory using
+an isolated copy of the existing Earthling inference files, loss of the
+Cruiser followed by an Original flagship victory with seven enlisted
+left, and loss of the flagship back to Campaign. Checked withdrawal of
+an escort and the five-fuel flagship escape against hostile Fwiffo after
+the refit. The simulated withdrawal is immediate. No packaging, training
+experiments, broad sweeps or writes to live training data or distribution.
+
+**Next session** — Phase 7 covers the opening sequence. For phase 8,
+resume in Sol or docked via `Campaign.stage`. The next work includes
+HyperSpace travel, fleet simulation, later story events, Hayes's history
+and mission topics and bulletins. Starbase operations, portraits, combat
+geometry and the lander retain approximations. Later flagship hardware,
+standalone configuration and training remain deferred. Keep the
+[training precautions](#working-alongside-live-training) and discuss
+original UQM bugs before changing their behaviour.

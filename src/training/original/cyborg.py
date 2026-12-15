@@ -85,14 +85,14 @@ class Concern:
 class Frame:
     """A private, mutable working copy of the concerns and proposed keys."""
 
-    def __init__(self, name, view, rng, memory=None):
+    def __init__(self, name, view, rng, memory=None, *, spec=None, reach=None):
         self.name, self.view, self.rng = name, view, rng
         self.memory = memory or Memory()
         self.me, self.other = me, other = view.me, view.enemy_block
         self.enemy, self.foe = enemy, foe = view.enemy, view.enemy_ship_type
         self.form, self.enemy_form = form(me, name), form(other, foe)
-        self.spec = ship_spec(name, self.form)
-        self.reach = preferred_range(name, me)
+        self.spec = spec if spec is not None else ship_spec(name, self.form)
+        self.reach = reach if reach is not None else preferred_range(name, me)
         self.enemy_reach = preferred_range(foe, other)
         self.immediate = foe in IMMEDIATE and not other.mmrnmrhm_ywing
         self.seeking = foe in SEEKING or other.mmrnmrhm_ywing
@@ -180,7 +180,10 @@ class Frame:
     def hit(self, obj, margin=0, action=1):
         if obj is None:
             return False
-        radius = ship_spec(self.foe, self.enemy_form).shot_reach if obj is self.enemy else 10
+        # A campaign flagship has no regular opponent ID in this observation.
+        radius = 10
+        if obj is self.enemy:
+            radius = ship_spec(self.foe, self.enemy_form).shot_reach if self.foe else 60
         if obj is self.enemy and not self.other.trackable:
             margin += 160
         angle = self.rotation + (self.me.orz_turret_bearing if self.name == "Orz" else 0)

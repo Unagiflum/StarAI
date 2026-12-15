@@ -216,14 +216,18 @@ class OriginalBattleController:
 
         ship, enemy = _ships_for_player(simulation, self.player)
         if self._controller is None or self._controller.ship_name != ship.name:
-            self._controller = OriginalController.for_player(ship.name, self._seed, self.player)
+            factory = getattr(ship, "original_pilot", OriginalController.for_player)
+            self._controller = factory(ship.name, self._seed, self.player)
         elif self._ship is not ship:
             self._controller.reset()
         self._ship = ship
         observation = self._controller.observe(
             ship, enemy, frame_id=simulation.frame_id, game_objects=simulation.world,
         )
-        return controls_for_action_index(self._controller.decide(observation))
+        controls = controls_for_action_index(self._controller.decide(observation))
+        if getattr(ship, "suppress_original_special", False):
+            controls["action2"] = False
+        return controls
 
 
 class BattleAIManager:

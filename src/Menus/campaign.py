@@ -82,7 +82,7 @@ class CampaignMenu:
             first, direction = self.choose(
                 "Campaign Settings", [*labels, "Back"],
                 ("Click or use Left and Right to change a choice.",
-                 "Pilot choices apply when campaign battles become available."),
+                 "Missing pilots fall back from User-Trained to Default to Coded."),
                 first=first, steppers=range(len(labels)),
             )
             if first == len(labels):

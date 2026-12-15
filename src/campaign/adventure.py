@@ -8,7 +8,7 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from . import commander, lander, navigation
+from . import commander, encounters, lander, navigation
 from .content import ContentError
 from .media import campaign_music
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORLD_TYPES
@@ -46,14 +46,16 @@ class Adventure:
     def resume(self):
         s = self.state
         self.held.clear()
-        if s.ilwrath_pending:
-            self.message = "The Ilwrath encounter is pending."
+        if s.stage:
+            self.message = "Esc opens the campaign menu. You can save here."
         elif s.flight.orbit:
             self.message = "Choose a scan or select a landing site."
             if s.flight.orbit == SHIELDED:
                 self.message = "Earth is enclosed in a slave shield."
             elif s.flight.orbit in GIANTS:
                 self.message = "Gas giant. No solid surface for a landing."
+        elif s.established:
+            self.message = f"Starbase operational. {s.resource_units} RU. Approach Starbase for services."
         elif s.radioactives_provided:
             self.message = ("Report to Hayes at Starbase." if s.moonbase_destroyed
                             else "Investigate the Moon near Earth.")
@@ -66,6 +68,12 @@ class Adventure:
         if s.flight.system == "Earth" and not s.probe_delivered and not s.flight.probe:
             s.flight.probe = list(navigation.CENTER)
 
+    def stage_title(self):
+        return {"fwiffo": "Incoming transmission from Pluto", "spathi": "Spathi Eluder",
+                "ilwrath": "Ilwrath Avenger incoming", "defend": "Defend the starbase",
+                "alliance": "Victory! Commander Hayes is calling", "ready": "Two weeks later",
+                "docked": "Earth Starbase", "lost": "Flagship destroyed"}[self.state.stage]
+
     def actions(self):
         if self.choosing:
             return ("Launch", "Cancel")
@@ -76,7 +84,7 @@ class Adventure:
     def hint(self):
         if self.sortie:
             return "Click terrain or map to drive    Left / Right turn    Up moves    Esc returns to orbit"
-        if self.report or self.state.ilwrath_pending:
+        if self.report or self.state.stage:
             return "Press Enter or click to continue"
         if self.choosing:
             return "Click map or use arrows to select site    Enter launches    Esc cancels"
@@ -96,10 +104,9 @@ class Adventure:
             if any(node.category == 6 for _, node in nodes):
                 results.append("Radioactives in gold")
         if mask & lander.ENERGY:
-            if name == "Moon" and not self.state.moonbase_destroyed:
+            if ((name == "Moon" and not self.state.moonbase_destroyed)
+                    or (name == "Pluto" and not self.state.pluto_found)):
                 results.append("Energy signal in green")
-            elif name == "Pluto":
-                results.append("Pluto encounter unavailable")
             else:
                 results.append("No energy")
         if mask & lander.BIOLOGICAL:
@@ -157,10 +164,11 @@ class Adventure:
         self.sortie.takeoff()
         self.play_effects()
         if self.sortie.report:
-            path = self.content.lookup("text.moonbase", "STRTAB")
+            key = "text.fwiffo" if self.sortie.name == "Pluto" else "text.moonbase"
+            path = self.content.lookup(key, "STRTAB")
             self.report = self.content.text(path).partition("\n")[2].strip()
             if not self.report:
-                raise ContentError("Missing Moon surface report.")
+                raise ContentError("Missing surface report.")
         self.message = self.sortie.notice
         if self.sortie.crew:
             self.transit = "graphics.landerreturn"
@@ -208,10 +216,12 @@ class Adventure:
         if self.choosing and (back or key == pygame.K_BACKSPACE):
             self.orbit_action("Cancel")
             return
-        if back or action == "pause" or (select and self.state.ilwrath_pending):
+        if back or action == "pause":
             self.held.clear()
             return "pause"
-        if self.state.ilwrath_pending:
+        if self.state.stage:
+            if select or action == "continue":
+                return "continue"
             return
         step = -1 if wheel > 0 or command == menu_keys.UP else 1
         if f.orbit:
@@ -265,13 +275,16 @@ class Adventure:
                     self.message = self.sortie.notice
         elif self.choosing:
             self.move_site(pressed)
-        elif not f.orbit and not s.ilwrath_pending:
+        elif not f.orbit and not s.stage:
             s.advance()
             system = f.system
-            arrival = f.tick(turn, thrust)
+            arrival = f.tick(turn, thrust, s.equipment)
             if f.system != system:
                 self.resume()
             if arrival == "Starbase":
+                if s.established:
+                    s.stage = "docked"
+                    return "continue"
                 return "hayes"
             if f.orbit:
                 if f.orbit not in s.visited:
@@ -305,6 +318,8 @@ class Adventure:
         while orbit == self.state.flight.orbit:
             if self.transit and not self.report:
                 self.animate_transit(clock)
+                if self.state.stage == "fwiffo":
+                    return "continue"
             self.view.draw(self)
             draw_training_cue(self.screen)
             pygame.display.flip()
@@ -323,6 +338,32 @@ class Adventure:
             if result:
                 return result
 
+    def proceed(self):
+        s = self.state
+        stage = s.stage
+        if stage in ("fwiffo", "ilwrath", "alliance"):
+            speaker, converse = {"fwiffo": ("spathi", encounters.fwiffo),
+                                 "ilwrath": ("ilwrath", encounters.challenge),
+                                 "alliance": ("commander", encounters.alliance)}[stage]
+            with commander.contact(self, speaker) as say:
+                converse(s, say)
+        elif stage in ("spathi", "defend"):
+            from .combat import Encounter
+            Encounter(self).run()
+            if s.stage == "lost":
+                from .panel import choose
+                choose(self, "Flagship destroyed", ["Campaign menu"],
+                       ("Captain Zelnick was lost.", "Load a saved campaign to try again."))
+                return True
+        elif stage in ("ready", "docked"):
+            from .starbase import visit
+            return visit(self)
+        self.resume()
+        if stage == "spathi" and not s.stage:
+            self.message = f"Encounter over. {s.resource_units} RU."
+        elif stage == "fwiffo" and not s.stage and any(e["ship"] == "Spathi" for e in s.escorts):
+            self.message = "Captain Fwiffo and his Eluder have joined your fleet."
+
     def run(self):
         try:
             while True:
@@ -336,6 +377,12 @@ class Adventure:
                 if result == "pause":
                     if self.pause(self.state):
                         return
+                elif result == "continue":
+                    try:
+                        if self.proceed():
+                            return
+                    except ContentError as exc:
+                        self.message = str(exc)
                 elif result in ("drone", "hayes"):
                     encounter = commander.drone_warning if result == "drone" else commander.speak_to_commander
                     try:

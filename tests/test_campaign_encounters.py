@@ -1,0 +1,305 @@
+"""Opening Sol encounters with ordinary headless assets and no HD or pilot files."""
+
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import pygame
+
+from src import const
+from src.audio import NullAudioService
+from src.Battle.battle import BattleSimulation
+from src.Battle.battle_ai import BattleAIManager
+from src.campaign import combat, commander, encounters, lander, starbase, state
+from src.campaign.adventure import Adventure
+from src.campaign.flagship import Flagship
+from src.Objects.Ships.catalog import SHIP_DEFINITIONS
+from src.persistence import atomic_write_json, read_json
+from src.resources import HeadlessAssetManager
+
+
+def dialogue(*answers):
+    replies = iter(answers)
+
+    def say(line, choices=()):
+        if choices:
+            answer = next(replies)
+            if answer is not None and answer not in choices:
+                raise AssertionError((answer, choices))
+            return answer
+    return Mock(side_effect=say)
+
+
+class Isolated(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(const, "USER_DATA_ROOT", Path(root)))
+        self.state = state.new_game({key: values[0] for key, values in state.OPTIONS.items()})
+
+    def reload(self):
+        saved = state.load_game(state.save_game(self.state))
+        self.assertEqual(saved, self.state)
+        self.state = saved
+        return saved
+
+
+class SolEncounterTests(Isolated):
+    def test_resume_version_two_at_warning_and_cancel(self):
+        path = state.save_game(self.state)
+        data = read_json(path)["campaign"]
+        for key in ("pluto_found", "equipment", "stage", "alliance", "established", "crew_bought", "mineral_loads"):
+            del data[key]
+        data["ilwrath_pending"] = True
+        atomic_write_json(path, {"version": 2, "campaign": data})
+        self.state = state.load_game(path)
+        self.assertTrue(self.state.ilwrath_pending)
+        encounters.challenge(self.state, dialogue(None))
+        self.assertEqual(self.reload().stage, "ilwrath")
+        for answer, reply in encounters.ILWRATH.items():
+            s = state.load_game(path)
+            say = dialogue(answer)
+            encounters.challenge(s, say)
+            self.assertEqual(s.stage, "defend")
+            say.assert_called_with(reply)
+
+    def contact_pluto(self):
+        self.state.flight.arrive("Pluto")
+        trip = lander.Sortie(self.state, lander.FWIFFO)
+        trip.point = lander.FWIFFO
+        trip.tick()
+        return trip
+
+    def test_fatal_contact_preserves_signal(self):
+        self.state.crew = 8
+        trip = self.contact_pluto()
+        self.assertTrue(trip.done)
+        self.assertFalse(trip.report)
+        self.assertFalse(self.reload().pluto_found)
+        self.assertEqual((self.state.stage, self.state.crew, self.state.landers), ("", 0, 0))
+
+    def test_pluto_report_and_paused_transmission(self):
+        s = self.state
+        s.flight.arrive("Pluto")
+        content = Mock()
+        content.text.return_value = "#(SPAPLUTO 1)\nMayday"
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(content, None, None, None, s, None)
+        game.scan("Energy")
+        self.assertIn("Energy signal", game.message)
+        game.orbit_action("Launch")
+        game.sortie.point = lander.FWIFFO
+        game.tick()
+        self.assertEqual(game.report, "Mayday")
+        content.lookup.assert_called_with("text.fwiffo", "STRTAB")
+        enter = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
+        game.handle(enter)
+        self.assertEqual(game.report, "")
+        self.assertEqual(game.handle(enter), "continue")
+        self.assertEqual(game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)), "pause")
+        game.tick()
+        self.assertEqual((s.crew, s.ticks, s.stage), (42, 0, "fwiffo"))
+        game.scan("Energy")
+        self.assertEqual(game.message, "No energy")
+
+    def recruit(self):
+        trip = self.contact_pluto()
+        self.assertTrue(trip.report)
+        self.assertEqual((trip.crew, self.state.crew), (4, 42))
+        encounters.fwiffo(self.state, dialogue(None))
+        self.assertEqual(self.reload().stage, "fwiffo")
+        say = dialogue("identify", "youre_forgiven", "join_us", "join_us", "join_us",
+                       *encounters.HISTORY, *encounters.MOON, *encounters.CREW, "join_us")
+        encounters.fwiffo(self.state, say)
+        say.assert_called_with("WILL_JOIN")
+        phrases = [call.args[0] for call in say.call_args_list]
+        self.assertEqual(phrases[3:6], ["WONT_JOIN_1", "WONT_JOIN_2", "WONT_JOIN_3"])
+        return self.reload()
+
+    def test_fwiffo_before_hayes_once_only(self):
+        s = self.recruit()
+        self.assertEqual(s.escorts[1], {"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
+        self.assertFalse(s.starbase_visited)
+        self.assertFalse(self.contact_pluto().report)
+        encounters.fwiffo(s, dialogue())
+        self.assertEqual(len(s.escorts), 2)
+
+    def test_hostile_pluto(self):
+        self.contact_pluto()
+        say = dialogue("identify", "do_cultural", "begin_ritual", "what_are_coordinates", "tell_me_coordinates")
+        encounters.fwiffo(self.state, say)
+        self.assertEqual(self.reload().stage, "spathi")
+        self.assertEqual([c.args[0] for c in say.call_args_list[-2:]], ["FAKE_COORDINATES", "OK_WE_FIGHT_AT_PLUTO"])
+
+    def test_refit_processes_deadlines_and_grant_once(self):
+        s = self.state
+        s.advance(20 * state.DAY_TICKS + 303)
+        s.stage = "alliance"
+        s.moonbase_on_ship = True
+        s.cargo[6] = 13
+        encounters.alliance(s, dialogue("cook_their_butts", None))
+        self.assertEqual(s.stage, "alliance")
+        encounters.alliance(s, dialogue("annihilate_those_monsters", "name_4"))
+        s = self.reload()
+        self.assertEqual((s.day, s.ticks, s.alliance, s.stage), ("2155-03-23", 0, "name_4", "ready"))
+        self.assertFalse(s.portal_open)
+        self.assertEqual(s.events[1]["day"], "2155-04-17")
+        encounters.alliance(s, dialogue())
+        starbase.talk(s, dialogue("goodbye_commander"))
+        self.assertEqual((s.established, s.resource_units, s.stage), (s.day, 2500, "docked"))
+        self.assertFalse(s.moonbase_on_ship)
+        s = self.reload()
+        starbase.talk(s, dialogue("have_minerals", "goodbye_commander"))
+        starbase.talk(s, dialogue(None))
+        self.assertEqual((sum(s.cargo), s.resource_units), (0, 2604))
+
+    def test_crew_and_module_limits_survive_reload(self):
+        s = self.state
+        s.resource_units = 2500
+        starbase.change_crew(s, 0, 1)
+        starbase.trade_module(s, 2, "")
+        starbase.trade_module(s, 4, "Ion bolt gun")
+        self.assertEqual((s.crew, s.resource_units), (50, 2500))
+        starbase.trade_module(s, 4, "Crew pod")
+        starbase.change_crew(s, 0, 1)
+        starbase.trade_module(s, 4, "")
+        s = self.reload()
+        self.assertEqual((s.crew, s.resource_units, s.equipment.crew_capacity), (51, 497, 100))
+        starbase.trade_module(s, 15, "")
+        starbase.trade_module(s, 14, "Ion bolt gun")
+        self.assertEqual(self.reload().equipment.arcs, (-4, 4))
+
+    def test_split_recording_preserves_intervals(self):
+        content = Mock()
+        content.lookup.return_value = "base:voices/:timing"
+        content.text.side_effect = [
+            "#(STARBASE_IS_READY_A) ready.ogg\nOn\n#(STARBASE_IS_READY_B)\n, Captain.\nTo\n"
+            "#(STARBASE_IS_READY_C)\n and beyond.",
+            "#(STARBASE_IS_READY_A) 400",
+        ]
+        lines, boundaries, _ = commander.Dialogue(content).speech("STARBASE_IS_READY_A")
+        self.assertEqual((lines, boundaries), (["On Vindicator, Captain.", "To Vindicator and beyond."], [400]))
+
+    def test_build_cruiser_recrew_and_outfit(self):
+        s = self.state
+        s.resource_units = 2500
+        s.escorts.clear()
+        game = SimpleNamespace(state=s)
+        with (patch.object(starbase, "choose", side_effect=[1, 0, 2, None]),
+              patch.object(starbase, "shipyard_picture")):
+            starbase.shipyard(game, None)
+        self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
+        self.assertEqual(s.resource_units, 1397)
+        with (patch.object(starbase, "choose", side_effect=[3, 5, 1, None]),
+              patch.object(starbase, "outfit_picture")):
+            starbase.outfit(game, None)
+        s = self.reload()
+        self.assertEqual((s.resource_units, s.fuel, s.equipment.turn_wait), (377, 1100, 11))
+        s.flight.tick(1, False, s.equipment)
+        self.assertEqual(s.flight.turn_wait, 11)
+
+
+class BattleTests(Isolated):
+    def setUp(self):
+        super().setUp()
+        assets = HeadlessAssetManager()
+        hull = assets.ship("Earthling")
+        bolt = assets.ability("SpathiA1")
+        assets.ship = Mock(return_value=hull)
+        assets.ability = Mock(return_value=bolt)
+        assets.launch = None
+        self.enterContext(patch.object(combat, "FlagshipAssets", return_value=assets))
+        self.game = SimpleNamespace(state=self.state, content=None, audio=NullAudioService())
+        self.state.stage = "defend"
+
+    def test_flagship_configuration_and_real_original_flight(self):
+        self.state.settings["Flagship pilot"] = "Original"
+        encounter = combat.Encounter(self.game)
+        ship = encounter.flagship
+        self.assertIsInstance(ship, Flagship)
+        self.assertNotIn(ship.name, SHIP_DEFINITIONS)
+        self.assertEqual((ship.max_hp, ship.current_hp, ship.max_energy), (51, 51, 42))
+        self.assertEqual((ship.max_thrust, ship.turn_wait, ship.thrust_wait, ship.a1_cost), (16, 13, 5, 3))
+        sim = BattleSimulation(None, ship, encounter.enemy, seed=4, audio_service=self.game.audio)
+        pilot = encounter.manager(ship)
+        pilot.bind_round(sim)
+        self.assertEqual(encounter.enemy.current_hp, 7)
+        bolts = ship.perform_action1()
+        self.assertEqual((len(bolts), bolts[0].current_damage, ship.current_energy), (1, 2, 39))
+        for _ in range(75):
+            actions = pilot.actions_for_frame(sim)
+            self.assertFalse(actions[2]["action2"])
+            sim.step(actions)
+        self.assertEqual([pilot.status_for_player(i).kind for i in (1, 2)], ["original", "original"])
+
+    def test_manual_eluder_and_unavailable_pilot(self):
+        s = self.state
+        s.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
+        s.settings["Escort pilot"] = "Original"
+        encounter = combat.Encounter(self.game)
+        with patch.object(combat, "choose", return_value=1):
+            ship = encounter.deploy()
+        self.assertEqual((ship.captain_name, ship.current_hp), ("Fwiffo", 1))
+        manager = BattleAIManager({1: "user"}, model_inference_available=False)
+        self.assertEqual(combat.pilot_label(manager, 1, ship), "Coded (User-Trained unavailable)")
+        encounter.enemy.current_hp = 0
+        encounter.next_round()
+        self.assertEqual(self.reload().escorts[1]["crew"], 1)
+
+    def test_losses_cancel_and_flagship_victory(self):
+        s = self.state
+        encounter = combat.Encounter(self.game)
+        encounter.escorts[0].current_hp = 0
+        encounter.enemy.current_hp = 3
+        with patch.object(combat, "choose", return_value=None):
+            self.assertIsNone(encounter.next_round())
+        self.assertEqual(s.escorts[0]["crew"], 18)
+        s.settings["Ship selection"] = "Automatic"
+        (ship, enemy), ai = encounter.next_round()
+        self.assertIs(ship, encounter.flagship)
+        self.assertEqual(enemy.current_hp, 3)
+        self.assertFalse(ai.is_ai_player(1))
+        ship.current_hp, enemy.current_hp = 12, 0
+        encounter.next_round()
+        s = self.reload()
+        self.assertEqual((s.stage, s.crew, s.escorts, s.resource_units), ("alliance", 11, [], 0))
+
+    def test_flagship_loss_precedes_simultaneous_victory(self):
+        encounter = combat.Encounter(self.game)
+        encounter.flagship.current_hp = encounter.enemy.current_hp = 0
+        encounter.next_round()
+        self.assertEqual(self.state.stage, "lost")
+        self.assertFalse(self.state.established)
+
+    def test_automatic_deployment_and_no_escape_before_refit(self):
+        s = self.state
+        s.settings["Ship selection"] = "Automatic"
+        encounter = combat.Encounter(self.game)
+        self.assertIs(encounter.deploy(), encounter.escorts[0])
+        sim = SimpleNamespace(player1=encounter.escorts[0], aftermath=None, entry=None)
+        with patch.object(combat, "choose", return_value=0) as orders:
+            self.assertFalse(encounter.leave(sim))
+            self.assertEqual(len(orders.call_args.args[2]), 2)
+        sim.player1.current_hp = 4
+        encounter.enemy.current_hp = 0
+        encounter.next_round()
+        s = self.reload()
+        self.assertEqual((s.stage, s.escorts[0]["crew"], s.resource_units), ("alliance", 4, 0))
+
+    def test_pluto_salvage_and_retreat_cost(self):
+        s = self.state
+        s.stage = "spathi"
+        encounter = combat.Encounter(self.game)
+        self.assertEqual(encounter.enemy.current_hp, 1)
+        encounter.enemy.current_hp = 0
+        encounter.next_round()
+        encounter.finish()
+        self.assertEqual(s.resource_units, 225)
+        s.stage = "spathi"
+        s.established = s.day
+        encounter = combat.Encounter(self.game)
+        sim = SimpleNamespace(player1=encounter.flagship, aftermath=None, entry=None)
+        with patch.object(combat, "choose", return_value=2):
+            self.assertTrue(encounter.leave(sim))
+        self.assertEqual((s.fuel, s.stage, s.resource_units), (500, "", 225))
