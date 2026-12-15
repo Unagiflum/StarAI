@@ -316,10 +316,10 @@ def base_menu(game, background):
         pygame.draw.rect(view.canvas, (9, 21, 39), (1090, 0, 254, 880))
         view.text("Earth Starbase", (1217, 66), 32, GOLD, 226)
         view.text(state.day, (1217, 121), 29, ICE)
-        for i, line in enumerate((f"{state.resource_units} RU", f"Crew {state.crew}",
-                                  f"Fuel {state.fuel / 100:.2f}", f"Landers {state.landers}",
-                                  f"Escorts {len(state.escorts)}", f"Minerals {sum(state.cargo)}")):
-            view.text(line, (1217, 235 + i * 67), 28, MINT, 226)
+        view.flagship_status(state, (1217, 383))
+        view.text(f"{state.resource_units} RU", (1217, 618), 30, GOLD, 226)
+        view.text(f"Landers {state.landers}", (1217, 660), 27, MINT, 226)
+        view.text(f"Minerals {sum(state.cargo)}", (1217, 699), 27, MINT, 226)
         view.text("Up / Down select     Enter confirms     Esc departs", (541, 825), 26, ICE)
 
     return choose(game, "Earth Starbase", ["Talk to Hayes", "Outfit starship", "Shipyard",

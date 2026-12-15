@@ -7,20 +7,28 @@ from .sol import ANGLES, MOONS, PLANETS, SLOTS, vector
 
 FPS = 30
 CENTER = 500, 350
-# Compress distant orbits and spread the inner planets on the same chart.
-RADII = dict(zip(PLANETS, (90, 136, 185, 230, 280, 326, 371, 416, 459)))
-RADII.update({name: 170 + slot * 90 for name, slot in SLOTS.items()})
+# gensol.c keeps the terrestrial orbits to scale and compresses the giants.
+# solarsys.c projects the 242-wide display with an eight-pixel margin.
+SCALE = 1000 / 242
+DISPLAY = 113 * SCALE
+RADII = {name: DISPLAY * au / 16 for name, au in
+         zip(PLANETS, (.39, .72, 1, 1.52, 5, 7.5, 10, 12.5, 15.5))}
+RADII.update({name: (35 + slot * 20) * SCALE for name, slot in SLOTS.items()})
+# Eight IP units per drive, DISPLAY_TO_LOC = 56, MAX_ZOOM_RADIUS = 128 << 6.
+STEP = 8 * 56 * SCALE / 8192
+ZOOM_STEP = {1: STEP, 2: STEP / 2, 4: STEP / 2, 8: STEP / 4}
 
 
 def position(name, system):
     if name == system:
         return CENTER
     x, y = vector(ANGLES[name])
-    return 500 + x * RADII[name], 350 + y * RADII[name] * .68
+    radius = RADII[name]
+    return 500 + x * radius, 350 + (.25 + y / 2) * radius
 
 
-def facing(dx, dy):
-    return round(atan2(dx, -dy) * 16 / tau) % 16
+def facing(dx, dy, directions=64):
+    return round(atan2(dx, -dy) * directions / tau) % directions
 
 
 @dataclass
@@ -38,6 +46,26 @@ class Flight:
     orbit: str | None = None
     departed: str | None = None
     probe: list[float] | None = None
+    zoom: int = 1
+    braking: bool = False
+
+    def project(self, x, y):
+        return 500 + (x - 500) * self.zoom, 350 + (y - 350) * self.zoom
+
+    def update_zoom(self):
+        if self.system != "Sol":
+            self.zoom = 1
+            return
+        # FindRadius zooms in inside the next orbit rectangle, but only
+        # zooms out at the screen edge. Keep this hysteresis across saves.
+        x, y = self.x - 500, self.y - 350
+        while self.zoom > 1 and (abs(x) * self.zoom > 500 or abs(y) * self.zoom > 350):
+            self.zoom //= 2
+        while self.zoom < 8:
+            radius = DISPLAY / (2 * self.zoom)
+            if abs(x) >= radius or not -radius / 4 < y < radius * .75:
+                break
+            self.zoom *= 2
 
     @property
     def destinations(self):
@@ -45,6 +73,10 @@ class Flight:
 
     def validate(self):
         if self.system != "Sol" and self.system not in MOONS:
+            raise ValueError
+        if type(self.zoom) is not int or self.zoom not in ZOOM_STEP or (self.system != "Sol" and self.zoom != 1):
+            raise ValueError
+        if type(self.braking) is not bool or (self.braking and (self.target or self.orbit)):
             raise ValueError
         if self.selected not in self.destinations:
             raise ValueError
@@ -62,11 +94,12 @@ class Flight:
                                   (self.vx, -16, 16), (self.vy, -16, 16)):
             if type(number) not in (int, float) or not low <= number <= high:
                 raise ValueError
-        for n, limit in ((self.heading, 16), (self.turn_wait, 18), (self.thrust_wait, 2)):
+        for n, limit in ((self.heading, 64), (self.turn_wait, 18), (self.thrust_wait, 2)):
             if type(n) is not int or not 0 <= n < limit:
                 raise ValueError
 
     def stop(self):
+        self.braking = False
         self.vx = self.vy = self.turn_wait = self.thrust_wait = 0
         self.target = None
 
@@ -76,54 +109,74 @@ class Flight:
         self.departed = self.selected = self.system
         self.system = "Sol"
         self.x, self.y = position(self.selected, self.system)
+        self.update_zoom()
 
     def arrive(self, name):
         self.stop()
         self.selected = self.departed = name
         if self.system == "Sol" and name in MOONS:
             self.system = name
-            self.x, self.y = 500, 677
-            self.heading = 0
+            self.zoom = 1
+            dx, dy = vector(self.heading)
+            self.x = 500 - dx * 100 * SCALE
+            self.y = min(677, max(23, 350 - dy * 100 * SCALE))
             self.departed = None
             self.selected = MOONS[name][0]
         elif name != "Starbase":
             self.orbit = name
         return name
 
+    def contact_radius(self, name):
+        return 70 if name == self.system else 22 / self.zoom
+
+    def steer(self, vx, vy):
+        """Aim thrust at the change in velocity needed to intercept."""
+        ax, ay = vx - self.vx, vy - self.vy
+        # At cruise speed, use a shallow correction. The speed limiter
+        # removes the forward component of the pulse.
+        if not self.braking and hypot(ax, ay) < 1:
+            ax, ay = 6 * ax + self.vx, 6 * ay + self.vy
+        error = (facing(ax, ay) - self.heading + 32) % 64 - 32
+        return error, error == 0
+
     def tick(self, turn=0, thrust=False, equipment=None):
         if self.orbit:
             return
-        # solarsys.c uses one 8-unit chart step per installed drive plus five.
         maximum = 5 + len(equipment.drives) if equipment else 7
+        wait = equipment.turn_wait if equipment else 13
         if turn or thrust:
             self.target = None
-        if self.target:
-            # Course selection uses the same 16 facings and turn delay as manual
-            # flight. Cancel drift before aligning for the approach.
+            self.braking = False
+        if self.braking:
+            turn, thrust = self.steer(0, 0)
+        elif self.target:
             x, y = position(self.target, self.system)
             dx, dy = x - self.x, y - self.y
             distance = hypot(dx, dy)
-            if distance <= 22:
+            if distance <= self.contact_radius(self.target):
                 return self.arrive(self.target)
-            error = (facing(dx, dy) - self.heading + 8) % 16 - 8
-            turn = (error > 0) - (error < 0)
-            speed = hypot(self.vx, self.vy)
-            if turn:
-                self.vx *= .7
-                self.vy *= .7
-            else:
-                speed = min(maximum, speed + .5)
-                self.vx, self.vy = speed * dx / distance, speed * dy / distance
+            turn, thrust = self.steer(maximum * dx / distance, maximum * dy / distance)
 
-        if self.turn_wait:
-            self.turn_wait -= 1
-        elif turn:
-            self.heading = (self.heading + turn) % 16
-            self.turn_wait = equipment.turn_wait if equipment else 13
+        # Four fine steps per original turn. Count quarter ticks so e.g.
+        # a 14-tick turn takes alternating four and three ticks per step.
+        for _ in range(4):
+            if self.turn_wait:
+                self.turn_wait -= 1
+            elif turn:
+                step = 1 if turn > 0 else -1
+                self.heading = (self.heading + step) % 64
+                self.turn_wait = wait
+                if self.target or self.braking:
+                    turn -= step
         if self.thrust_wait:
             self.thrust_wait -= 1
+        elif thrust and self.braking and hypot(self.vx, self.vy) <= 1:
+            # A partial final pulse avoids reversing the residual drift.
+            self.vx = self.vy = 0
+            self.braking = False
+            self.thrust_wait = 1
         elif thrust:
-            dx, dy = vector(self.heading * 4)
+            dx, dy = vector(self.heading)
             self.vx += dx
             self.vy += dy
             divisor = max(1, hypot(self.vx, self.vy) / maximum)
@@ -131,21 +184,29 @@ class Flight:
             self.vy /= divisor
             self.thrust_wait = 1
 
-        self.x += self.vx
-        self.y += self.vy
+        self.x += self.vx * ZOOM_STEP[self.zoom]
+        self.y += self.vy * ZOOM_STEP[self.zoom]
         if not (0 <= self.x <= 1000 and 0 <= self.y <= 700):
-            if self.system != "Sol":
+            if self.target or self.braking:
+                # A course can start too close to an exit to turn in time.
+                # Constrain position at the edge while the engines counter
+                # the outward drift. Never erase velocity or change systems.
+                self.x = min(1000, max(0, self.x))
+                self.y = min(700, max(0, self.y))
+            elif self.system != "Sol":
                 self.leave_system()
+                return
             else:
                 self.x = min(985, max(15, self.x))
                 self.y = min(685, max(15, self.y))
                 self.stop()
-            return
+                return
 
+        self.update_zoom()
         for name in self.destinations:
             x, y = position(name, self.system)
-            near = hypot(x - self.x, y - self.y) <= (70 if name == self.system else 22)
+            near = hypot(x - self.x, y - self.y) <= self.contact_radius(name)
             if name == self.departed and not near:
                 self.departed = None
-            if near and name != self.departed and self.target in (None, name):
+            if near and not self.braking and name != self.departed and self.target in (None, name):
                 return self.arrive(name)

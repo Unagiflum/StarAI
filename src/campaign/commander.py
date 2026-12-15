@@ -12,6 +12,7 @@ import pygame
 from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
+from .controls import campaign_keys
 from .media import campaign_music, load_png, text_mask, tinted
 
 
@@ -182,6 +183,8 @@ class Portrait:
 class Transmission:
     def __init__(self, content, screen, sounds, speaker="commander"):
         self.dialogue = Dialogue(content, speaker)
+        self.reading = False
+        self.skip_to_choices = False
         actor = "commander" if speaker == "starbase" else speaker
         self.portrait = Portrait(content, screen, actor)
         self.font = content.lookup(f"comm.{actor}.font", "FONTRES")
@@ -200,6 +203,10 @@ class Transmission:
         return pygame.transform.smoothscale_by(tinted(mask, color), scale)
 
     def exchange(self, phrase, choices, sound_enabled):
+        if self.skip_to_choices and not choices:
+            return None
+        skipped = self.skip_to_choices
+        self.skip_to_choices = False
         lines, boundaries, audio = self.dialogue.speech(phrase)
         subtitles = [self.label(line, ui.WHITE) for line in lines]
         answers = [self.label(self.dialogue.response(key), (142, 224, 255), self.player_font) for key in choices]
@@ -209,36 +216,40 @@ class Transmission:
                              self.width * 0.96, self.height * (step - .006))
             for i, key in enumerate(choices)
         }
-        focus = menu_keys.MenuFocus(rects, choices[0] if choices else None)
-        focus.key_map.setdefault(pygame.K_UP, (1, menu_keys.UP))
-        focus.key_map.setdefault(pygame.K_DOWN, (1, menu_keys.DOWN))
+        keys = campaign_keys()
+        # Space advances through speech, then confirms the highlighted reply.
+        keys[pygame.K_SPACE] = (1, menu_keys.SELECT)
+        focus = menu_keys.MenuFocus(rects, choices[0] if choices else None, key_map=keys)
+        focus.input_mode = menu_keys.KEYBOARD
         channel = None
-        if sound_enabled:
+        caption = 0
+        if sound_enabled and not self.reading and not skipped:
             voice = pygame.mixer.Sound(file=BytesIO(audio))
             channel = voice.play()
             if channel is None:
                 raise ContentError("No audio channel available for speech.")
         start = pygame.time.get_ticks()
-        silent_end = (boundaries[-1] if boundaries else 0) + 4000
-        skipped = False
         try:
             while True:
                 now = pygame.time.get_ticks()
-                elapsed = now - start
-                speaking = not skipped and (channel.get_busy() if channel else elapsed < silent_end)
-                if not speaking and not choices:
+                speaking = channel is not None and channel.get_busy()
+                if speaking:
+                    caption = bisect_right(boundaries, now - start)
+                showing = not skipped and (speaking or channel is None)
+                if not showing and not choices:
                     return None
                 self.screen.fill(ui.BG_COLOR)
                 self.portrait.draw(self.screen, now - self.start, speaking)
-                subtitle = subtitles[bisect_right(boundaries, elapsed) if speaking else -1]
+                subtitle = subtitles[caption if showing else -1]
                 self.screen.blit(subtitle, subtitle.get_rect(center=(self.width // 2, self.height * 0.63)))
-                if not speaking:
+                if not showing:
                     for answer, rect in zip(answers, rects.values()):
                         hover = rect.collidepoint(pygame.mouse.get_pos())
                         pygame.draw.rect(self.screen, (18, 61, 86) if hover else (11, 28, 54), rect)
                         self.screen.blit(answer, answer.get_rect(center=rect.center))
                     focus.draw(self.screen, border_radius=0)
-                hint = "Click or press Space to skip speech" if speaking else "Choose a response"
+                hint = ("Arrows or click for next caption     Space skips to responses" if showing
+                        else "Up / Down to choose     Enter or click to reply")
                 ui.draw_title(self.screen, hint, font=self.hint, y_pos=int(self.height * 0.95))
                 draw_training_cue(self.screen)
                 pygame.display.flip()
@@ -246,18 +257,26 @@ class Transmission:
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT:
                         quit_game(self.screen, self.sounds)
-                    command = focus.handle(event, self.sounds)
                     click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
-                    select = event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE)
-                    if command and command[0] == menu_keys.BACK:
+                    key = event.key if event.type == pygame.KEYDOWN else None
+                    command = keys.get(key, (None, None))[1]
+                    if command == menu_keys.BACK:
                         return None
-                    if speaking:
-                        if click or select or command:
-                            if channel:
-                                channel.stop()
+                    if showing:
+                        if click or command in menu_keys.DIRECTIONS:
+                            self.reading = True
+                            caption += 1
+                            skipped = caption == len(subtitles)
+                        elif command == menu_keys.SELECT:
                             skipped = True
-                            break
-                    elif select or command:
+                            self.skip_to_choices = not choices
+                        else:
+                            continue
+                        if channel:
+                            channel.stop()
+                            channel = None
+                        break
+                    if focus.handle(event, self.sounds):
                         return focus.focus
                     elif click:
                         for key, rect in rects.items():

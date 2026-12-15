@@ -7,7 +7,7 @@ from pathlib import Path
 from src import const
 from src.persistence import atomic_write_json, read_json
 from .equipment import Equipment
-from .navigation import Flight
+from .navigation import Flight, position
 from .sol import CATEGORIES, WORLDS, deposits
 
 
@@ -17,7 +17,7 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 3
+VERSION = 4
 STAGES = ("", "fwiffo", "spathi", "ilwrath", "defend", "alliance", "ready", "docked", "lost")
 ESCORT_CAPACITY = {"Earthling": 18, "Spathi": 30}
 DAY_TICKS = 24 * 30  # clock.c base framerate times INTERPLANETARY_CLOCK_RATE
@@ -141,7 +141,7 @@ def save_game(state: Campaign) -> Path:
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] not in (1, 2, VERSION):
+        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, VERSION):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
@@ -162,10 +162,21 @@ def load_game(path: Path) -> Campaign:
             data = {**defaults, **data, "stage": "ilwrath" if pending else ""}
         if data.keys() != {f.name for f in fields(Campaign)}:
             raise ValueError
+        if record["version"] in (2, 3):
+            old = data["flight"]
+            if not isinstance(old, dict) or type(old["heading"]) is not int or not 0 <= old["heading"] < 16:
+                raise ValueError
+            old["heading"] *= 4
+            old.update(zoom=1, braking=False)
         if not isinstance(data["flight"], dict) or data["flight"].keys() != {f.name for f in fields(Flight)}:
             raise ValueError
-        data["flight"] = Flight(**data["flight"])
-        data["flight"].validate()
+        flight = data["flight"] = Flight(**data["flight"])
+        flight.validate()
+        if record["version"] in (2, 3):
+            # Orbit and docking checkpoints belong to the body on the new chart.
+            if flight.orbit or flight.departed:
+                flight.x, flight.y = position(flight.orbit or flight.departed, flight.system)
+            flight.update_zoom()
         if not isinstance(data["equipment"], dict) or data["equipment"].keys() != {f.name for f in fields(Equipment)}:
             raise ValueError
         data["equipment"] = Equipment(**data["equipment"])

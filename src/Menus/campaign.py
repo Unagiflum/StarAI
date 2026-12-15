@@ -5,6 +5,7 @@ import pygame
 from src import const
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
+from src.campaign.controls import campaign_keys
 from src.campaign.intro import play_intro
 from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game, save_game
 from src.UI import menu_keys, ui, ui_button
@@ -34,7 +35,7 @@ class CampaignMenu:
             for i, label in enumerate(labels)
         ]
         focus = menu_keys.MenuFocus(
-            {i: b.rect for i, b in enumerate(buttons)}, first, steppers=steppers
+            {i: b.rect for i, b in enumerate(buttons)}, first, steppers=steppers, key_map=campaign_keys()
         )
         while True:
             if self.background:
@@ -59,6 +60,11 @@ class CampaignMenu:
                 if event.type == pygame.QUIT:
                     quit_game(self.screen, self.sounds)
                 command = focus.handle(event, self.sounds)
+                if scroll and event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_PAGEUP, pygame.K_KP9):
+                        return -1, -1
+                    if event.key in (pygame.K_PAGEDOWN, pygame.K_KP3):
+                        return -1, 1
                 if scroll and event.type == pygame.MOUSEWHEEL and event.y:
                     return -1, -1 if event.y > 0 else 1
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:

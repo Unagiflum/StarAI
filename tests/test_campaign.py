@@ -134,6 +134,60 @@ class CheckpointTests(unittest.TestCase):
 
 
 class CommanderTests(unittest.TestCase):
+    def transmission(self, events):
+        self.enterContext(patch.object(commander, "Portrait"))
+        dialogue = self.enterContext(patch.object(commander, "Dialogue")).return_value
+        dialogue.speech.return_value = (["One", "Two", "Three"], [100, 200], b"voice")
+        self.enterContext(patch.object(commander.ui, "uqm_font"))
+        self.enterContext(patch.object(commander.ui, "draw_title"))
+        self.enterContext(patch.object(commander.menu_keys, "load_bindings", return_value={}))
+        self.enterContext(patch.object(commander, "draw_training_cue"))
+        self.enterContext(patch.object(pygame.display, "flip"))
+        self.enterContext(patch.object(pygame.mouse, "get_pos", return_value=(0, 0)))
+        self.enterContext(patch.object(pygame.event, "get", side_effect=events))
+        screen = pygame.Surface((800, 500))
+        tx = commander.Transmission(Mock(), screen, None)
+        tx.clock = Mock()
+        def label(text, *args):
+            image = pygame.Surface((10, 10))
+            image.fill(({"One": 1, "Two": 2, "Three": 3}.get(text, 0), 0, 0))
+            return image
+
+        tx.label = label
+        return tx
+
+    def test_step_captions_stops_audio_and_waits_for_reader(self):
+        def key(code):
+            return pygame.event.Event(pygame.KEYDOWN, key=code)
+
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(400, 300))
+        tx = self.transmission([[key(pygame.K_DOWN)], [], [click], [key(pygame.K_LEFT)], [key(pygame.K_RETURN)]])
+        captions = []
+        tx.clock.tick.side_effect = lambda fps: captions.append(tx.screen.get_at((400, 315)).r)
+        with (
+            patch.object(pygame.mixer, "Sound") as sound,
+            patch.object(pygame.time, "get_ticks", side_effect=[0, 0, 5000, 6000, 7000, 8000]),
+        ):
+            channel = sound.return_value.play.return_value
+            channel.get_busy.return_value = True
+            self.assertEqual(tx.exchange("HELLO", ("first", "second"), True), "first")
+            channel.stop.assert_called_once()
+        self.assertEqual(captions, [1, 2, 2, 3, 3])
+        self.assertTrue(tx.reading)
+        self.assertEqual([call.args[2] for call in tx.portrait.draw.call_args_list],
+                         [True, False, False, False, False])
+
+    def test_space_crosses_recordings_until_choices_then_arrows_select(self):
+        def key(code):
+            return pygame.event.Event(pygame.KEYDOWN, key=code)
+
+        tx = self.transmission([[key(pygame.K_SPACE)], [key(pygame.K_DOWN), key(pygame.K_RETURN)]])
+        self.assertIsNone(tx.exchange("ONE", (), False))
+        self.assertIsNone(tx.exchange("TWO", (), False))
+        self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
+        self.assertFalse(tx.skip_to_choices)
+        self.assertEqual(tx.portrait.draw.call_count, 2)
+
     def test_speech_and_response_data(self):
         content = Mock()
         content.lookup.return_value = "base/script:voice/:time"

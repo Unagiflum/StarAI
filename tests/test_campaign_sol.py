@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from datetime import date
+from math import hypot
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -13,7 +14,7 @@ from src.campaign import commander, lander, navigation, sol, state
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.planet_art import Art
-from src.campaign.sol_view import MAP, SolView
+from src.campaign.sol_view import MAP, SCAN_COLORS, SCAN_TICKS, SolView, map_point
 from src.persistence import atomic_write_json, read_json
 
 
@@ -126,6 +127,91 @@ class FlightTests(Isolated):
             self.assertGreater(rotated.get_at((24, 24)).r, 100)
             image.assert_called_once_with("graphics.lunamask")
 
+    def test_original_chart_and_64_headings(self):
+        f = self.game.flight
+        for name, au in zip(sol.PLANETS, (.39, .72, 1, 1.52, 5, 7.5, 10, 12.5, 15.5)):
+            self.assertAlmostEqual(navigation.RADII[name] / navigation.RADII["Earth"], au)
+        seen = set()
+        for _ in range(16 * (self.game.equipment.turn_wait + 1)):
+            f.tick(turn=1)
+            seen.add(f.heading)
+        self.assertEqual(seen, set(range(64)))
+        self.assertEqual(f.heading, 0)
+        for heading in seen:
+            self.assertEqual(navigation.facing(*sol.vector(heading)), heading)
+        f.target = "Earth"
+        levels = set()
+        for _ in range(450):
+            levels.add(f.zoom)
+            if f.tick():
+                break
+        self.assertEqual(levels, {1, 2, 4, 8})
+        self.assertEqual(f.system, "Earth")
+
+    def test_autonav_counters_drift_without_leaving_and_allows_takeover(self):
+        for drives, jets in ((0, 0), (2, 2), (11, 8), (11, 0)):
+            e = self.game.equipment
+            e.drives, e.jets = list(range(drives)), list(range(jets))
+            top = 5 + drives
+            f = navigation.Flight(system="Earth", x=999, y=100, vx=top, heading=16, target="Starbase")
+            f.tick(equipment=e)
+            self.assertEqual((f.vx, f.vy, f.target), (top, 0, "Starbase"))
+            for _ in range(1300):
+                before = f.vx, f.vy
+                wait = f.thrust_wait
+                arrival = f.tick(equipment=e)
+                self.assertEqual(f.system, "Earth")
+                if arrival:
+                    self.assertEqual(arrival, "Starbase")
+                    break
+                delta = hypot(f.vx - before[0], f.vy - before[1])
+                self.assertLessEqual(delta, 0 if wait else 1.000001)
+                self.assertLessEqual(hypot(f.vx, f.vy), top + .000001)
+                f.validate()
+            else:
+                self.fail((drives, jets))
+        f.target = "Moon"
+        f.tick(turn=1)
+        self.assertIsNone(f.target)
+        f.x, f.vx = 999, 7
+        f.tick()
+        self.assertEqual(f.system, "Sol")
+
+    def test_braking_turns_then_applies_counterthrust_and_resumes(self):
+        f = self.game.flight
+        f.vy = -7
+        f.braking = True
+        f.tick()
+        self.assertEqual((f.heading, f.vy), (63, -7))
+        f = self.reload().flight
+        for _ in range(150):
+            speed = hypot(f.vx, f.vy)
+            f.tick()
+            self.assertLessEqual(abs(speed - hypot(f.vx, f.vy)), 1.000001)
+            if not f.braking:
+                break
+        self.assertEqual((f.vx, f.vy), (0, 0))
+        self.assertFalse(f.braking)
+
+    def test_version_three_orbit_and_mid_course_migration(self):
+        path = state.save_game(self.game)
+        record = read_json(path)
+        record["version"] = 3
+        old = record["campaign"]["flight"]
+        del old["zoom"], old["braking"]
+        old.update(heading=15, target="Earth", vx=2, vy=-3)
+        atomic_write_json(path, record)
+        f = state.load_game(path).flight
+        self.assertEqual((f.heading, f.vx, f.vy, f.target), (60, 2, -3, "Earth"))
+        old.update(target=None, selected="Mercury", departed="Mercury", orbit="Mercury")
+        atomic_write_json(path, record)
+        self.game = state.load_game(path)
+        f = self.game.flight
+        self.assertEqual((f.x, f.y), navigation.position("Mercury", "Sol"))
+        self.assertEqual(f.zoom, 8)
+        f.heading = 59
+        self.reload()
+
     def test_thrust_turn_coast_and_course_restore(self):
         f = self.game.flight
         f.tick(0, True)
@@ -135,10 +221,10 @@ class FlightTests(Isolated):
         self.assertEqual(f.vy, -7)
         f.tick(-1)
         f.tick(-1)
-        self.assertEqual((f.heading, f.vy), (15, -7))
+        self.assertEqual((f.heading, f.vy), (63, -7))
         f.target = "Earth"
         other = self.reload().flight
-        for _ in range(200):
+        for _ in range(450):
             self.assertEqual(f.tick(), other.tick())
             self.assertEqual(f, other)
             if f.system == "Earth":
@@ -149,7 +235,7 @@ class FlightTests(Isolated):
     def test_all_sol_orbits_can_be_reached_and_left(self):
         for name in sol.PLANETS:
             f = navigation.Flight(target=name)
-            for _ in range(300):
+            for _ in range(600):
                 if f.tick():
                     break
             if name not in sol.MOONS:
@@ -177,6 +263,53 @@ class FlightTests(Isolated):
                 px = view.frame.x + round(point[0] * view.frame.width / 1344)
                 py = view.frame.y + round(point[1] * view.frame.height / 880)
                 self.assertLessEqual(max(abs(a-b) for a, b in zip(view.local((px, py)), point)), 1)
+
+
+class SurveyTests(Isolated):
+    def test_map_filters_previous_discoveries_and_auto_restores_all(self):
+        self.game.flight.arrive("Earth")
+        self.game.flight.arrive("Moon")
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        view = object.__new__(SolView)
+        view.canvas = pygame.Surface((1344, 880))
+        view.chart = "Moon", pygame.Surface(MAP.size)
+        view.stamp = Mock()
+        point = map_point(lander.tractors("Moon")[0][:2])
+        signal = map_point(sol.BASE)
+        for action, mask in (("Auto scan", 7), ("Energy", 2), ("Biological", 4), ("Minerals", 1), ("Auto scan", 7)):
+            game.scan(action)
+            view.stamp.reset_mock()
+            for _ in range(SCAN_TICKS * mask.bit_count()):
+                game.tick()
+            self.assertIsNone(game.scan_started)
+            view.map(game)
+            self.assertEqual(self.game.scans["Moon"], lander.ALL)
+            self.assertEqual(game.scan_mask, mask)
+            self.assertEqual(view.stamp.called, bool(mask & lander.MINERAL))
+            self.assertEqual(view.canvas.get_at(point)[:3] == SCAN_COLORS[lander.BIOLOGICAL], bool(mask & 4))
+            self.assertEqual(view.canvas.get_at((signal[0] + 9, signal[1]))[:3] == (255, 255, 255), bool(mask & 2))
+        self.assertEqual(self.game.ticks, 0)
+        game.orbit_action("Leave orbit")
+        self.assertEqual(game.scan_mask, 0)
+
+    def test_original_menu_keys_and_scan_skip(self):
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.game, None)
+        def press(key):
+            return game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+
+        self.assertEqual(press(pygame.K_SPACE), "pause")
+        self.game.flight.arrive("Mercury")
+        press(pygame.K_KP6)
+        press(pygame.K_KP_ENTER)
+        self.assertEqual(game.scan_mask, lander.MINERAL)
+        self.assertIsNotNone(game.scan_started)
+        press(pygame.K_SPACE)
+        self.assertIsNone(game.scan_started)
+        press(pygame.K_LEFT)
+        press(pygame.K_RCTRL)
+        self.assertEqual(game.scan_mask, lander.ALL)
 
 
 class LanderTests(Isolated):
@@ -342,7 +475,7 @@ class OpeningTests(Isolated):
                     break
                 key(pygame.K_DOWN)
             key(pygame.K_RETURN)
-            for _ in range(300):
+            for _ in range(600):
                 event = game.tick()
                 if event == "drone":
                     self.assertFalse(s.probe_delivered)

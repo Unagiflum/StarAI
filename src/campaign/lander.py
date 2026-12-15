@@ -181,7 +181,7 @@ class Sortie:
             self.target = None
         if self.target:
             dx, dy = delta(self.point, self.target)
-            error = (facing(dx, dy) - self.heading + 8) % 16 - 8
+            error = (facing(dx, dy, 16) - self.heading + 8) % 16 - 8
             if hypot(dx, dy) < .5:
                 self.target = None
             else:

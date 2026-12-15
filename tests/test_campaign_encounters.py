@@ -197,7 +197,10 @@ class SolEncounterTests(Isolated):
         s = self.reload()
         self.assertEqual((s.resource_units, s.fuel, s.equipment.turn_wait), (377, 1100, 11))
         s.flight.tick(1, False, s.equipment)
-        self.assertEqual(s.flight.turn_wait, 11)
+        self.assertEqual(s.flight.heading, 1)
+        for _ in range(11):
+            s.flight.tick(1, False, s.equipment)
+        self.assertEqual(s.flight.heading, 4)
 
 
 class BattleTests(Isolated):

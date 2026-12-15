@@ -246,6 +246,22 @@ stars on hover, move equipment between valid slots and scroll through
 saves. Make travel costs visible before committing fuel. Verify hit areas
 at supported display scales and preserve keyboard navigation.
 
+### Opening campaign controls and presentation
+
+Prioritize UQM's HD layout and keyboard conventions alongside clickable
+controls. In Sol, use the original projected orbit spacing and automatic
+zoom with smooth orbit lines. Match battle's 64 flagship headings. Derive
+travel speed and turning from the installed drives and jets. A plotted
+course uses the same steering, inertia and thrust limits as manual flight
+and must stay in the current system until contact or manual override.
+
+Keep discoveries in the save. Show the selected scan channel on the map,
+or all three for Auto scan. Use UQM's red mineral, white energy and green
+biological sweeps. During speech, Space skips ahead to the next response
+menu or the end of the transmission. Arrows and left click step through
+individual captions at the reader's pace. Keep synchronized speech until
+the player takes control.
+
 ### Local HD installation
 
 The user supplied **UQM 0.7.0 + HD Mod BETA**. The executable version and
@@ -744,6 +760,53 @@ left, and loss of the flagship back to Campaign. Checked withdrawal of
 an escort and the five-fuel flagship escape against hostile Fwiffo after
 the refit. The simulated withdrawal is immediate. No packaging, training
 experiments, broad sweeps or writes to live training data or distribution.
+
+### 2026-12-15. Sol controls and HD presentation
+
+Player feedback on steering, scan visibility and reading speed prompted
+a second pass on the opening campaign before expanding beyond Sol.
+These controls supersede the earlier flight and survey notes.
+
+- Sol now uses the projected orbits in `gensol.c` and `solarsys.c`, four
+  automatic zoom levels and supersampled orbit lines. The HD packs contain
+  16 navigation hulls. StarAI rotates the nearest one for each intermediate
+  facing. The 64 headings retain the turn period for the installed jets.
+  Flight uses the IP velocity scale and zoom adjustments in `ipdisp.c`.
+- Turn and thrust manually, click a destination or press Down then Enter.
+  Courses and braking use the same turn and thrust cadence as manual flight.
+  The ship coasts while turning. If a turn starts too late to avoid an
+  exit, assisted flight holds position at the boundary on that axis while
+  countering drift. Orbital contact and system transitions reset velocity.
+  Backspace leaves a local system or orbit. Space and Esc open the menu
+  in flight, following `menu.key`. Use End or Brake to turn and slow down.
+  C or Cargo switches between the HD flagship panel and the manifest.
+  The HD panel also shows the current equipment and escorts at starbase.
+- The PC survey layout uses a central globe and two columns of readings.
+  Auto scan sweeps minerals, energy and biology in sequence. Space finishes
+  the sweep. Individual scans isolate one layer. Landing and returning to
+  orbit retain the discoveries, and the lander map uses all known layers.
+  The current display filter lasts for the visit. The checkpoint stores
+  the discoveries. Energy signals are white and biological signals green.
+- In a transmission, Space skips intervening recordings through to the
+  next response menu or the end. An arrow or left click stops playback
+  and steps one caption at a time for the rest of that conversation.
+  Silent conversations wait for input. Up and Down move between replies.
+  Enter or a click answers. Campaign menus also accept UQM's numeric
+  keypad controls and Page Up and Page Down page through checkpoints.
+- Version 4 stores the fine heading, zoom and braking state. Versions
+  1 through 3 still load. Old headings map to every fourth facing.
+  Orbit and departure checkpoints follow their body to its new position.
+  Other in-flight positions retain their coordinates on the new chart.
+
+184 focused source tests passed, including 56 campaign tests. Simulated
+1,400 approaches with varying velocities and equipment and 400 braking
+cases. With isolated data and dummy SDL, rendered the 2× and 4× panels,
+Sol zoom levels, lunar survey and Hayes conversation. Checked planet
+clicks, caption stepping, response selection and audio cleanup. No
+physical display, speaker or packaging verification. StarAI's menus,
+course buttons, contact radii, thrust limiter and lander presentation
+still differ from UQM. Continue checking keyboard and mouse parity as
+more campaign screens are ported.
 
 **Next session** — Phase 7 covers the opening sequence. For phase 8,
 resume in Sol or docked via `Campaign.stage`. The next work includes
