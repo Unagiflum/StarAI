@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 22](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives).
+**Next chat** — Implement [training performance phase 23](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -34,8 +34,8 @@ optimization does not require another chat to undo.
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Measured, kept | [Original decisions and headless thrust](TRAINING_PERFORMANCE_ORIGINAL.md) |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Measured, rejected | [Worker scaling, cancellation and learner timings](TRAINING_PERFORMANCE_WORKERS.md) |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Measured, rejected | [Recording, transfer cost and Long memory](TRAINING_PERFORMANCE_RECORDING.md) |
-| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Ready | Learner and inference results |
-| 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Planned | Combined speed, replay and adoption report |
+| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Worker inference, CPU and CUDA updates and teacher replay](TRAINING_PERFORMANCE_LEARNER.md) |
+| 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Ready | Combined speed, replay and adoption report |
 | 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Planned | Documented build setup and static tests |
 | 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
 
@@ -1477,4 +1477,42 @@ fresh one-worker control.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p22-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 22 — Test the learner and inference alternatives
+
+2026-12-14 · Started clean at `fb26a82a`. Keep the Python worker
+and the existing learner. See the [learner report](TRAINING_PERFORMANCE_LEARNER.md)
+for the profiles, replay comparisons, fixed timings and rerun commands.
+No production changes, dependencies, version changes or rollback.
+
+- The one-worker Quick control and all 12 serial profile jobs
+  repeated. Added separate NumPy product and standardization timers
+  in `performance_profile.py`. Inference accounted for 3.47% of
+  exclusive time in the initial profile.
+- Added `performance_update.py` for synchronized profiles, two-step
+  replay and fixed updates. At 24 workers, a real post-warmup Learn
+  iteration took **80.379 s CPU** and **36.498 s CUDA**, including
+  46.755 and 3.049 s learning. Both reproduced phase 20 exactly.
+- Tested caching the teacher's log probabilities across epochs.
+  Three small fixed pairs saved 13.12% of CPU update time and 7.89%
+  on CUDA. Both devices changed policy gradients on the first
+  reshuffle and changed policy Adam state. On CPU even rows moving
+  between full batches changed. Rejected before full-size timing.
+  No overall iteration gain credited.
+- Passed 208 targeted tests on each installation, including five
+  new probe tests. The other 203 also passed on each with the private
+  cache. No skips, packaging or changes to the 217 protected files.
+
+**Next** — Implement training performance phase 23. Freeze the phase 9
+observation reads and phase 19 headless effects fix with PPO version 4
+and game key `158103aebe401671`. No native component won. Compare
+directly with [R](TRAINING_PERFORMANCE_REFERENCE.md) at `92864bba`,
+keeping the phase 7 and phase 20 checkpoint trees separate. The
+simulation identity changed between them. Include held-out Mixed,
+the complete D18 matrix and both source suites. Start with a fresh
+Quick run exercising automatic selection without a binary.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend auto --workers 1 --repeats 2 --run-id p23-auto-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

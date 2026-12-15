@@ -118,6 +118,46 @@ def profile(job, root):
     return fight, dict(costs=ranked(rows))
 
 
+def inference(job):
+    """Time NumPy products in place without changing the array layout or action draws."""
+    import numpy as np
+    from src.training.ppo import rollout
+
+    load = rollout.load_pilot
+    standardize = rollout.PilotWeights.standardize
+    seconds, calls = Counter(), Counter()
+
+    class Weight(np.ndarray):
+        def __rmatmul__(self, left):
+            weight = self.view(np.ndarray)
+            start = perf_counter()
+            result = left @ weight
+            seconds["matmul"] += perf_counter() - start
+            calls["matmul"] += 1
+            return result
+
+    def pilot(path):
+        original = load(path)
+        if original is None:
+            return None
+        layers = tuple((w.view(Weight), b) for w, b in original.layers)
+        return replace(original, layers=layers)
+
+    def measure(self, observation):
+        start = perf_counter()
+        result = standardize(self, observation)
+        seconds["standardize"] += perf_counter() - start
+        calls["standardize"] += 1
+        return result
+
+    with (patch.object(rollout, "load_pilot", pilot),
+          patch.object(rollout.PilotWeights, "standardize", measure)):
+        fight = rollout.rollout(job)
+    if not calls["matmul"] or not calls["standardize"]:
+        raise RuntimeError("Missing worker inference timings")
+    return fight, dict(inference_seconds=seconds, inference_calls=calls)
+
+
 def allocations(job, root):
     import gc
     import tracemalloc
@@ -224,6 +264,8 @@ def observe(task):
         fight, data = density(job)
     elif mode == "profile":
         fight, data = profile(job, root)
+    elif mode == "inference":
+        fight, data = inference(job)
     elif mode == "allocations":
         fight, data = allocations(job, root)
     elif mode == "calls":
@@ -307,7 +349,7 @@ def benchmark(run, args):
         for i, job in enumerate(jobs):
             root = run / f"job-{i}"
             root.mkdir()
-            modes = ("plain", "density", "profile", "allocations", "calls")
+            modes = ("plain", "density", "profile", "allocations", "calls", "inference")
             passes = pool.fly(observe, [(job, root, m) for m in modes], lambda: False)
             if len({(p["pid"], p["digest"]) for p in passes}) != 1:
                 raise RuntimeError(f"Instrumented job {i} differs from serial replay")
@@ -324,6 +366,13 @@ def benchmark(run, args):
     if trainer.game_changed() or not all(any(r["path"] == "src/" + p for r in all_rows) for p in MODULES):
         raise RuntimeError("Changed game or missing module in serial profile")
     costs = ranked(all_rows)
+    inference_totals = {"inference_seconds": Counter(), "inference_calls": Counter()}
+    for row in results:
+        for entry in row["passes"]:
+            if entry["mode"] == "inference":
+                for key, totals in inference_totals.items():
+                    totals.update(entry[key])
+    write_json(run / "inference.json", inference_totals)
     write_json(run / "costs.json", costs)
     write_json(run / "functions.json", functions(all_rows))
     write_json(run / "breakdown.json", {label: ranked(rows) for label, rows in by_group.items()})
