@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 21](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead).
+**Next chat** — Implement [training performance phase 22](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -33,8 +33,8 @@ optimization does not require another chat to undo.
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Measured, rejected | [Predictions, decisions, copy generation and full batches](TRAINING_PERFORMANCE_THREATS.md) |
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Measured, kept | [Original decisions and headless thrust](TRAINING_PERFORMANCE_ORIGINAL.md) |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Measured, rejected | [Worker scaling, cancellation and learner timings](TRAINING_PERFORMANCE_WORKERS.md) |
-| 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Ready | Transfer cost and memory bounds |
-| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Planned | Learner and inference results |
+| 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Measured, rejected | [Recording, transfer cost and Long memory](TRAINING_PERFORMANCE_RECORDING.md) |
+| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Ready | Learner and inference results |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Planned | Combined speed, replay and adoption report |
 | 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Planned | Documented build setup and static tests |
 | 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
@@ -1436,4 +1436,45 @@ Python control from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p21-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 21 — Reduce sample recording and transport overhead
+
+2026-12-14 · Started clean at `1aa708e9`. Keep the current lists,
+stacking and process pool. The [recording report](TRAINING_PERFORMANCE_RECORDING.md)
+has the private candidate, commands, manifests, tests and timing
+intervals. No change to production code, PPO version 4, game key
+`158103aebe401671` or dependencies. No rollback needed.
+
+- Compared direct float16 writes to a horizon-sized observation
+  matrix against list and stack. Fixed PPO peak allocation fell
+  from 3.45 to 1.70 MB and copy from 3.54 to 1.69 MB. All
+  1,130 PPO and 1,165 copy decisions matched.
+- Three Quick pairs saved 1.02%. Three Mixed Yehat pairs saved
+  **0.51%** (95% interval −0.47 to +2.03%). All 1,800 Mixed fight
+  records matched, including ordered scores, life ends and bootstrap.
+  Both paths sent 481,777,737 bytes per batch. The largest per-worker
+  sum of gaps, final drain and parent assembly together stayed below
+  0.45% of dispatch. No evidence to justify shared memory.
+- Three consecutive Long batches per arm matched. Parent working
+  sets returned to about 641 MiB. Worker memory grew across passes
+  as more pilots entered the caches. A separate run confirmed every
+  tracked observation matrix was released by the end of its batch.
+  Longer-term worker memory remains unmeasured.
+- All 236 verification records per arm matched phase 19, including
+  abandonment and retry. Passed 258 targeted tests on each pinned
+  installation with each recorder. No skips, packaging or changes
+  to the 217 protected files.
+
+**Next** — Implement training performance phase 22. Reprofile the
+phase 19 Python control. Use the `p20-input-cpu` and `p20-input-cuda`
+post-warmup checkpoints and the matching `p20-reference-*` runs.
+Phase 20 measured about 46.7 s learning on CPU and 3.0 s on CUDA.
+In phase 21 the control spent 77 ms assembling the two main arrays
+for Mixed. Separate those host costs from device copies, advantages
+and minibatch updates before choosing the experiment. Start with a
+fresh one-worker control.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p22-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

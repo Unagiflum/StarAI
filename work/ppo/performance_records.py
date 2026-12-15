@@ -20,16 +20,20 @@ def peak_bytes():
     if sys.platform != "win32":
         import resource
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    return working_set().peak
 
+
+def working_set():
+    """Windows peak and current working sets, in bytes."""
     class Counters(ctypes.Structure):
         _fields_ = [("size", ctypes.c_uint32), ("faults", ctypes.c_uint32),
-                    ("peak", ctypes.c_size_t), ("rest", ctypes.c_size_t * 7)]
+                    ("peak", ctypes.c_size_t), ("current", ctypes.c_size_t), ("rest", ctypes.c_size_t * 6)]
 
     stats = Counters()
     if not ctypes.windll.psapi.GetProcessMemoryInfo(
             ctypes.c_void_p(-1), ctypes.byref(stats), ctypes.sizeof(stats)):
         raise ctypes.WinError()
-    return stats.peak
+    return stats
 
 
 def hardware():
