@@ -804,6 +804,20 @@ draws and sample order. Compare inputs, losses, gradients, optimizer
 state and the next policy step with the phase 6 controls. Repeat from
 identical saves. Keep the game and fight workers free of new Torch imports.
 
+**D20 follow-up.** Treat first-epoch reuse of frozen teacher log
+probabilities as an explicit float32 numerical experiment. GEMM batch
+shape and row position can change rounding. On identical standardized
+rows require finite values, absolute log probability error at most
+`1e-5 + 1e-5 * abs(reference)`, probability error at most `1e-5` and
+absolute mean probability change per action below `1e-7`. Report
+changed top choices and inspect their margins. These limits apply to
+the teacher, before downstream policy updates amplify differences.
+Require exact replay within each mode and exact input fights, score
+accounting, teacher weights, critic and critic optimizer across modes
+for the first update. Investigate any changed stopping decision.
+Measure whole Learn time independently per device, using the 2% guide.
+The original exact-refactor result remains on record.
+
 **Finish** with separate CPU and CUDA Learn results, including a post-warmup
 update, and the overall iteration gain. No PPO retuning or inference
 batching that delays a decision.

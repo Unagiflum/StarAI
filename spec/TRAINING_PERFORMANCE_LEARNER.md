@@ -1,5 +1,9 @@
 # Phase 22 — PPO updates and worker inference
 
+**Update.** The [D20 reassessment](#d20-reassessment-of-teacher-reuse)
+confirmed a 5.97% whole-iteration CPU saving. A held-out performance
+concern remains. Keep the cache private. CUDA showed no overall gain.
+
 2026-12-14 · Started clean at `fb26a82a`. **Keep the existing
 learner and single-decision NumPy inference.** Reusing the frozen
 teacher's outputs changed the policy gradient at the first shuffle
@@ -302,3 +306,217 @@ unittest.main(module=None)
 The existing 217 files under the pilot and game data roots retained
 their names, sizes and modification times. No application builds,
 packaged tests or fleet runs.
+
+## D20 reassessment of teacher reuse
+
+2026-12-14, starting at `14a803b0`. This follow-up treats the
+changed float32 matrix products as an [intentional numerical mode](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives).
+It leaves the original exact-refactor decision above on record.
+Same machine, installations, copied pilots and phase 20 inputs as
+above. Only the learner's frozen teacher evaluation changes. Each
+mode still has to replay exactly against itself.
+
+### Teacher output before policy optimization
+
+A separate untimed [shadow run](../work/ppo/performance_teacher.py)
+recomputed log softmax and its exponential at the actual row position
+in every minibatch. Compared all rows including the identical first
+pass. Recorded float32 differences as cached minus direct with
+float64 summaries. All were finite and within the predeclared
+absolute plus relative log tolerance and absolute probability and
+per-action mean tolerances.
+
+| Device and field | Changed / values | Max absolute | P99 absolute | RMS | Mean signed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU log probability | 297,414 / 67,590,528 | 5.34e−5 | 0 | 3.72e−7 | +9.44e−11 |
+| CPU probability | 290,662 / 67,590,528 | 3.64e−6 | 0 | 7.23e−9 | +1.25e−13 |
+| CUDA log probability | 27,080 / 67,652,928 | 4.58e−5 | 0 | 1.45e−7 | +5.42e−11 |
+| CUDA probability | 26,588 / 67,652,928 | 2.38e−6 | 0 | 2.98e−9 | +3.77e−14 |
+
+Largest absolute mean probability change for any action was
+5.85e−11 CPU and 1.17e−11 CUDA. No top teacher choice changed.
+A separate 32-shuffle check on the small first update above also
+found zero top choices changed over 2,300,160 CPU and 2,305,280
+CUDA row visits. Weighting minibatches equally gives a small
+directional CUDA effect. Action 6 moved up and 10 down in all
+32 trials, with maximum absolute mean across actions 2.28e−9.
+Weighting rows equally reduced that maximum to 8.90e−11.
+A short batch gets a disproportionate vote under equal batch weights.
+These checks cannot establish absence of bias in the trained policy.
+
+### Timed production-sized Learn
+
+Each fresh process restored the same device-specific checkpoint,
+warmed 24 workers and ran the phase 6 control warmup. Timed
+`ShipTraining.iterate` including allocation, all 300 fights and
+the save. Measured startup and cancellation separately. Each pair
+held runtime, hardware, input and source signatures fixed. All
+replays including the shadow pass matched their own output digests.
+The direct learner reproduced phase 20. Device-specific pairs below
+are in direct / cache order, in seconds.
+
+| Device and order | Cold | Fly | Update | Save | Whole iteration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPU AB | 4.929 / 4.813 | 34.136 / 33.915 | 46.501 / 41.515 | 0.059 / 0.058 | 80.705 / 75.498 |
+| CPU BA | 4.833 / 4.746 | 33.742 / 34.232 | 46.663 / 41.567 | 0.058 / 0.071 | 80.482 / 75.882 |
+| CPU AB | 4.942 / 4.640 | 33.612 / 33.671 | 46.494 / 41.620 | 0.059 / 0.056 | 80.186 / 75.363 |
+| CPU BA | 4.772 / 4.696 | 33.079 / 34.756 | 46.577 / 42.236 | 0.060 / 0.067 | 79.726 / 77.069 |
+| CPU AB | 4.833 / 4.703 | 33.412 / 33.698 | 46.606 / 41.491 | 0.058 / 0.103 | 80.086 / 75.302 |
+| CUDA AB | 4.756 / 4.553 | 33.680 / 33.759 | 3.080 / 2.732 | 0.061 / 0.065 | 36.833 / 36.567 |
+| CUDA BA | 4.573 / 4.566 | 32.898 / 34.283 | 3.033 / 2.801 | 0.060 / 0.064 | 36.003 / 37.160 |
+| CUDA AB | 4.553 / 4.597 | 32.954 / 33.610 | 3.027 / 2.713 | 0.103 / 0.106 | 36.097 / 36.439 |
+
+Resampled whole pairs 10,000 times with seed 131700. The paired
+median CPU update saved 10.72% (95% interval 9.32–10.98%).
+Overall time saved was **5.97%** (3.33–6.45%), throughput +6.35%.
+CUDA saved 10.39% per update (7.63–11.29%) but **−0.95%** overall
+(−3.21% to +0.72%), throughput −0.94%. The intervals span the
+observed ranges with so few pairs. Flight variation was larger than
+the CUDA update gain. Its estimated upper bound was already below
+the guide. Keep direct CUDA evaluation.
+
+| Median during 360,000-tick Learn | CPU direct / cache | CUDA direct / cache |
+| --- | ---: | ---: |
+| Decisions and samples | 352,034 each | 352,359 each |
+| Fly ticks/s | 10,710 / 10,615 | 10,924 / 10,664 |
+| Fly decisions and samples/s | 10,473 / 10,380 | 10,692 / 10,438 |
+| Fights/s | 8.93 / 8.85 | 9.10 / 8.89 |
+| Worker tail s | 1.309 / 1.357 | 1.182 / 1.200 |
+| Parent peak MiB | 1,803 / 1,803 | 2,656 / 2,646 |
+| Largest worker peak MiB | 442 / 443 | 462 / 441 |
+| GPU peak MiB | — | 926 / 926 |
+| Flight cancellation ms | 119 / 125 | 130 / 121 |
+
+Every worker check passed, including progress and replay of the
+first job after cancellation. CPU cancellation ranges overlapped (116–128
+and 117–127 ms). Cancellation during a fight does not depend on the
+learner. Cache storage at 352,034 rows is 32.2 MiB, with about
+132 MiB at 300 × 4,800 decisions. The observed peak barely
+changed on CPU.
+
+### After one real update
+
+All input fights, opponent scores, initial entropy, rewards, critic,
+critic Adam, teacher and optimizer step counts agreed between modes.
+Both ran eight epochs and stayed below the 0.02 KL stop. The policy
+and its Adam state differed.
+
+| Device | Policy steps | Final KL direct / cache | Last teacher distance | Direct / cache output digest prefixes |
+| --- | ---: | ---: | ---: | --- |
+| CPU | 344 | 0.009279 / 0.009161 | 0.009625 / 0.009402 | `94e50750bd1e8564` / `29201accba29981f` |
+| CUDA | 352 | 0.009825 / 0.010084 | 0.009870 / 0.012489 | `dfcf2b19fd734ecc` / `1f911884daa0588e` |
+
+Restored both updated policies and [flew them independently](../work/ppo/performance_teacher_flights.py).
+Used seeds 100040–100042 for the next iteration and 141700–141702
+for held-out confirmation. Kept the same 156 neural, 112 Coded and
+32 Original opponents and 75 fights per strength cell. Identical
+Gumbel draws on the same pre-decision inputs located the first
+different action. Verified the predicted choice against the other
+rollout. **All 300 fights differed on each of the four panels.**
+These are stochastic training fights with replacements. No results
+entered the league or pilot selection.
+
+| Device and panel | Median first tick | Samples direct / cache | Dealt | Taken | Kills | Deaths | Planet hits | Net harm change per fight |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU next | 73.5 | 352,189 / 352,376 | 690.8 / 672.7 | 260.3 / 257.2 | 769 / 752 | 227 / 221 | 27 / 27 | −0.050 |
+| CPU held out | 74 | 353,644 / 352,606 | 665.0 / 657.9 | 219.8 / 246.8 | 746 / 744 | 186 / 213 | 24 / 37 | −0.114 |
+| CUDA next | 45 | 352,342 / 353,041 | 694.5 / 718.9 | 254.1 / 236.3 | 768 / 795 | 222 / 200 | 21 / 22 | +0.141 |
+| CUDA held out | 51 | 352,583 / 352,990 | 680.7 / 662.0 | 251.4 / 238.1 | 766 / 745 | 216 / 202 | 31 / 37 | −0.018 |
+
+On the first CPU job at tick 124, input `2dfa710364944c88`, action
+5 led 3 by 0.03835 after adding the draw. The cached pilot chose
+3 by 0.04823. On CUDA job zero, tick 15, input `ce8c7a1b2d7b3843`,
+4 led 5 by 0.25111 and the cached pilot chose 5 by 0.07268. Median
+direct margins on those panels were 0.0817 and 0.1006. By this point
+hundreds of policy steps had amplified the initial rounding. Some
+actions differed on tick zero. The largest aggregate action-frequency
+changes were 0.46, 0.52, 0.66 and 0.40 percentage points respectively.
+The net harm numbers use dealt minus taken with no quiet cost.
+
+| Total net harm change | Neural | Coded | Original | SS | SW | WS | WW |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPU next | +0.41 | −21.75 | +6.29 | −9.19 | −6.51 | +5.63 | −4.99 |
+| CPU held out | −11.92 | −21.04 | −1.15 | −3.72 | +8.38 | −21.93 | −16.83 |
+| CUDA next | +17.80 | +24.65 | −0.22 | +0.88 | +5.08 | +12.01 | +24.26 |
+| CUDA held out | −13.99 | +6.63 | +2.02 | +11.45 | +0.37 | +0.34 | −17.50 |
+
+### Checking the Coded result
+
+The default CPU pair did worse against Coded in both panels. Tested
+[three further minibatch orders](../work/ppo/performance_teacher_orders.py)
+to distinguish the particular trained pair from a consistent effect.
+Reloaded the original CPU state separately per arm and verified every
+training fight digest, initial tensor and optimizer hash. The paired
+permutation streams finished identically. The critic, its Adam state
+and teacher matched. No update hit the KL stop. Each row below uses
+the same 112 Coded fights per panel. Positive means the cached pilot
+dealt more net harm per fight. The last column gives each strength
+cell equal weight across the 224 fights.
+
+| Permutation seed | Next | Held out | Combined | Equal cells |
+| --- | ---: | ---: | ---: | ---: |
+| Production stream | −0.1942 | −0.1878 | −0.1910 | −0.2113 |
+| 1308704591 | +0.1020 | −0.0839 | +0.0090 | +0.0214 |
+| 1697410188 | +0.1164 | −0.0834 | +0.0165 | +0.0201 |
+| 2084003277 | −0.0232 | −0.0859 | −0.0546 | −0.0123 |
+
+All four held-out changes stayed negative after equal cell weighting
+(−0.2307, −0.0639, −0.0767 and −0.0311). The panels share one
+starting checkpoint, training sample set and evaluation draw. These
+are correlated measurements. They cannot establish long-run bias.
+
+Finally flew the production-stream policies against Coded on all 25
+hulls and all four strength cells at each held-out seed. The original
+112 pairs repeated exactly. The additional 188 averaged **+0.0371**,
+giving **−0.0469** across all 300. The three seed totals were +4.14,
++15.35 and −33.55. The first action difference appeared in 299 fights,
+with a median tick of 88. Dealt / taken was 835.65 / 468.67 direct
+and 817.80 / 464.87 cached. This shows sensitivity to the matchup
+sample. It also keeps the four negative held-out results in context.
+
+**Decision.** CPU speed is confirmed on this host. The quality
+effect is inconclusive. The output differences have a specific
+rounding mechanism, and the evidence does not establish a systematic
+teacher error. The persistent held-out drop for this checkpoint is
+a reason for caution under D20. Keep both production learners as they
+are. A future adoption decision would benefit from independent
+starting copies and multi-update histories across ships. Changing
+the flight seeds for one learned pair cannot answer that question.
+No training settings, game identity, dependencies or user pilots
+changed. No fleet run, packaging or promotion.
+
+### Reproduce the reassessment
+
+Use fresh output names on repeat. Keep the phase 20 device-specific
+input and reference directories. Every arm ran in a private tree.
+Manifests for `p22r-cpu` and `p22r-cuda` begin `07b5c024ce716b15`
+and `947dd4239046d7e3`. Frozen comparison signatures begin
+`c10fe2719854e49f` and `32fae4d7c95f46e4`. Generated cache source
+begins `8ba4327616d980ea` on both. Next, held-out, order and Coded
+manifest prefixes are `2a060f7b8722b93a`, `6f0a6ff58d146bc4`,
+`c96bd99b5c48c6a0`, `6bfa1b8444b75adb`, `0fdcf5c4f347e60f` and
+`6cec614484a2cd08`. Later runner changes add held-out selection,
+checks and summaries. Recomputed summaries from the saved raw results.
+
+```powershell
+$b = 'work\measurements\ppo\performance'
+$py = '.\.venv\Scripts\python.exe'
+$cpu = '.\.venv-cpuai\Scripts\python.exe'
+& $cpu -B -m work.ppo.performance_teacher --run-id p22r-cpu --device cpu --workers 24 --pairs 5 --shadow --input "$b\p20-input-cpu" --reference "$b\p20-reference-cpu"
+& $cpu -B -m work.ppo.performance_teacher_flights --run-id p22r-cpu-next --workers 24 --input "$b\p22r-cpu"
+& $py -B -m work.ppo.performance_teacher --run-id p22r-cuda --device cuda --workers 24 --pairs 3 --shadow --input "$b\p20-input-cuda" --reference "$b\p20-reference-cuda"
+& $py -B -m work.ppo.performance_teacher_flights --run-id p22r-cuda-next --workers 24 --input "$b\p22r-cuda"
+& $cpu -B -m work.ppo.performance_teacher_flights --run-id p22r-cpu-held-next --workers 24 --input "$b\p22r-cpu" --held-out
+& $py -B -m work.ppo.performance_teacher_flights --run-id p22r-cuda-held-next --workers 24 --input "$b\p22r-cuda" --held-out
+& $cpu -B -m work.ppo.performance_teacher_orders --run-id p22r-orders --input "$b\p20-input-cpu" --comparison "$b\p22r-cpu" --panels "$b\p22r-cpu-next" "$b\p22r-cpu-held-next" --orders 3 --workers 24
+& $cpu -B -m work.ppo.performance_teacher_flights --run-id p22r-cpu-coded-next --workers 24 --input "$b\p22r-cpu" --held-out --coded
+```
+
+The targeted commands above were repeated with
+`test_training_performance_teacher` added to the normal selection.
+All 214 targeted tests passed on each installation and the 203
+applicable tests passed on each with the private cached method.
+The new tests cover probability and per-action limits, non-finite
+outputs, exact invariants, short batches, cache lifetime, independent
+unforced rollouts and strength-cell weighting. No changes in the
+217 protected file entries.

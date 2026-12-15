@@ -34,7 +34,7 @@ optimization does not require another chat to undo.
 | 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Measured, kept | [Original decisions and headless thrust](TRAINING_PERFORMANCE_ORIGINAL.md) |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Measured, rejected | [Worker scaling, cancellation and learner timings](TRAINING_PERFORMANCE_WORKERS.md) |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Measured, rejected | [Recording, transfer cost and Long memory](TRAINING_PERFORMANCE_RECORDING.md) |
-| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Worker inference, CPU and CUDA updates and teacher replay](TRAINING_PERFORMANCE_LEARNER.md) |
+| 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Learner and inference](TRAINING_PERFORMANCE_LEARNER.md), [D20 reassessment and follow-up fights](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse) |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Ready | Combined speed, replay and adoption report |
 | 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Planned | Documented build setup and static tests |
 | 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
@@ -1510,6 +1510,23 @@ No production changes, dependencies, version changes or rollback.
 - Passed 208 targeted tests on each installation, including five
   new probe tests. The other 203 also passed on each with the private
   cache. No skips, packaging or changes to the 217 protected files.
+
+### Phase 22 follow-up under D20
+
+2026-12-14 · Started at `14a803b0`. Keep the production learner.
+The [full experiment](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse)
+bounded the numerical difference and reproduced each mode exactly.
+The cache saved **5.97%** across five paired CPU iterations. CUDA
+showed no whole-iteration gain in three pairs. Both devices changed
+the next policy enough to alter sampled actions in all 300 next
+fights and all 300 held-out fights per device.
+
+CPU quality remains inconclusive. Across four minibatch orders, the
+cached pilot dealt less net harm on the same held-out Coded subset.
+The difference shrank on a balanced 300-fight Coded panel. Independent
+starting copies and longer histories would help resolve the risk.
+Passed 214 targeted and 203 private-cache tests per
+installation. No production or checkpoint changes.
 
 **Next** — Implement training performance phase 23. Freeze the phase 9
 observation reads and phase 19 headless effects fix with PPO version 4
