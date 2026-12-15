@@ -213,6 +213,28 @@ class ArenaFightTests(unittest.TestCase):
         self.assertEqual(simulation.player2.current_hp, math.ceil(SHIP_DEFINITIONS["Spathi"].start_hp / 4))
         self.assertEqual(set(simulation.training_episode_deaths), {2})
 
+    def test_headless_thrust_keeps_both_ships_and_marines_moving_without_markers(self):
+        from src.training.contracts import TrainingAction
+
+        simulation, _ = new_arena_battle(ArenaMatch("Orz", "Earthling", 51))
+        ships = (simulation.player1, simulation.player2)
+        for ship in ships:
+            self.assertFalse(ship.visual_effects_enabled)
+        # Launch one marine on the first tick and give it time to steer and accelerate.
+        for tick in range(24):
+            simulation.step(actions={
+                1: TrainingAction.from_mask(25 if tick == 0 else 1),
+                2: TrainingAction.from_mask(1),
+            })
+            self.assertEqual(simulation.world.thrust_markers, [])
+        marine, = ships[0].active_marines
+        for obj in (*ships, marine):
+            self.assertNotEqual(obj.velocity, [0.0, 0.0])
+        ships[0].current_hp = 0
+        simulation.step(actions={})
+        self.assertIsNot(simulation.player1, ships[0])
+        self.assertFalse(simulation.player1.visual_effects_enabled)
+
     def test_shared_observation_context_changes_nothing(self):
         from src.training.observation import build_observation_context, encode_observation
 

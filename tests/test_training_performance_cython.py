@@ -80,6 +80,22 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(config.hashes[name], digest(config.paths[name]))
         self.assertEqual(config.paths, {**cython.SOURCES, name: self.build / "observation.py"})
 
+    def test_arena_snapshots_are_private_and_checked_before_import(self):
+        source = self.root / "arena.py"
+        source.write_bytes(b"original")
+        with patch.object(compare, "OUTPUT", self.build), self.assertRaisesRegex(ValueError, "private"):
+            compare.arena_config(self.build, source)
+        with patch.object(compare, "OUTPUT", self.root):
+            config = pickle.loads(pickle.dumps(compare.arena_config(self.build, source)))
+        source.write_bytes(b"changed")
+        path = self.build / "arena.py"
+        self.assertEqual(config.paths, {"src.training.baseline.arena": path})
+        self.assertEqual(path.read_bytes(), b"original")
+        self.assertEqual(config.hashes[compare.ARENA], digest(path))
+        path.write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "before import"):
+            config(self.root)
+
     def test_same_bytes_at_wrong_origin_and_changed_bytes_are_both_rejected(self):
         path = self.root / "module.py"
         other = self.root / "other.py"

@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 19](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot).
+**Next chat** — Implement [training performance phase 20](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -31,8 +31,8 @@ optimization does not require another chat to undo.
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Measured, rejected | [Swept contacts, impact and fight comparisons](TRAINING_PERFORMANCE_SWEEPS.md) |
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Inconclusive | [World lifetime, allocations and batch timings](TRAINING_PERFORMANCE_WORLD.md) |
 | 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Measured, rejected | [Predictions, decisions, copy generation and full batches](TRAINING_PERFORMANCE_THREATS.md) |
-| 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Ready | Original and residual simulation costs |
-| 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Planned | Worker scaling and cancellation |
+| 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Measured, kept | [Original decisions and headless thrust](TRAINING_PERFORMANCE_ORIGINAL.md) |
+| 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Ready | Worker scaling and cancellation |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Planned | Transfer cost and memory bounds |
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Planned | Learner and inference results |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Planned | Combined speed, replay and adoption report |
@@ -1345,4 +1345,49 @@ separate. Start a fresh control from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p19-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 19 — Test Original and a remaining simulation hotspot
+
+2026-12-14 · Started clean at `8e335fc7`. Adopted the existing
+visual effects setter in `src/training/baseline/arena.py`. See the
+[Original and arena report](TRAINING_PERFORMANCE_ORIGINAL.md) for
+profiles, commands, manifests, timing intervals and rollback.
+
+- Original used 0.53% of the previous serial profile, with less than
+  0.1% in geometry. Chose the largest remaining game function,
+  `build_observation_context`, and traced the cost to decorative
+  objects. The arena disabled effects on the simulation but left
+  both initial ships and their Orz marines generating thrust markers.
+  Using the setter eliminates those markers at the source. No change
+  to normal play, pilot tactics, physics, arithmetic or sampling.
+- The new fixed comparison matched all 6,000 gameplay ticks, 3,600
+  Original decisions and their private random states. It removed
+  183,279 marker appearances. Three Quick pairs saved 15.14%.
+  All five 24-worker Mixed Yehat pairs improved, saving a median
+  **5.31%** (95% interval 2.25–7.94%), or 2.177 s per 300 fights.
+  Original and neural worker time fell 5.56% and 5.22% respectively.
+  All 3,192 timed fight records and the trained-copy flights matched.
+- The final game key is `158103aebe401671`. Keep PPO version 4 and
+  its checks against stale training data. The full trace includes
+  cosmetic objects, so its digest changed. After accounting for
+  those markers and their reference numbers, all 236 records matched
+  phase 18, including pause and retry. The 12-job serial profile
+  retained its gameplay digest `f2a2c0084505dd84`.
+- Passed 503 targeted tests per private arm, 504 on each installation
+  with the final code and 2,138 in full primary source discovery.
+  No skips, packaging or changes to the 217 protected files.
+  No new dependency or spec requirement. Restore the arena at
+  `8e335fc7` to roll back and recheck the resulting game key.
+
+**Next** — Implement training performance phase 20. Start with the
+new Python control and `p19-serial`. Detect topology again before
+comparing one, physical, intermediate and logical worker counts.
+This host reported 16 physical cores and 24 logical processors.
+Measure actual thread use, cancellation and the learner separately
+on CPU and CUDA. Use fresh private Learn inputs with the new game
+key. Earlier training checkpoints predate the change.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p20-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

@@ -52,8 +52,10 @@ def rng_state(rng):
 
 
 @contextmanager
-def trace_frames(limit=TRACE_FRAMES):
-    """Record initial state, then decisions and their resulting ticks. Never observe twice."""
+def trace_frames(limit=TRACE_FRAMES, *, marker_counts=None):
+    """Record full state by default. For effects comparisons count thrust markers separately."""
+    from src.Objects.object import ThrustMarker
+
     refs = Occurrences()
     rows, contacts = [], []
     raw, controls = {}, {}
@@ -100,10 +102,15 @@ def trace_frames(limit=TRACE_FRAMES):
                 for side, pilot in controllers.items():
                     stream = pilot.random if isinstance(pilot, original.OriginalController) else pilot.rng
                     rng[str(side)] = rng_state(stream)
+                objects = sim.world
+                if marker_counts is not None:
+                    # Omit only decorative markers, before numbering gameplay objects.
+                    objects = [obj for obj in sim.world if type(obj) is not ThrustMarker]
+                    marker_counts.append(len(sim.world) - len(objects))
                 rows.append(dict(
                     frame=sim.frame_id, raw=raw.copy(),
                     visible_progress={k: v[observation.VISIBLE_PROGRESS_INDEX:] for k, v in raw.items()},
-                    controls=controls.copy(), state=[refs.state(obj) for obj in sim.world],
+                    controls=controls.copy(), state=[refs.state(obj) for obj in objects],
                     contacts=contacts.copy(), ledger=[refs.event(e) for e in events[last_event:]], rng=rng,
                 ))
                 seen_contact |= bool(contacts)

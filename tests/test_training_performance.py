@@ -19,6 +19,7 @@ from src.training.baseline import arena
 from src.training.ppo import league, rollout
 from work.ppo import performance_inputs as inputs
 from work.ppo import performance_learning as learning
+from work.ppo import performance_original as original
 from work.ppo import performance_records as records
 from work.ppo import performance_replay as replay
 from work.ppo import performance_verify as verify
@@ -295,6 +296,55 @@ class PerformanceTests(unittest.TestCase):
         row = refs.event(event)
         self.assertEqual(row["metadata"]["affected_objects"], [refs.ref(a), row["actor"]])
         self.assertNotIn(str(id(a)), json.dumps(row))
+
+    def test_marker_comparison_preserves_real_objects_and_the_default_trace(self):
+        from src.Objects.object import ThrustMarker
+
+        job = rollout.RolloutJob(arena.ArenaMatch("Yehat", "Orz", 131700), "pilot", rollout.ORIGINAL, frames=3)
+        step = rollout.RecordingPilot.on_step
+
+        def with_marker(pilot, sim):
+            if sim.frame_id == 0:
+                sim.set_visual_effects_enabled(False)
+                if inject:
+                    sim.world.add(ThrustMarker(5, 6))
+            step(pilot, sim)
+
+        counts = []
+        with (patch.object(rollout, "load_pilot", return_value=inputs.fixture_pilot("Yehat")),
+              patch.object(rollout.RecordingPilot, "on_step", with_marker)):
+            inject = False
+            with replay.trace_frames() as clean:
+                rollout.rollout(job)
+            inject = True
+            with replay.trace_frames() as full:
+                rollout.rollout(job)
+            with replay.trace_frames(marker_counts=counts) as gameplay:
+                rollout.rollout(job)
+        self.assertEqual(counts, [1] * 4)
+        self.assertEqual(full[0]["state"][-1]["ref"][1], "ThrustMarker")
+        self.assertIsNone(replay.first_difference([dict(trace=clean)], [dict(trace=gameplay)]))
+
+    def test_original_replay_checks_side_memory_and_rng_across_resets(self):
+        from src.training.original import OriginalController
+
+        pilot = OriginalController.for_player("Pkunk", 51, 2)
+        sim, _ = arena.new_arena_battle(arena.ArenaMatch("Yehat", "Pkunk", 51))
+        sim.player2.current_energy = 1
+        sim.player2.action2_timer = 10
+        values = pilot.observe(sim.player2, sim.player1, frame_id=0, game_objects=sim.world)
+        events = []
+        for observation in (values, None, values):
+            action = pilot.reset() if observation is None else pilot.decide(observation)
+            events.append((observation, original.decision_state(pilot, action)))
+        self.assertEqual(events[0][1][1], events[1][1][1])
+        self.assertNotEqual(events[0][1][1], events[2][1][1])
+        original.replay("Pkunk", 51, events)
+        for field in (0, 1, 2):
+            state = list(events[-1][1])
+            state[field] = "changed"
+            with self.assertRaisesRegex(RuntimeError, "event 2"):
+                original.replay("Pkunk", 51, [*events[:2], (values, tuple(state))])
 
     def test_all_verification_pools_receive_the_selected_imports(self):
         config = object()

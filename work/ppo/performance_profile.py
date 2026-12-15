@@ -67,12 +67,13 @@ def category(path, name):
 def exclusive(stats):
     """Assign every self time once. Never sum inclusive times across the call graph."""
     from src.training import observation
+    from src.training.baseline import arena
 
     prefix = ROOT.as_posix() + "/"
+    sources = {observation.__file__: "src/training/observation.py", arena.__file__: "src/training/baseline/arena.py"}
     rows = []
     for (filename, line, name), (_, calls, seconds, _, _) in stats.items():
-        path = ("src/training/observation.py" if filename == observation.__file__
-                else filename.replace("\\", "/").removeprefix(prefix))
+        path = sources.get(filename) or filename.replace("\\", "/").removeprefix(prefix)
         rows.append(dict(path=path, line=line, name=name, group=category(path, name),
                          calls=calls, seconds=seconds))
     return sorted(rows, key=lambda r: -r["seconds"])

@@ -507,7 +507,7 @@ def new_arena_battle(match: ArenaMatch, *, rebirth: bool = False):
         match, simulation.player1, simulation.player2
     )
     # Explosions and the like are visual only.
-    simulation.visual_effects_enabled = False
+    simulation.set_visual_effects_enabled(False)
     if rebirth:
         simulation.enable_training_rebirth()
     return simulation, ledger
