@@ -126,6 +126,7 @@ def manifest(run, args, fixtures, frozen, selection, ships):
                    "cython-masks": "float64 swept bounds, uint64 cell masks",
                    "cython-sweeps": "float64 swept overlap samples",
                    "cython-world": "typed world bookkeeping, Python arithmetic",
+                   "cython-threats": "float64 Coded threat paths and first contact",
                    "cython-slots": "float64 observation slots"}.get(args.backend, "Python")
                   + ", float32 policy, float16 samples",
         evaluations={ship: trainer.evaluation_fingerprint(ship) for ship in ships},

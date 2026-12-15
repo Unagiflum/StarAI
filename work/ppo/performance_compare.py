@@ -64,7 +64,7 @@ def check_copy(profile, pool, directory, frozen):
 
 
 def arm(root, args, name, configure):
-    args.backend = "python" if name in ("python", "reuse") or args.observation else "cython-" + name
+    args.backend = "python" if name in ("python", "reuse", "homing") or args.observation else "cython-" + name
     validate = partial(check_copy, args.profile) if args.panel == "quick" else None
     with patch.object(tempfile, "tempdir", str(root)):
         replay = runner.benchmark(root, args, configure=configure, validate=validate)
@@ -115,10 +115,14 @@ def collect(root, args):
 def compare(root, args):
     variants = ["python", *args.variants]
     label, private = runner.kernel_build(args)
-    if args.world_python:
+    if args.world_python or args.homing:
         from work.ppo import performance_native
 
-        configs = {"python": cython.Imports({}, {}), "reuse": performance_native.world_python()}
+        configs = {"python": cython.Imports({}, {})}
+        if args.world_python:
+            configs["reuse"] = performance_native.world_python()
+        else:
+            configs["homing"] = performance_native.threats_python()
     elif args.observation:
         configs = {name: observation_config(root / f"source-{name}", path)
                    for name, path in zip(variants, args.observation, strict=True)}
@@ -126,14 +130,17 @@ def compare(root, args):
         from work.ppo import performance_native
 
         kernel = performance_native.KERNELS[label]
-        configs = {name: (performance_native.world_python() if name == "reuse"
-                          else performance_native.imports(private, name == kernel.label, kernel))
-                   for name in variants}
+        configs = {"python": performance_native.imports(private, False, kernel),
+                   label: performance_native.imports(private, True, kernel)}
+        if "reuse" in variants:
+            configs["reuse"] = performance_native.world_python()
+        if "homing" in variants:
+            configs["homing"] = performance_native.threats_python()
     else:
         configs = {name: cython.imports(args.build, name) for name in variants}
     configs["python"](root)
     manifest = records.base_manifest(root)
-    manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, workers=args.workers,
+    manifest.update(variants=variants, pairs=args.pairs, panel=args.panel, ship=args.ship, workers=args.workers,
                     fixtures=str(args.fixtures), profile=str(args.profile),
                     module_hashes={k: v.hashes for k, v in configs.items()})
     build = args.build or private
@@ -175,7 +182,8 @@ def main():
     mode.add_argument("--observation", type=Path, nargs=2, metavar=("CONTROL", "CANDIDATE"))
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--profile", type=Path, help="Phase 7 serial run with the trained copy for Quick")
-    parser.add_argument("--panel", choices=("quick", "mixed"), required=True)
+    parser.add_argument("--panel", choices=("quick", "mixed", "empty"), required=True)
+    parser.add_argument("--ship", choices=("Yehat", "Orz", "Slylandro"), help="Mixed batch, defaults to Yehat")
     parser.add_argument("--pairs", type=int, default=3)
     parser.add_argument("--workers", type=int)
     variants = [name for name in cython.VARIANTS if name != "python"]
@@ -189,10 +197,17 @@ def main():
         args.variants = ["reuse"]
     elif args.world:
         args.variants = ["reuse", "world"]
+    elif args.homing:
+        args.variants = ["homing"]
+    elif args.threats:
+        args.variants = ["homing", "threats"]
     elif not args.build:
         args.variants = ["candidate" if args.observation else runner.kernel_build(args)[0]]
     quick = args.panel == "quick"
-    args.ship = None if quick else "Yehat"
+    if args.ship and args.panel != "mixed":
+        parser.error("--ship selects a batch within Mixed only")
+    if not quick and not args.ship:
+        args.ship = "Yehat"
     if args.workers is None:
         args.workers = 1 if quick else os.cpu_count() or 1
     if args.workers < 1 or args.pairs < 1 or len(set(args.variants)) != len(args.variants):

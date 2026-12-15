@@ -63,7 +63,8 @@ MASKS = Kernel("masks", "src.Battle.collisions", bindings=("_PhysicalCellMasks",
 SWEEPS = Kernel("sweeps", "src.Battle.collision_geometry", bindings=("swept_overlap_positions",))
 WORLD = Kernel("world", "src.Battle.world", headers=("world_methods.py",),
                bindings=("frame_snapshot", "update_objects", "remove_dead_collision_objects"))
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS, WORLD)}
+THREATS = Kernel("threats", "src.training.baseline.threats", bindings=("threat_path", "first_contact"))
+KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS, WORLD, THREATS)}
 
 
 def toolchain(kernel):
@@ -106,6 +107,9 @@ def dependencies(kernel):
     if kernel == WORLD:
         deps.update(roles=digest(cython.ROOT / "src/collision_capabilities.py"),
                     ledger=digest(cython.ROOT / "src/training/event_ledger.py"))
+    if kernel == THREATS:
+        for module in ("flight", "observation_view", "ship_specs"):
+            deps[module] = digest(kernel.reference_path.with_name(module + ".py"))
     return deps
 
 
@@ -188,6 +192,12 @@ class NativeImports(cython.Imports):
 def world_python():
     """Load the very same methods as Python without requiring a compiler."""
     paths = {WORLD.reference: WORLD.reference_path, WORLD.name: NATIVE / "world_methods.py"}
+    return NativeImports(paths, {name: digest(path) for name, path in paths.items()})
+
+
+def threats_python():
+    """Specialize constant-speed homing without adding a runtime dependency."""
+    paths = {THREATS.reference: THREATS.reference_path, THREATS.name: NATIVE / "homing.py"}
     return NativeImports(paths, {name: digest(path) for name, path in paths.items()})
 
 

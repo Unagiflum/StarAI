@@ -1,5 +1,6 @@
 """Stage 15 deployment pairing, cache isolation and decision fixtures."""
 
+from contextlib import closing
 from dataclasses import replace
 import sqlite3
 from types import SimpleNamespace
@@ -70,7 +71,7 @@ class PanelTests(unittest.TestCase):
         for field in identity:
             changed = dict(identity, **{field: "changed"})
             self.assertNotEqual(key, fleet_defense.cache_key(match, changed))
-        with sqlite3.connect(":memory:") as db, patch.object(fleet_defense, "ProcessPoolExecutor") as pool:
+        with closing(sqlite3.connect(":memory:")) as db, patch.object(fleet_defense, "ProcessPoolExecutor") as pool:
             jobs = {key: match}
             worker = pool.return_value.__enter__.return_value
             worker.map.return_value = [(result, {"A1": 1})]

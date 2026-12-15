@@ -166,6 +166,22 @@ class GeometryRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Stale world"):
                     native.imports(build, True, kernel)
 
+    def test_threat_build_binds_flight_observation_and_ship_parameters(self):
+        kernel = native.THREATS
+        build, info, binary = self.build_fixture(kernel)
+        config = pickle.loads(pickle.dumps(native.imports(build, True, kernel)))
+        self.assertEqual(config.paths[kernel.name], binary)
+        pure = pickle.loads(pickle.dumps(native.threats_python()))
+        self.assertEqual(pure.hashes[kernel.reference], config.hashes[kernel.reference])
+        self.assertEqual(pure.paths[kernel.name].name, "homing.py")
+        for module in ("flight", "observation_view", "ship_specs"):
+            with patch.dict(info["toolchain"], {module: "changed"}):
+                row = info["rebuilds"]["clean"]
+                row["key"] = native.cache_key(info["toolchain"], row["sources"])
+                write_json(build / "manifest.json", info)
+                with self.assertRaisesRegex(ValueError, "Stale threats"):
+                    native.imports(build, True, kernel)
+
     def test_sweep_build_requires_matching_exact_and_wrapped_geometry(self):
         kernel = native.SWEEPS
         build, info, binary = self.build_fixture(kernel)

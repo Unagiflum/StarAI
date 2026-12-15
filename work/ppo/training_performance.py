@@ -19,13 +19,14 @@ from work.ppo.probe_environment import new_run
 
 
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
-FLIGHT_KERNELS = ("geometry", "slots", "masks", "sweeps", "world")
+FLIGHT_KERNELS = ("geometry", "slots", "masks", "sweeps", "world", "threats")
 
 
 def kernel_options(group):
     for label in FLIGHT_KERNELS:
         group.add_argument("--" + label, type=Path, help=f"Private {label} build from performance_native")
     group.add_argument("--world-python", action="store_true", help="Private Python world methods")
+    group.add_argument("--homing", action="store_true", help="Private Python constant-speed homing loop")
 
 
 def kernel_build(args):
@@ -199,6 +200,10 @@ def benchmark(run, args, *, configure=None, validate=None):
         from work.ppo.performance_native import world_python
 
         configure = world_python()
+    if configure is None and getattr(args, "homing", False):
+        from work.ppo.performance_native import threats_python
+
+        configure = threats_python()
     if configure is not None:
         configure(run)
     elif args.backend in ("auto", "native"):
@@ -288,8 +293,8 @@ def main():
                         help="Default python, or forced native when a private build is given alone")
     kernel_options(parser.add_mutually_exclusive_group())
     args = parser.parse_args()
-    if args.world_python and args.backend not in (None, "python"):
-        parser.error("--world-python requires the Python backend")
+    if (args.world_python or args.homing) and args.backend not in (None, "python"):
+        parser.error("The private Python experiments require the Python backend")
     if args.workers < 1 or args.repeats < 1:
         parser.error("Use positive workers and repeats")
     if args.resume and not args.verify:

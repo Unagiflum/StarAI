@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 18](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions).
+**Next chat** — Implement [training performance phase 19](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -30,8 +30,8 @@ optimization does not require another chat to undo.
 | 15 | [Optimize collision candidate selection](TRAINING_PERFORMANCE_SPEC.md#phase-15-optimize-collision-candidate-selection) | Measured, rejected | [Typed masks, ordered contacts and full batch costs](TRAINING_PERFORMANCE_MASKS.md) |
 | 16 | [Optimize exact collision geometry](TRAINING_PERFORMANCE_SPEC.md#phase-16-optimize-exact-collision-geometry) | Measured, rejected | [Swept contacts, impact and fight comparisons](TRAINING_PERFORMANCE_SWEEPS.md) |
 | 17 | [Reduce world bookkeeping](TRAINING_PERFORMANCE_SPEC.md#phase-17-reduce-world-bookkeeping) | Inconclusive | [World lifetime, allocations and batch timings](TRAINING_PERFORMANCE_WORLD.md) |
-| 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Ready | Coded prediction and copy costs |
-| 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Planned | Original and residual simulation costs |
+| 18 | [Optimize Coded predictions](TRAINING_PERFORMANCE_SPEC.md#phase-18-optimize-coded-predictions) | Measured, rejected | [Predictions, decisions, copy generation and full batches](TRAINING_PERFORMANCE_THREATS.md) |
+| 19 | [Test Original and a remaining simulation hotspot](TRAINING_PERFORMANCE_SPEC.md#phase-19-test-original-and-a-remaining-simulation-hotspot) | Ready | Original and residual simulation costs |
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Planned | Worker scaling and cancellation |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Planned | Transfer cost and memory bounds |
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Planned | Learner and inference results |
@@ -1302,4 +1302,47 @@ straight paths. Start a fresh control from the repository root.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p18-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
+```
+
+## Phase 18 — Optimize Coded predictions
+
+2026-12-14 · Started clean at `6188e8bd`. Kept the Python predictor,
+PPO version 4 and game key `549571831a086b11`. The [prediction
+report](TRAINING_PERFORMANCE_THREATS.md) has timings, confidence
+intervals, commands, manifests and the adoption decision.
+
+- Tested a private Python constant-speed homing loop and a typed
+  float64 rollout and swept contact test. The new fixed runner
+  replays both pilots' observations, resets and proposed moves.
+  All 97,506 predictions, 27,578 move outcomes, 9,067 actions and
+  4,588 copy labels matched in four full fights with KzerZa, Orz,
+  Chenjesu and Androsynth.
+- Specialized Python saved 4.54% on those Coded decisions and 3.57%
+  on copy generation. Typed saved 36.64% and 22.35%. The earlier
+  profile attributed nearly all prediction calls to one Orz mirror
+  fight. Extended the comparison runner to cover Empty and select
+  the Mixed trainee. Five Mixed Orz pairs saved **5.37%** typed
+  (95% interval 2.77–10.81%). Mixed Yehat saved 0.76% and Empty
+  Yehat saved 0.94%. The three common blocks across the three
+  batches saved 1.47% in Python and 2.63% typed. Neither met the
+  planning guide across those workloads.
+- All ordered Quick, trained-copy, Mixed, Empty and 236 verification
+  records matched, including pause and retry. Passed 699 targeted
+  tests on each pinned installation and 701 with each candidate.
+  Closed the deployment test's in-memory database and reran its
+  ten tests in all four configurations without warnings. No skips.
+  All 217 protected files retained names, sizes and modification
+  times. No production changes, packaging or rollback needed.
+
+**Next** — Implement training performance phase 19. Use the Python
+control. In `p15-serial/functions.json`, Original accounted for
+0.237 of 45.083 exclusive seconds (0.53%). Profile Original on its
+own and compare its raw decisions and random streams. If its share
+remains negligible, look at `build_observation_context` (1.944 s
+exclusive) and `_cached_geometry_value` (1.228 s) when choosing one
+remaining simulation cost. Keep Original and neural opponent results
+separate. Start a fresh control from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend python --workers 1 --repeats 2 --run-id p19-python-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```

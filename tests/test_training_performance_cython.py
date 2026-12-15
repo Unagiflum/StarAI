@@ -43,6 +43,18 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(config.find_spec(name, None).origin, str(path))
             self.assertIsNone(config.find_spec("src.const", None))
 
+    def test_prediction_comparisons_select_the_intended_trainee_and_both_candidates(self):
+        for panel, extra, ship in (("mixed", ["--ship", "Orz"], "Orz"), ("mixed", [], "Yehat"),
+                                   ("empty", [], "Yehat")):
+            argv = ["compare", "--run-id", "test", "--panel", panel, "--fixtures", str(self.root),
+                    "--threats", str(self.build), *extra]
+            with (patch.object(sys, "argv", argv), patch.object(compare, "compare") as run,
+                  patch.object(compare, "new_run", return_value=self.root / (panel + ship))):
+                compare.main()
+            args = run.call_args.args[1]
+            self.assertEqual((args.panel, args.ship), (panel, ship))
+            self.assertEqual(args.variants, ["homing", "threats"])
+
     def test_rejects_wrong_build_directory_abi_and_source_before_import(self):
         with self.assertRaisesRegex(ValueError, "private"):
             cython.imports(self.root, "all")
