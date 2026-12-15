@@ -83,10 +83,6 @@ def unreleasable(metadata: Any) -> str | None:
         return "no check has chosen it yet"
     if training.get("harm") != HARM_VERSION:
         return "it was checked under an earlier harm; train it on to check it again"
-    from src.training.ppo.trainer import evaluation_fingerprint
-
-    if training["playable"].get("fingerprint") != evaluation_fingerprint(metadata.get("ship")):
-        return "its check is missing or from a different game or evaluation panel"
     difference, half_width = _margin(training["playable"])
     if difference is None or half_width is None:
         return "its check has no result"
@@ -200,31 +196,6 @@ class Release:
     coded: dict[str, str]
 
 
-def comparison_identity():
-    """The portable part of a release, independent of the selected pilot files."""
-    from src.training.ppo import identity
-
-    game = identity.loaded()
-    return dict(source_fingerprint=game.fingerprint, assets=game.assets, simulation=game.simulation)
-
-
-def identity_hook(work_dir: Path) -> str:
-    """Bind the source comparison to the AI executable during analysis.
-
-    Generate a literal in the build directory. A loose manifest copied from
-    a different build must never confer that build's check identity.
-    """
-    from src.training.ppo import identity
-
-    manifest = read_json(Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE)
-    expected = comparison_identity()
-    if any(manifest.get(k) != v for k, v in expected.items()) or identity.game_changed():
-        raise ReleaseError("Game changed since Default pilot selection. Repeat selection before packaging.")
-    hook = Path(work_dir) / "starai_identity.py"
-    hook.write_text(f"import sys\nsys._starai_release_identity = {identity.digest(expected)!r}\n", encoding="utf-8")
-    return str(hook)
-
-
 def release_pilots(
     user_dir: Path, release_dir: Path, *, log: Callable[[str], None] = print
 ) -> Release:
@@ -233,10 +204,7 @@ def release_pilots(
 
     from src.training.model_registry import model_paths
 
-    from src.training.ppo import identity
-
     user_dir, release_dir = Path(user_dir), Path(release_dir)
-    comparison = comparison_identity()
     staging = release_dir.with_name(release_dir.name + ".new")
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -260,13 +228,10 @@ def release_pilots(
             staging / MANIFEST_FILE,
             {
                 "created": time.time(),
-                **comparison,
                 "pilots": [asdict(pilot) for pilot in released],
                 "coded": coded,
             },
         )
-        if identity.game_changed():
-            raise ReleaseError("Game changed during Default pilot selection. Repeat selection.")
         _replace_folder(staging, release_dir)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)

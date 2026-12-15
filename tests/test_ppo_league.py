@@ -74,27 +74,28 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(index.read_text(), old)
         self.assertEqual(list(folder.iterdir()), [index])
 
-    def test_rejects_stale_pool_entries_and_sequence_even_for_another_ship(self):
+    def test_earlier_builds_pool_entries_keep_their_sequence_across_ships(self):
         pilot = random_pilot(width=8)
         entry = self.pool.add("Vux", pilot, kind=league.MAIN, iteration=1)
-        self.assertEqual(entry.game, identity.game_fingerprint())
         index = self.pool.ship_directory("Vux") / "index.json"
         sequence = self.pool.directory / "sequence.json"
-        original = index.read_bytes()
-        rows = json.loads(original)
-        for game in ("old", None):
-            rows[0]["game"] = game
-            index.write_text(json.dumps(rows))
-            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
-                self.pool.newest("Vux")
-            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
-                self.pool.add("Yehat", pilot, kind=league.MAIN, iteration=2)
-            self.assertFalse(self.pool.ship_directory("Yehat").exists())
-        index.write_bytes(original)
-        for value in (1, {"sequence": 1, "game": "old"}):
+        rows = json.loads(index.read_bytes())
+        self.assertNotIn("game", rows[0])
+        rows[0]["game"] = "old"
+        index.write_text(json.dumps(rows))
+        sequence.write_text(json.dumps({"sequence": 1, "game": "old"}))
+
+        self.assertEqual(self.pool.newest("Vux"), entry)
+        second = self.pool.add("Yehat", pilot, kind=league.MAIN, iteration=2)
+        self.assertEqual(second.sequence, 2)
+        self.assertEqual(json.loads(sequence.read_bytes()), {"sequence": 2})
+        self.pool.check_compatible()
+
+        for value in (1, {"sequence": 1}, {"sequence": False}, {}):
             sequence.write_text(json.dumps(value))
-            with self.assertRaisesRegex(RuntimeError, "Incompatible opponent pool"):
-                self.pool.check_compatible()
+            with self.assertRaisesRegex(RuntimeError, "opponent pool"):
+                self.pool.add("Orz", pilot, kind=league.MAIN, iteration=3)
+            self.assertFalse(self.pool.ship_directory("Orz").exists())
             self.assertEqual(json.loads(sequence.read_bytes()), value)
 
     def test_the_pool_keeps_the_newest_versions_and_a_few_spaced_out_older_ones(self):
@@ -497,37 +498,39 @@ class TrainerTestCase(unittest.TestCase):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class TrainerLeagueTests(TrainerTestCase):
-    def test_wrong_game_in_schedule_metadata_main_or_exploiter_blocks_resume(self):
+    def test_resume_ignores_build_on_schedule_metadata_main_and_exploiter(self):
         from src.training.ppo import pilot_files, trainer
 
         main = self.trained()
         plan = Schedule(ships=("Yehat",)).start_run({"Yehat": 12})
-        self.assertEqual(plan, Schedule.from_json(plan.to_json()))
-        self.assertEqual(plan.game, main.state["game"])
+        self.assertNotIn("game", plan.to_json())
+        self.assertEqual(plan, Schedule.from_json(dict(plan.to_json(), game="previous")))
         pilot_files.check_training_files(plan, self.repository.user_dir)
-        for game in (None, "other"):
-            stale = replace(plan, game=game)
-            with self.assertRaisesRegex(RuntimeError, "Incompatible paused"):
-                pilot_files.check_training_files(stale, self.repository.user_dir)
-            self.assertIsNone(stale.cleared().game)
         metadata = json.loads(main.metadata_path.read_bytes())
-        metadata["training"]["game"] = "stale"
+        metadata["training"]["game"] = "previous"
+        main.metadata_path.write_text(json.dumps(metadata))
+        exploiter = self.training(role=league.EXPLOITER)
+        for session in (exploiter, main):
+            saved = dict(session.state, game="previous", opponent_scores={"Vux:baseline": 0.75})
+            trainer._write_state(session.state_path, saved)
+
+        with mock.patch.object(identity, "loaded", side_effect=AssertionError("Unexpected source scan")):
+            pilot_files.check_training_files(plan, self.repository.user_dir)
+            trainer.check_resume(plan.ships, self.repository, self.pool, main.runtime)
+            for session in (exploiter, main):
+                before = session.state_path.read_bytes()
+                resumed = self.training(role=session.role)
+                self.assertEqual(resumed.state["opponent_scores"], {"Vux:baseline": 0.75})
+                self.assertEqual(resumed.state["seed_base"], session.state["seed_base"])
+                self.assertEqual(resumed.iteration, session.iteration)
+                self.assertEqual(session.state_path.read_bytes(), before)
+
+        with self.assertRaisesRegex(RuntimeError, "Incompatible paused"):
+            pilot_files.check_training_files(replace(plan, version=3), self.repository.user_dir)
+        metadata["training"]["state_version"] = 3
         main.metadata_path.write_text(json.dumps(metadata))
         with self.assertRaisesRegex(RuntimeError, "Incompatible PPO save"):
             pilot_files.check_training_files(plan, self.repository.user_dir)
-        exploiter = self.training(role=league.EXPLOITER)
-        for session in (exploiter, main):
-            with self.subTest(role=session.role):
-                bad = dict(session.state, game="other", opponent_scores={"Vux:baseline": 99.0})
-                trainer._write_state(session.state_path, bad)
-                before = session.state_path.read_bytes()
-                with self.assertRaisesRegex(RuntimeError, "Incompatible PPO game"):
-                    trainer.check_resume(plan.ships, self.repository, self.pool, main.runtime)
-                with self.assertRaisesRegex(RuntimeError, "Incompatible PPO game"):
-                    self.training(role=session.role, replace_existing=True)
-                self.assertEqual(session.state_path.read_bytes(), before)
-                trainer._write_state(session.state_path, session.state)
-        trainer.check_resume(plan.ships, self.repository, self.pool, main.runtime)
 
     def test_unsaved_exploiter_retries_and_next_exploiter_gets_new_streams(self):
         from src.training.ppo import trainer
@@ -940,7 +943,7 @@ class BaselineCheckStoreTests(unittest.TestCase):
             (self.store / "Yehat.json").write_text("not json", encoding="utf-8")
             self.assertEqual(self.check(FakeWorkers())[1], fights)
 
-    def test_dependency_precision_and_external_code_change_game_and_panel_keys(self):
+    def test_code_and_runtime_change_the_baseline_key_but_leave_the_fight_panel_alone(self):
         from src.training.ppo import trainer
 
         root = self.root / "game"
@@ -961,10 +964,16 @@ class BaselineCheckStoreTests(unittest.TestCase):
 
         control = check_keys(original)
         self.assertEqual(control, check_keys(identity.loaded.__wrapped__()))
+        (root / "menu.py").write_bytes(b"new label")
+        changed = check_keys(identity.loaded.__wrapped__())
+        self.assertNotEqual(control[0], changed[0])
+        self.assertEqual(control[1], changed[1])
+        (root / "menu.py").unlink()
         for owner, name in ((identity, "PRECISION"), (np, "__version__")):
             with mock.patch.object(owner, name, "changed"):
                 changed = check_keys(identity.loaded.__wrapped__())
-                self.assertTrue(all(a != b for a, b in zip(control, changed)))
+                self.assertNotEqual(control[0], changed[0])
+                self.assertEqual(control[1], changed[1])
         with mock.patch.object(identity, "_overrides", return_value={"private": private}):
             first = check_keys(identity.loaded.__wrapped__())
             self.assertNotEqual(control, first)
@@ -1009,11 +1018,7 @@ class BaselineCheckStoreTests(unittest.TestCase):
                 self.assertEqual(self.check(FakeWorkers(), ship="Vux")[1], fights)
                 self.assertFalse((self.store / "Vux.json").exists())
 
-            # A matching portable identity doesn't excuse changes to a live bundle.
-            with mock.patch.object(identity, "_game_files_stamp", return_value=("edited",)), \
-                    mock.patch.object(const, "DEFAULT_PILOTS_PATH", self.root / "release"), \
-                    mock.patch.object(trainer, "_bundled_source_fingerprint", return_value="loaded"), \
-                    mock.patch.object(trainer.sys, "frozen", True, create=True):
+            with mock.patch.object(identity, "_game_files_stamp", return_value=("edited",)):
                 self.assertTrue(trainer.game_changed())
                 self.assertEqual(self.check(FakeWorkers())[1], fights)
 
@@ -1084,7 +1089,7 @@ def check(iteration, nets, seeds=(1000, 1001), harm=None):
     from src.training.ppo.trainer import evaluation_fingerprint
 
     return {"iteration": iteration, "harm": HARM_VERSION if harm is None else harm,
-            "fingerprint": evaluation_fingerprint("Yehat", seeds),
+            "panel_key": evaluation_fingerprint("Yehat", seeds),
             "seeds": list(seeds), "nets": list(nets), "baseline_nets": [0.0] * len(nets),
             "outputs": list(nets), "baseline_outputs": [0.0] * len(nets),
             "dealt_difference": float(np.mean(nets)), "dealt_half_width": 0.1,
@@ -1133,7 +1138,7 @@ class PlayablePilotTests(TrainerTestCase):
             second = checks.evaluate_pilot(workers, "pilot.npz", seeds)
         self.assertTrue(any(job.pilot_path is None for job in workers.jobs))
         self.assertTrue(all(job.frame_limit == 2400 for job in workers.jobs))
-        self.assertNotEqual(first["fingerprint"], second["fingerprint"])
+        self.assertNotEqual(first["panel_key"], second["panel_key"])
         self.assertIsNone(trainer.playable_comparison(first, second))
 
     def test_matchups_are_absolute_scores_from_the_playable_pilots_fresh_starts(self):
@@ -1173,30 +1178,53 @@ class PlayablePilotTests(TrainerTestCase):
         # The schedule still reads the training's own progress.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, training.iteration)
 
-    def test_changed_or_unknown_game_rechecks_before_promotion(self):
+    def test_legacy_champion_keeps_its_margin_through_resume_save_and_release(self):
         from src.training.ppo import trainer
+        from src.training.release_pilots import release_pilots
 
         training = self.trained(iteration=9)
-        old = random_pilot(width=512, seed=8)
-        training.state["champion"] = None
-        self.assertFalse(training.consider_playable(dict(check(5, [2.0]), fingerprint="other"), old))
-        self.assertIsNone(training.state["champion"])
-        training.consider_playable(check(5, [2.0] * 200), old)
-        workers = FakeWorkers(net=0.25)
+        pilot = training.learner.pilot()
+        old = check(5, [0.25] * 200)
+        del old["panel_key"]
+        old["fingerprint"] = "old-game"
+        self.assertTrue(training.consider_playable(old, pilot))
+        champion = training.state["champion"]
+        champion.pop("panel_key", None)
         for fingerprint in ("old-game", None):
-            champion = training.state["champion"]
-            champion["fingerprint"] = fingerprint
-            fresh = check(10, [2.5] * 200)
-            self.assertIsNone(trainer.playable_comparison(champion, fresh))
-            self.assertFalse(training.consider_playable(fresh, old))
-            workers.jobs.clear()
-            training._recheck_playable(workers)
-            self.assertEqual(champion["fingerprint"], fresh["fingerprint"])
-            self.assertEqual(len(champion["nets"]), 200)
-            self.assertTrue(any(getattr(job, "pilot_path", None) for job in workers.jobs))
-            workers.jobs.clear()
-            training._recheck_playable(workers)
-            self.assertFalse(workers.jobs)
+            with self.subTest(fingerprint=fingerprint):
+                if fingerprint:
+                    champion["fingerprint"] = fingerprint
+                else:
+                    champion.pop("fingerprint")
+                trainer._write_state(training.state_path, dict(training.state, game="old-game"))
+                resumed = self.training()
+                workers = FakeWorkers()
+                resumed._recheck_playable(workers)
+                self.assertFalse(workers.jobs)
+                self.assertFalse(resumed.consider_playable(check(10, [0.15] * 200), pilot))
+                resumed._save(pilot, note="resumed")
+                self.assertEqual(read_progress("Yehat", self.repository.user_dir).playable_mean, 0.25)
+                release = release_pilots(self.repository.user_dir, self.repository.default_dir)
+                self.assertEqual(len(release.pilots), 1)
+                selected = release.pilots[0]
+                self.assertEqual((selected.ship, selected.playable_iteration), ("Yehat", 5))
+                self.assertEqual((selected.dealt_difference, selected.dealt_half_width), (0.25, 0.1))
+                self.assertTrue(resumed.consider_playable(check(10, [0.30] * 200), pilot))
+
+    def test_recheck_only_for_incompatible_panel_or_incomplete_rows(self):
+        training = self.trained(iteration=9)
+        pilot = training.learner.pilot()
+        self.assertFalse(training.consider_playable(check(5, [0.25] * 200, seeds=(1, 2)), pilot))
+        self.assertTrue(training.consider_playable(check(5, [0.25] * 200), pilot))
+        for change in (dict(panel_key="different"), dict(seeds=[7, 8]), dict(outputs=[]), dict(nets=[])):
+            with self.subTest(change=change):
+                training.state["champion"].update(change)
+                workers = FakeWorkers(net=0.25)
+                training._recheck_playable(workers)
+                self.assertTrue(any(getattr(job, "pilot_path", None) for job in workers.jobs))
+                workers.jobs.clear()
+                training._recheck_playable(workers)
+                self.assertFalse(workers.jobs)
 
     def test_a_turn_is_checked_once_at_its_end(self):
         # Checks used to come every 10 iterations, whatever the turn (2026-12-05).

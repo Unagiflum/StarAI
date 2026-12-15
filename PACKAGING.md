@@ -60,9 +60,9 @@ try {
 
 The main interpreter uses CUDA when available. To train on CPU only,
 use `.\.venv-cpuai\Scripts\python.exe` in the command above. Choose the
-interpreter before starting. To continue, use the same directory, source,
-device, Torch build and thread settings. Use fresh data for incompatible
-runs. Fight workers use NumPy on CPU in both installations. To disable
+interpreter before starting. To continue, use the same data directory,
+device, Torch build and thread settings. Editing the source or rebuilding
+does not require a new run. Fight workers use NumPy on CPU in both installations. To disable
 a private accelerator in the performance runner, omit its build argument
 and use `--backend python`. Normal source and packaged runs already use
 that path. See the [rollback instructions](spec/TRAINING_PERFORMANCE_INTEGRATION.md#setup-and-rollback)
@@ -70,8 +70,9 @@ for testing the earlier implementation.
 
 ## Build the Windows distributions
 
-Run the desired command from the repository root. Pause training and
-run the two AI builds one at a time. Each replaces `pilots\release`
+Run the desired command from the repository root. Pause training, exit
+the app you are rebuilding and run the two AI builds one at a time.
+Each replaces `pilots\release`
 using the User-Trained pilots in the active data directory. Check
 `STARAI_DATA_DIR` before building if you use a separate training directory.
 
@@ -91,13 +92,9 @@ after testing the same revision and interpreter.
 .\build.cmd -SkipTests
 ```
 
-The smoke test checks the requested flavor. For AI it imports the
-packaged Torch wheel and requires the packaged evaluation identity to
-match the source that selected the pilots. A mismatch stops publication
-even if there are zero Default pilots to load. Check the packaged assets,
-manifest and numerical libraries before rebuilding. Explorer's
-`desktop.ini` folder settings are excluded from both sides of the
-comparison. Other changes to game files still invalidate the check.
+The smoke test checks the requested flavor. The plain build must exclude
+Torch and NumPy. Each AI build must load the expected CPU or CUDA Torch
+wheel and every bundled Default pilot.
 
 ### Retry a failed ZIP step
 
@@ -128,39 +125,30 @@ PyTorch wheel before choosing Default pilots. The check uses the
 installed wheel's CUDA support and requires no GPU on the build machine.
 
 Under [PPO D12](spec/PPO_TRAINING_SPEC.md#d12-default-pilots-ship-with-the-game-the-player-picks-who-flies),
-the User-Trained pilot qualifies as Default only if its current check
-beat the baseline by more than the margin of error. Other ships fly
+the User-Trained pilot qualifies as Default if the game can load it
+and its recorded check under the current harm rules beat the baseline
+by more than the margin of error. Other ships fly
 the Coded pilot when Default is selected. The
 build prints the choice. The Git-ignored `pilots\release\manifest.json`
 records each Default pilot's iteration, check and SHA-256, and why each
 other ship flies Coded. The packaged smoke test loads every Default pilot.
 
-The two AI builds embed a digest of the source, assets and simulation
-settings recorded at selection. If they change before analysis, repeat
-selection on the same installation. A check made in a bundle counts
-toward release from source only when the embedded digest, manifest and
-running simulation agree. Missing proof keeps the check local to that
-executable. Training saves, opponent pools and baseline caches always
-use the local identity. See [PPO D20](spec/PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
+Both AI builds accept qualifying pilots trained from source or in
+either AI distribution, including earlier releases. Changes to the UI,
+gameplay, assets or build do not cancel a recorded score. After gameplay
+changes that score may no longer predict how well the pilot plays.
 
 ### Train for a later release
 
-Keep the training executable and its entire folder outside the `dist`
-tree that future builds replace. Start a fresh run with a new data
-directory. Reuse that path each time you resume and when you later run
-`.\buildcpu.cmd` or `.\buildgpu.cmd` to choose the Default pilots. These
-commands use the environment of the shell that launches them.
+Train normally in the app. The default data directory is
+`%LOCALAPPDATA%\StarAI`, outside `dist`. If you set `STARAI_DATA_DIR`,
+use the same path for training and both AI build commands.
 
-```powershell
-$env:STARAI_DATA_DIR = Join-Path $env:LOCALAPPDATA 'StarAI-PPO-20261214'
-& 'D:\path\to\StarAI_Train\StarAI_Train.exe'
-```
-
-Keep the same source bytes, assets and simulation environment through
-the release build. Pause training before building. A later executable
-can use the qualifying pilots for play even though the original training
-state can only resume on its matching build. Keep the original ZIP and
-data directory if you want to return to an earlier run.
+After a rebuild, reopen the same AI flavor and continue training in
+the app. Version 4 saves, paused schedules and opponent pools work
+across builds with compatible learner settings. A changed build may
+repeat the baseline fights to refresh its cache. This does not reset
+pilot progress. See [PPO D20](spec/PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
 
 ### Select pilots without building
 

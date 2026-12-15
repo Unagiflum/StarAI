@@ -107,13 +107,10 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
                 self.assertNotIn("numpy", excludes)
                 self.assertNotIn("torch", excludes)
 
-    def test_only_ai_specs_embed_the_verified_release_identity(self):
-        self.assertEqual(_literal_keyword_from_call(_spec_tree("StarAI.spec"), "Analysis", "runtime_hooks"), [])
-        for name in ("StarAI_CPUAI.spec", "StarAI_Train.spec"):
-            analysis = next(node for node in ast.walk(_spec_tree(name))
-                            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Analysis")
-            hooks = next(kw.value for kw in analysis.keywords if kw.arg == "runtime_hooks")
-            self.assertIn("identity_hook(Path(workpath))", [ast.unparse(hook) for hook in hooks.elts])
+    def test_builds_need_no_pilot_identity_hook(self):
+        for name in ("StarAI.spec", "StarAI_CPUAI.spec", "StarAI_Train.spec"):
+            with self.subTest(spec=name):
+                self.assertEqual(_literal_keyword_from_call(_spec_tree(name), "Analysis", "runtime_hooks"), [])
 
     def test_cpuai_spec_bundles_torch_but_excludes_companion_packages(self):
         excludes = _literal_keyword_from_call(

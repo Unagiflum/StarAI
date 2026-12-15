@@ -4,7 +4,7 @@
 reads from phase 9 and the headless effects setter from phase 19.
 The last accepted control (`326fe4f9`) and the selected version have
 identical `src/` trees. Phases 20–22 left no production changes.
-Keep PPO version 4 and game key `158103aebe401671`. No production
+This measurement used PPO version 4 and game key `158103aebe401671`. No production
 switch, binary, extra runtime or compiler won. The private experiments
 remain under `work/ppo/` for reproduction.
 
@@ -12,11 +12,11 @@ remain under `work/ppo/` for reproduction.
 
 | Route | Decision and evidence |
 | --- | --- |
-| [Pinned installations](TRAINING_PERFORMANCE_SETUP.md) and [replay](TRAINING_PERFORMANCE_PROGRESS.md#phase-6--make-learning-and-resume-repeatable) | Keep the two interpreters, seeded learner streams and game-bound states. Never transfer an active run between devices or games. |
+| [Pinned installations](TRAINING_PERFORMANCE_SETUP.md) and [replay](TRAINING_PERFORMANCE_PROGRESS.md#phase-6--make-learning-and-resume-repeatable) | Keep the two interpreters and seeded learner streams. Resume with the same learner settings and device. |
 | [Unmodified Cython](TRAINING_PERFORMANCE_CYTHON.md) | Reject. The combined build saved 1.84% on Mixed Yehat with an interval including a loss. |
 | [Python reads](TRAINING_PERFORMANCE_PYTHON.md) | Keep. Exact finite scalars and vectors, 1.58% median saving on ten Yehat pairs with no dependency cost. |
 | [Wrapped geometry](TRAINING_PERFORMANCE_GEOMETRY.md) | Reject. Even a one-ULP distance difference changed decisions near thresholds. |
-| [Identity](TRAINING_PERFORMANCE_PROGRESS.md#phase-11--select-one-backend-safely-and-identify-the-game) | Keep the process and worker identity checks. Release and continuation depend on this protection. |
+| [Identity](TRAINING_PERFORMANCE_PROGRESS.md#phase-11--select-one-backend-safely-and-identify-the-game) | Keep the checks for live workers and baseline caches. [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance) permits resume across builds. |
 | [Typed slots](TRAINING_PERFORMANCE_SLOTS.md), [NumPy and Numba](TRAINING_PERFORMANCE_ARRAYS.md) | Reject. Typed slots lost 0.354 s per batch. NumPy lost on dense groups and Numba added startup and memory costs. |
 | [Narrower arithmetic](TRAINING_PERFORMANCE_PRECISION.md) | Reject. Changed gravity and Original decisions. |
 | [Masks](TRAINING_PERFORMANCE_MASKS.md) and [sweeps](TRAINING_PERFORMANCE_SWEEPS.md) | Keep Python. Mask saving of 2.39% missed the 5% toolchain guide. Sweeps lost 0.15%. |
@@ -248,13 +248,12 @@ are outside this comparison. Their break-even against E0 is unmeasured.
 ## Setup and rollback
 
 Use the [pinned setup](TRAINING_PERFORMANCE_SETUP.md#active-environments).
-No additional setup for either winning change. Set `STARAI_DATA_DIR`
-to a fresh directory before launching a new training run. Keep that
-directory and installation together for resume. To return to the
+No additional setup for either winning change. Keep the data directory
+and learner settings for resume across builds. To return to the
 previous accepted source use a separate checkout of `326fe4f9`. For
 the original deterministic control use `92864bba` with its own private
-data and version 3 inputs. Check the actual game fingerprint before
-reusing training data. Preserve the current installations and user
+data and version 3 inputs. Keep reproduction runs separate from user
+training. Preserve the current installations and user
 files. The environment rollback procedure is in the setup report.
 No fleet restart, release selection or application build was performed.
 

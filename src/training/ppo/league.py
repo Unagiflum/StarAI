@@ -34,7 +34,6 @@ from src.persistence import atomic_write_json
 from src.training.baseline import arena, deployment
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.pilot_network import PilotWeights
-from src.training.ppo import identity
 from src.training.ppo.rollout import BASELINE, ORIGINAL, Fight, Opponent
 
 
@@ -79,7 +78,6 @@ class PoolEntry:
     iteration: int
     created: float
     file: str
-    game: str
     # Kept beyond the newest versions (``KEPT_VERSIONS``).
     kept: bool = False
     # Globally ordered across hulls, even when two saves share a clock tick.
@@ -117,7 +115,7 @@ class OpponentPool:
         if not path.exists():
             return 1
         saved = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(saved, Mapping) or saved.get("game") != identity.game_fingerprint():
+        if not isinstance(saved, Mapping):
             raise RuntimeError(f"Incompatible opponent pool in {path}. Start with a fresh training directory.")
         value = saved.get("sequence")
         if type(value) is not int or value < 1:
@@ -131,11 +129,13 @@ class OpponentPool:
         if not path.exists():
             return []
         rows = json.loads(path.read_text(encoding="utf-8"))
-        game = identity.game_fingerprint()
         if not isinstance(rows, list) or any(
-            not isinstance(row, Mapping) or "sequence" not in row or row.get("game") != game for row in rows
+            not isinstance(row, Mapping) or "sequence" not in row for row in rows
         ):
             raise RuntimeError(f"Incompatible opponent pool in {path}. Start with a fresh training directory.")
+        # Earlier version 4 indexes also recorded the build that wrote each snapshot.
+        for row in rows:
+            row.pop("game", None)
         try:
             entries = [PoolEntry(**row) for row in rows]
         except TypeError as error:
@@ -164,7 +164,6 @@ class OpponentPool:
         the newest ``POOL_VERSIONS`` is kept if it is worth keeping
         (``KEPT_VERSIONS``), else deleted."""
 
-        identity.require_current()
         self.check_compatible()
         entries = self.entries(ship)
         sequence = self.next_sequence()
@@ -173,11 +172,10 @@ class OpponentPool:
         created = time.time()
         name = f"{ship}:{kind}:{iteration:04d}:{sequence}"
         file = f"{kind}_{iteration:04d}_{sequence}.npz"
-        game = identity.game_fingerprint()
-        atomic_write_json(self.directory / "sequence.json", {"game": game, "sequence": sequence})
+        atomic_write_json(self.directory / "sequence.json", {"sequence": sequence})
         pilot.save(directory / file)
         entry = PoolEntry(ship=ship, name=name, kind=kind, iteration=int(iteration), created=created,
-                          file=file, sequence=sequence, game=game)
+                          file=file, sequence=sequence)
         entries.append(entry)
         kept = [item for item in entries if item.kept]
         recent = [item for item in entries if not item.kept]

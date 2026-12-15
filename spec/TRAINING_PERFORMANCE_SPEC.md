@@ -592,18 +592,17 @@ mismatched children before accepting results. Keep optional imports lazy.
 For a rejected Cython route keep the comparison mechanism in the runner
 and implement only identity changes needed by adopted modes.
 
-Extend `trainer.game_fingerprint`, `evaluation_fingerprint`, the baseline
-store, `game_changed` and release manifest logic as needed. The existing
-hash of `src` misses extensions built elsewhere. Include simulation-
-affecting dependencies, numerical contract and effective code identity.
-Keep a local binary digest for integrity and a reproducible comparison
-identity for equivalent source and frozen implementations. Require proof
-of equivalence for portability. Recheck old or incompatible champions and
-isolate stale scores, schedules, pools and resume state. Detect changes
-while workers are alive.
+Use `trainer.game_fingerprint` and `game_changed` for baseline cache
+invalidation and consistency within a running group of fight workers.
+Include simulation dependencies, the numerical contract and the code
+actually loaded. Identify evaluation panels independently of the build.
+From 2026-12-14, source and executable changes must never disqualify
+pilots, hide their scores or block resuming saved training. This
+supersedes the original portability proof and prevents a UI edit from
+invalidating a fleet. See [PPO D7, D12 and D20](PPO_TRAINING_SPEC.md).
 
 **Finish** with source tests for missing/stale/wrong binaries, explicit
-fallback, mismatched children, invalidated checks, valid matching checks
+fallback, mismatched children, cache invalidation, cross-build resume
 and release eligibility using temporary fixtures only. Record cache keys
 and the exact commands to force each mode.
 
@@ -871,7 +870,8 @@ Run only on an explicit request for **packaging verification**, separately
 from routine phase work. Use the repository's scheduled procedure for
 plain, CPU AI and GPU training on Windows. Respect its release-pilot
 selection and output paths. Use isolated test data and protect existing
-release selections. Confirm bundled binary identity, missing-import
+release selections. Verify the binaries under test for the replay
+independently of pilot eligibility. Confirm missing-import
 handling, plain startup without AI dependencies, CPU/CUDA selection,
 Default pilot manifest and child processes. Exercise a short private
 training step, pause and resume in both AI packages and compare a fixed

@@ -339,15 +339,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   200 fights to an iteration's 300, so short turns cost more: about a third
   more time at 2 per turn. Iterations per Turn therefore starts at 5 (about
   13% more); at 10 it costs what the old 10-iteration checks did.
-- From 2026-12-12 a checked pilot and the playable champion carry an
-  evaluation fingerprint. Identical seeds can yield different fights
-  after a change to mechanics or coded opponents. Bind the score to the
-  source fingerprint used for baseline caching, harm version, ship,
-  ordered opponents, cells, seeds, decision mode, delay and frame cap.
-  Before comparing pilots, recheck a champion with a missing or changed
-  fingerprint, outdated harm, different seeds or incomplete rows. Keep
-  the incumbent if a pair cannot be compared. Its previous margin is
-  withheld when saving until it has a matching check again.
+- From 2026-12-14 source edits and rebuilds preserve the playable
+  champion and its score. The previous rule also discarded good scores
+  after unrelated UI changes. Ignore older game fingerprints, including
+  missing ones. For paired comparisons, identify the fight panel by
+  harm version, objective, ship, ordered opponents, cells, seeds, decision
+  mode, delay and frame cap. Recheck a champion with outdated harm,
+  a different panel or incomplete rows. Use the saved harm, seeds and
+  row counts for earlier version 4 champions without panel details.
+  Keep the incumbent if a pair cannot be compared.
 - The baseline's half of a check is kept (decided 2026-12-08). On the same
   seeds the baseline flies the same fights the same way, so its results are
   kept in `<models>/baseline_checks/<Ship>.json` under a fingerprint of the
@@ -874,15 +874,12 @@ Decided 2026-12-06.
   machine's User-Trained pilots. A ship's Default pilot is the pilot
   User-Trained flies (the one a check chose: `training.playable`) if that
   check clearly beat the baseline. The harm dealt difference less its
-  measured half-width must be positive under the current harm and evaluation
-  fingerprint, and the game can fly it. The release manifest records the
-  source fingerprint, assets and simulation contract. An AI build checks
-  those fields against its source and embeds their combined digest.
-  A bundled check qualifies in the matching source only if the manifest
-  matches the embedded digest and the running assets and simulation.
-  Otherwise the executable's own hash keeps its checks local.
-  The Windows AI builds check this proof in the packaged executable
-  before publishing the ZIP. Even a build without Default pilots must pass.
+  measured half-width must be positive under the current harm and the
+  game must be able to fly it. Accept qualifying results from source
+  and either AI build, including older results with a different or
+  absent fingerprint. No build or source identity is required. A
+  recorded margin describes the fights that were flown. Changes to
+  gameplay may affect future results without cancelling that margin.
   A ship that fails the release checks falls back
   to Coded for Default. Pilots aren't compared with each other or with earlier Default
   pilots, which may have trained under other conditions; every check is
@@ -1199,10 +1196,8 @@ are not acceptance criteria for that change. Leave user files intact.
 Require repeatable results within each adopted configuration, including
 after worker rescheduling and resume. Keep D18 agreement between play and
 training, the rules, information available to pilots, sampling, reward and
-evaluation design. Include the effective simulation implementation and
-numerical settings in D7 and D12 check identity before enabling variants.
-Never use scores from incompatible configurations to choose, promote
-or release pilots. See the
+evaluation design. Record the effective simulation implementation and
+numerical settings for controlled performance comparisons. See the
 [phase record](TRAINING_PERFORMANCE_PROGRESS.md) for what has landed.
 
 Phase 6 uses PPO state and schedule version 3. Copy initialization and
@@ -1213,12 +1208,15 @@ and cuBLAS workspace on CUDA. Older active schedules, learner states and
 timestamp-based pools lack this replay information. Refuse them before
 continuing training and leave the playable pilot loader unchanged.
 
-Phase 11 supersedes version 3 with state and schedule version 4. Version
-3 did not identify the simulation that generated the opponent scores.
-Bind the schedule, learner, metadata, pool sequence and every snapshot
-to the local game fingerprint. Reject earlier or incompatible active runs,
-states and pools before continuing. Keep historical pilots playable.
-The simulation identity includes Python, NumPy, pygame-ce, SDL, the
+Phase 11 supersedes version 3 with state and schedule version 4.
+From 2026-12-14, keep version 4 compatible across edits and rebuilds.
+Ignore old game identifiers on schedules, learners, metadata, pool
+sequences and snapshots. Continue to validate file formats, learner
+settings, seed data and opponent order before resuming. Keep historical
+pilots playable.
+
+For baseline caching and consistency within a live batch, the
+simulation identity includes Python, NumPy, pygame-ce, SDL, the
 worker math libraries and CPU features, thread settings, precision and
 any external implementation actually loaded. Ignore Python bytecode
 and Explorer's `desktop.ini` folder settings in file stamps and hashes.

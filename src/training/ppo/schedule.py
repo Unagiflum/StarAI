@@ -43,7 +43,6 @@ import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, file_lock, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import HARM_VERSION
-from src.training.ppo import identity
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
@@ -186,7 +185,6 @@ class Schedule:
     exploiter_iterations: int = 0
     # Retain an older paused run for display and Clear Schedule only.
     version: int = SCHEDULE_VERSION
-    game: str | None = None
 
     # ----- the run --------------------------------------------------------
 
@@ -259,7 +257,6 @@ class Schedule:
         return replace(
             self,
             version=SCHEDULE_VERSION,
-            game=identity.game_fingerprint(),
             starts={ship: max(0, int(iterations.get(ship, 0))) for ship in self.ships},
             finished=False, round=0, next_index=0, current=None,
             phases=0, phase=False, exploiter_index=0, exploiter_iteration=0,
@@ -536,7 +533,6 @@ class Schedule:
         return replace(
             settings,
             version=version,
-            game=data.get("game"),
             starts=per_ship("starts", int),
             finished=bool(data.get("finished", False)),
             round=max(0, number("round", int)),
@@ -682,14 +678,11 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     if gain is None and mean is not None and coded is not None:
         # Both means come from the same check. Subtract before rounding.
         gain = mean - coded
-    selected_mean = None
-    if latest.get("fingerprint") and playable.get("fingerprint") == latest["fingerprint"]:
-        selected_mean = _finite(playable.get("dealt_mean"))
-        # Before absolute scores were saved, a matching paired difference
-        # and coded mean still give the selected pilot's exact mean.
-        difference = _finite(playable.get("dealt_difference"))
-        if selected_mean is None and coded is not None and difference is not None:
-            selected_mean = coded + difference
+    selected_mean = _finite(playable.get("dealt_mean")) if training.get("harm") == HARM_VERSION else None
+    # Older saves recorded only the difference against the routine baseline.
+    difference = _finite(playable.get("dealt_difference"))
+    if selected_mean is None and coded is not None and difference is not None:
+        selected_mean = coded + difference
     absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"))
     # Older metadata has no absolute margins. Show known means without
     # bars until the trainer saves the intervals from its per-fight rows.

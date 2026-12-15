@@ -2,7 +2,8 @@
 
 **Complete** — See the [integrated results](TRAINING_PERFORMANCE_INTEGRATION.md)
 and the [Windows verification](#phase-25--scheduled-packaging-verification).
-Use the corrected AI build and a fresh data directory for a new run.
+The [follow-up on pilot eligibility](#keep-trained-pilots-across-builds)
+supersedes the build restrictions in the phase 11 and 25 records.
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -895,6 +896,10 @@ Keep Python. The private runner and tests retain the counterexamples.
 
 ## Phase 11 — Select one backend safely and identify the game
 
+The following describes the original phase 11 implementation. See
+[Keep trained pilots across builds](#keep-trained-pilots-across-builds)
+for the current resume and release rules.
+
 2026-12-14 · Started clean at `e71365de`. Keep phase 9 Python in play
 and training. Only the private runner can request phase 10 geometry.
 No dependency, precision, gameplay, scoring or sampling changes.
@@ -1660,6 +1665,8 @@ had cleared by inspection. Its owner is unknown.
 
 ## Phase 25 — Scheduled packaging verification
 
+These measurements predate the [removal of build restrictions](#keep-trained-pilots-across-builds).
+
 2026-12-14 · Started clean at `508cf905`. The user requested checks on
 the existing builds, then authorized private builds of all three flavors
 for a fresh run. The user's original `dist`, pilots and schedule stayed
@@ -1828,10 +1835,37 @@ mismatch after pause, so the restore was run separately on that
 checkpoint. The verifier now exercises both branches before reporting
 an identity mismatch.
 
-**Closeout** — All 25 phases are accounted for. The [training and
-release instructions](../PACKAGING.md#train-for-a-later-release)
-describe how to preserve a matching build and reuse its data directory
-for selection. The existing fleet run can resume on its original
-executable, with local checks only. Use a new data directory with the
-corrected build for portable checks. Long-run memory, full fleet time
-and the eventual number of qualifying pilots remain unmeasured.
+**Closeout** — All 25 phases are accounted for. Long-run memory, full
+fleet time and the eventual number of qualifying pilots remain unmeasured.
+
+## Keep trained pilots across builds
+
+2026-12-14 · The phase 11 source comparison could disqualify a fleet
+after a menu edit. At the user's request, remove build identity from
+release selection, promotion, saved scores and training resume. This
+also removes the need for the phase 25 embedded proof. Existing
+version 4 training data and older qualifying pilot pairs need no
+conversion. See [training and release instructions](../PACKAGING.md#train-for-a-later-release).
+
+- Both AI builds select loadable User-Trained pilots using the saved
+  margin under current harm rules. They still verify the model pair,
+  record its SHA-256 and load the chosen pilots in the smoke test.
+- Resume checks the schedule and learner formats, settings, seeds
+  and pool sequence. Older build fields are ignored. For paired
+  comparisons, the trainer tracks the ordered fight panel separately.
+- The game digest still protects cached baseline results and checks
+  that workers in a live batch agree. A rebuild can cost a new set of
+  baseline fights without discarding trained pilots or their scores.
+- The scheduled verifier still compares packaged replays and checks
+  the installed files. This follow-up uses isolated source tests and
+  static build checks only.
+
+**Verification** — The initial 169 targeted tests passed. After adding
+the manifest inventory test, both `.venv` and `.venv-cpuai` passed
+2,176 tests each with `python -B -m unittest discover -s tests`.
+An isolated upgrade check used the PPO modules from `b8b8799e` to
+save a schedule, both learners, a pool snapshot and a pilot scored
+with synthetic fight results. After a menu edit in the temporary
+source tree, the current code resumed at iteration 12 without a
+champion recheck. Selection and inference loading succeeded before
+and after saving again, with the same +0.4 margin.

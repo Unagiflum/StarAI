@@ -95,8 +95,6 @@ def pilots(exe):
     directory = exe.parent / "_internal/pilots/release"
     manifest = directory / release_pilots.MANIFEST_FILE
     selection = read(manifest)
-    if any(selection[k] != v for k, v in release_pilots.comparison_identity().items()):
-        raise ValueError("Selection does not match source")
     choices = list(selection["coded"])
     files = {manifest}
     for row in selection["pilots"]:
@@ -160,7 +158,7 @@ def packaged_branch(root, branch, args, exe):
         game = trainer.identity.loaded()
         write_json(root / "runtime.json", dict(
             pid=os.getpid(), executable=str(exe), game=game.fingerprint, runtime=runtime,
-            simulation=game.simulation, assets=game.assets, source=trainer._bundled_source_fingerprint(),
+            simulation=game.simulation, assets=game.assets,
             evaluation=trainer.evaluation_fingerprint(learning.SHIP),
         ))
         result = learning.verify_branch(root, branch, args, torch, pool_factory=packaged_pool)
@@ -243,11 +241,10 @@ def verify(run, args):
             results.append(launch(run, exe, branch, args))
             info = read(run / branch / "runtime.json")
             if (info["simulation"] != game.simulation or info["assets"] != game.assets
-                    or info["source"] != game.fingerprint or info["game"] == game.fingerprint
                     or info["evaluation"] != evaluation or info["runtime"]["torch"] != reference["torch"]
                     or info["runtime"]["threads"] != reference["threads"]):
                 mismatch.append(branch)
-            record(branch, game=info["game"], source=info["source"], sha256=sha256(run / branch / "result.json"))
+            record(branch, game=info["game"], sha256=sha256(run / branch / "result.json"))
         if mismatch:
             raise RuntimeError(f"Packaged identity mismatch in {mismatch}. Inspect runtime.json for each branch.")
         record("replay", digest=learning.verify_results(run, continuous, *results))

@@ -16,18 +16,17 @@ import shutil
 
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import model_basename, model_paths, pilot_training_state_path
-from src.training.ppo import identity
 from src.training.ppo.league import OpponentPool
 
 
-# 4 binds the version 3 deterministic streams and scores to the game that flew them.
+# Earlier version 4 saves may include a game identifier. It is ignored.
 STATE_VERSION = 4
 
 
 def check_schedule(schedule) -> None:
     from src.training.ppo.schedule import SCHEDULE_VERSION
 
-    if schedule.in_run and (schedule.version != SCHEDULE_VERSION or schedule.game != identity.game_fingerprint()):
+    if schedule.in_run and schedule.version != SCHEDULE_VERSION:
         raise RuntimeError("Incompatible paused training schedule. Clear Schedule before starting a new run.")
 
 
@@ -35,7 +34,6 @@ def check_training_files(schedule, user_dir: Path) -> None:
     """Check the schedule and readable metadata without importing Torch in the game."""
     from src.persistence import read_json
 
-    identity.require_current()
     check_schedule(schedule)
     OpponentPool.beside(user_dir).check_compatible()
     for ship in schedule.ships:
@@ -43,8 +41,7 @@ def check_training_files(schedule, user_dir: Path) -> None:
         if pilot_training_state_path(model).exists():
             saved = read_json(metadata) if metadata.exists() else {}
             training = saved.get("training") if isinstance(saved, dict) else None
-            if (not isinstance(training, dict) or training.get("state_version") != STATE_VERSION
-                    or training.get("game") != identity.game_fingerprint()):
+            if not isinstance(training, dict) or training.get("state_version") != STATE_VERSION:
                 raise RuntimeError(f"Incompatible PPO save for {ship}. Start with a fresh training directory.")
 
 

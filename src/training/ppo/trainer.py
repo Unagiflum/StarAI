@@ -27,7 +27,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict
-import functools
 import hashlib
 import math
 import multiprocessing
@@ -35,7 +34,6 @@ import os
 from pathlib import Path
 import random
 import shutil
-import sys
 import tempfile
 import time
 from typing import Any, Sequence
@@ -470,29 +468,6 @@ def summarize(rows) -> dict[str, float]:
     }
 
 
-@functools.cache
-def _bundled_source_fingerprint() -> str:
-    """Only a build-time stamp and a matching simulation permit portable checks."""
-    from src.training.release_pilots import MANIFEST_FILE
-
-    try:
-        manifest = read_json(Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE)
-    except EXPECTED_READ_ERRORS:
-        manifest = None
-    game = identity.loaded()
-    source = manifest.get("source_fingerprint") if isinstance(manifest, Mapping) else None
-    if (
-        isinstance(source, str) and len(source) == 64
-        and manifest.get("assets") == game.assets
-        and manifest.get("simulation") == game.simulation
-        and getattr(sys, "_starai_release_identity", None) == identity.digest(
-            dict(source_fingerprint=source, assets=game.assets, simulation=game.simulation)
-        )
-    ):
-        return source
-    return game_fingerprint()
-
-
 def check_frames(ship, seeds):
     """Keep routine comparisons short and let final-panel survivors continue."""
 
@@ -500,22 +475,17 @@ def check_frames(ship, seeds):
 
 
 def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) -> str:
-    """Identity of a check, including the game and the ordered fight panel.
-
-    Verified AI builds can share a check with the matching source tree.
-    The baseline cache remains local to the executable.
-    """
-    source = _bundled_source_fingerprint() if getattr(sys, "frozen", False) else game_fingerprint()
+    """Key the ordered fight panel independently of the build that flew it."""
     seeds = tuple(seeds)
     rules = (
-        source, HARM_VERSION, CHECK_OBJECTIVE, ship, seeds, bool(greedy), SHIP_TYPE_CATALOG_ORDER,
+        HARM_VERSION, CHECK_OBJECTIVE, ship, seeds, bool(greedy), SHIP_TYPE_CATALOG_ORDER,
         arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, check_frames(ship, seeds),
     )
     return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
 
 
 def game_changed() -> bool:
-    """Also monitor dependencies, the executable and bundled proof during a run."""
+    """Monitor the code and dependencies used by live workers and cached baseline fights."""
     return identity.game_changed()
 
 
@@ -728,7 +698,7 @@ class PilotChecks:
             "harm": HARM_VERSION,
             "objective": CHECK_OBJECTIVE,
             "frame_limit": limit,
-            "fingerprint": evaluation_fingerprint(self.ship, seeds, greedy=greedy),
+            "panel_key": evaluation_fingerprint(self.ship, seeds, greedy=greedy),
             "seeds": list(seeds),
             "pilot": summarize(rows),
             "baseline": summarize(base),
@@ -891,14 +861,24 @@ def result_history(evaluations, panels, *, champion=None) -> dict[str, list[dict
     return {"checks": checks, "panels": pools}
 
 
+def _routine_panel(ship: str, result: Mapping[str, Any]) -> bool:
+    # Earlier v4 records have seeds and harm, but their fingerprint also
+    # covered the entire build. Only new records have a separate panel key.
+    return (
+        result.get("harm") == HARM_VERSION
+        and tuple(result.get("seeds", ())) == EVALUATION_SEEDS
+        and result.get("panel_key") in (None, evaluation_fingerprint(ship))
+    )
+
+
 def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[float, float] | None:
     """The paired output difference of ``result`` over the playable pilot's check,
     fight by fight, or None if they didn't fly the same fights."""
 
+    panel, other = champion.get("panel_key"), result.get("panel_key")
     if (
-        not champion.get("fingerprint")
-        or champion["fingerprint"] != result.get("fingerprint")
-        or champion.get("harm") != result.get("harm")
+        champion.get("harm") != result.get("harm")
+        or (panel is not None and other is not None and panel != other)
         or list(champion.get("seeds", ())) != list(result.get("seeds", ()))
     ):
         return None
@@ -989,7 +969,6 @@ class ShipTraining:
         self.on_update = on_update
         self.pool = pool
         self.role = role
-        identity.require_current()
         if pool is not None:
             pool.check_compatible()
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
@@ -1042,7 +1021,6 @@ class ShipTraining:
         return {
             "format": STATE_FORMAT,
             "version": STATE_VERSION,
-            "game": game_fingerprint(),
             "ship": self.ship,
             "role": self.role,
             "runtime": self.runtime,
@@ -1075,7 +1053,6 @@ class ShipTraining:
         (``playable_pilot``), which is ``pilot`` until a check has chosen
         one."""
 
-        identity.require_current()
         if self.role == ROLE_MAIN:
             self._save_model(self.playable_pilot(pilot), note=note)
         if self.learner is not None:
@@ -1110,13 +1087,9 @@ class ShipTraining:
         if champion:
             # Scored under another harm, its margin shows blank until it is
             # checked again (``_recheck_playable``).
-            scored = (
-                champion.get("harm") == HARM_VERSION
-                and champion.get("fingerprint") == evaluation_fingerprint(self.ship)
-            )
+            scored = champion.get("harm") == HARM_VERSION
             playable = {
                 "iteration": int(champion["iteration"]),
-                "fingerprint": champion.get("fingerprint"),
                 "dealt_mean": float(np.mean(champion["outputs"])) if scored and champion.get("outputs") else None,
                 "dealt_difference": champion.get("dealt_difference") if scored else None,
                 "dealt_half_width": champion.get("dealt_half_width") if scored else None,
@@ -1132,7 +1105,6 @@ class ShipTraining:
             training={
                 "method": "ppo",
                 "state_version": STATE_VERSION,
-                "game": self.state["game"],
                 "harm": HARM_VERSION,
                 "note": note,
                 "pace": self.pace.to_json(),
@@ -1196,7 +1168,7 @@ class ShipTraining:
         is how good the chosen pilot is.
         """
 
-        if result.get("fingerprint") != evaluation_fingerprint(self.ship) or result.get("harm") != HARM_VERSION:
+        if not _routine_panel(self.ship, result):
             self.log(f"{self.ship} needs a current check before choosing a playable pilot")
             return False
         iteration = int(result.get("iteration") or 0)
@@ -1221,7 +1193,7 @@ class ShipTraining:
         self.state["champion"] = {
             "iteration": iteration,
             "harm": result.get("harm"),
-            "fingerprint": result.get("fingerprint"),
+            "panel_key": result.get("panel_key"),
             "pilot": pilot_arrays(pilot),
             "seeds": list(result.get("seeds", ())),
             "outputs": list(result["outputs"]),
@@ -1242,9 +1214,7 @@ class ShipTraining:
         same_harm = champion.get("harm") == HARM_VERSION
         fights = len(EVALUATION_SEEDS) * len(arena.CELLS) * len(SHIP_TYPE_CATALOG_ORDER)
         if (
-            same_harm
-            and champion.get("fingerprint") == evaluation_fingerprint(self.ship)
-            and tuple(champion.get("seeds", ())) == EVALUATION_SEEDS
+            _routine_panel(self.ship, champion)
             and len(champion.get("nets", ())) == fights
             and len(champion.get("outputs", ())) == fights
         ):
@@ -1254,7 +1224,7 @@ class ShipTraining:
         result = self.checks.evaluate_pilot(pool, self._pilot_file(pilot, "playable"), iteration=iteration)
         champion.update(
             harm=result["harm"],
-            fingerprint=result["fingerprint"],
+            panel_key=result["panel_key"],
             seeds=list(result.get("seeds", ())),
             outputs=list(result["outputs"]),
             dealt_difference=result["dealt_difference"],
@@ -1677,8 +1647,6 @@ def _resume_state(path, ship, role, runtime):
     state = _read_state(path)
     if (state.get("ship"), state.get("role")) != (ship, role):
         raise RuntimeError(f"{path} does not hold the {ship} {role} learner")
-    if state.get("game") != game_fingerprint():
-        raise RuntimeError(f"Incompatible PPO game in {path}. Start with a fresh training directory.")
     if state.get("runtime") != runtime:
         raise RuntimeError(f"Incompatible PPO settings in {path}. Saved {state.get('runtime')}, current {runtime}")
     if (not isinstance(state.get("seed_base"), int)
@@ -1783,7 +1751,7 @@ def check_pilot(
             "harm": result["harm"],
             "objective": result["objective"],
             "frame_limit": result["frame_limit"],
-            "fingerprint": result["fingerprint"],
+            "panel_key": result["panel_key"],
             "dealt_difference": result["dealt_difference"],
             "dealt_half_width": result["dealt_half_width"],
             "by_opponent": result["by_opponent"],

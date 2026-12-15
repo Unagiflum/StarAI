@@ -119,12 +119,7 @@ def _stamp():
     overrides = _overrides()
     dependencies = {**_dependencies(), **overrides}
     if getattr(sys, "frozen", False):
-        from src.training.release_pilots import MANIFEST_FILE
-
         dependencies["executable"] = Path(sys.executable)
-        manifest = Path(const.DEFAULT_PILOTS_PATH) / MANIFEST_FILE
-        if manifest.exists():
-            dependencies["manifest"] = manifest
     files = {}
     for name, path in dependencies.items():
         status = path.stat()
@@ -147,7 +142,7 @@ def loaded() -> Game:
     tree, files, settings, names = stamp
     extra = [files["executable"][0]] if "executable" in files else []
     code, assets = _tree_digests(Path(const.SOURCE_ROOT), tree, extra)
-    binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k not in ("manifest", "executable")}
+    binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k != "executable"}
     overrides = {k: binaries.pop(k) for k in names}
     simulation = dict(settings, dependencies=binaries, overrides=overrides)
     if any(files[name][0].suffix != ".py" for name in names):

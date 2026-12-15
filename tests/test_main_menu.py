@@ -20,23 +20,15 @@ class MainMenuItemsTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "plain release"):
                     main.check_release_build("StarAI")
 
-    def test_release_check_requires_the_correct_wheel_and_portable_identity(self):
-        from src.training.ppo import trainer
-
+    def test_release_check_requires_the_correct_wheel(self):
         with (
             mock.patch.object(main, "TORCH_AVAILABLE", True),
             mock.patch("src.training.torch_backend.require_torch") as torch,
-            mock.patch.object(trainer, "_bundled_source_fingerprint", return_value="source") as proof,
-            mock.patch.object(trainer, "game_fingerprint", return_value="bundle"),
         ):
             for flavor, cuda in (("StarAI_CPUAI", None), ("StarAI_Train", "13.2")):
                 with self.subTest(flavor=flavor):
                     torch.return_value.version.cuda = cuda
-                    proof.return_value = "source"
                     main.check_release_build(flavor)
-                    proof.return_value = "bundle"
-                    with self.assertRaisesRegex(RuntimeError, "stay local"):
-                        main.check_release_build(flavor)
                     torch.return_value.version.cuda = None if cuda else "13.2"
                     with self.assertRaisesRegex(RuntimeError, "Wrong Torch"):
                         main.check_release_build(flavor)

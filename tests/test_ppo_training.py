@@ -729,7 +729,8 @@ class UserPilotTests(unittest.TestCase):
         self.addCleanup(training.close)
         pilot = random_pilot(width=8)
         check = {
-            "iteration": 0, "harm": HARM_VERSION, "fingerprint": trainer.evaluation_fingerprint("Yehat"),
+            "iteration": 0, "harm": HARM_VERSION, "seeds": list(trainer.EVALUATION_SEEDS),
+            "panel_key": trainer.evaluation_fingerprint("Yehat"),
             "outputs": [1.0, 3.0], "pilot": {"dealt": 2.0}, "baseline": {"dealt": 1.5},
             "dealt_difference": 0.5, "dealt_half_width": 0.1,
         }
@@ -762,9 +763,11 @@ class UserPilotTests(unittest.TestCase):
         saved["latest_evaluation"]["baseline"]["dealt"] = 2.057
         atomic_write_json(training.metadata_path, metadata)
         self.assertAlmostEqual(read_progress("Yehat", self.repository.user_dir).dealt_difference, -0.557)
-        saved["playable"]["fingerprint"] = "different"
+        saved["playable"]["fingerprint"] = "older-build"
+        saved["latest_evaluation"]["fingerprint"] = "newer-build"
+        saved["latest_evaluation"]["baseline"]["dealt"] = 1.5
         atomic_write_json(training.metadata_path, metadata)
-        self.assertEqual(read_progress("Yehat", self.repository.user_dir).dealt_history, ((10, 1.5),))
+        self.assertEqual(read_progress("Yehat", self.repository.user_dir).dealt_history, ((0, 2.0), (10, 1.5)))
         saved["latest_evaluation"]["harm"] = HARM_VERSION - 1
         atomic_write_json(training.metadata_path, metadata)
         progress = read_progress("Yehat", self.repository.user_dir)

@@ -56,6 +56,22 @@ class PerformanceTests(unittest.TestCase):
                     package.check_zip(folder, self.root / "fake.zip")
             bundle.extractall.assert_not_called()
 
+    @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+    def test_pilot_inventory_checks_the_selected_files_without_a_source_stamp(self):
+        from src.training.release_pilots import release_pilots
+        from test_release_pilots import write_pilot
+
+        user = self.root / "user"
+        user.mkdir()
+        weights, _ = write_pilot(user, "Yehat")
+        release = self.root / "_internal" / "pilots" / "release"
+        release_pilots(user, release)
+        exe = self.root / "fixture.exe"
+        self.assertEqual(package.pilots(exe)["pilots"], 1)
+        (release / weights.name).write_bytes(b"wrong file")
+        with self.assertRaisesRegex(ValueError, "Invalid Default pilot for Yehat"):
+            package.pilots(exe)
+
     def test_release_module_check_rejects_missing_imports_and_private_code(self):
         plain = {"pygame": None}
         ai = dict.fromkeys(("torch", "numpy", "src.training.ppo.trainer", "src.training.ppo.service"))
