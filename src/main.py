@@ -7,7 +7,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import pygame
-from src.Menus import display_settings, game_settings, pick_fleet
+from src.Menus import campaign, display_settings, game_settings, pick_fleet
 from src.UI import menu_keys, ui, ui_button
 from src.UI.loading_screen import (
     preload_assets,
@@ -229,7 +229,7 @@ def handle_menu_selection(
 
 
 def main_menu_items(training_available=TORCH_AVAILABLE):
-    items = [("Play Game", pick_fleet.run)]
+    items = [("Play Game", pick_fleet.run), ("Campaign", campaign.run)]
     if training_available:
         from src.Menus import train_pilots
 

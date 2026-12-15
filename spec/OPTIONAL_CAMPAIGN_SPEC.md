@@ -1,9 +1,10 @@
 # Optional HD campaign and Original pilots
 
-**Status — 2026-12-15.** Standalone Original pilots are implemented. The HD
-installation is available locally. Campaign implementation starts with the
-[resource inventory and playable introduction](#next-milestone). The flagship
-and full comparison panel remain deferred. Track work in [Progress](#progress).
+**Status — 2026-12-15.** Standalone Original pilots and the phase 6
+campaign opening are implemented in source. The local HD installation
+supports the PC introduction, Sol checkpoints and the first voiced
+starbase visit. Start phase 7 with Sol navigation. The standalone
+flagship and full comparison panel remain deferred. See [Progress](#progress).
 
 ## Player experience
 
@@ -42,7 +43,7 @@ spending and the decision to retreat.
 
 ## Proposed phases
 
-The numbers identify deliverables. Start phase 6 next. Phases 2 through 5
+The numbers identify deliverables. Phase 7 is next. Phases 2 through 5
 are independent of the introduction. The first Sol encounters can use
 Human and Original flagship control while flagship training remains deferred.
 
@@ -59,8 +60,8 @@ Human and Original flagship control while flagship training remains deferred.
 
 ## Next milestone
 
-Start phase 6 with a playable HD introduction and the foundations for a
-saved campaign. Work in this order.
+Phase 6 began with a playable HD introduction and the foundations for a
+saved campaign. The implementation order and verification criteria follow.
 
 1. **Inventory the resources first.** Use the [local installation](#local-hd-installation)
    to trace the base and add-on mappings. Compare loose files with archive
@@ -426,3 +427,118 @@ Confirmed the local HD version, archive layout and PC cutscene resources
 by inspecting files and archive entries. Recorded the scope, original bug
 review policy and precautions for live training. No campaign code or
 playback tests yet. Start with step 1 of the [next milestone](#next-milestone).
+
+### 2026-12-15. HD BETA inventory (step 1)
+
+- Compared all 11,442 loose base files to the 11,442 files in `base.uqm`.
+  Of 11,440 shared paths, four differ by CRC. Loose `intro.txt` says
+  Stardock and 2012 where the archive says Atari and 2013. Loose
+  `credits.txt` adds dczanik's alias. Two setup menu PNGs differ and
+  each tree has two differently named setup copies. Size and CRC matches
+  against StarAI media under `src/` numbered 91 in base, 70 in 4× and
+  one in 3DO music (battle.ogg), none in 2× or voice. No matching
+  introduction or commander media identified.
+- `stderr.txt` loads `uqm.rmp` (1,068 keys), then 3DO music (12 base
+  overrides of 13), voice (27/27), video (27/27), then hires4x
+  (642/647). The alternative hires2x map overrides 642 of 646. There
+  is also a stale-looking `hires2x - Copy.rmp` outside that sequence.
+  Add-on members omit the leading `addons/`. All 27 video targets are
+  absent. Base `graphics.ipganymedemask` points to a missing ANI,
+  distinct from `graphics.ganymedemask`. Left it untouched pending
+  review if needed. Neither issue blocks the PC introduction.
+- `slides.intro` is a STRTAB. Each #(...) starts a command record,
+  including multiline text. FONT2X/4X use player.fon then slides.fon
+  (hex codepoint PNGs). ANI2X/4X use title.ani indices 0 and 1 then
+  intro.ani indices 0–4, all present. Title 0 is 1280×960 at 4×,
+  the others 1280×800, half each dimension at 2×. 4× has an unused
+  third title. After the first title MUSIC starts the base 76,202-byte
+  `introx.mod` (decoded in memory with pygame-ce). RESYNC anchors SYNC
+  at 5, 8, 12, 16, 20, 35 and 41 seconds. See `intro.c` for relative
+  waits, fades plus 100 ms, top/bottom traced text and fade colours,
+  and `gfx_common.c` for synchronous 31/60 s text transitions.
+- `comm.commander.dialogue` combines base commander.txt with
+  `addons/3dovoice/commander/` and commander.ts. All 50 referenced
+  Oggs exist. The 101 entries have corresponding timing rows, with
+  one duration per voiced line before the last. ARE_YOU_SUPPLY_SHIP
+  uses commander-003.ogg and seven intervals. Both HD commander.ani
+  lists resolve all 84 frames with offsets and use player.fon.
+  commander.ct and commander.mod remain in base. Later
+  `comm.starbase.dialogue` has a separate text and voice set.
+- Local COPYING and license.txt state GPL-2.0-or-later for code and
+  CC BY-NC-SA 2.5 for content credited to Toys for Bob or respective
+  creators. AUTHORS credits Alex Bennett as commander. HD credits name
+  Damon Czanik and Mike Ling for art, Mark McGill-Smith and Jouni
+  Airaksinen for new music. Version 2 pack metadata credits Toys for
+  Bob for voice and music, Crystal Dynamics for video. No separate
+  HD pack licence found. Verify individual HD art, fonts, module,
+  recordings and any third-party terms before redistribution. The
+  UQM HD distribution clause names that distribution. No media selected
+  for StarAI distribution or change to NOTICE.md.
+
+### 2026-12-15. On-demand resources (step 2)
+
+`src/campaign/content.py` prefers loose files, then reads ZIP members
+directly, keeping handles only within the campaign content context.
+Overlay the named music and voice maps when present, then 4× (2× if
+4× absent). Omit the video map to retain PC slides. Verified 1,074
+combined keys locally and three isolated fixture tests covering archive
+paths, overrides, absent files, incompatible maps and 2× fallback.
+
+### 2026-12-15. Introduction and checkpoint (steps 3–5)
+
+Added Campaign beside Play Game, campaign settings and a Sol checkpoint.
+New Game compiles the HD PC script and draws the current frame and bitmap
+captions. Both skip and completion return to one initialization site.
+Version 1 JSON checkpoints under `STARAI_DATA_DIR/campaign/` use StarAI's
+atomic writer. Loading restores the date, ticks, event queue, settings
+and starting supplies and escort without invoking the introduction.
+`clock.c`, `globdata.c` and `gameev.c` give 17 February 2155, 50 crew,
+10 fuel, one lander, one Cruiser and four pending events after the
+immediate Slylandro ramp-up. Time remains paused at this checkpoint.
+
+Ten focused source tests passed. Inspected rendered settings, credits
+and subtitle frames. A real-time SDL dummy run reached all 32 captions
+but the mixer stopped at the module's B07 jump (~138 s). A mixer-clock
+trial read a stale position after stop and missed nine captions. Enabled
+tracker looping and gated position reads on active playback. The rerun
+reached all 32 captions with music active, faded out, saved in Sol and
+loaded without replaying. The script spans about 205.3 s plus the final
+one-second audio fade. This was a StarAI mixer issue.
+
+### 2026-12-15. Voiced commander and phase 6 verification
+
+From Sol choose **Contact Starbase**. This direct route is temporary
+until navigation reaches Earth. `src/campaign/commander.py` follows
+`comm/comandr/comandr.c` for the responses available with the initial
+supplies, including claiming to be the resupply vessel, asking where
+to find radioactives and returning empty-handed. The visit flag
+persists. Speech uses the supplied Oggs and cumulative .ts intervals.
+The animated portrait uses ANI offsets, blink, mouth, running light
+and interference frames. The animation cadence and interference blend
+approximate the HD presentation. The ship name is the starting Vindicator.
+Settings record pilot and deployment choices for future encounters.
+
+- Source playthroughs used fresh temporary `STARAI_DATA_DIR` values,
+  SDL dummy drivers and scripted keyboard and mouse events. Checked
+  natural completion, Escape before music, a click during music,
+  Settings, missing content, no saves, manual saves, load and Back.
+  Rendered every intro cue at both HD resolutions. Inspected representative
+  frames and response layouts. Verified decoding and timing coverage for
+  the reachable commander lines at both resolutions.
+- Played the full timed greeting, asked about the slave planet and
+  Mercury, promised to return, saved, reloaded and verified playback
+  of the return greeting and farewell. Verified both audio channels
+  stopped. Also tested skipping speech and selecting the Vindicator
+  branch with keyboard and mouse. No physical speaker or monitor check.
+- 114 focused source tests passed across campaign, menu, audio and
+  persistence. No builds, packaged tests, simulator sweeps or training
+  runs. HD files remained external and read-only.
+
+**Next session** — Start [phase 7](#first-playable-sequence) with
+in-system movement in Sol and approach to Earth. Persist position and
+clock advancement, dispatch due events once, and connect the encounter
+to Contact Starbase. Then implement exploration, landers, radioactives
+and Moon progress. Expand Hayes's response conditions as fuel, landers,
+cargo and quest flags change. Flagship equipment, deployment, combat
+and post-battle consequences remain ahead. Discuss any confirmed
+original UQM bugs before changing behaviour.
