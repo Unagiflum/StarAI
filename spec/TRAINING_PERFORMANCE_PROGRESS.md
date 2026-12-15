@@ -1634,3 +1634,25 @@ directory and existing release selections before using the
 [three commands](../PACKAGING.md#build-the-windows-distributions).
 Actual packaged startup, child processes, archives and replay remain
 unverified. No application build, release selection or fleet run here.
+
+### Phase 24 follow-up — Recover from a locked ZIP input
+
+2026-12-14 · The user's plain build reached the archive step and
+PowerShell's `Compress-Archive` failed on `_internal/base_library.zip`.
+Reproduced the sharing violation with its three-argument
+`File.Open` while a second reader held the file. The original lock
+had cleared by inspection. Its owner is unknown.
+
+- All three commands now use `archive_distribution.py` with ordinary
+  shared reads, bounded retries, streamed ZIP64 support and replacement
+  only after the staged ZIP closes. The [archive-only retry](../PACKAGING.md#retry-a-failed-zip-step)
+  reuses the existing distribution without rerunning selection or the build.
+- Read all 1,963 plain distribution files (96,598,044 bytes) into a
+  discard sink with the library open for shared reading. A separate
+  exclusive lock released after 400 ms succeeded on the third open.
+  The existing distribution and the two AI archives were left alone.
+- PowerShell parsed `build.ps1`. Ran `python -B -m unittest
+  test_archive_distribution test_cpuai_build` with `tests` on
+  `PYTHONPATH` and isolated temporary and data directories. All 24
+  tests passed per installation. The writer was mocked. Actual archive
+  creation and phase 25 verification remain pending.

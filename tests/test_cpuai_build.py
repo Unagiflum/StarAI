@@ -29,6 +29,20 @@ def _requirements(filename):
 
 
 class CpuAIBuildConfigurationTests(unittest.TestCase):
+    def test_archive_only_reuses_the_final_step_without_building_or_selecting_pilots(self):
+        script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
+        self.assertIn("[switch]$ArchiveOnly", script)
+        self.assertNotIn("Compress-Archive", script)
+        self.assertIn('& $Python -B (Join-Path $ProjectRoot "archive_distribution.py") $BuildName', script)
+        self.assertRegex(script, r"if \(\$ArchiveOnly\)\s*\{\s*Write-DistributionArchive\s+return\s*\}")
+        early = script.index("if ($ArchiveOnly)")
+        for stage in ("find_spec('PyInstaller')", "-m unittest", "-m src.training.release_pilots",
+                      "-m PyInstaller", "--smoke-test"):
+            self.assertLess(early, script.index(stage))
+        self.assertGreater(script.rindex("Write-DistributionArchive"), script.index("$SmokeProcess.ExitCode"))
+        for name in ("build.cmd", "buildcpu.cmd", "buildgpu.cmd"):
+            self.assertIn("%*", (PROJECT_ROOT / name).read_text(encoding="utf-8"))
+
     def test_python_simulation_builds_leave_out_private_experiments_and_tooling(self):
         private = {"work.ppo", "Cython", "pyximport", "numba"}
         for name in ("StarAI", "StarAI_CPUAI", "StarAI_Train"):

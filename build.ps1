@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
+    [switch]$ArchiveOnly,
     [string]$BuildName = "StarAI",
     [string]$PythonPath
 )
@@ -25,8 +26,20 @@ if ($PythonPath) {
     $Python = $PythonCommand.Source
 }
 
+function Write-DistributionArchive {
+    & $Python -B (Join-Path $ProjectRoot "archive_distribution.py") $BuildName
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not archive $BuildName. Resolve the error above and retry the same build command with -ArchiveOnly."
+    }
+}
+
 Push-Location $ProjectRoot
 try {
+    if ($ArchiveOnly) {
+        Write-DistributionArchive
+        return
+    }
+
     # Private benchmark extensions can shadow their Python namesakes on import.
     # Check before tests, Default pilot selection or analysis can load one.
     $Shadow = Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "src") -File -Recurse -Filter "*.pyd" |
@@ -99,16 +112,8 @@ try {
         $env:STARAI_DATA_DIR = $PreviousDataDirectory
     }
 
-    $DistributionDirectory = Join-Path $ProjectRoot "dist\$BuildName"
-    $Archive = Join-Path $ProjectRoot "dist\$BuildName-windows-x64.zip"
-    Compress-Archive `
-        -Path $DistributionDirectory `
-        -DestinationPath $Archive `
-        -CompressionLevel Optimal `
-        -Force
-
-    Write-Host "Build complete: $ProjectRoot\dist\$BuildName\$BuildName.exe"
-    Write-Host "Shareable archive: $Archive"
+    Write-Host "Build complete: $Executable"
+    Write-DistributionArchive
 } finally {
     Pop-Location
 }

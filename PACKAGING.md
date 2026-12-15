@@ -91,6 +91,27 @@ after testing the same revision and interpreter.
 .\build.cmd -SkipTests
 ```
 
+### Retry a failed ZIP step
+
+If the executable passed its smoke test and only the ZIP step failed,
+keep the completed folder in `dist`. Close any program using the output
+ZIP and rerun the **same command** with `-ArchiveOnly`. For the plain game
+use the following command.
+
+```powershell
+.\build.cmd -ArchiveOnly
+```
+
+The same switch works with `.\buildcpu.cmd` and `.\buildgpu.cmd`. It
+archives the existing folder exactly as it stands, skipping tests, pilot
+selection, PyInstaller and the smoke test. Use a normal build to pick
+up source or pilot changes.
+
+The ZIP writer shares input files with other readers and retries blocked
+opens or replacements for up to about 16 seconds. It replaces the final
+ZIP only after the new one closes successfully. If it fails, any previous
+ZIP is still from the earlier build.
+
 ## AI builds and the Default pilots
 
 The plain build packages no pilots. For either AI build, the script
