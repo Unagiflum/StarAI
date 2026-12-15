@@ -1,6 +1,7 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 24](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation).
+**Next** — Phases 1–24 are complete. [Phase 25](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only)
+is reserved for an explicit request for packaging verification.
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -36,7 +37,7 @@ optimization does not require another chat to undo.
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Measured, rejected | [Recording, transfer cost and Long memory](TRAINING_PERFORMANCE_RECORDING.md) |
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Learner and inference](TRAINING_PERFORMANCE_LEARNER.md), [D20 reassessment and follow-up fights](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse) |
 | 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Measured, kept | [Combined speed, replay and adoption report](TRAINING_PERFORMANCE_INTEGRATION.md) |
-| 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Ready | Documented build setup and static tests |
+| 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Complete | [Python releases and source training](../PACKAGING.md#simulation-and-source-training), [source checks](#phase-24--integrate-release-configuration-and-documentation) |
 | 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
 
 ## Handoff template
@@ -1564,3 +1565,72 @@ production. See the [decision table, timings and reproduction steps](TRAINING_PE
 flavors. Inspect the commands, specs, pins and D12 selection before
 adding static checks. Keep native tools private. Start with
 `git diff 326fe4f9 HEAD -- src` to confirm the selected game.
+
+## Phase 24 — Integrate release configuration and documentation
+
+2026-12-14 · Started clean at `2c077f67`. No changes under `src/`
+since the accepted phase 19 implementation. All three distributions use
+the same Python simulation. The [Windows build guide](../PACKAGING.md)
+lists the commands, outputs, interpreter setup, training and rollback.
+
+- `build.ps1` reports the interpreter and mode and rejects an in-tree
+  extension shadowing a Python module. The two AI builds check the
+  installed Torch wheel's CPU/CUDA flavor before D12 release selection.
+  The plain build skips this check and release selection. Preserved
+  the three launchers, Default pilot identity hooks and notices.
+- All three specs exclude the private benchmarks, Cython, pyximport
+  and Numba. Kept all dependency pins. Clarified that the standalone
+  tools in `requirements-native.txt` are separate from the build tools.
+  No extension qualified, so there is no preparation step, incremental
+  cache, extension hidden import or binary to bundle. Clean, unchanged
+  and one-edit extension times are inapplicable. For comparison the
+  [rejected phase 8 probe](TRAINING_PERFORMANCE_CYTHON.md) took 5.998,
+  0.490 and 2.261 s respectively.
+- Static tests inspect the scripts, specs and pins. The plain source
+  check hides the optional packages before capability detection. The
+  learner thread test now starts a real spawned worker and compares
+  the loaded Python simulation, overrides and fingerprint. Both
+  installations passed 126 targeted and 2,166 full source tests each,
+  with no skips. PowerShell parsed the script without executing it.
+  The 217 protected files retained their names, sizes and modification times.
+- Torch reported `2.15.0+cu132` and `2.15.0+cpu`. On each installation
+  two Quick passes on four spawned workers retained game key
+  `158103aebe401671` and digest `b1264d8b88f61009`. All 16 workers
+  warmed on the requested single-thread settings without Torch.
+  Manifest prefixes `57b6e3ae38efc5e7` (CUDA) and `db31e743afc03223`
+  (CPU), working diff `77d9f99ee910fe24` before final documentation.
+  The replay checks ran alongside tests and carry no timing claim.
+
+Reproduce from the root in a fresh PowerShell session with unused
+output names. The regular suite runs no packaging commands.
+
+```powershell
+$base = 'work\measurements\ppo\performance'
+$f = "$base\e0-quick\fixtures"
+$env:SDL_VIDEODRIVER = $env:SDL_AUDIODRIVER = 'dummy'
+$env:PYGAME_HIDE_SUPPORT_PROMPT = '1'
+foreach ($mode in 'cuda','cpu') {
+    $exe = if ($mode -eq 'cpu') { '.\.venv-cpuai\Scripts\python.exe' } else { '.\.venv\Scripts\python.exe' }
+    & $exe -B -m work.ppo.training_performance --panel quick --backend python --workers 4 --repeats 2 --run-id "p24-python-$mode" --fixtures $f
+    if ($LASTEXITCODE) { throw "Replay failed on $mode" }
+    foreach ($check in 'targeted','suite') {
+        $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path "$base\p24-$check-$mode").FullName
+        $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP\data").FullName
+        if ($check -eq 'targeted') {
+            $env:PYTHONPATH = (Resolve-Path tests).Path
+            & $exe -B -m unittest test_cpuai_build test_main_menu test_ppo_training.LearnerThreadTests test_release_pilots test_ppo_league test_training_performance_geometry
+            $env:PYTHONPATH = $null
+        } else {
+            & $exe -B -m unittest discover -s tests
+        }
+        if ($LASTEXITCODE) { throw "$check failed on $mode" }
+    }
+}
+```
+
+**Next** — Phase 25 only on a separate packaging verification request.
+Start with `git status --short --branch` and check the active data
+directory and existing release selections before using the
+[three commands](../PACKAGING.md#build-the-windows-distributions).
+Actual packaged startup, child processes, archives and replay remain
+unverified. No application build, release selection or fleet run here.

@@ -14,20 +14,13 @@ from src import main
 class MainMenuItemsTests(unittest.TestCase):
     def test_lightweight_smoke_does_not_require_training_dependencies(self):
         script = """
-import builtins
+import sys
 
-real_import = builtins.__import__
-
-def import_without_training_dependencies(name, *args, **kwargs):
-    if name in {"numpy", "torch"} or name.startswith(("numpy.", "torch.")):
-        raise ModuleNotFoundError(
-            f"{name} is excluded from the lightweight build"
-        )
-    return real_import(name, *args, **kwargs)
-
-builtins.__import__ = import_without_training_dependencies
+# Hide the packages from both capability detection and regular imports.
+for package in ("numpy", "torch", "work.ppo", "Cython", "pyximport", "numba"):
+    sys.modules[package] = None
 from src import main
-main.TORCH_AVAILABLE = False
+assert not main.TORCH_AVAILABLE
 assert "Train AI" not in [
     label for label, _callback in main.main_menu_items(training_available=False)
 ]

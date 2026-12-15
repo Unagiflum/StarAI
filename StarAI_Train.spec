@@ -43,7 +43,8 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[identity_hook(Path(workpath))],
     # Pilot training and play use NumPy, so it stays in this build.
-    excludes=[],
+    # Keep private simulation experiments and their tooling out of releases.
+    excludes=["work.ppo", "Cython", "pyximport", "numba"],
     noarchive=False,
     optimize=0,
 )

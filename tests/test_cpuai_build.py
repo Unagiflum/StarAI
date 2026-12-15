@@ -29,6 +29,37 @@ def _requirements(filename):
 
 
 class CpuAIBuildConfigurationTests(unittest.TestCase):
+    def test_python_simulation_builds_leave_out_private_experiments_and_tooling(self):
+        private = {"work.ppo", "Cython", "pyximport", "numba"}
+        for name in ("StarAI", "StarAI_CPUAI", "StarAI_Train"):
+            with self.subTest(name=name):
+                tree = _spec_tree(name + ".spec")
+                self.assertTrue(private.issubset(_literal_keyword_from_call(tree, "Analysis", "excludes")))
+                self.assertEqual(_literal_keyword_from_call(tree, "Analysis", "binaries"), [])
+                for call in ("EXE", "COLLECT"):
+                    self.assertEqual(_literal_keyword_from_call(tree, call, "name"), name)
+                strings = [node.value for node in ast.walk(tree)
+                           if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+                self.assertFalse(any(s.endswith((".pyd", ".pyx")) or s.startswith("work.ppo.") for s in strings))
+
+    def test_python_source_and_torch_flavor_are_checked_before_replacing_defaults(self):
+        script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
+        shadow = script.index('-Filter "*.pyd"')
+        tests = script.index("-m unittest")
+        ai = script.index('if ($BuildName -ne "StarAI")')
+        wheel = script.index("torch.version.cuda")
+        select = script.index("-m src.training.release_pilots")
+        analysis = script.index("-m PyInstaller")
+        self.assertEqual([shadow, tests, ai, wheel, select, analysis],
+                         sorted([shadow, tests, ai, wheel, select, analysis]))
+        self.assertIn("if ($Shadow)", script[shadow:tests])
+        self.assertIn('if ($BuildName -eq "StarAI_CPUAI") { "CPU" } else { "CUDA" }', script[ai:wheel])
+        self.assertIn("$TorchBuild -ne $ExpectedTorch", script[wheel:select])
+        self.assertIn("& $Python -m src.training.release_pilots", script)
+        self.assertIn("& $Python -m PyInstaller", script)
+        for command in ("requirements-native", "cythonize", "build_ext", "work.ppo"):
+            self.assertNotIn(command, script)
+
     def test_lightweight_spec_excludes_numpy_and_torch_packages(self):
         excludes = _literal_keyword_from_call(
             _spec_tree("StarAI.spec"),
@@ -74,18 +105,6 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
         self.assertNotIn("torch", excludes)
         self.assertIn("torchvision", excludes)
         self.assertIn("torchaudio", excludes)
-
-    def test_cpuai_spec_uses_cpuai_executable_and_collect_names(self):
-        tree = _spec_tree("StarAI_CPUAI.spec")
-
-        self.assertEqual(
-            _literal_keyword_from_call(tree, "EXE", "name"),
-            "StarAI_CPUAI",
-        )
-        self.assertEqual(
-            _literal_keyword_from_call(tree, "COLLECT", "name"),
-            "StarAI_CPUAI",
-        )
 
     def test_cpuai_command_targets_cpuai_build_name(self):
         command = (PROJECT_ROOT / "buildcpu.cmd").read_text(encoding="utf-8")

@@ -27,6 +27,16 @@ if ($PythonPath) {
 
 Push-Location $ProjectRoot
 try {
+    # Private benchmark extensions can shadow their Python namesakes on import.
+    # Check before tests, Default pilot selection or analysis can load one.
+    $Shadow = Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "src") -File -Recurse -Filter "*.pyd" |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.DirectoryName ($_.Name.Split('.')[0] + ".py")) } |
+        Select-Object -First 1
+    if ($Shadow) {
+        throw "An extension shadows a Python source module. Move it out of src before building: $($Shadow.FullName)"
+    }
+    Write-Host "Building $BuildName with the Python simulation using $Python"
+
     & $Python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('PyInstaller') else 1)"
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller is not installed. Run: $Python -m pip install -r requirements-build-tools.txt"
@@ -44,6 +54,12 @@ try {
     # pilot that clearly beat the baseline, and the Coded pilot for the
     # others. The lightweight build has no PyTorch to fly them.
     if ($BuildName -ne "StarAI") {
+        # Check the installed wheel even on a build machine without a GPU.
+        $ExpectedTorch = if ($BuildName -eq "StarAI_CPUAI") { "CPU" } else { "CUDA" }
+        $TorchBuild = & $Python -c "import torch; print('CUDA' if torch.version.cuda else 'CPU')"
+        if ($LASTEXITCODE -ne 0 -or $TorchBuild -ne $ExpectedTorch) {
+            throw "$BuildName requires a $ExpectedTorch PyTorch wheel. Check the installation at $Python."
+        }
         & $Python -m src.training.release_pilots
         if ($LASTEXITCODE -ne 0) {
             throw "Choosing the Default pilots failed."

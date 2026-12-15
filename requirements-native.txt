@@ -1,4 +1,4 @@
-# Optional tools for compiling standalone extensions on Windows x64.
+# Private work/ppo benchmarks only. No Windows distribution builds an extension.
 Cython==3.3.2
 setuptools==84.2.1
 wheel==0.48.0

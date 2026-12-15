@@ -1,1 +1,2 @@
+# Shared by all three Python simulation builds. No extension compiler is needed.
 pyinstaller==6.22.3

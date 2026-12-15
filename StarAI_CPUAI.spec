@@ -44,7 +44,8 @@ a = Analysis(
     runtime_hooks=[identity_hook(Path(workpath))],
     # CPU AI builds bundle the installed PyTorch wheel from the active build
     # environment, but do not need the companion media packages.
-    excludes=["torchvision", "torchaudio"],
+    # Keep private simulation experiments and their tooling out of releases.
+    excludes=["torchvision", "torchaudio", "work.ppo", "Cython", "pyximport", "numba"],
     noarchive=False,
     optimize=0,
 )

@@ -516,11 +516,18 @@ class LearnerThreadTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         code = "\n".join(
             (
-                "import sys",
+                "import multiprocessing, os, sys",
+                "multiprocessing.set_start_method('spawn')",
                 "from src.training.ppo import trainer",
                 "assert 'torch' not in sys.modules",
-                "with trainer.open_pool(1):",
-                "    pass",
+                "with trainer.open_pool(1) as pool:",
+                "    parent = trainer.identity.loaded()",
+                "    assert parent.simulation['backend'] == 'python'",
+                "    assert not parent.simulation['overrides']",
+                "    os.environ['STARAI_DATA_DIR'] = os.path.join(os.environ['STARAI_DATA_DIR'], 'worker')",
+                "    child = pool.executor.submit(trainer.identity.loaded).result(timeout=60)",
+                "    assert child.fingerprint == parent.fingerprint",
+                "    assert child.simulation == parent.simulation",
                 "import torch",
                 "print(torch.get_num_threads())",
             )
@@ -534,10 +541,13 @@ class LearnerThreadTests(unittest.TestCase):
             [sys.executable, "-c", "import torch; print(torch.get_num_threads())"],
             cwd=root, env=environment, capture_output=True, text=True, check=True,
         )
-        found = subprocess.run(
-            [sys.executable, "-c", code], cwd=root, env=environment, capture_output=True, text=True, check=True
-        )
+        with tempfile.TemporaryDirectory() as data:
+            environment["STARAI_DATA_DIR"] = data
+            found = subprocess.run(
+                [sys.executable, "-B", "-c", code], cwd=root, env=environment, capture_output=True, text=True
+            )
 
+        self.assertEqual(found.returncode, 0, found.stderr)
         self.assertEqual(found.stdout.split()[-1], expected.stdout.split()[-1])
 
 

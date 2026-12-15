@@ -1,7 +1,6 @@
 # Packaging StarAI for Windows
 
-StarAI is built as a PyInstaller one-folder application. Build it on Windows;
-PyInstaller does not cross-compile applications for other operating systems.
+Build StarAI on Windows as a PyInstaller one-folder application.
 
 ## Initial setup
 
@@ -32,20 +31,61 @@ For CPU AI use Torch 2.15.0+cpu from the PyTorch CPU index.
 .\.venv-cpuai\Scripts\python.exe -m pip check
 ```
 
-The standalone extension probes also use `requirements-native.txt`.
-Those tools are optional for the game and the current builds.
+## Simulation and source training
 
-## Build
+All three distributions use the Python simulation selected in
+[phase 23](spec/TRAINING_PERFORMANCE_INTEGRATION.md). None of the
+experimental extensions qualified for release. The optimized
+observation reads and suppression of cosmetic effects
+in headless fights are part of the Python code. They have no runtime
+toggle. Neither building nor playing requires Cython, a compiler or
+`requirements-native.txt`. Those requirements serve only the private
+experiments in `work/ppo`. Keep their outputs outside `src`. The build
+stops if a Windows extension there shadows a Python module.
+
+For a new source training run, open PowerShell in the repository root.
+This example gives one Yehat run its own data directory and restores the
+previous setting when the process exits. Save the printed path for resume.
 
 ```powershell
-.\build.cmd
+$previous = $env:STARAI_DATA_DIR
+try {
+    $env:STARAI_DATA_DIR = Join-Path $env:LOCALAPPDATA ("StarAI-training-" + [guid]::NewGuid())
+    Write-Output $env:STARAI_DATA_DIR
+    .\.venv\Scripts\python.exe -m src.training.ppo train Yehat --iterations 200
+} finally {
+    $env:STARAI_DATA_DIR = $previous
+}
 ```
 
-The script runs the test suite, removes stale PyInstaller intermediates, builds
-the application, and runs a headless packaged smoke test that loads every asset
-and dynamic ship/ability module. It creates `dist\StarAI\StarAI.exe` and the
-shareable `dist\StarAI-windows-x64.zip`. Use `-SkipTests` only when tests have
-already run in the same revision:
+The main interpreter uses CUDA when available. To train on CPU only,
+use `.\.venv-cpuai\Scripts\python.exe` in the command above. Choose the
+interpreter before starting. To continue, use the same directory, source,
+device, Torch build and thread settings. Use fresh data for incompatible
+runs. Fight workers use NumPy on CPU in both installations. To disable
+a private accelerator in the performance runner, omit its build argument
+and use `--backend python`. Normal source and packaged runs already use
+that path. See the [rollback instructions](spec/TRAINING_PERFORMANCE_INTEGRATION.md#setup-and-rollback)
+for testing the earlier implementation.
+
+## Build the Windows distributions
+
+Run the desired command from the repository root. Pause training and
+run the two AI builds one at a time. Each replaces `pilots\release`
+using the User-Trained pilots in the active data directory. Check
+`STARAI_DATA_DIR` before building if you use a separate training directory.
+
+| PowerShell command | Interpreter and features | Shareable archive |
+| --- | --- | --- |
+| `.\build.cmd` | `.venv`, plain game without NumPy or Torch | `dist\StarAI-windows-x64.zip` |
+| `.\buildcpu.cmd` | `.venv-cpuai`, CPU AI and training | `dist\StarAI_CPUAI-windows-x64.zip` |
+| `.\buildgpu.cmd` | `.venv`, CUDA AI and training | `dist\StarAI_Train-windows-x64.zip` |
+
+Each command runs the source tests, cleans PyInstaller intermediates,
+builds the application and runs a headless packaged smoke test before
+creating its archive. The script warns and continues on a source test
+failure. Check the results before distribution. Use `-SkipTests` only
+after testing the same revision and interpreter.
 
 ```powershell
 .\build.cmd -SkipTests
@@ -53,24 +93,18 @@ already run in the same revision:
 
 ## AI builds and the Default pilots
 
-`build.cmd` makes the plain build, which has no PyTorch: its computer players
-fly the coded AI only. Trained pilots need one of the AI builds:
+The plain build packages no pilots. For either AI build, the script
+checks that the selected interpreter has the matching CPU or CUDA
+PyTorch wheel before choosing Default pilots. The check uses the
+installed wheel's CUDA support and requires no GPU on the build machine.
 
-- `buildcpu.cmd` makes `StarAI_CPUAI` with CPU PyTorch from `.venv-cpuai`.
-  This is the one to distribute for play: pilots fly as well on the CPU, and
-  only training is slower.
-- `buildgpu.cmd` makes `StarAI_Train` with CUDA PyTorch from `.venv`.
-
-Both choose the game's Default pilots before packaging them (spec D12),
-making `pilots\release` afresh from this machine's User-Trained pilots. A
-ship's Default pilot is the one User-Trained flies if its training check
-clearly beat the baseline (the difference less its margin of error is above
-zero); any other ship has no Default pilot and flies the Coded pilot. The
-build prints the choice, and `pilots\release\manifest.json` records it: each
-Default pilot's iteration, check and SHA-256, and why each other ship flies
-Coded. `pilots\release` is git-ignored: the pilots come from this machine,
-not from the commit. Pause training first, or a pilot saved mid-copy is
-copied again. The packaged smoke test loads every Default pilot.
+Under [PPO D12](spec/PPO_TRAINING_SPEC.md#d12-default-pilots-ship-with-the-game-the-player-picks-who-flies),
+the User-Trained pilot qualifies as Default only if its current check
+beat the baseline by more than the margin of error. Other ships fly
+the Coded pilot when Default is selected. The
+build prints the choice. The Git-ignored `pilots\release\manifest.json`
+records each Default pilot's iteration, check and SHA-256, and why each
+other ship flies Coded. The packaged smoke test loads every Default pilot.
 
 The two AI builds embed a digest of the source, assets and simulation
 settings recorded at selection. If they change before analysis, repeat
@@ -80,8 +114,8 @@ running simulation agree. Missing proof keeps the check local to that
 executable. Training saves, opponent pools and baseline caches always
 use the local identity. See [PPO D20](spec/PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
 
-The same step runs on its own, without a build (it replaces `pilots\release`
-too):
+This command runs the selection step alone and also replaces
+`pilots\release`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.training.release_pilots
@@ -92,8 +126,8 @@ too):
 `build.cmd` launches the underlying PowerShell script with a process-scoped
 execution-policy bypass. It does not change the machine or user policy.
 
-Distribute `dist\StarAI-windows-x64.zip`. The executable depends on the adjacent
-`_internal` directory and will not work if only `StarAI.exe` is copied.
+Distribute the complete ZIP for the chosen flavor. Each executable
+depends on the adjacent `_internal` directory.
 
 Every build bundles `LICENSE`, `NOTICE.md` and `LICENSES\` in `_internal`. The
 code is GPL-2.0-or-later and the UQM content is CC BY-NC-SA 2.5 (see
