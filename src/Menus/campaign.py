@@ -1,9 +1,9 @@
-"""Campaign menu and the first Sol checkpoint."""
+"""Campaign menus and isolated HD adventure."""
 
 import pygame
 
 from src import const
-from src.campaign.commander import speak_to_commander
+from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
 from src.campaign.intro import play_intro
 from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game, save_game
@@ -117,25 +117,25 @@ class CampaignMenu:
             return load_game(visible[selected])
 
     def sol(self, state):
+        with open_content() as content:
+            Adventure(content, self.screen, self.sounds, self.audio, state, self.pause).run()
+
+    def pause(self, state):
         first = 0
-        message = "Navigation is still in development. Save here to resume in Sol."
+        message = "Time paused. Save before leaving the campaign."
         while True:
-            first, _ = self.choose(
-                state.location, ["Contact Starbase", "Save Game", "Settings", "Back"],
+            first, direction = self.choose(
+                state.flight.orbit or state.flight.system,
+                ["Resume", "Save Game", "Settings", "Campaign menu"],
                 (f"{state.day}    Crew {state.crew}    Fuel {state.fuel / 100:.2f}"
                  f"    Landers {state.landers}    Escorts {len(state.escorts)}", message),
                 first=first,
             )
+            if first == 0 or not direction:
+                return False
             if first == 3:
-                return
-            if first == 0:
-                try:
-                    with open_content() as content:
-                        speak_to_commander(content, self.screen, self.sounds, self.audio, state)
-                    message = "Hayes needs radioactives. Planetary exploration is still in development."
-                except ContentError as exc:
-                    message = str(exc)
-            elif first == 2:
+                return True
+            if first == 2:
                 self.settings(state.settings)
                 message = "Save Game records these settings with the campaign."
             else:

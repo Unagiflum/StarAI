@@ -1,10 +1,11 @@
 # Optional HD campaign and Original pilots
 
-**Status — 2026-12-15.** Standalone Original pilots and the phase 6
-campaign opening are implemented in source. The local HD installation
-supports the PC introduction, Sol checkpoints and the first voiced
-starbase visit. Start phase 7 with Sol navigation. The standalone
-flagship and full comparison panel remain deferred. See [Progress](#progress).
+**Status — 2026-12-15.** Standalone Original pilots, phase 6 and the
+opening of phase 7 are implemented in source. The local HD installation
+supports the PC introduction and play in Sol through the Moon report
+and Hayes's Ilwrath alert. The encounter is saved pending combat.
+The standalone flagship and full comparison panel remain deferred.
+See [Progress](#progress).
 
 ## Player experience
 
@@ -43,7 +44,7 @@ spending and the decision to retreat.
 
 ## Proposed phases
 
-The numbers identify deliverables. Phase 7 is next. Phases 2 through 5
+The numbers identify deliverables. Phase 7 is underway. Phases 2 through 5
 are independent of the introduction. The first Sol encounters can use
 Human and Original flagship control while flagship training remains deferred.
 
@@ -570,12 +571,89 @@ all 32 captions, with unchanged relative timing. All 17 campaign tests
 passed. An isolated real-time 4× source check reached the first story
 caption and verified the black interval and audio cleanup on skip.
 
-**Next session** — Start [phase 7](#first-playable-sequence) with
-in-system movement in Sol and approach to Earth. Persist position and
-clock advancement, dispatch due events once, and replace the temporary
-Contact Starbase shortcut with the encounter at Earth's starbase.
-Then implement exploration, landers, radioactives
-and Moon progress. Expand Hayes's response conditions as fuel, landers,
-cargo and quest flags change. Flagship equipment, deployment, combat
-and post-battle consequences remain ahead. Discuss any confirmed
-original UQM bugs before changing behaviour.
+### 2026-12-15. Phase 7 Sol state and reference
+
+Started flight, version 2 saves with version 1 loading, and the campaign
+clock. `clock.c` counts 720 ticks per day at the 30 Hz flight cadence in
+`solarsys.c`. Dispatch the daily check, monthly Arilou opening and closing,
+182-day probe increases and the start of the Kohr-Ah frenzy. Fleet movement
+and encounters outside Sol remain for the wider campaign.
+
+Traced `gensol.c`, `orbits.c`, `calc.c`, `plandata.c`, `random2.c` and
+`surface.c` for the world data and repeatable deposits. Both HD packs
+map all sixteen planetary and lunar surface masks. Use those for globe
+projection and the surface, independent of the unused IP mask mapping.
+In `comandr.c`, GiveRadios sets RADIOACTIVES_PROVIDED without subtracting
+cargo. Preserve this behaviour pending any discussion of a change.
+
+### 2026-12-15. Playable Sol through the lunar report
+
+- New Game and Load Game run `src/campaign/adventure.py`. Arrow keys
+  turn and thrust. Click a body or select it with Down and Enter to
+  approach. Space stops the ship. Enter Earth's system and approach
+  Starbase for Hayes. The pursuing drone plays the Ur-Quan SEND_MESSAGE
+  recording once. Backspace leaves orbit or the local system. Esc or
+  Menu pauses for Save Game, Settings, Resume and Campaign menu.
+- `sol_view.py` and `planet_art.py` use HD masks for rotating globes and
+  terrain, including Luna. The chart compresses orbital distances to
+  show all nine planets. It uses fixed Sol angles, a separate moon view,
+  manual inertia and assisted courses. Scale, contact distances, drone
+  pursuit and assisted steering approximate UQM. Sol flight is fuel-free.
+  Clock ticks stop in orbit, on the surface, in dialogue and in menus.
+- Scan from orbit, then click the map or choose Dispatch lander and use
+  the arrows. Confirm with Launch or Enter. Mercury costs 0.74 fuel and
+  the Moon costs 0.30. Drive with turn and thrust or click the terrain
+  or map. Esc or Return to orbit brings the surviving crew and cargo
+  back. A sortie takes up to twelve crew and holds up to fifty units
+  within the starting 500-unit bay. Depleted nodes stay depleted even
+  on a loss. Save before dispatch or after returning to orbit.
+- `commander.py` handles resupply, hints, arrival with radioactives,
+  transfer, restored power, the identity and information branches,
+  repeat lunar instructions and reporting the base. UQM allows an
+  early visit to the Moon. Energy contact displays the supplied report,
+  sets both lunar flags and returns the lander. Report to Hayes to
+  reach HERE_COMES_ILWRATH. A pending encounter pauses flight and can
+  be saved without replaying the report or granting victory.
+
+### 2026-12-15. Phase 7 verification and continuation
+
+139 focused source tests passed across the campaign, menus, audio and
+persistence. Coverage includes version 1 migration, flight and drone
+state, every Sol destination, saved deadlines, portal recurrence and
+probe saturation, keyboard landing and cancellation, partial holds,
+loss and replacement, early lunar discovery, Hayes's information
+branches and the pending encounter. The lightweight main menu test
+caught a new NumPy dependency. Replaced the globe renderer with
+Pygame and standard-library texture lookup and reran successfully.
+
+Ran two real-time source playthroughs with fresh temporary
+`STARAI_DATA_DIR` profiles, CUDA hidden, dummy SDL drivers and scripted
+keyboard and mouse events. Used 4× at 1280×960 and 2× at 800×500
+with NumPy hidden on the latter. Skipped the intro, saved and loaded
+mid-approach, met the drone and Hayes, scanned and landed on Mercury,
+collected uranium, saved and loaded in orbit, delivered it, explored
+the Moon and reported back. Both reached the Ilwrath alert with 8.96
+fuel, 13 radioactives and both lunar flags. Verified two launch and
+return animations, one drone message, one report, a final save and
+audio cleanup. The 2× run resumed at tick 719 and rolled to February
+18 with the next daily event queued for February 19. Rendered all
+sixteen worlds and checked new voice timing, decoding and glyphs in
+both packs. Speech was skipped after playback began. No physical
+monitor or speaker check, builds, packaged runs or training changes.
+
+**Next session** — Continue [phase 7](#first-playable-sequence) at
+`Campaign.ilwrath_pending`. Follow `starbase.c` for Ilwrath dialogue,
+the seven-crew Avenger, suppression of salvage and the return to Hayes.
+Prepare the starting flagship, Cruiser deployment and loss paths, then
+starbase establishment. Keep the current pending save resumable.
+The lander uses UQM hazard rates with approximate collisions, movement,
+tractor paths and effects. HyperSpace, fleet simulation and later story
+events remain unimplemented.
+Discuss any proposed original UQM bug fixes before changing behaviour.
+
+**Planned optional Sol route** — Allow players to fly directly to Pluto
+and recruit Fwiffo before meeting Hayes. Follow `gensol.c`, `scan.c` and
+`comm/spathi/spathic.c` for the energy signal, lander casualties, report,
+voiced dialogue and recruitment. Verify that his one-crew Eluder persists
+across save and reload and can deploy against the Ilwrath. Keep the
+opening playable without visiting Pluto. The encounter is still pending.

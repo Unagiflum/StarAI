@@ -70,8 +70,13 @@ class CheckpointTests(unittest.TestCase):
         menu = object.__new__(campaign.CampaignMenu)
         menu.screen = menu.audio = menu.sounds = None
         menu.choose = Mock(side_effect=[(i, 1) for i in (0, 1, 3, 1, 0, 3, 3)])
+
+        def play_sol(content, screen, sounds, audio, game, pause):
+            return Mock(run=lambda: pause(game))
+
         with (
             patch.object(campaign, "open_content"),
+            patch.object(campaign, "Adventure", side_effect=play_sol),
             patch.object(campaign, "play_intro") as play,
             patch.object(campaign, "new_game", wraps=state.new_game) as begin,
             patch.object(menu, "sol", wraps=menu.sol) as sol,

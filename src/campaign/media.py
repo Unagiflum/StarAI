@@ -16,7 +16,7 @@ def campaign_music(audio, module, volume):
         previous_volume = music.get_volume()
     try:
         if music:
-            music.load(BytesIO(module), "mod")
+            music.load(BytesIO(module), "ogg" if module.startswith(b"OggS") else "mod")
             music.set_volume(volume)
         yield music
     except (pygame.error, ValueError) as exc:

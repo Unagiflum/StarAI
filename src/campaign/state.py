@@ -6,6 +6,8 @@ from pathlib import Path
 
 from src import const
 from src.persistence import atomic_write_json, read_json
+from .navigation import Flight
+from .sol import CATEGORIES, WORLDS, deposits
 
 
 OPTIONS = {
@@ -14,7 +16,10 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 1
+VERSION = 2
+DAY_TICKS = 24 * 30  # clock.c base framerate times INTERPLANETARY_CLOCK_RATE
+EVENTS = {"HYPERSPACE_ENCOUNTER_EVENT", "ARILOU_ENTRANCE_EVENT", "ARILOU_EXIT_EVENT",
+          "SLYLANDRO_RAMP_UP", "KOHR_AH_VICTORIOUS_EVENT"}
 
 
 class SaveError(Exception):
@@ -35,6 +40,57 @@ class Campaign:
     resource_units: int = 0
     escorts: list[dict] = field(default_factory=lambda: [{"ship": "Earthling", "crew": 18}])
     starbase_visited: bool = False
+    flight: Flight = field(default_factory=Flight)
+    portal_open: bool = False
+    kohr_ah_frenzy: bool = False
+    probe_delivered: bool = False
+    visited: list[str] = field(default_factory=list)
+    scans: dict[str, int] = field(default_factory=dict)
+    retrieved: dict[str, int] = field(default_factory=dict)
+    cargo: list[int] = field(default_factory=lambda: [0] * len(CATEGORIES))
+    sorties: int = 0
+    radioactives_provided: bool = False
+    given_fuel: bool = False
+    lander_replaced: bool = False
+    asked_about_base: bool = False
+    will_destroy_base: bool = False
+    moonbase_destroyed: bool = False
+    moonbase_on_ship: bool = False
+    ilwrath_pending: bool = False
+
+    def advance(self, ticks=1):
+        """Advance flight time, including each intervening day's events."""
+        days, self.ticks = divmod(self.ticks + ticks, DAY_TICKS)
+        for _ in range(days):
+            today = date.fromisoformat(self.day) + timedelta(days=1)
+            self.day = today.isoformat()
+            due = [e for e in self.events if e["day"] <= self.day]
+            self.events = [e for e in self.events if e["day"] > self.day]
+            for event in due:
+                self.dispatch(today, event["event"])
+            self.events.sort(key=lambda e: e["day"])
+
+    def dispatch(self, day, event):
+        # gameev.c. There are no HyperSpace encounter rolls inside Sol.
+        if event == "HYPERSPACE_ENCOUNTER_EVENT":
+            day += timedelta(days=1)
+        elif event == "ARILOU_ENTRANCE_EVENT":
+            self.portal_open = True
+            day += timedelta(days=3)
+            event = "ARILOU_EXIT_EVENT"
+        elif event == "ARILOU_EXIT_EVENT":
+            self.portal_open = False
+            day = (day + timedelta(days=15)).replace(day=17)
+            event = "ARILOU_ENTRANCE_EVENT"
+        elif event == "SLYLANDRO_RAMP_UP":
+            if self.slylandro_multiplier >= 4:
+                return
+            self.slylandro_multiplier += 1
+            day += timedelta(days=182)
+        elif event == "KOHR_AH_VICTORIOUS_EVENT":
+            self.kohr_ah_frenzy = True
+            return
+        self.events.append({"day": day.isoformat(), "event": event})
 
 
 def new_game(settings):
@@ -72,16 +128,39 @@ def save_game(state: Campaign) -> Path:
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] != VERSION:
+        if type(record["version"]) is not int or record["version"] not in (1, VERSION):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
             raise ValueError
-        data.setdefault("starbase_visited", False)
+        if record["version"] == 1:
+            data.setdefault("starbase_visited", False)
+            # Phase 6 saved only the initial Sol checkpoint and visit flag.
+            if data.keys() != {"settings", "day", "events", "location", "ticks", "slylandro_multiplier",
+                               "crew", "fuel", "landers", "resource_units", "escorts", "starbase_visited"}:
+                raise ValueError
+            data = {**asdict(new_game({})), **data}
         if data.keys() != {f.name for f in fields(Campaign)}:
             raise ValueError
+        if not isinstance(data["flight"], dict) or data["flight"].keys() != {f.name for f in fields(Flight)}:
+            raise ValueError
+        data["flight"] = Flight(**data["flight"])
+        data["flight"].validate()
         state = Campaign(**data)
-        if type(state.starbase_visited) is not bool:
+        if any(type(getattr(state, f.name)) is not bool for f in fields(Campaign) if f.type is bool):
+            raise ValueError
+        if not isinstance(state.visited, list) or any(n not in WORLDS for n in state.visited):
+            raise ValueError
+        if not isinstance(state.scans, dict) or not isinstance(state.retrieved, dict):
+            raise ValueError
+        for name, mask in state.scans.items():
+            if name not in WORLDS or type(mask) is not int or not 0 <= mask <= 7:
+                raise ValueError
+        for name, mask in state.retrieved.items():
+            if name not in WORLDS or type(mask) is not int or not 0 <= mask < 1 << len(deposits(name)):
+                raise ValueError
+        if (not isinstance(state.cargo, list) or len(state.cargo) != len(CATEGORIES)
+                or any(type(v) is not int or v < 0 for v in state.cargo) or sum(state.cargo) > 500):
             raise ValueError
         if state.location != "Sol" or not isinstance(state.settings, dict):
             raise ValueError
@@ -90,14 +169,14 @@ def load_game(path: Path) -> Campaign:
         if any(state.settings[k] not in options for k, options in OPTIONS.items()):
             raise ValueError
         for value in (state.ticks, state.slylandro_multiplier, state.crew, state.fuel,
-                      state.landers, state.resource_units):
+                      state.landers, state.resource_units, state.sorties):
             if type(value) is not int or value < 0:
                 raise ValueError
-        if not isinstance(state.events, list) or not isinstance(state.escorts, list):
+        if state.ticks >= DAY_TICKS or not isinstance(state.events, list) or not isinstance(state.escorts, list):
             raise ValueError
         day = date.fromisoformat(state.day)
         for event in state.events:
-            if date.fromisoformat(event["day"]) < day or not isinstance(event["event"], str):
+            if date.fromisoformat(event["day"]) < day or event["event"] not in EVENTS:
                 raise ValueError
         for escort in state.escorts:
             if escort["ship"] != "Earthling" or type(escort["crew"]) is not int or escort["crew"] < 0:

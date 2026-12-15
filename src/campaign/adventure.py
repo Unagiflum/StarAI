@@ -1,0 +1,357 @@
+"""Run Sol in the existing StarAI window. Only interplanetary flight ticks the clock."""
+
+from io import BytesIO
+from math import hypot
+from pathlib import PurePosixPath
+
+import pygame
+
+from src.UI import menu_keys
+from src.UI.training_cue import draw_training_cue, quit_game
+from . import commander, lander, navigation
+from .content import ContentError
+from .media import campaign_music
+from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORLD_TYPES
+from .sol_view import MAP, SURFACE, ZOOM, SolView
+
+
+SCANS = {"Auto scan": lander.ALL, "Minerals": lander.MINERAL,
+         "Energy": lander.ENERGY, "Biological": lander.BIOLOGICAL}
+
+
+class Adventure:
+    def __init__(self, content, screen, sounds, audio, state, pause):
+        self.content = content
+        self.screen = screen
+        self.sounds = sounds
+        self.audio = audio
+        self.state = state
+        self.pause = pause
+        self.view = SolView(content, screen)
+        self.keys = menu_keys.menu_key_map()
+        for key, command in ((pygame.K_UP, menu_keys.UP), (pygame.K_DOWN, menu_keys.DOWN),
+                             (pygame.K_LEFT, menu_keys.LEFT), (pygame.K_RIGHT, menu_keys.RIGHT)):
+            self.keys.setdefault(key, (1, command))
+        self.held = set()
+        self.frame = self.focus = 0
+        self.choosing = False
+        self.site = WIDTH / 2, HEIGHT / 2
+        self.sortie = None
+        self.transit = None
+        self.report = ""
+        self.effects = {}
+        self.message = ""
+        self.resume()
+
+    def resume(self):
+        s = self.state
+        self.held.clear()
+        if s.ilwrath_pending:
+            self.message = "The Ilwrath encounter is pending."
+        elif s.flight.orbit:
+            self.message = "Choose a scan or select a landing site."
+            if s.flight.orbit == SHIELDED:
+                self.message = "Earth is enclosed in a slave shield."
+            elif s.flight.orbit in GIANTS:
+                self.message = "Gas giant. No solid surface for a landing."
+        elif s.radioactives_provided:
+            self.message = ("Report to Hayes at Starbase." if s.moonbase_destroyed
+                            else "Investigate the Moon near Earth.")
+        elif s.cargo[6]:
+            self.message = "Radioactives aboard. Approach Starbase near Earth."
+        elif s.starbase_visited:
+            self.message = "Hayes needs radioactives. Survey Mercury for uranium."
+        else:
+            self.message = "Approach Earth and rendezvous with Starbase."
+        if s.flight.system == "Earth" and not s.probe_delivered and not s.flight.probe:
+            s.flight.probe = list(navigation.CENTER)
+
+    def actions(self):
+        if self.choosing:
+            return ("Launch", "Cancel")
+        if self.state.flight.orbit == SHIELDED:
+            return ("Leave orbit",)
+        return (*SCANS, "Dispatch lander", "Leave orbit")
+
+    def hint(self):
+        if self.sortie:
+            return "Click terrain or map to drive    Left / Right turn    Up moves    Esc returns to orbit"
+        if self.report or self.state.ilwrath_pending:
+            return "Press Enter or click to continue"
+        if self.choosing:
+            return "Click map or use arrows to select site    Enter launches    Esc cancels"
+        if self.state.flight.orbit:
+            return "Up / Down select    Enter confirms    Click map to select site    Backspace leaves orbit"
+        return ("Click destination or Down + Enter    Left / Right turn    Up thrusts    Space stops"
+                + ("    Backspace exits system" if self.state.flight.system != "Sol" else ""))
+
+    def scan(self, action):
+        name = self.state.flight.orbit
+        mask = SCANS[action]
+        self.state.scans[name] = self.state.scans.get(name, 0) | mask
+        results = []
+        if mask & lander.MINERAL:
+            nodes = list(lander.remaining(self.state, name))
+            results.append(f"{len(nodes)} deposits")
+            if any(node.category == 6 for _, node in nodes):
+                results.append("Radioactives in gold")
+        if mask & lander.ENERGY:
+            if name == "Moon" and not self.state.moonbase_destroyed:
+                results.append("Energy signal in green")
+            elif name == "Pluto":
+                results.append("Pluto encounter unavailable")
+            else:
+                results.append("No energy")
+        if mask & lander.BIOLOGICAL:
+            results.append("10 moving objects" if name == "Moon" else "No life")
+        self.message = "    /    ".join(results)
+        if action == "Auto scan":
+            self.focus = self.actions().index("Dispatch lander")
+
+    def choose_site(self):
+        error = lander.landing_error(self.state)
+        if error:
+            self.message = error
+            return
+        self.choosing = True
+        self.focus = 0
+        cost = WORLDS[self.state.flight.orbit].cost
+        self.message = f"Launch costs {cost / 100:.2f} fuel. Touchdown may drift from the selected site."
+
+    def orbit_action(self, action):
+        f = self.state.flight
+        if action in SCANS:
+            self.scan(action)
+        elif action == "Dispatch lander":
+            self.choose_site()
+        elif action == "Launch":
+            self.sortie = lander.Sortie(self.state, self.site)
+            self.transit = "graphics.landerlaunch"
+            self.choosing = False
+            self.held.clear()
+            self.message = "Drive over deposits and energy signals."
+            self.play_effects()
+        elif action == "Cancel":
+            self.choosing = False
+            self.focus = 0
+            self.resume()
+        elif action == "Leave orbit":
+            f.orbit = None
+            self.focus = 0
+            self.resume()
+
+    def play_effects(self):
+        if self.audio and self.audio.enabled and pygame.mixer.get_init():
+            for index in self.sortie.sounds:
+                if index not in self.effects:
+                    path = self.content.lookup("sounds.lander", "SNDRES")
+                    files = [s.strip() for s in self.content.text(path).splitlines() if s.strip()]
+                    if index >= len(files):
+                        raise ContentError("Missing lander sound.")
+                    data = self.content.read(str(PurePosixPath(path).parent / files[index]))
+                    self.effects[index] = pygame.mixer.Sound(file=BytesIO(data))
+                self.effects[index].play()
+        self.sortie.sounds.clear()
+
+    def finish_sortie(self):
+        self.sortie.takeoff()
+        self.play_effects()
+        if self.sortie.report:
+            path = self.content.lookup("text.moonbase", "STRTAB")
+            self.report = self.content.text(path).partition("\n")[2].strip()
+            if not self.report:
+                raise ContentError("Missing Moon surface report.")
+        self.message = self.sortie.notice
+        if self.sortie.crew:
+            self.transit = "graphics.landerreturn"
+        self.sortie = None
+        self.focus = 0
+        self.held.clear()
+
+    def handle(self, event):
+        if event.type == pygame.QUIT:
+            quit_game(self.screen, self.sounds)
+            return
+        if event.type in (pygame.WINDOWFOCUSLOST, pygame.KEYUP):
+            if event.type == pygame.KEYUP:
+                self.held.discard(event.key)
+            else:
+                self.held.clear()
+            return
+        f = self.state.flight
+        click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+        key = event.key if event.type == pygame.KEYDOWN else None
+        wheel = event.y if event.type == pygame.MOUSEWHEEL else 0
+        if not click and key is None and not wheel:
+            return
+        command = self.keys.get(key, (None, None))[1]
+        select = command == menu_keys.SELECT or key == pygame.K_RETURN
+        back = command == menu_keys.BACK or key == pygame.K_ESCAPE
+        point = self.view.local(event.pos) if click else None
+        action = next((name for name, r in self.view.buttons.items() if click and r.collidepoint(point)), None)
+        if self.report:
+            if click or select or back or key == pygame.K_SPACE:
+                self.report = ""
+            return
+        if self.sortie:
+            if back or action == "takeoff":
+                self.finish_sortie()
+            elif click and SURFACE.collidepoint(point):
+                x, y = self.sortie.point
+                self.sortie.target = ((x + (point[0] - SURFACE.centerx) / ZOOM) % WIDTH,
+                                      min(HEIGHT - .25, max(0, y + (point[1] - SURFACE.centery) / ZOOM)))
+            elif click and MAP.collidepoint(point):
+                self.sortie.target = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
+            elif command in menu_keys.DIRECTIONS:
+                self.held.add(key)
+            return
+        if self.choosing and (back or key == pygame.K_BACKSPACE):
+            self.orbit_action("Cancel")
+            return
+        if back or action == "pause" or (select and self.state.ilwrath_pending):
+            self.held.clear()
+            return "pause"
+        if self.state.ilwrath_pending:
+            return
+        step = -1 if wheel > 0 or command == menu_keys.UP else 1
+        if f.orbit:
+            if click and MAP.collidepoint(point):
+                self.site = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
+                self.choose_site()
+            elif self.choosing and command in menu_keys.DIRECTIONS:
+                self.held.add(key)
+                self.move_site({command})
+            elif select:
+                self.orbit_action(self.actions()[self.focus])
+            elif action in self.actions():
+                self.orbit_action(action)
+            elif key == pygame.K_BACKSPACE:
+                self.orbit_action("Leave orbit")
+            elif not self.choosing and (wheel or command in menu_keys.DIRECTIONS):
+                self.focus = (self.focus + step) % len(self.actions())
+            return
+
+        if action == "leave" or (key == pygame.K_BACKSPACE and f.system != "Sol"):
+            f.leave_system()
+            self.resume()
+        elif select or action:
+            f.selected = f.target = action.removeprefix("go ") if action else f.selected
+        elif key == pygame.K_SPACE:
+            f.stop()
+        elif command == menu_keys.DOWN or wheel:
+            f.selected = f.destinations[(f.destinations.index(f.selected) + step) % len(f.destinations)]
+            f.target = None
+        elif command in menu_keys.DIRECTIONS:
+            self.held.add(key)
+
+    def move_site(self, pressed):
+        dx = (menu_keys.RIGHT in pressed) - (menu_keys.LEFT in pressed)
+        dy = (menu_keys.DOWN in pressed) - (menu_keys.UP in pressed)
+        self.site = (self.site[0] + dx) % WIDTH, min(HEIGHT - 1, max(0, self.site[1] + dy))
+
+    def tick(self):
+        self.frame += 1
+        pressed = {self.keys[key][1] for key in self.held}
+        turn = (menu_keys.RIGHT in pressed) - (menu_keys.LEFT in pressed)
+        thrust = menu_keys.UP in pressed
+        s, f = self.state, self.state.flight
+        if self.sortie:
+            self.sortie.tick(turn, thrust)
+            if self.sortie.done:
+                self.finish_sortie()
+            else:
+                self.play_effects()
+                if self.sortie.notice:
+                    self.message = self.sortie.notice
+        elif self.choosing:
+            self.move_site(pressed)
+        elif not f.orbit and not s.ilwrath_pending:
+            s.advance()
+            system = f.system
+            arrival = f.tick(turn, thrust)
+            if f.system != system:
+                self.resume()
+            if arrival == "Starbase":
+                return "hayes"
+            if f.orbit:
+                if f.orbit not in s.visited:
+                    s.visited.append(f.orbit)
+                self.site = WIDTH / 2, HEIGHT / 2
+                self.resume()
+            elif f.probe:
+                dx, dy = f.x - f.probe[0], f.y - f.probe[1]
+                distance = hypot(dx, dy)
+                if distance <= 34:
+                    return "drone"
+                f.probe = [f.probe[0] + 9 * dx / distance, f.probe[1] + 9 * dy / distance]
+
+    def animate_transit(self, clock):
+        # AnimateLaunch in lander.c plays both sets at 22 frames per second.
+        key, self.transit = self.transit, None
+        for index in range(28 if key == "graphics.landerlaunch" else 20):
+            self.view.draw(self, (key, index))
+            draw_training_cue(self.screen)
+            pygame.display.flip()
+            clock.tick(22)
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    quit_game(self.screen, self.sounds)
+                if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                    return
+
+    def scene(self):
+        clock = pygame.time.Clock()
+        orbit = self.state.flight.orbit
+        while orbit == self.state.flight.orbit:
+            if self.transit and not self.report:
+                self.animate_transit(clock)
+            self.view.draw(self)
+            draw_training_cue(self.screen)
+            pygame.display.flip()
+            clock.tick(lander.FPS if self.sortie else navigation.FPS)
+            for event in pygame.event.get():
+                result = self.handle(event)
+                if result:
+                    return result
+                if (self.transit and not self.report) or orbit != self.state.flight.orbit:
+                    break
+            if self.transit:
+                continue
+            if orbit != self.state.flight.orbit:
+                return
+            result = self.tick()
+            if result:
+                return result
+
+    def run(self):
+        try:
+            while True:
+                orbit = self.state.flight.orbit
+                key = f"music.orbit{WORLD_TYPES[orbit] % 5 + 1}" if orbit else "music.space"
+                path = self.content.lookup(key, "MUSICRES")
+                with campaign_music(self.audio, self.content.read(path), .25) as music:
+                    if music:
+                        music.play(loops=-1)
+                    result = self.scene()
+                if result == "pause":
+                    if self.pause(self.state):
+                        return
+                elif result in ("drone", "hayes"):
+                    encounter = commander.drone_warning if result == "drone" else commander.speak_to_commander
+                    try:
+                        encounter(self.content, self.screen, self.sounds, self.audio, self.state)
+                    except ContentError as exc:
+                        # Leave the ship in flight and allow saving if a voice pack is missing.
+                        self.state.flight.stop()
+                        self.held.clear()
+                        self.message = str(exc)
+                        if result == "drone":
+                            self.state.flight.probe = None
+                        continue
+                    if self.state.probe_delivered:
+                        self.state.flight.probe = None
+                    self.resume()
+        finally:
+            if pygame.mixer.get_init():
+                for sound in self.effects.values():
+                    sound.stop()
