@@ -1,9 +1,11 @@
-"""Interplanetary flight in Sol. Coordinates are independent of display scale."""
+"""Interplanetary flight. Coordinates are independent of display scale."""
 
 from dataclasses import dataclass
 from math import atan2, hypot, tau
 
 from .sol import ANGLES, MOONS, PLANETS, SLOTS, vector
+from .stars import BY_NAME
+from .systems import planets
 
 FPS = 30
 CENTER = 500, 350
@@ -19,16 +21,37 @@ STEP = 8 * 56 * SCALE / 8192
 ZOOM_STEP = {1: STEP, 2: STEP / 2, 4: STEP / 2, 8: STEP / 4}
 
 
+def radius_of(name, system):
+    if system != "Sol" and system in BY_NAME:
+        return DISPLAY * planets(system)[name].radius / 8192
+    return RADII[name]
+
+
 def position(name, system):
     if name == system:
         return CENTER
-    x, y = vector(ANGLES[name])
-    radius = RADII[name]
+    angle = planets(system)[name].angle if system != "Sol" and system in BY_NAME else ANGLES[name]
+    x, y = vector(angle)
+    radius = radius_of(name, system)
     return 500 + x * radius, 350 + (.25 + y / 2) * radius
 
 
 def facing(dx, dy, directions=64):
     return round(atan2(dx, -dy) * directions / tau) % directions
+
+
+def rotate(ship, turn, wait, assisted):
+    # Four fine steps per original turn. Count quarter ticks so e.g.
+    # a 14-tick turn takes alternating four and three ticks per step.
+    for _ in range(4):
+        if ship.turn_wait:
+            ship.turn_wait -= 1
+        elif turn:
+            step = 1 if turn > 0 else -1
+            ship.heading = (ship.heading + step) % 64
+            ship.turn_wait = wait
+            if assisted:
+                turn -= step
 
 
 @dataclass
@@ -53,7 +76,7 @@ class Flight:
         return 500 + (x - 500) * self.zoom, 350 + (y - 350) * self.zoom
 
     def update_zoom(self):
-        if self.system != "Sol":
+        if self.system in MOONS:
             self.zoom = 1
             return
         # FindRadius zooms in inside the next orbit rectangle, but only
@@ -69,12 +92,14 @@ class Flight:
 
     @property
     def destinations(self):
+        if self.system != "Sol" and self.system in BY_NAME:
+            return tuple(planets(self.system))
         return PLANETS if self.system == "Sol" else (*MOONS[self.system], self.system)
 
     def validate(self):
-        if self.system != "Sol" and self.system not in MOONS:
+        if self.system not in BY_NAME and self.system not in MOONS:
             raise ValueError
-        if type(self.zoom) is not int or self.zoom not in ZOOM_STEP or (self.system != "Sol" and self.zoom != 1):
+        if type(self.zoom) is not int or self.zoom not in ZOOM_STEP or (self.system in MOONS and self.zoom != 1):
             raise ValueError
         if type(self.braking) is not bool or (self.braking and (self.target or self.orbit)):
             raise ValueError
@@ -83,7 +108,7 @@ class Flight:
         for name in (self.target, self.orbit, self.departed):
             if name is not None and name not in self.destinations:
                 raise ValueError
-        if self.orbit == "Starbase" or (self.orbit and self.target):
+        if self.orbit == "Starbase" or (self.orbit and (self.target or self.orbit not in ANGLES)):
             raise ValueError
         if self.probe is not None:
             if (self.system != "Earth" or not isinstance(self.probe, list) or len(self.probe) != 2
@@ -122,7 +147,7 @@ class Flight:
             self.y = min(677, max(23, 350 - dy * 100 * SCALE))
             self.departed = None
             self.selected = MOONS[name][0]
-        elif name != "Starbase":
+        elif name != "Starbase" and name in ANGLES:
             self.orbit = name
         return name
 
@@ -139,7 +164,7 @@ class Flight:
         error = (facing(ax, ay) - self.heading + 32) % 64 - 32
         return error, error == 0
 
-    def tick(self, turn=0, thrust=False, equipment=None):
+    def tick(self, turn=0, thrust=False, equipment=None, departing=False):
         if self.orbit:
             return
         maximum = 5 + len(equipment.drives) if equipment else 7
@@ -157,17 +182,7 @@ class Flight:
                 return self.arrive(self.target)
             turn, thrust = self.steer(maximum * dx / distance, maximum * dy / distance)
 
-        # Four fine steps per original turn. Count quarter ticks so e.g.
-        # a 14-tick turn takes alternating four and three ticks per step.
-        for _ in range(4):
-            if self.turn_wait:
-                self.turn_wait -= 1
-            elif turn:
-                step = 1 if turn > 0 else -1
-                self.heading = (self.heading + step) % 64
-                self.turn_wait = wait
-                if self.target or self.braking:
-                    turn -= step
+        rotate(self, turn, wait, self.target or self.braking)
         if self.thrust_wait:
             self.thrust_wait -= 1
         elif thrust and self.braking and hypot(self.vx, self.vy) <= 1:
@@ -193,16 +208,16 @@ class Flight:
                 # the outward drift. Never erase velocity or change systems.
                 self.x = min(1000, max(0, self.x))
                 self.y = min(700, max(0, self.y))
-            elif self.system != "Sol":
+            elif self.system in MOONS:
                 self.leave_system()
                 return
             else:
-                self.x = min(985, max(15, self.x))
-                self.y = min(685, max(15, self.y))
                 self.stop()
-                return
+                return "HyperSpace"
 
         self.update_zoom()
+        if departing:
+            return
         for name in self.destinations:
             x, y = position(name, self.system)
             near = hypot(x - self.x, y - self.y) <= self.contact_radius(name)

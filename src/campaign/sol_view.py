@@ -8,14 +8,17 @@ import pygame
 
 from src.UI import ui
 from src.resources import directional_sprite
-from . import lander
-from .navigation import FPS, RADII, position
+from . import hyperspace, lander
+from .galaxy_view import GalaxyView
+from .navigation import FPS, position, radius_of
 from .planet_art import Art
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS
 from .state import ESCORT_CAPACITY
+from .starmap import FIELD
+from .stars import BY_NAME, COLORS
+from .systems import TYPES, planets
 
 
-FIELD = pygame.Rect(16, 80, 1000, 700)
 MAP = pygame.Rect(32, 464, 968, 300)
 SURFACE = pygame.Rect(32, 96, 968, 348)
 PANEL = pygame.Rect(1032, 80, 296, 700)
@@ -88,6 +91,7 @@ class SolView:
         self.buttons = {}
         self.chart = None
         self.terrain = None
+        self.galaxy = GalaxyView(self)
 
     def local(self, point):
         return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
@@ -130,7 +134,8 @@ class SolView:
         self.canvas.blit(self.sky, FIELD, (0, 0, *FIELD.size))
         pygame.draw.rect(self.canvas, (9, 21, 39), PANEL)
         s, f = game.state, game.state.flight
-        self.text(f.orbit or f.system, (148, 40), 50, GOLD, 260)
+        title = s.location if s.location != "Sol" else f.orbit or f.system
+        self.text(title, (148, 40), 50, GOLD, 260)
         self.text(s.day, (385, 40), 30, WHITE)
         if f.orbit or s.stage or game.menu:
             summary = f"Crew {s.crew}     Fuel {s.fuel / 100:.2f}     Landers {s.landers}     Escorts {len(s.escorts)}"
@@ -155,6 +160,8 @@ class SolView:
             self.button("continue", "Continue", 395, True)
         elif game.menu:
             self.commands(game)
+        elif s.location == hyperspace.SPACE:
+            self.galaxy.space(game)
         elif f.orbit:
             self.survey(game)
         else:
@@ -170,8 +177,26 @@ class SolView:
                               (edge.bottomleft, edge.topleft, edge.topright), 2)
         message = game.message
         if game.menu:
-            message = {"Star Map": "Local courses in Sol use no fuel.", "Navigate": "Return to flight",
+            message = {"Star Map": "Chart a HyperSpace course or view the local system.", "Navigate": "Return to flight",
                        "Game": "Save game, settings and campaign menu"}.get(game.menu, game.menu)
+            if game.page == "Star Map":
+                chart = game.chart
+                if chart.search is not None:
+                    message = f"Find star    {chart.search}_      {len(chart.matches)} matches"
+                else:
+                    message = f"Ship    {hyperspace.coordinates(chart.ship)}       Green rings mark visited systems"
+            elif game.page == "Local map":
+                message = "Local courses use no fuel."
+        elif s.location == hyperspace.SPACE or s.travel.course:
+            prefix = ""
+            if s.location == hyperspace.SPACE:
+                prefix = hyperspace.coordinates(s.travel.point) + "     "
+            if not s.fuel:
+                message = "Out of fuel. Rescue encounters are not available yet. F1 opens Game."
+            elif s.travel.course:
+                cost = hyperspace.estimate(hyperspace.origin(s), s.travel.course)
+                message = f"Autopilot    {hyperspace.label(s.travel.course)}     Fuel required   {cost:.1f}"
+            message = prefix + message
         self.text(message, (672, 811), 30, GOLD, 1296)
         self.text(game.hint(), (672, 851), 24, ICE, 1296)
         self.screen.fill((0, 0, 0))
@@ -221,10 +246,10 @@ class SolView:
             for name in f.destinations:
                 if name == f.system:
                     continue
-                radius = round(RADII[name] * f.zoom * 3)
+                radius = round(radius_of(name, f.system) * f.zoom * 3)
                 ellipse = pygame.Rect(0, 0, radius * 2, radius)
                 ellipse.center = paths.width // 2, paths.height // 2 + radius // 4
-                temp = WORLDS[name].temperature if name != "Starbase" else 0
+                temp = WORLDS[name].temperature if name in WORLDS else 0
                 color = (118, 61, 44) if temp > 100 else (46, 79, 122) if temp < -50 else (68, 112, 104)
                 pygame.draw.ellipse(paths, color, ellipse, 4)
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
@@ -237,9 +262,9 @@ class SolView:
             self.cargo(game.state, 267)
         else:
             self.flagship_status(game.state, (1180, 290))
-        self.text("Set course", (1180, 518), 28, ICE)
+        self.button("chart", "Star Map", 0, rect=pygame.Rect(1046, 496, 268, 39))
         actions = list(f.destinations)
-        if f.system != "Sol":
+        if f.system not in BY_NAME:
             actions.append("leave")
         actions.append("brake")
         selected = "brake" if f.braking else f.target or f.selected
@@ -252,8 +277,11 @@ class SolView:
     def commands(self, game):
         state = game.state
         f = state.flight
-        self.flagship_status(state, (1180, 290))
         if game.page == "Star Map":
+            self.galaxy.map(game)
+            return
+        self.flagship_status(state, (1180, 290))
+        if game.page == "Local map":
             self.draw_system(game, replace(f, zoom=1, target=game.destination), game.destination)
             self.text(f.system, (1180, 518), 28, ICE)
             for i, name in enumerate(f.destinations):
@@ -285,7 +313,10 @@ class SolView:
             else:
                 self.text("No devices aboard", FIELD.center, 34, ICE)
             return
-        if f.orbit:
+        if state.location == hyperspace.SPACE:
+            self.galaxy.space(game, menu=True)
+            self.buttons.clear()
+        elif f.orbit:
             self.draw_globe(game)
             self.map(game)
         else:
@@ -301,9 +332,12 @@ class SolView:
         self.canvas.set_clip(FIELD)
         self.orbit_paths(f)
         level = f.zoom.bit_length() - 1
-        if f.system == "Sol":
-            self.stamp("graphics.truespacesunyellow", 32 * min(2, level) + game.frame // 2 % 32,
-                       FIELD.center, (38, 60, 86, 110)[level])
+        star = BY_NAME.get(f.system)
+        foreign = star and f.system != "Sol"
+        if star:
+            self.stamp("graphics.truespacesun" + COLORS[star.color],
+                       32 * min(4, star.size + level) + game.frame // 2 % 32,
+                       FIELD.center, (38, 60, 86, 110)[level] + 18 * star.size)
         sx, sy = f.project(f.x, f.y)
         ship = FIELD.x + round(sx), FIELD.y + round(sy)
         if f.target:
@@ -314,7 +348,10 @@ class SolView:
             x, y = f.project(*position(name, f.system))
             center = (round(FIELD.x + x), round(FIELD.y + y))
             size = diameter(name, f.system)
-            if f.system == "Sol":
+            if foreign:
+                kind = planets(f.system)[name].kind
+                size = 26 if kind < 29 else 36 if kind < 50 else 50
+            if star:
                 size = round(size * (.34, .5, .75, 1)[level])
             hit = pygame.Rect(0, 0, max(26, size + 8), max(26, size + 8))
             hit.center = center
@@ -322,7 +359,9 @@ class SolView:
                 continue
             hits.append((name, hit, size))
             self.buttons["go " + name] = hit.clip(FIELD)
-            if name == "Starbase":
+            if foreign:
+                self.stamp(f"planet.{TYPES[kind]}.small", 0, center, size)
+            elif name == "Starbase":
                 self.stamp("graphics.orbitbackground", 16, center, 52)
             else:
                 if name == "Saturn":

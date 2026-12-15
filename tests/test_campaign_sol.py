@@ -352,14 +352,15 @@ class SurveyTests(Isolated):
         f.target = f.selected = "Earth"
         def press(key):
             game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
-        for key in (pygame.K_UP, pygame.K_RSHIFT, pygame.K_KP_ENTER, pygame.K_DOWN):
+        for key in (pygame.K_UP, pygame.K_RSHIFT, pygame.K_KP_ENTER, pygame.K_l, pygame.K_DOWN):
             press(key)
-        self.assertEqual((game.page, game.destination), ("Star Map", "Mars"))
+        self.assertEqual((game.page, game.destination), ("Local map", "Mars"))
         game.tick()
         self.assertEqual((self.game.ticks, f.target, f.vy), (0, "Earth", 0))
         self.assertFalse(game.held)
         press(pygame.K_ESCAPE)
         press(pygame.K_RETURN)
+        press(pygame.K_l)
         self.assertEqual(game.destination, "Earth")
         press(pygame.K_DOWN)
         press(pygame.K_RETURN)

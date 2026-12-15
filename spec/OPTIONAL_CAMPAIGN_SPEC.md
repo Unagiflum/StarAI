@@ -3,7 +3,8 @@
 **Status — 2026-12-15.** Standalone Original pilots and phases 6 and 7
 are playable in source. The local HD installation supports the PC
 introduction, the optional Pluto encounter, the defence of Earth and
-the opening starbase services. Exploration remains within Sol.
+the opening starbase services. Phase 8 now includes the galaxy map,
+HyperSpace travel and entry into other systems. Surveys remain within Sol.
 The standalone flagship and full comparison panel remain deferred.
 See [Progress](#progress).
 
@@ -44,7 +45,7 @@ spending and the decision to retreat.
 
 ## Proposed phases
 
-The numbers identify deliverables. Phase 7 is underway. Phases 2 through 5
+The numbers identify deliverables. Phase 8 is underway. Phases 2 through 5
 are independent of the introduction. The first Sol encounters can use
 Human and Original flagship control while flagship training remains deferred.
 
@@ -887,7 +888,7 @@ Scrapping requires confirmation. The roster preserves ships and crew
 on reload but empty bay gaps last only for the current shipyard visit.
 Moving a module still involves selling and reinstalling at full value.
 
-**Next session** — Phase 7 covers the opening sequence. For phase 8,
+**Phase 7 handoff** — Phase 7 covers the opening sequence. For phase 8,
 resume in Sol or docked via `Campaign.stage`. The next work includes
 HyperSpace travel, fleet simulation, later story events, Hayes's history
 and mission topics and bulletins. Starbase operations, portraits, combat
@@ -895,3 +896,92 @@ geometry and the lander retain approximations. Later flagship hardware,
 standalone configuration and training remain deferred. Keep the
 [training precautions](#working-alongside-live-training) and discuss
 original UQM bugs before changing their behaviour.
+
+### 2026-12-15. Phase 8 HyperSpace and the starmap
+
+The command menu's **Star Map** now opens the galaxy chart, matching
+UQM's navigation flow. The phase 7 local chart remains available with
+**L** or **Local map** in a system. Local courses still use no fuel
+and cannot carry the ship out of a system.
+
+- **Star Map.** Space opens the command menu. Enter chooses Star Map
+  in flight. Use arrows or the keypad to move the cursor and pan at
+  the edge, or hover and drag with the mouse. Page Up and Page Down,
+  keypad plus and minus, the wheel and the zoom buttons step between
+  1× and 16× around the cursor. Slash or F6 searches star names.
+  Tab cycles matches and Enter ends search. Inspect the name, type,
+  coordinates, fuel estimate and range before departure.
+- **Autopilot.** Enter, Right Ctrl, keypad Enter or a click plots a
+  star or open-space destination. Esc, Space, Right Shift, keypad 0
+  or Fly course leaves the chart. Select the current position to
+  cancel, or use Clear course. A plotted interstellar course leaves
+  orbit, thrusts out of the system and passes intervening planets
+  and stars. Turn or thrust manually to take over. In HyperSpace,
+  Enter or Right Ctrl also opens the menu. Click a visible star or
+  radar contact to preview its course on the chart.
+- **Manual flight.** Fly off the outer system view to leave, including
+  before establishing the starbase. In HyperSpace, Left and Right turn,
+  Up thrusts and releasing thrust slows the ship. Clear the departure
+  star before flying back into it. Enter a star to resume interplanetary
+  flight. Other systems allow local approaches to numbered planets.
+  Returning to Sol restores access to its exploration and services.
+
+**Reference and persistence.** Compared the checkout's `plandata.c`,
+`starmap.c`, `planets/pstarmap.c`, `solarsys.c`, `orbits.c`, `hyper.c`,
+`units.h`, `ships/sis_ship/sis_ship.c`, `ship.c`, `clock.c`, `menu.key`
+and `uqm.key` with the HD BETA maps. The campaign carries all 502
+HyperSpace star positions, sizes and colours, named from the supplied
+`gamestrings.txt`. The chart uses the HD miscdata stamps. Flight uses
+the HyperSpace flagship, animated holes and suns, ambient art and
+HyperSpace music. Both packs supply the six sun colours and 59 planet
+types. The installation stays read-only.
+
+Retained the reference's original horizontal and vertical speed factors
+in `units.h`, including the difference discussed there under #945.
+Drive and jet counts affect speed and control timing. The map rounds
+straight-line fuel estimates to tenths. Actual consumption follows
+`MoveSIS` in hundredths, accumulating absolute movement on both axes
+and carrying the fractional remainder when the meter rolls over.
+Turning, coasting and the point of star contact can affect the cost.
+
+Interplanetary flight advances one day per 720 frames at 30 Hz.
+HyperSpace advances one day per 120 frames at 24 Hz. Rate changes
+rescale the remaining day as in `SetGameClockRate`, keeping at least
+one tick. The checkpoint continues to count elapsed 720ths. Menus
+and the chart pause flight and the calendar. Version 5 records the
+course, logical position, velocity, heading, control delays, departure
+star, fuel meter and visited systems alongside the existing clock,
+events and Sol state. Versions 1–4 load in Sol.
+
+**Source verification.** 73 campaign tests passed, including manual
+return, fuel exhaustion, meter rollover, a scheduled event at midnight,
+chart controls and an uninterrupted versus reloaded Deneb journey.
+Checked all 502 catalog entries and default orbit generation outside Sol.
+Used fresh temporary data profiles, hidden CUDA and dummy SDL drivers.
+No live training, distribution or packaging work.
+
+At 800×500 with 2× and 1536×960 with 4×, started from a seeded March 5
+checkpoint at the established Earth Starbase with three drives and
+9.00 fuel. Departed, panned and zoomed with the mouse, plotted Sirius,
+saved and loaded in HyperSpace through the campaign menus and compared
+the complete arrival state against continuous flight. Approached Sirius I
+and reloaded there. Used keyboard search, interrupted autopilot, flew
+manually, replotted Alpha Lyrae, entered the system and returned to Sol
+with a second interstellar reload. Both runs docked on March 15 at
+716/720 with 2.64 fuel, 1,001 RU and lunar discoveries intact.
+Rendered selected frames on these accelerated runs. Separate manual
+departures from the edge of Sol and returns rendered every flight frame
+in the adventure loop at both scales, with frame waits disabled. Checked
+music playback and cleanup with dummy audio. No physical display or
+speaker verification.
+
+**Remaining differences.** The chart uses StarAI's layout, mouse
+hit areas, search matching and route and range overlays. Flight retains
+64 headings, floating-point movement, approximate star contact radii
+and simplified transitions, radar and background animation. Outside Sol,
+systems use default seeded orbits even at special story locations. Moons,
+surveys, landings and scripted visits there remain ahead. Daily encounter
+events reschedule but do not yet generate fleets, probes or Melnorme
+rescue. Running out of fuel in deep space can require an earlier save.
+Fleet spheres, QuasiSpace and portal travel remain deferred. Continue
+phase 8 with these systems and the outstanding story and starbase work.

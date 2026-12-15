@@ -7,6 +7,7 @@ from pathlib import Path
 from src import const
 from src.persistence import atomic_write_json, read_json
 from .equipment import Equipment
+from .hyperspace import DAY_TICKS, Travel
 from .navigation import Flight, position
 from .sol import CATEGORIES, WORLDS, deposits
 
@@ -17,10 +18,9 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 4
+VERSION = 5
 STAGES = ("", "fwiffo", "spathi", "ilwrath", "defend", "alliance", "ready", "docked", "lost")
 ESCORT_CAPACITY = {"Earthling": 18, "Spathi": 30}
-DAY_TICKS = 24 * 30  # clock.c base framerate times INTERPLANETARY_CLOCK_RATE
 EVENTS = {"HYPERSPACE_ENCOUNTER_EVENT", "ARILOU_ENTRANCE_EVENT", "ARILOU_EXIT_EVENT",
           "SLYLANDRO_RAMP_UP", "KOHR_AH_VICTORIOUS_EVENT"}
 
@@ -66,6 +66,7 @@ class Campaign:
     established: str = ""
     crew_bought: int = 0
     mineral_loads: list[int] = field(default_factory=lambda: [0, 0, 0])
+    travel: Travel = field(default_factory=Travel)
 
     @property
     def ilwrath_pending(self):
@@ -84,7 +85,7 @@ class Campaign:
             self.events.sort(key=lambda e: e["day"])
 
     def dispatch(self, day, event):
-        # gameev.c. There are no HyperSpace encounter rolls inside Sol.
+        # gameev.c. Keep scheduling the daily encounter until fleets are ported.
         if event == "HYPERSPACE_ENCOUNTER_EVENT":
             day += timedelta(days=1)
         elif event == "ARILOU_ENTRANCE_EVENT":
@@ -141,7 +142,7 @@ def save_game(state: Campaign) -> Path:
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, VERSION):
+        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, 4, VERSION):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
@@ -153,7 +154,11 @@ def load_game(path: Path) -> Campaign:
                                "crew", "fuel", "landers", "resource_units", "escorts", "starbase_visited"}:
                 raise ValueError
             data = {**asdict(new_game({})), **data}
-        elif record["version"] == 2:
+        if record["version"] < 5:
+            if data["location"] != "Sol":
+                raise ValueError
+            data["travel"] = asdict(Travel())
+        if record["version"] == 2:
             pending = data.pop("ilwrath_pending")
             defaults = asdict(new_game({}))
             added = {"stage", "pluto_found", "equipment", "alliance", "established", "crew_bought", "mineral_loads"}
@@ -181,7 +186,11 @@ def load_game(path: Path) -> Campaign:
             raise ValueError
         data["equipment"] = Equipment(**data["equipment"])
         data["equipment"].validate()
+        if not isinstance(data["travel"], dict) or data["travel"].keys() != {f.name for f in fields(Travel)}:
+            raise ValueError
+        data["travel"] = Travel(**data["travel"])
         state = Campaign(**data)
+        state.travel.validate(state)
         if state.stage not in STAGES or state.alliance not in ("", "name_1", "name_2", "name_3", "name_4"):
             raise ValueError
         if state.established != "" and date.fromisoformat(state.established) > date.fromisoformat(state.day):
@@ -205,7 +214,7 @@ def load_game(path: Path) -> Campaign:
                 or any(type(v) is not int or v < 0 for v in state.cargo)
                 or sum(state.cargo) > state.equipment.storage):
             raise ValueError
-        if state.location != "Sol" or not isinstance(state.settings, dict):
+        if not isinstance(state.settings, dict):
             raise ValueError
         if state.settings.keys() != OPTIONS.keys():
             raise ValueError

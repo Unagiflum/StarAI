@@ -131,7 +131,7 @@ class CampaignMenu:
         message = "Time paused. Save before leaving the campaign."
         while True:
             first, direction = self.choose(
-                state.flight.orbit or state.flight.system,
+                (state.flight.orbit or state.flight.system) if state.location == "Sol" else state.location,
                 ["Resume", "Save Game", "Settings", "Campaign menu"],
                 (f"{state.day}    Crew {state.crew}    Fuel {state.fuel / 100:.2f}"
                  f"    Landers {state.landers}    Escorts {len(state.escorts)}", message),
