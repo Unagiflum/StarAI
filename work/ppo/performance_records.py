@@ -127,6 +127,7 @@ def manifest(run, args, fixtures, frozen, selection, ships):
         requested_backend=getattr(args, "requested_backend", args.backend),
         fallback_reason=getattr(args, "fallback_reason", None),
         precision={"cython-geometry": "float64 wrapped geometry",
+                   "cython-hypot": "float64 C hypot with Python wrapped_delta",
                    "cython-masks": "float64 swept bounds, uint64 cell masks",
                    "cython-sweeps": "float64 swept overlap samples",
                    "cython-world": "typed world bookkeeping, Python arithmetic",

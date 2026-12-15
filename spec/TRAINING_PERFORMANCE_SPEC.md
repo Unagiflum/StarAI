@@ -562,6 +562,14 @@ Python rounding. Validate malformed inputs before entering unsafe loops.
 replay results and the minimal reusable interface. A slow wrapper may
 still justify an internal inline helper for phase 12.
 
+**D20 follow-up.** Test the C library distance separately in the
+private runner. The original comparison kept Python rounding, which
+left the faster arithmetic untested in fights. Allow up to two float64
+ULPs on finite arena distances in this trial. Require unchanged seam
+ties, spawn clearance, gravity and range decisions, including adjacent
+inputs on both sides of the actual thresholds. Keep the exact wrapper
+as a separate control.
+
 ### Phase 11. Select one backend safely and identify the game
 
 Keep one Python implementation and a narrow optional accelerator.

@@ -22,7 +22,7 @@ optimization does not require another chat to undo.
 | 7 | [Profile the upgraded reference](TRAINING_PERFORMANCE_SPEC.md#phase-7-profile-the-upgraded-reference) | Complete | [Python control R and ranked costs](#phase-7--profile-the-upgraded-reference) |
 | 8 | [Measure straightforward Cython compilation](TRAINING_PERFORMANCE_SPEC.md#phase-8-measure-straightforward-cython-compilation) | Measured, rejected | [Per-module Cython results and build costs](TRAINING_PERFORMANCE_CYTHON.md) |
 | 9 | [Test a Python-only optimization](TRAINING_PERFORMANCE_SPEC.md#phase-9-test-a-python-only-optimization) | Measured, kept | [Observation reads and new Python control](TRAINING_PERFORMANCE_PYTHON.md) |
-| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry, conversion costs and replay](TRAINING_PERFORMANCE_GEOMETRY.md) |
+| 10 | [Test native wrapped geometry](TRAINING_PERFORMANCE_SPEC.md#phase-10-test-native-wrapped-geometry) | Measured, rejected | [Typed geometry and replay](TRAINING_PERFORMANCE_GEOMETRY.md), [D20 distance reassessment](TRAINING_PERFORMANCE_GEOMETRY.md#d20-reassessment-of-c-distance) |
 | 11 | [Select one backend safely and identify the game](TRAINING_PERFORMANCE_SPEC.md#phase-11-select-one-backend-safely-and-identify-the-game) | Complete | [Selection, identities and replay](#phase-11--select-one-backend-safely-and-identify-the-game) |
 | 12 | [Accelerate observation encoding](TRAINING_PERFORMANCE_SPEC.md#phase-12-accelerate-observation-encoding) | Measured, rejected | [Slot projection, conversion and flight comparisons](TRAINING_PERFORMANCE_SLOTS.md) |
 | 13 | [Compare NumPy and a JIT on the same calculation](TRAINING_PERFORMANCE_SPEC.md#phase-13-compare-numpy-and-a-jit-on-the-same-calculation) | Measured, rejected | [Array costs, break-even sizes and worker starts](TRAINING_PERFORMANCE_ARRAYS.md) |
@@ -883,6 +883,13 @@ $env:TEMP = $env:TMP = $env:TMPDIR = (New-Item -ItemType Directory -Path ("work/
 $env:STARAI_DATA_DIR = (New-Item -ItemType Directory -Path "$env:TEMP/data").FullName
 .\.venv\Scripts\python.exe -B -m unittest test_training_performance_geometry test_training_performance_cython test_ppo_training test_ppo_league test_training_session test_release_pilots
 ```
+
+### Phase 10 follow-up under D20
+
+The [C distance trial](TRAINING_PERFORMANCE_GEOMETRY.md#d20-reassessment-of-c-distance)
+repeated exactly and matched Quick and Mixed. A one-ULP change still
+flipped ship placement and allowed actions at the tested boundaries.
+Keep Python. The private runner and tests retain the counterexamples.
 
 ## Phase 11 — Select one backend safely and identify the game
 

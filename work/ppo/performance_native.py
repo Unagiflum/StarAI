@@ -57,6 +57,7 @@ setup(name="{self.label}", packages=[], ext_modules=cythonize(
 
 
 GEOMETRY = Kernel("geometry", "src.toroidal")
+HYPOT = Kernel("hypot", "src.toroidal", bindings=("wrapped_distance",))
 SLOTS = Kernel("slots", "src.training.observation", bindings=("_write_object_slots",))
 PRECISION = Kernel("precision", "src.training.observation", headers=())
 MASKS = Kernel("masks", "src.Battle.collisions", bindings=("_PhysicalCellMasks", "_dispatch_masked_pairs"))
@@ -64,7 +65,7 @@ SWEEPS = Kernel("sweeps", "src.Battle.collision_geometry", bindings=("swept_over
 WORLD = Kernel("world", "src.Battle.world", headers=("world_methods.py",),
                bindings=("frame_snapshot", "update_objects", "remove_dead_collision_objects"))
 THREATS = Kernel("threats", "src.training.baseline.threats", bindings=("threat_path", "first_contact"))
-KERNELS = {k.label: k for k in (GEOMETRY, SLOTS, PRECISION, MASKS, SWEEPS, WORLD, THREATS)}
+KERNELS = {k.label: k for k in (GEOMETRY, HYPOT, SLOTS, PRECISION, MASKS, SWEEPS, WORLD, THREATS)}
 
 
 def toolchain(kernel):
