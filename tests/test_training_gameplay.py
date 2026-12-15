@@ -28,6 +28,46 @@ from src.training.observation import encode_observation
 
 
 class TrainingGameplayTests(unittest.TestCase):
+    def test_replacement_entry_and_asteroid_tracking_match_with_effects_on_and_off(self):
+        from src.training.ppo.rollout import flies
+
+        def display(rate):
+            const.apply_display_settings(SimpleNamespace(
+                video_frame_rate=rate,
+                ship_crosshairs=const.SHIP_CROSSHAIRS,
+                show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+            ))
+
+        def flight(resources, effects):
+            with mock.patch.object(arena, "_match_resources", return_value=resources):
+                sim, _ = arena.new_arena_battle(arena.ArenaMatch("Yehat", "Earthling", 14))
+            sim.set_visual_effects_enabled(effects)
+            old = sim.player1
+            old.current_hp = 0
+            sim.step()
+            entrant = sim.player1
+            self.assertIsNot(entrant, old)
+            self.assertEqual(entrant.visual_effects_enabled, effects)
+            rock = sim.world.live_asteroids[0]
+            rock.position = entrant.position.copy()
+            rock.previous_position = rock.position.copy()
+            frames = []
+            for elapsed in range(entry_duration_frames() + 2):
+                active = elapsed >= entry_duration_frames()
+                self.assertEqual(flies(sim), active)
+                self.assertEqual(entrant.current_hp, entrant.start_hp)
+                sim.step(actions={1: TrainingAction.from_mask(1), 2: TrainingAction.from_mask(1)})
+                self.assertEqual(entrant in rock.ships, active)
+                frames.append((tuple(rock.position), tuple(rock.velocity), rock.current_sprite,
+                               tuple(entrant.position), tuple(entrant.velocity), sim.rng.getstate()))
+            return frames
+
+        self.addCleanup(display, const.VIDEO_FPS)
+        display(24)
+        compact = flight(HeadlessAssetManager(), False)
+        display(120)
+        self.assertEqual(flight(AssetManager(), True), compact)
+
     def test_pkunk_audio_leaves_the_battle_random_sequence_unchanged(self):
         for sound in (True, False):
             with self.subTest(sound=sound):

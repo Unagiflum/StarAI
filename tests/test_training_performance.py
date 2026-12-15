@@ -17,7 +17,9 @@ import numpy as np
 from src.training import contracts, pilot_network, torch_backend
 from src.training.baseline import arena
 from src.training.ppo import league, rollout
+from work.ppo import performance_combat as combat
 from work.ppo import performance_inputs as inputs
+from work.ppo import performance_integration as integration
 from work.ppo import performance_learning as learning
 from work.ppo import performance_original as original
 from work.ppo import performance_records as records
@@ -29,6 +31,41 @@ from work.ppo import probe_environment, training_performance as runner
 class PerformanceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_combat_matrix_covers_each_hull_on_each_side_at_all_five_rates(self):
+        pairs = combat.pairings(inputs.CATALOG)
+        self.assertEqual(combat.RATES, (24, 48, 72, 96, 120))
+        self.assertEqual(len(pairs), 25)
+        self.assertEqual(combat.LIMIT, 120)
+        for side in (0, 1):
+            self.assertCountEqual((pair[side] for pair in pairs), inputs.CATALOG)
+        self.assertTrue(all(a != b for a, b, _ in pairs))
+
+    def test_integration_signature_checks_order_and_work_separately_from_time(self):
+        plan = dict.fromkeys(("packages", "python", "abi", "device", "settings", "workers", "backend",
+                              "precision", "hardware", "torch_threads", "workload", "pilots", "jobs"))
+        plan.update(panel="mixed", ships=["Orz", "Yehat"])
+        rows = [dict(ship=ship, frames=1200, samples=1170, digest=ship, seconds=2) for ship in plan["ships"]]
+        expected = integration.result(plan, rows, True)
+        self.assertEqual(expected["seconds"]["total"], 4)
+        with self.assertRaisesRegex(RuntimeError, "reordered"):
+            integration.result(plan, rows[::-1], True)
+        rows[0]["seconds"] = 10
+        self.assertEqual(integration.result(plan, rows, False)["signature"], expected["signature"])
+        rows[0]["samples"] -= 1
+        self.assertNotEqual(integration.result(plan, rows, False)["signature"], expected["signature"])
+        plan.update(panel="learn", runtime="cpu", exploiter="other")
+        rows = [dict(phase="main", seconds=dict(iterate=20, dispatch=15), digest="trained"),
+                dict(phase="uncached", digest="game-a", batches=[dict(digest="base"), dict(digest="pilot")]),
+                dict(phase="cached", digest="game-a", batches=[dict(digest="pilot")]),
+                dict(phase="exploiter", digest="other")]
+        expected = integration.result(plan, rows, True)
+        self.assertEqual(integration.result(plan, rows[:1], False)["signature"], expected["signature"])
+        for check in rows[1:3]:
+            check["digest"] = "game-b"
+        self.assertEqual(integration.result(plan, rows, True), expected)
+        rows[1]["batches"][0]["digest"] = "different"
+        self.assertNotEqual(integration.result(plan, rows, True)["side"], expected["side"])
 
     def test_learner_hashes_distinguish_optimizer_values_shapes_and_types(self):
         state = {name: {} for name in ("teacher", "critic", "policy", "policy_optimizer", "critic_optimizer")}
@@ -154,6 +191,11 @@ class PerformanceTests(unittest.TestCase):
             else:
                 self.assertEqual(set(kinds), {"coded", "original"} if name == "empty"
                                  else {"coded", "original", "neural"})
+        held = integration.held_out(self.root, fixtures)
+        alternate = integration.read(held / "inputs.json")
+        self.assertEqual(alternate["pilots"], original["pilots"])
+        self.assertEqual(inputs.SEED_BASE, 131700)
+        self.assertEqual({r["seed"] for r in alternate["panels"]["mixed"]["rows"]}, {141700, 141701, 141702})
         index = fixtures / "inputs.json"
         replay["panels"]["mixed"]["rows"].reverse()
         index.write_text(json.dumps(replay), encoding="utf-8")

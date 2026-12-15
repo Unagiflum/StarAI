@@ -1,6 +1,6 @@
 # Training performance progress
 
-**Next chat** — Implement [training performance phase 23](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation).
+**Next chat** — Implement [training performance phase 24](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation).
 
 Read the [specification](TRAINING_PERFORMANCE_SPEC.md) and
 [PPO D20](PPO_TRAINING_SPEC.md#d20-reproducible-training-performance).
@@ -35,8 +35,8 @@ optimization does not require another chat to undo.
 | 20 | [Tune worker and thread counts](TRAINING_PERFORMANCE_SPEC.md#phase-20-tune-worker-and-thread-counts) | Measured, rejected | [Worker scaling, cancellation and learner timings](TRAINING_PERFORMANCE_WORKERS.md) |
 | 21 | [Reduce sample recording and transport overhead](TRAINING_PERFORMANCE_SPEC.md#phase-21-reduce-sample-recording-and-transport-overhead) | Measured, rejected | [Recording, transfer cost and Long memory](TRAINING_PERFORMANCE_RECORDING.md) |
 | 22 | [Test the learner and inference alternatives](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives) | Measured, rejected | [Learner and inference](TRAINING_PERFORMANCE_LEARNER.md), [D20 reassessment and follow-up fights](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse) |
-| 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Ready | Combined speed, replay and adoption report |
-| 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Planned | Documented build setup and static tests |
+| 23 | [Select and verify the integrated implementation](TRAINING_PERFORMANCE_SPEC.md#phase-23-select-and-verify-the-integrated-implementation) | Measured, kept | [Combined speed, replay and adoption report](TRAINING_PERFORMANCE_INTEGRATION.md) |
+| 24 | [Integrate release configuration and documentation](TRAINING_PERFORMANCE_SPEC.md#phase-24-integrate-release-configuration-and-documentation) | Ready | Documented build setup and static tests |
 | 25 | [Scheduled packaging verification only](TRAINING_PERFORMANCE_SPEC.md#phase-25-scheduled-packaging-verification-only) | Separate schedule | Explicitly requested release checks only |
 
 ## Handoff template
@@ -1540,3 +1540,27 @@ Quick run exercising automatic selection without a binary.
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.training_performance --panel quick --backend auto --workers 1 --repeats 2 --run-id p23-auto-quick --fixtures work\measurements\ppo\performance\e0-quick\fixtures
 ```
+
+## Phase 23 — Select and verify the integrated implementation
+
+2026-12-14 · Started clean at `d2cd168a`. Keep the phase 9 observation
+reads and phase 19 headless effects fix, version 4, game key
+`158103aebe401671`. No optional extension or dormant experiment in
+production. See the [decision table, timings and reproduction steps](TRAINING_PERFORMANCE_INTEGRATION.md).
+
+- Added `performance_integration.py` and `performance_combat.py` and
+  regression tests for matching work, held-out sampling and protected
+  replacements near asteroids. All 125 D18 comparisons agreed on both
+  installations. Coverage, Long and Quick repeated in all five orders
+  and worker configurations. Held-out Mixed and Empty matched R.
+- Five pairs against `92864bba` saved 10.65% on Mixed. Whole Yehat
+  iterations saved 2.18% on CPU and 4.27% on CUDA. Device-specific
+  saves, copy, pause and restart, checks and exploiters reproduced.
+  Worker memory over long runs and actual fleet time remain unmeasured.
+- Passed 251 targeted tests per installation and both full source
+  suites. All 217 protected files unchanged. No release or restart.
+
+**Next** — Phase 24 can use the existing Python path in all three
+flavors. Inspect the commands, specs, pins and D12 selection before
+adding static checks. Keep native tools private. Start with
+`git diff 326fe4f9 HEAD -- src` to confirm the selected game.
