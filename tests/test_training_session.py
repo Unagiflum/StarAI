@@ -164,41 +164,50 @@ class CueAndQuitTests(unittest.TestCase):
             training_cue.draw_training_cue(screen)
             self.assertFalse(screen.get_bounding_rect())
 
-    def test_training_uses_a_smaller_version_of_the_battle_fleet_sprite(self):
+    def test_training_supersamples_the_original_fleet_art(self):
         from src.Battle.battle_draw import hud_panel_rect
 
-        self.session.process = FakeProcess()
-        self.session.current = ("Earthling", "main")
-        training_cue.draw_training_cue(self.surface)
         sidebar = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
         plate = fleet_hud.plate_rect(sidebar, hud_panel_rect(sidebar).bottom)
         slot = fleet_hud.slot_rects(plate)[0]
         self.assertLess(training_cue.CUE_SPRITE_SIZE, slot.width - 2 * fleet_hud.SHIP_INSET)
-        sprite = fleet_hud.ship_sprite("Earthling", training_cue.CUE_SPRITE_SIZE)
-        rect = ui.top_corner_rect(self.surface.width, right=True)
-        expected = pygame.Surface(sprite.get_size())
-        expected.blit(sprite, (0, 0))
-        pixels = pygame.image.tobytes(expected, "RGB")
-        self.assertTrue(any(
-            pygame.image.tobytes(self.surface.subsurface(sprite.get_rect(midleft=(x, rect.centery))), "RGB") == pixels
-            for x in range(rect.centerx, rect.right - sprite.width + 1)
-        ))
+        source = training_cue.default_assets().menu_ship_sprite("Earthling")
+        for side in (16, 24):
+            sprite = training_cue._cue_sprite("Earthling", side)
+            expected = pygame.transform.smoothscale(source.premul_alpha(), (4 * side, 4 * side))
+            self.assertEqual(pygame.image.tobytes(sprite, "RGBA"), pygame.image.tobytes(expected, "RGBA"))
 
-    def test_training_outline_follows_the_letters_and_sprite_on_a_clear_background(self):
-        sprite = pygame.Surface((16, 16), pygame.SRCALPHA)
-        sprite.fill("red", (6, 6, 4, 4))
-        with mock.patch.object(training_cue, "ship_sprite", return_value=sprite):
+    def test_training_centers_visible_art_and_outlines_it_on_a_clear_background(self):
+        sprite = pygame.Surface((96, 96), pygame.SRCALPHA)
+        sprite.fill("red", (36, 6, 24, 24))  # Intentionally padded below the hull.
+        sprite.set_at((42, 90), (0, 0, 0, 1))  # Ignore faint edge pixels when centering.
+        with mock.patch.object(training_cue, "default_assets") as assets:
+            assets.return_value.menu_ship_sprite.return_value = sprite
             for width in (800, 1536):
                 size = ui.top_corner_rect(width, right=True).size
                 image = training_cue._cue_image("Training:", "Test ship", size)
-                mask = pygame.mask.from_threshold(image, pygame.Color("red"), (1, 1, 1, 1))
+                self.assertEqual(image.size, size)
+                mask = pygame.mask.from_threshold(image, pygame.Color("red"), (10, 1, 1, 1))
                 red, = mask.get_bounding_rects()
+                letters = [y for y in range(image.height)
+                           if any(image.get_at((x, y)).b for x in range(red.left))]
+                self.assertEqual(red.centery, image.height // 2)
+                self.assertEqual((min(letters) + max(letters) + 1) // 2, red.centery)
                 self.assertEqual(image.get_at((0, 0)).a, 0)
-                for point in ((red.left - 1, red.top), red.bottomright, red.midright):
-                    self.assertEqual(image.get_at(point), pygame.Color("black"))
-                self.assertEqual(image.get_at((red.right + 1, red.centery)).a, 0)
+                for x in (red.left - 2, red.left - 1, red.right, red.right + 1):
+                    self.assertEqual(image.get_at((x, red.centery)), pygame.Color("black"))
+                self.assertEqual(image.get_at((red.right + 2, red.centery)).a, 0)
+                self.assertTrue(0 < image.get_at((red.right + 1, red.bottom + 1)).a < 255)
                 self.assertTrue(any(image.get_at((x, y)) == pygame.Color("black")
                                     for x in range(image.width // 2) for y in range(image.height)))
+
+    def test_training_falls_back_to_the_ship_name_without_art(self):
+        for width in (800, 1536):
+            size = ui.top_corner_rect(width, right=True).size
+            image = training_cue._cue_image("Training:", "Unknown ship", size)
+            expected = training_cue._cue_image("Training: Unknown ship", None, size)
+            self.assertTrue(image.get_bounding_rect())
+            self.assertEqual(pygame.image.tobytes(image, "RGBA"), pygame.image.tobytes(expected, "RGBA"))
 
     def events(self, *batches):
         """``pygame.event.get`` giving each batch in turn, then nothing."""

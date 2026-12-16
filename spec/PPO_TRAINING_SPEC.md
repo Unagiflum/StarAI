@@ -420,9 +420,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     The sprite replaces the ship name and the generic exploiter label. Use the
     battle fleet art at a slightly smaller size, 24 px at 1536×960
     and 16 px at 800×500. Use the name if the art is unavailable.
-    The background is transparent. A one-pixel black outline follows
-    the text and sprite at display resolution to keep both legible
-    over artwork.
+    Center the visible lettering and hull on the same horizontal line.
+    Measure both at half opacity to ignore transparent padding and
+    faint edge pixels. Keep the background transparent.
+    On 2026-12-16 the player chose option D for both display sizes
+    after comparing outline weights over artwork. The indicator now
+    renders the lettering, original fleet art and rounded black outline
+    at 4× resolution, then downsamples them together. The outline is
+    two display pixels wide.
   - Keep “Training Starting...”, “Pausing Training...” and the error
     status “Training Stopped” in the same corner. Opening Train AI
     clears the error. Hide the indicator after a normal stop.

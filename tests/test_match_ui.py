@@ -504,11 +504,10 @@ class BattleHudLayoutTests(unittest.TestCase):
         corner = ui.top_corner_rect(screen.width, right=True)
         self.assertEqual(corner.top, pause.top)
         self.assertLess(corner.bottom, panel.top)
-        self.assertTrue(any(
-            screen.get_at((x, y))[:3] == training_cue.CUE_COLOR
-            for x in range(corner.left, corner.centerx)
-            for y in range(corner.top, corner.bottom)
-        ))
+        # Downsampling the outlined letters slightly darkens even their brightest pixels.
+        label = screen.subsurface(corner.left, corner.top, corner.width // 2, corner.height)
+        blue = pygame.mask.from_threshold(label, training_cue.CUE_COLOR, (8, 8, 8, 255))
+        self.assertGreater(blue.count(), 0)
 
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect

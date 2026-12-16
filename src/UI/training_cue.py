@@ -13,57 +13,91 @@ import sys
 import pygame
 
 import src.const as const
-from src.Battle.fleet_hud import ship_sprite
 from src.frame_timing import PresentationClock
+from src.resources import default_assets
 from src.training.ppo import session as training_session
 from src.UI import ui
 from src.UI.confirm_dialog import ConfirmDialog
 
 CUE_COLOR = (130, 205, 255)
 CUE_SPRITE_SIZE = 24
+SUPERSAMPLE = 4
+OUTLINE_WIDTH = 2
 QUIT_MESSAGE = "Quit current training and exit program? Training can be resumed again with Start."
 PAUSING_TITLE = "Pausing Training..."
 SCRIM_ALPHA = 170
 
 
+def _cue_sprite(ship, size):
+    # Start with the original fleet art so the outline sees the full silhouette.
+    try:
+        source = default_assets().menu_ship_sprite(ship)
+    except (OSError, pygame.error, KeyError):
+        return None
+    scale = size / max(source.size)
+    target = tuple(max(1, round(side * scale)) * SUPERSAMPLE for side in source.size)
+    return pygame.transform.smoothscale(source.premul_alpha(), target)
+
+
+def _cue_text(label, font_size, available):
+    # Match the display font's footprint despite hinting at the larger size.
+    native = pygame.font.SysFont(None, font_size).render(label, True, CUE_COLOR)
+    width = min(native.width, available)
+    height = native.get_bounding_rect(min_alpha=128).height
+    large = pygame.font.SysFont(None, font_size * SUPERSAMPLE).render(label, True, CUE_COLOR)
+    ink = large.subsurface(large.get_bounding_rect())
+    return pygame.transform.smoothscale(ink.premul_alpha(), (width * SUPERSAMPLE, height * SUPERSAMPLE))
+
+
+def _outlined_cue(layer, size):
+    silhouette = pygame.mask.from_surface(layer)
+    outline = pygame.mask.Mask(layer.size)
+    radius = OUTLINE_WIDTH * SUPERSAMPLE
+    for dx in range(-radius, radius + 1):
+        for dy in range(-radius, radius + 1):
+            if dx * dx + dy * dy <= radius * radius:
+                outline.draw(silhouette, (dx, dy))
+    outlined = outline.to_surface(setcolor="black", unsetcolor=(0, 0, 0, 0))
+    outlined.blit(layer, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
+    image = pygame.transform.smoothscale(outlined, size)
+    # Filter premultiplied colors to avoid dark fringes. Restore straight
+    # alpha once per cached image for normal screen blits.
+    for y in range(image.height):
+        for x in range(image.width):
+            r, g, b, a = image.get_at((x, y))
+            if 0 < a < 255:
+                rgb = tuple(min(255, round(255 * c / a)) for c in (r, g, b))
+                image.set_at((x, y), (*rgb, a))
+    return image
+
+
 @lru_cache(maxsize=64)
 def _cue_image(label, ship, size):
-    """Keep the label and sprite legible over both black margins and artwork."""
-    image = pygame.Surface(size, pygame.SRCALPHA)
-    rect = image.get_rect()
-    narrow = rect.width < 96
-    sprite = ship_sprite(ship, 16 if narrow else CUE_SPRITE_SIZE) if ship else None
+    """Render the entire indicator at 4× before reducing it to display size."""
+    width, height = size
+    layer = pygame.Surface((width * SUPERSAMPLE, height * SUPERSAMPLE), pygame.SRCALPHA)
+    narrow = width < 96
+    available = width - 2 * OUTLINE_WIDTH
+    sprite = _cue_sprite(ship, 16 if narrow else CUE_SPRITE_SIZE) if ship else None
     if sprite is not None:
-        font = pygame.font.SysFont(None, 14 if narrow else 23)
-        text = font.render(label, True, CUE_COLOR)
         gap = 3 if narrow else 6
-        available = rect.width - sprite.width - gap - 2
-        if text.width > available:
-            text = pygame.transform.smoothscale(text, (available, text.height))
-        left = (rect.width - text.width - gap - sprite.width) // 2
-        image.blit(text, text.get_rect(midleft=(left, rect.centery)))
-        image.blit(sprite, sprite.get_rect(midright=(rect.width - left, rect.centery)))
+        sprite_width = sprite.width // SUPERSAMPLE
+        text = _cue_text(label, 14 if narrow else 23, available - sprite_width - gap)
+        left = (width - text.width // SUPERSAMPLE - gap - sprite_width) // 2 * SUPERSAMPLE
+        # Ignore uneven transparent padding and faint pixels at the hull edges.
+        for part, x in ((text, left), (sprite, layer.width - left - sprite.width)):
+            y = layer.height // 2 - part.get_bounding_rect(min_alpha=128).centery
+            layer.blit(part, (x, y), special_flags=pygame.BLEND_PREMULTIPLIED)
     else:
-        # Keep the ship identifiable if its art is unavailable.
         if ship:
             label = f"{label} {ship}"
-        font = pygame.font.SysFont(None, 16 if narrow else 18)
         lines = label.split(" ", 1) if narrow else [label]
         for i, line in enumerate(lines):
-            text = font.render(line, True, CUE_COLOR)
-            if text.width > rect.width - 2:
-                text = pygame.transform.smoothscale_by(text, (rect.width - 2) / text.width)
-            offset = (2 * i - len(lines) + 1) * 7
-            image.blit(text, text.get_rect(center=rect.center).move(0, offset))
-    # Expand the combined silhouette one screen pixel in every direction.
-    silhouette = pygame.mask.from_surface(image)
-    outlined = pygame.Surface(size, pygame.SRCALPHA)
-    for dx in (-1, 0, 1):
-        for dy in (-1, 0, 1):
-            if dx or dy:
-                silhouette.to_surface(outlined, setcolor="black", unsetcolor=None, dest=(dx, dy))
-    outlined.blit(image, (0, 0))
-    return outlined
+            text = _cue_text(line, 16 if narrow else 18, available)
+            offset = (2 * i - len(lines) + 1) * 7 * SUPERSAMPLE
+            rect = text.get_rect(center=layer.get_rect().center).move(0, offset)
+            layer.blit(text, rect, special_flags=pygame.BLEND_PREMULTIPLIED)
+    return _outlined_cue(layer, size)
 
 
 def draw_training_cue(screen, *, session=None) -> None:
