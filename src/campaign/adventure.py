@@ -15,7 +15,7 @@ from .frame import escort_rect
 from .media import campaign_music
 from .panel import choose, game_menu
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
-from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
+from .sol_view import MAP, SCAN_TICKS, SURFACE, SolView, button_at
 from .starmap import CHART_KEYS, Chart, STEPS
 from .stars import BY_NAME
 from .state import ESCORT_CAPACITY
@@ -130,7 +130,7 @@ class Adventure:
             self.message = ""
         elif action == "Cancel":
             self.choosing = False
-            self.focus = 0
+            self.focus = self.actions().index("Dispatch")
             self.resume()
         elif action == "Back":
             self.open_menu()
@@ -214,7 +214,9 @@ class Adventure:
         chart = self.chart
         state = self.state
         if chart.search is not None:
-            if action in ("back", "search") or (back and not getattr(event, "unicode", "").isprintable()):
+            if action == "search":
+                chart.finish_search()
+            elif action == "back" or (back and not getattr(event, "unicode", "").isprintable()):
                 chart.search = None
                 chart.action = None
             elif key is not None:
@@ -380,8 +382,10 @@ class Adventure:
         self.message = self.sortie.notice
         if self.sortie.crew:
             self.transit = "graphics.landerreturn", self.sortie
+            self.focus = self.actions().index("Dispatch")
+        else:
+            self.focus = 0
         self.sortie = None
-        self.focus = 0
         self.held.clear()
 
     def handle(self, event):
@@ -424,12 +428,6 @@ class Adventure:
             elif select:
                 self.sortie.fire_pressed = True
                 self.held.add(key)
-            elif click and SURFACE.collidepoint(point):
-                x, y = self.sortie.point
-                self.sortie.target = ((x + (point[0] - SURFACE.centerx) / ZOOM) % WIDTH,
-                                      min(HEIGHT - .25, max(0, y + (point[1] - SURFACE.centery) / ZOOM)))
-            elif click and MAP.collidepoint(point):
-                self.sortie.target = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
             elif command in menu_keys.DIRECTIONS:
                 self.held.add(key)
             return
@@ -524,10 +522,10 @@ class Adventure:
             self.state.travel.course = None
             f.target = None
             f.braking = bool(f.vx or f.vy)
-        elif select or (action and action.removeprefix("go ") in f.destinations):
+        elif action and action.removeprefix("go ") in f.destinations:
             self.state.travel.course = None
             f.braking = False
-            f.selected = f.target = action.removeprefix("go ") if action else f.selected
+            f.selected = f.target = action.removeprefix("go ")
         elif command in menu_keys.DIRECTIONS:
             self.held.add(key)
 
@@ -671,7 +669,7 @@ class Adventure:
 
     def advance_encounters(self, *, confirmed=False):
         # Loaded checkpoints can start anywhere in the chain. Only wait
-        # for input at the time jump or after an explicit cancel or error.
+        # for input at the time jump or after an error.
         while self.state.stage:
             stage = self.state.stage
             if stage == "ready" and not confirmed:

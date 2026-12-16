@@ -391,9 +391,7 @@ class Transmission:
                 self.held = None
                 continue
             key = event.key if event.type == pygame.KEYDOWN else None
-            if key == pygame.K_ESCAPE:
-                return "leave"
-            if getattr(event, "repeat", False):
+            if key == pygame.K_ESCAPE or getattr(event, "repeat", False):
                 continue
             command = self.keys.get(key, (None, None))[1]
             click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
@@ -457,9 +455,6 @@ class Transmission:
                     action = self.input(now, showing, choices)
                     if not action:
                         continue
-                    if action == "leave":
-                        self.held = None
-                        return None
                     if action == "skip":
                         self.held = None
                         if not choices:

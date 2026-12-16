@@ -188,7 +188,7 @@ class SolEncounterTests(Isolated):
         s.resource_units = 2500
         s.escorts.clear()
         yard = Shipyard(s)
-        for command in ("select", "down", "select", "up", "select"):
+        for command in ("down", "select", "up", "select"):
             yard.handle(command)
         self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
         self.assertEqual(s.resource_units, 1397)
@@ -270,6 +270,32 @@ class SolEncounterTests(Isolated):
         s.resource_units = 499
         outfit.handle("select")
         self.assertEqual((outfit.note, s.landers, s.resource_units), ("Insufficient RU.", 1, 499))
+
+    def test_workshop_back_and_trade_feedback(self):
+        s = self.state
+        yard = Shipyard(s)
+        self.assertEqual(yard.mode, "slots")
+        yard.handle("select")
+        view = Mock()
+        yard.controls(view)
+        self.assertNotIn("Done", [c.args[0] for c in view.button.call_args_list])
+        yard.handle("down")
+        self.assertEqual((yard.note, s.crew), ("", 49))
+        yard.handle("back")
+        self.assertEqual(yard.handle("back"), "exit")
+        self.assertNotIn("Game", Outfit.menu)
+
+    def test_outfit_keeps_hundredths_through_entry_and_trades(self):
+        s = self.state
+        for fuel in (849, 850, 851):
+            s.fuel, s.resource_units = fuel, 200
+            with patch.object(Outfit, "run"):
+                starbase.outfit(SimpleNamespace(state=s), None)
+            self.assertEqual(s.fuel, fuel)
+            self.assertFalse(starbase.change_fuel(s, 10))
+            self.assertEqual((s.fuel, s.resource_units), (fuel + 1000, 0))
+            self.assertFalse(starbase.change_fuel(s, -10))
+            self.assertEqual((s.fuel, s.resource_units), (fuel, 200))
 
     def test_outfit_bar_limits_and_slot_trades(self):
         s = self.state

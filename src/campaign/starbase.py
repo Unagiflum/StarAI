@@ -96,7 +96,7 @@ def trade_module(state, slot, part):
         equipment.modules[slot] = old
         return "This module is still in use."
     state.resource_units -= cost
-    return "Installed " + part if part else "Sold " + old
+    return ""
 
 
 def change_fuel(state, units):
@@ -107,13 +107,11 @@ def change_fuel(state, units):
         return "No fuel left." if units < 0 else "Tank full." if not room else "Insufficient RU."
     state.fuel += amount * 100
     state.resource_units -= amount * 20
-    return f"Fuel {amount:+d}     RU {-20 * amount:+d}"
+    return ""
 
 
 def outfit(game, background):
-    # DoOutfit rounds the remaining fuel on entry.
     from .workshop import Outfit
-    game.state.fuel = (game.state.fuel + 50) // 100 * 100
     return Outfit(game.state).run(game, background)
 
 
@@ -139,7 +137,7 @@ def change_crew(state, index, delta):
         state.crew += delta
     state.resource_units -= cost
     state.crew_bought = max(0, state.crew_bought + delta)
-    return "Crew hired." if delta > 0 else "Crew dismissed."
+    return ""
 
 
 def shipyard(game, background):
@@ -184,8 +182,7 @@ def base_menu(game, background):
         view.canvas.set_clip(None)
         view.text("Earth Starbase", (FIELD.centerx, 953), 44, GOLD)
         view.menu_title("Starbase")
-        view.text(f"{state.resource_units} RU", (PANEL.centerx, 742), 42, GOLD, 242)
-        view.text(f"Landers {state.landers}", (PANEL.centerx, 790), 36, MINT, 242)
+        view.text(f"Landers {state.landers}", (PANEL.centerx, 742), 36, MINT, 242)
 
     focus = 0
     while True:

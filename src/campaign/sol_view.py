@@ -136,6 +136,8 @@ class SolView(CampaignFrame):
         else:
             self.menu_title("Navigation")
             local = s.location != hyperspace.SPACE
+            departing = local and s.travel.course is not None
+            row = 40 if departing else 44
             if game.flight_focus is None or local:
                 status = "Navigating" if game.flight_focus is None else "Choose Target"
                 self.text(status, MOTION.move(STATUS.topleft).center, 30, MINT, MOTION.w - 6)
@@ -148,19 +150,20 @@ class SolView(CampaignFrame):
                 y = MENU_TOP
             options = game.navigation_options
             if "resume" in options:
-                self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume")
-                y += 44
-            self.command_button("brake", "Brake" if local else "Stop", y, game.flight_focus == "brake")
-            y += 44
+                self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume", row)
+                y += row
+            self.command_button("brake", "Brake" if local else "Stop", y, game.flight_focus == "brake", row)
+            y += row
             if "leave" in options:
-                self.command_button("leave", "Leave", y, game.flight_focus == "leave")
-                y += 44
-            self.command_button("menu", "Back", y, game.flight_focus == "menu")
+                self.command_button("leave", "Leave", y, game.flight_focus == "leave", row)
+                y += row
+            self.command_button("menu", "Back", y, game.flight_focus == "menu", row)
             if not local and not s.fuel:
                 message = "Out of fuel. Rescue encounters are not available yet."
-            elif local and s.travel.course:
+            elif departing:
                 cost = hyperspace.estimate(hyperspace.origin(s), s.travel.course)
-                message = f"Autopilot    {hyperspace.label(s.travel.course)}     Fuel required   {cost:.1f}"
+                self.text(hyperspace.label(s.travel.course), (PANEL.centerx, y + row + 14), 31, GOLD, PANEL.w)
+                self.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, y + row + 38), 29, MINT, PANEL.w)
         if message:
             self.text(message, (FIELD.centerx, message_y), 35, GOLD, 968)
         self.present()
@@ -184,12 +187,15 @@ class SolView(CampaignFrame):
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
-    def destinations(self, flight, selected):
+    def destinations(self, flight, selected, *, departing=False):
         actions, columns = destination_grid(flight)
         width = PANEL.w // columns
         rows = (len(actions) + columns - 1) // columns
         # Keep five rows and three commands in the panel even when paused.
         height = 40 if rows == 5 else 42
+        if departing:
+            # Reserve two readings and either the flight hint or Resume.
+            height = min(height, (120 if flight.system not in BY_NAME else 160) // rows)
         self.canvas.fill("black", (PANEL.x, MENU_TOP, PANEL.w, rows * height))
         for i, name in enumerate(actions):
             rect = pygame.Rect(PANEL.x + i % columns * width, MENU_TOP + i // columns * height, width, height)
@@ -203,12 +209,12 @@ class SolView(CampaignFrame):
 
     def flight(self, game):
         f = game.state.flight
-        selected = game.flight_focus or ("brake" if f.braking else f.target or f.selected)
+        selected = game.flight_focus or ("brake" if f.braking else f.target)
         if game.flight_focus:
             preview = f.target if selected == "resume" else selected
             f = replace(f, zoom=1, target=preview if preview in f.destinations else None)
-        self.draw_system(game, f, selected)
-        return self.destinations(f, selected)
+        self.draw_system(game, f, navigating=True)
+        return self.destinations(f, selected, departing=game.state.travel.course is not None)
 
     def commands(self, game):
         state = game.state
@@ -287,7 +293,7 @@ class SolView(CampaignFrame):
         self.canvas.fill((0, 51, 13), strip)
         self.text(CATEGORIES[game.item], strip.center, 34, MINT, strip.w - 8)
 
-    def draw_system(self, game, f, selected=None):
+    def draw_system(self, game, f, *, navigating=False):
         self.canvas.set_clip(FIELD)
         self.orbit_paths(f)
         level = f.zoom.bit_length() - 1
@@ -313,7 +319,7 @@ class SolView(CampaignFrame):
                 size = round(size * (.34, .5, .75, 1)[level])
             # The station's arms reach into the corners of its sprite.
             radius = 37 if name == "Starbase" else size // 2 + 5
-            if selected is not None and name == f.target:
+            if navigating and name == f.target:
                 # Draw even for off-screen destinations, but never through
                 # the ring or backwards when the ship is already inside.
                 direction = pygame.Vector2(center) - ship
@@ -337,10 +343,10 @@ class SolView(CampaignFrame):
                 globe = self.art.globe(body, size, frame)
                 self.canvas.blit(globe, globe.get_rect(center=center))
         highlight = None
-        if selected is not None:
+        if navigating:
             hovered = button_at(self.buttons, self.mouse)
-            highlight = f.target or selected
-            if not f.target and not game.flight_focus and hovered and hovered.startswith("go "):
+            highlight = f.target
+            if not f.target and not f.braking and not game.flight_focus and hovered and hovered.startswith("go "):
                 highlight = hovered[3:]
         for name, hit, radius in hits:
             if name == highlight:
@@ -491,7 +497,6 @@ class SolView(CampaignFrame):
     def lander_panel(self, game, launch_frame=None, *, trip=None, moving=False):
         trip = trip or game.sortie
         if launch_frame is not None and not trip:
-            self.text("Returning to orbit", (PANEL.centerx, 780), 29, ICE)
             return
         crew = trip.crew if trip else min(12, game.state.crew)
         load = sum(trip.cargo) if trip else 0
@@ -517,11 +522,8 @@ class SolView(CampaignFrame):
         self.canvas.blit(panel, panel.get_rect(center=(PANEL.centerx, center_y)))
         if not trip:
             self.text(f"Crew   {crew}     Hold   {capacity}", (PANEL.centerx, 942), 29, MINT, 252)
-            self.text(f"Site   {int(game.site[0])}, {int(game.site[1])}", (PANEL.centerx, 972), 31, ICE)
             return
         self.text(f"Crew   {crew}     Hold   {load} / {capacity}", (PANEL.centerx, 907), 33, MINT, 250)
-        cargo = "    ".join(f"{CATEGORIES[i]}  {n}" for i, n in enumerate(trip.cargo) if n)
-        self.text(cargo, (532, 670), 30, WHITE)
         if launch_frame is None and not moving:
             self.command_button("takeoff", "Return to orbit", 943)
 
@@ -550,8 +552,6 @@ class SolView(CampaignFrame):
             frames = {"lavaspot": 24, "lightning": 10, "quake": 23}[hazard.kind]
             self.stamp("graphics." + hazard.kind, hazard.age * frames // hazard.duration,
                        surface_point(trip.point, hazard.point), 120 if hazard.kind == "lightning" else 76)
-        if trip.target:
-            pygame.draw.circle(self.canvas, MINT, surface_point(trip.point, trip.target), 15, 2)
         for bolt in trip.shots:
             self.stamp("graphics.lander", 16 + bolt.heading, surface_point(trip.point, bolt.point), 21)
         if trip.impact:

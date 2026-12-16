@@ -283,7 +283,7 @@ class CampaignFrame:
         for text, y, color, size in (
                 ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
                 (state.flagship_name, 94, (255, 160, 55), 44),
-                (f"FUEL  {state.fuel / 100:g}", 146, (255, 97, 80), 38),
+                (f"FUEL  {state.fuel / 100:.2f}", 146, (255, 97, 80), 38),
                 ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35)):
             label(panel, text, (126, y), size, color, 232)
         label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 36, (113, 255, 126), 232, center_ink=True)

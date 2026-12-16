@@ -134,12 +134,18 @@ class Chart:
         self.course = None if self.target == self.ship else self.target
         self.action = "fly"
 
+    def finish_search(self):
+        self.search = None
+        self.action = None
+        if self.matches:
+            self.focus(self.matches[0].point)
+            self.plot()
+
     def search_key(self, event):
         self.blink_start = pygame.time.get_ticks()
         key = event.key
-        if key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL):
-            self.search = None
-            self.action = None
+        if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL):
+            self.finish_search()
             return
         if key == pygame.K_TAB and self.matches:
             self.matches.append(self.matches.pop(0))

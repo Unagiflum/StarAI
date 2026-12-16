@@ -6,12 +6,11 @@ from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import MOUNTS, MOUNT_NAMES, PRICES
 from .frame import GOLD, ICE, INK, MINT, WHITE
-from .panel import game_menu
 from .starbase import SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
 
-MENU_ICONS = {"Game": 5, "Fuel": 21, "Modules": 22, "Fleet": 25, "Exit": 24}
+MENU_ICONS = {"Fuel": 21, "Modules": 22, "Exit": 24}
 PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
 GROUPS = ("Thruster", "Turning jet", "Module", "Lander")
@@ -21,16 +20,18 @@ UP, DOWN, LEFT, RIGHT = menu_keys.DIRECTIONS
 
 
 class Workshop:
+    menu = ()
+
     def __init__(self, state):
         self.state = state
-        self.mode = "menu"
+        self.mode = "menu" if self.menu else "slots"
         self.focus = 0
         self.note = ""
         self.targets = []
 
     def back(self):
         self.note = ""
-        if self.mode == "menu":
+        if self.mode == "menu" or (self.mode == "slots" and not self.menu):
             return "exit"
         if self.mode in ("slots", "fuel"):
             self.focus = self.menu.index("Fuel" if self.mode == "fuel" else self.editor)
@@ -65,7 +66,7 @@ class Workshop:
                 self.transact(action)
             return
         if self.mode in ("fuel", "crew"):
-            if command == menu_keys.SELECT or hit == "Done":
+            if command == menu_keys.SELECT:
                 return self.back()
             amount = {UP: 1, DOWN: -1, "page up": 10, "page down": -10}.get(command, 0)
             if hit:
@@ -91,9 +92,6 @@ class Workshop:
             self.mode = "fuel"
         elif action == "Exit":
             return "exit"
-        elif action == "Game":
-            self.focus = self.menu.index(action)
-            return "game"
         else:
             self.transact(action)
 
@@ -105,7 +103,7 @@ class Workshop:
         view.canvas.fill((12, 29, 50), (1026, 0, 318, 1008))
         view.text(self.title, (153, 39), 36, GOLD, 278)
         view.text(f"{s.flagship_name}    Crew {s.crew} / {s.equipment.crew_capacity}    "
-                  f"Fuel {s.fuel / 100:g} / {s.equipment.fuel_capacity // 100}",
+                  f"Fuel {s.fuel / 100:.2f} / {s.equipment.fuel_capacity / 100:.2f}",
                   (657, 40), 29, WHITE, 684)
         view.text(f"{s.resource_units} RU", (1185, 40), 37, GOLD, 280)
         self.targets.clear()
@@ -123,8 +121,13 @@ class Workshop:
         else:
             self.controls(view)
             view.button("Back", "Back", 700)
-        view.text(self.note or self.summary(), (672, 943), 34, GOLD, 1300)
+        message = self.note or self.summary()
+        if message:
+            view.text(message, (672, 943), 34, GOLD, 1300)
         view.present()
+
+    def summary(self):
+        return ""
 
     def hit(self, point, view):
         for slot, rect in self.targets:
@@ -168,8 +171,6 @@ class Workshop:
                 result = self.handle(command, hit)
                 if result == "exit":
                     return False
-                if result == "game":
-                    game_menu(game)
                 if hit or result:
                     break
             # Repeat movement and unit changes only within the original
@@ -190,13 +191,8 @@ class Workshop:
 class Outfit(Workshop):
     title = "Outfit starship"
     editor = "Modules"
-    menu = ("Fuel", "Modules", "Game", "Exit")
+    menu = ("Fuel", "Modules", "Exit")
     slot = (2, 0)
-
-    def summary(self):
-        e = self.state.equipment
-        return (f"Thrusters {len(e.drives)} / 11     Jets {len(e.jets)} / 8     Landers {self.state.landers} / 10"
-                f"     Cargo {sum(self.state.cargo)} / {e.storage}     Volley {len(e.arcs)}     Recharge {e.energy_wait}")
 
     def move(self, command):
         group, i = self.slot
@@ -249,7 +245,7 @@ class Outfit(Workshop):
                 else:
                     slots.remove(i)
             s.resource_units -= PART_COST * delta
-            self.note = ("Installed " if buying else "Sold ") + GROUPS[group]
+            self.note = ""
         self.mode = "slots"
 
     def controls(self, view):
@@ -316,7 +312,6 @@ class Outfit(Workshop):
 
 class Shipyard(Workshop):
     title = "Shipyard"
-    menu = ("Fleet", "Game", "Exit")
     editor = "Fleet"
     slot = (2, 0)  # DMS_MoveCursor treats the flagship as the third row.
 
@@ -372,13 +367,12 @@ class Shipyard(Workshop):
             self.state.escorts.append({"ship": "Earthling", "crew": 1})
             self.bays.append(6 * self.slot[0] + self.slot[1])
             self.mode = "crew"
-            self.note = "Cruiser built."
+            self.note = ""
         elif action == "Scrap":
             index = self.index
             change_crew(self.state, index, -1)
             self.bays.pop(index - 1)
             self.mode = "slots"
-            self.note = "Ship scrapped."
 
     def controls(self, view):
         index = self.index
@@ -397,7 +391,6 @@ class Shipyard(Workshop):
             view.button("Buy", f"Hire   {crew_cost(s, 1)} RU", 516)
             dismiss = "Scrap ship..." if index and ship["crew"] == 1 else f"Dismiss   +{crew_cost(s, -1)} RU"
             view.button("Sell", dismiss, 570)
-            view.button("Done", "Done", 624)
             return
         if self.mode == "trade":
             view.button("Scrap", f"Scrap  +{SHIP_COST[name]:,} RU", 543, True)

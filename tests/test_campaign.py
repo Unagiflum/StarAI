@@ -424,6 +424,11 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.input(1, False, ("yes",)), 0)
         tx.summary.assert_not_called()
 
+    def test_escape_cannot_leave_playback_or_bypass_a_reply(self):
+        keys = (pygame.K_ESCAPE, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_SPACE, pygame.K_DOWN, pygame.K_RETURN)
+        tx = self.transmission([[pygame.event.Event(pygame.KEYDOWN, key=key)] for key in keys])
+        self.assertEqual(tx.exchange("ONE", ("yes", "no"), False), "no")
+
     def test_speech_and_response_data(self):
         content = Mock()
         content.lookup.return_value = "base/script:voice/:time"

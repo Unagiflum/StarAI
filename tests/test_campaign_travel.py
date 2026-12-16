@@ -232,13 +232,13 @@ class ChartTests(unittest.TestCase):
             self.press(ord(letter), letter)
         self.press(pygame.K_RETURN)
         self.assertEqual(self.chart.target, BY_NAME["Sirius"].point)
+        self.assertEqual(self.chart.course, BY_NAME["Sirius"].point)
         for key in (pygame.K_PAGEUP, pygame.K_KP_PLUS, pygame.K_PAGEUP, pygame.K_PAGEUP, pygame.K_PAGEUP):
             self.press(key)
         self.assertEqual(self.chart.zoom, 16)
         self.press(pygame.K_KP_MINUS)
         self.press(pygame.K_PAGEDOWN)
         self.assertEqual(self.chart.zoom, 4)
-        self.press(pygame.K_RCTRL)
         self.game.tick()
         self.assertEqual((self.s.ticks, self.s.travel.course, self.s.flight.orbit), (0, None, "Mercury"))
         self.assertEqual(self.chart.action, "fly")
@@ -248,6 +248,22 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(self.s.travel.course, [1806, 1507])
         self.game.tick()
         self.assertEqual(self.s.fuel, 1000)
+
+    def test_search_done_plots_but_cancel_and_no_match_preserve_course(self):
+        self.chart.course = BY_NAME["Sol"].point
+        self.game.view.buttons = {"search": pygame.Rect(0, 0, 10, 10)}
+        done = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
+        for query, cancel in (("sirius", True), ("no such star", False), ("sirius", False)):
+            self.press(pygame.K_F6)
+            for ch in query:
+                self.press(ord(ch), ch)
+            if cancel:
+                self.press(pygame.K_ESCAPE)
+            else:
+                self.game.handle(done)
+            expected = "Sirius" if query == "sirius" and not cancel else "Sol"
+            self.assertEqual(self.chart.course, BY_NAME[expected].point)
+            self.assertIsNone(self.s.travel.course)
 
     def test_button_shortcuts_work_from_the_map_cursor(self):
         self.press(pygame.K_EQUALS)

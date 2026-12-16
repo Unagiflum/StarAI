@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from math import hypot
 from random import Random
 
-from .navigation import facing
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SEEDS, SHIELDED, WIDTH, WORLDS, deposits, vector
 
 
@@ -93,7 +92,6 @@ class Sortie:
         # RANDOM_MISS in InitPlanetSide uses the magnified (4x) coordinates.
         self.point = ((site[0] + self.rng.randrange(-64, 64) / 4) % WIDTH,
                       max(0, min(HEIGHT - .25, site[1] + self.rng.randrange(-64, 64) / 4)))
-        self.target = None
         self.tractors = tractors(self.name)
         self.hazards = []
         thermal = bisect_right((50, 100, 150, 250, 350, 550, 800), world.temperature)
@@ -146,7 +144,6 @@ class Sortie:
                 break
             self.cargo[node.category] += amount
             self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << i)
-            self.notice = f"+{amount} {node.element}  /  {CATEGORIES[node.category]}"
             self.feedback = (f"+{amount} {node.element}", 0, True)
             self.sounds.append(8)
 
@@ -222,16 +219,6 @@ class Sortie:
         if self.feedback:
             text, age, pickup = self.feedback
             self.feedback = (text, age + 1, pickup) if age < FPS else None
-        if turn or thrust:
-            self.target = None
-        if self.target:
-            dx, dy = delta(self.point, self.target)
-            error = (facing(dx, dy, 16) - self.heading + 8) % 16 - 8
-            if hypot(dx, dy) < .5:
-                self.target = None
-            else:
-                turn = (error > 0) - (error < 0)
-                thrust = not turn
         if self.turn_wait:
             self.turn_wait -= 1
         elif turn:

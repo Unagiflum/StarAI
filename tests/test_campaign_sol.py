@@ -15,7 +15,7 @@ from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.controls import CampaignExit
 from src.campaign.planet_art import Art, rotation_index
-from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point, planet_frame
+from src.campaign.sol_view import MAP, SCAN_TICKS, SURFACE, SolView, map_point, planet_frame
 from src.campaign.stars import STARS
 from src.persistence import atomic_write_json, read_json
 
@@ -585,6 +585,49 @@ class FlightMenuTests(Isolated):
             ring.assert_not_called()
             self.assertEqual(f.target, "Starbase")
 
+    def test_cancel_and_manual_flight_have_no_persistent_ring_or_action_one_course(self):
+        g, f = self.session, self.game.flight
+        view = g.view
+        del view.draw_system
+        view.orbit_paths = Mock()
+        view.art.globe = Mock(return_value=pygame.Surface((1, 1)))
+        view.ship = [pygame.Surface((1, 1))]
+        f.target = "Earth"
+        self.click("cancel")
+        self.press(pygame.K_RETURN)
+        self.assertIsNone(f.target)
+        with patch.object(pygame.draw, "aacircle") as ring:
+            def highlights():
+                ring.reset_mock()
+                view.draw(g)
+                return [c.args[2] for c in ring.call_args_list if c.args[1] == frame.GOLD]
+            self.assertEqual(highlights(), [])
+            f.braking = True
+            self.assertEqual(highlights(), [])
+            f.braking = False
+            with patch.object(pygame.mouse, "get_pos", return_value=view.buttons["go Jupiter"].center):
+                self.assertEqual(highlights(), [view.buttons["go Jupiter"].center])
+            self.press(pygame.K_DOWN)
+            self.assertEqual(highlights(), [view.buttons["go Earth"].center])
+
+    def test_departure_readings_fit_below_navigation_actions(self):
+        g, view = self.session, self.session.view
+        self.game.travel.course = [1806, 1507]
+        for system in ("Sol", "Jupiter"):
+            if system != "Sol":
+                self.game.flight.arrive(system)
+            for focus in (None, "resume"):
+                g.flight_focus = focus
+                view.text.reset_mock()
+                view.draw(g)
+                readings = {c.args[0]: c.args[1] for c in view.text.call_args_list}
+                for label in ("Sirius", "Fuel required   0.8"):
+                    self.assertTrue(frame.PANEL.collidepoint(readings[label]))
+                    self.assertGreater(readings[label][1], view.buttons["menu"].bottom)
+                if focus is None:
+                    self.assertGreater(readings["Press [down] for autopilot"][1],
+                                       readings["Fuel required   0.8"][1] + 20)
+
     def test_larger_numbered_grids_leave_room_for_the_heading_and_controls(self):
         view = self.session.view
         view.begin(self.game)
@@ -1120,6 +1163,59 @@ class LanderTests(Isolated):
 
 
 class OpeningTests(Isolated):
+    def test_exit_mid_conversation_leaves_manual_save_and_replays_from_first_question(self):
+        s = self.game
+        s.flight.arrive("Earth")
+        s.flight.target = "Starbase"
+        s.probe_delivered = s.starbase_visited = True
+        s.fuel = 120
+        manual = state.save_game(s, slot=1)
+        original = manual.read_bytes()
+        with patch.object(commander, "Transmission") as tx, patch("src.campaign.adventure.SolView"):
+            exchange = tx.return_value.exchange
+            def visit(game):
+                session = Adventure(Mock(), None, None, None, game)
+                for _ in range(600):
+                    if session.tick() == "hayes":
+                        commander.speak_to_commander(session.content, None, None, None, game)
+                        return
+                self.fail("Never reached Hayes")
+
+            exchange.side_effect = ["need_fuel_mercury", CampaignExit]
+            with self.assertRaises(CampaignExit):
+                visit(s)
+            self.assertEqual(s.fuel, 620)
+            self.assertEqual(state.checkpoints(), [manual])
+            restored = state.load_game(manual)
+            self.assertEqual((restored.fuel, restored.given_fuel), (120, False))
+            exchange.reset_mock()
+            exchange.side_effect = ["need_fuel_mercury", "well_go_get_them_now", None]
+            visit(restored)
+            self.assertEqual(exchange.call_args_list[0].args[0], "DO_YOU_HAVE_RADIO_THIS_TIME")
+            self.assertEqual(restored.fuel, 620)
+        self.assertEqual(state.checkpoints(), [manual])
+        self.assertEqual(manual.read_bytes(), original)
+
+    def test_quitting_during_starbase_trade_restores_unsold_cargo_and_restarts_talk(self):
+        s = self.game
+        s.stage = "docked"
+        s.established = s.day
+        s.cargo[6] = 13
+        manual = state.save_game(s, slot=1)
+        with (patch("src.campaign.adventure.SolView"), patch.object(commander, "Transmission") as tx,
+              patch("src.campaign.starbase.service", side_effect=[0, 0, 4])):
+            tx.return_value.exchange.side_effect = ["have_minerals", SystemExit]
+            with self.assertRaises(SystemExit):
+                Adventure(Mock(), None, None, None, s).advance_encounters()
+            self.assertEqual(s.resource_units, 104)
+            self.assertEqual(state.checkpoints(), [manual])
+            restored = state.load_game(manual)
+            self.assertEqual((restored.cargo[6], restored.resource_units), (13, 0))
+            tx.return_value.exchange.side_effect = ["have_minerals", "goodbye_commander", None]
+            Adventure(Mock(), None, None, None, restored).advance_encounters()
+            self.assertEqual((restored.resource_units, restored.cargo[6]), (104, 0))
+            self.assertEqual(state.checkpoints(), [manual])
+
     def test_missing_commander_pack_does_not_lose_flight(self):
         s = self.game
         s.flight.arrive("Earth")
@@ -1159,16 +1255,23 @@ class OpeningTests(Isolated):
         self.assertLess(game.site[0], start[0])
         press(pygame.K_ESCAPE)
         self.assertFalse(game.choosing)
+        self.assertEqual(game.actions()[game.focus], "Dispatch")
         self.assertEqual(s.fuel, 1000)
-        press(pygame.K_UP)
-        press(pygame.K_UP)
         press(pygame.K_RETURN)
         press(pygame.K_RETURN)
         pos = game.sortie.point
+        heading = game.sortie.heading
+        game.view.local.side_effect = lambda point: point
+        game.view.buttons = {}
+        for point in (MAP.center, SURFACE.topleft):
+            game.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point))
+            game.tick()
+            self.assertEqual((game.sortie.point, game.sortie.heading), (pos, heading))
         press(pygame.K_UP)
         self.assertNotEqual(game.sortie.point, pos)
         press(pygame.K_ESCAPE)
         self.assertEqual((s.ticks, s.fuel, s.crew), (0, 926, 50))
+        self.assertEqual(game.actions()[game.focus], "Dispatch")
 
     def test_stun_bolt_hits_a_lunar_tractor_without_awarding_cargo(self):
         self.game.flight.arrive("Earth")
@@ -1271,7 +1374,8 @@ class OpeningTests(Isolated):
             click_map(*site)
             self.assertEqual(s.fuel, fuel)
             key(pygame.K_RETURN)
-            click_map(*site)
+            # Place the lander at the chosen site after its randomized drift.
+            game.sortie.point = site
             for _ in range(150):
                 game.tick()
                 if not game.sortie or game.sortie.cargo[6]:

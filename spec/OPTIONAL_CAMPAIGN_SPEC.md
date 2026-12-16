@@ -38,9 +38,10 @@ user to request them before implementing them.
   size and the user's specifications. Apply this rule to new screens
   and changes to existing screens alike.
 - Ask the user before adding quest messages or pauses. Keep original
-  dialogue and reports. Flow directly between conversations, combat
-  and its aftermath, stopping for manual ship selection and the
-  original “Two weeks later” transition.
+  dialogue and reports. Offer [Game before a potential fight](#saving-before-an-encounter).
+  If dialogue leads to combat, flow directly into battle and its
+  aftermath, stopping for manual ship selection and the original
+  “Two weeks later” transition.
 - Review any bugs found in the original UQM game and discuss them with the
   user before fixing them in StarAI. This requirement applies only to bugs
   present in the original game.
@@ -345,13 +346,16 @@ also show the shared ship grid and escort placement.
   arrows move spatially in the zoomed-out destination grid. Skip empty
   cells, retain the column across full-width rows and use the wheel to
   cycle all options. Action 1 (A1) confirms. Action 2 (A2) leaves
-  selection without changing the current course. Unassigned Enter and
+  selection without changing the current course. A1 during free local
+  flight never sets a destination. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
   Include a teal cancel cell in the local destination grid, marked only
   by a 26 px muted red circle with a soft white ×. It returns control to the player,
   retaining velocity and clearing any course or braking. Order the rows
   Brake, Leave where applicable, then Back. Only show the target ring in
-  Navigation. Fit it around the full target, including the starbase, and
+  Navigation for an active course, a selection preview or a hovered body.
+  Manual flight and braking have no persistent target. Fit the ring
+  around the full target, including the starbase, and
   end the course line at its edge. When selection pauses a local or
   interstellar course, offer Resume autopilot in systems and HyperSpace.
   Preserve the current course and motion until a choice is made.
@@ -360,6 +364,11 @@ also show the shared ship grid and escort placement.
   Use distinct destination colours and equal cells, leaving unused
   cells black. Use more columns for numbered planets outside Sol.
   In HyperSpace show Stop and Back above radar and course information.
+  During system departure show the interstellar destination and fuel
+  estimate in the navigation panel. Confirming a matching star search
+  plots the pending course. Navigate still starts travel.
+  Retain the development notices for unavailable surveys beyond Sol
+  and missing fuel rescues. Remove each when its feature becomes available.
   Tint Brake and Stop burgundy. Back pauses flight and opens Commands.
   Commands contains Star Map, Devices, Cargo, Roster, Navigate and
   Game, with Scan first in orbit. Navigate resumes flight. Omit the
@@ -388,6 +397,15 @@ also show the shared ship grid and escort placement.
   or lander in one action. Clicking a bay or slot selects it without
   spending or refunding RU. Keep the picker for empty module slots
   and require explicit confirmation to scrap an escort.
+  Open Shipyard directly on the fleet. Back leaves the crew editor or
+  returns from the fleet to Starbase. Keep Game in flight and on the
+  main Starbase screen. Omit it from both workshops. Remove redundant
+  RU, routine transaction messages, the extra Done button and the
+  outfitting summary.
+  Preserve warnings, prices and the pilot fallback explanation in Settings.
+  Opening Outfit must preserve every hundredth of fuel. Show both decimal
+  places for balances, capacity and landing costs. Travel estimates use
+  tenths. Retain whole-unit trades.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
@@ -405,7 +423,11 @@ also show the shared ship grid and escort placement.
   of departure from the flagship or surface. A1 fires the lander's stun
   bolt without a Fire button. Outline minerals in thin black instead of
   circling them. Show pickups at 1.5× size in white with a black outline.
-  Omit the routine cargo and crew return summary.
+  Use keyboard controls for surface movement. Clicks still pick landing
+  sites before launch. Keep the hold gauge, pickup label and warnings.
+  Omit site coordinates, duplicate pickup text, the surface cargo list,
+  return narration and the routine cargo and crew return summary.
+  Restore Dispatch on cancel and successful return.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
   Cargo, A1 or a click jettisons the entire selected mineral category
@@ -453,6 +475,10 @@ also show the shared ship grid and escort placement.
   At responses, open the transcript only by clicking History. Preserve
   reply selection and replay, including after skipping speech.
   Seeking and replay must never select a reply or repeat quest effects.
+  Require a reply at every choice. Esc cannot abandon a conversation.
+  Exiting the campaign or application during dialogue leaves manual
+  saves untouched. Load a manual save and replay to the conversation
+  if needed. Start the conversation from the beginning when reached.
 
 #### System controls and campaign exit
 
@@ -556,6 +582,30 @@ restricted escape and encounters with no salvage. UQM's `comm.c` skips the
 Sa-Matra battle with Cyborg enabled. Keep the finale playable under AI
 settings. Verify the shield generators and the flagship's final objective
 separately. Offer manual control when a pilot cannot handle the objective.
+
+#### Saving before an encounter
+
+For future encounters in space and at planets or moons, pause at contact
+and offer **Game** before the player commits to any encounter that can
+lead to combat. This applies even with automatic ship selection. Open
+the existing Game menu with **Save Game** selected. Saving is optional
+and manual. Saving or backing out of Game returns to the pending encounter.
+
+- When UQM offers a choice, use **Converse**, **Attack!**, **Game** in
+  that order, with Converse selected. Let the player save before choosing
+  either path.
+- When a script can lead to combat but UQM goes straight into dialogue
+  or forces battle, still offer Game immediately before the script or
+  fight begins. Preserve the script's available actions. Do not add an
+  Attack option, a way to evade contact or another pause after a reply.
+- Go straight into peaceful visits where combat is impossible. Ordinary
+  arrival in orbit needs no extra menu.
+
+Reload at the same decision with the same opposing fleet, location,
+clock and quest state. No reply or attack has been chosen. Verify this
+for a HyperSpace interception, an in-system fleet and a guarded homeworld.
+Check that the player must still answer each required question in a
+scripted encounter and that a peaceful visit opens directly.
 
 ### First playable sequence
 
@@ -1606,3 +1656,41 @@ temporary profiles and dummy SDL drivers. Earth and the Moon each
 produced 40 distinct images in 40 consecutive flight ticks at both
 scales. Tests checked sound order and both effects played through the
 dummy mixer. Physical audio timing remains unverified.
+
+### 2026-12-16. Campaign controls, fuel and required replies
+
+Kept Game in flight and at the main Starbase. Shipyard now opens on the
+fleet. Removed duplicate controls, routine transaction messages and
+Outfit statistics. Opening Outfit used to change the fuel balance by
+rounding it to whole units. Balances now retain and display hundredths,
+including through whole-unit trades. Course estimates still show tenths.
+
+Surface steering uses the keyboard. Removed duplicate pickup and cargo
+text and restored Dispatch after cancellation or a successful return.
+Manual flight no longer highlights or activates a stale destination.
+Star search confirmation plots a pending course and departure readings
+stay in the navigation panel.
+
+Esc could bypass required replies. Players can skip speech but must
+choose an answer. Exiting leaves manual saves intact. Replaying from a
+save starts the encounter again without carrying over partial choices.
+
+**Verification.** 279 focused source tests passed. Checked the interface
+with the 2× and 4× packs using dummy SDL drivers. Tested F10 and window
+close during dialogue with a temporary profile. The manual save stayed
+byte-for-byte unchanged and replay reached the first question again.
+
+### 2026-12-16. Pre-combat saves for future encounters
+
+Specification only. Checked the local UQM source under `uqm_src/sc2/src/uqm/`.
+`comm.c` calls `InitEncounter` when the initial `BATTLE_SEGUE` flag is set.
+`encount.c` offers Converse, Attack! and Game. `gameopt.c` selects Save Game
+first. `save.c` preserves space encounters and records the state needed
+to recreate a homeworld encounter on load.
+
+Planetary visits use the same decision. The defended Ilwrath homeworld
+normally offers the menu, while the Slylandro homeworld opens dialogue
+directly (see `planets/generate/genilw.c`, `gensly.c` and the corresponding
+scripts under `comm/`). UQM also goes straight to dialogue with Fwiffo
+on Pluto and the Ilwrath at Earth Starbase. The requested save opportunity
+extends UQM's rule to future scripted contacts that can lead to combat.
