@@ -327,7 +327,14 @@ source and the checkout's UQM code as the gameplay reference.
   cycle all options. Action 1 (A1) confirms. Action 2 (A2) leaves
   selection without changing the current course. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
-  Show destinations, Leave where applicable, Brake and Back locally.
+  Include a teal cancel cell in the local destination grid, marked only
+  by a red circle with a white ×. It returns control to the player,
+  retaining velocity and clearing any course or braking. Keep Leave
+  where applicable, Brake and Back. When selection pauses a local or
+  interstellar course, offer Resume autopilot in systems and HyperSpace.
+  Preserve the current course and motion until a choice is made.
+  For interstellar routes choose the fastest system exit by flight time,
+  accounting for turning, acceleration, drift and changes in zoom.
   Use distinct destination colours and equal cells, leaving unused
   cells black. Use more columns for numbered planets outside Sol.
   In HyperSpace show Stop and Back above radar and course information.
@@ -346,6 +353,8 @@ source and the checkout's UQM code as the gameplay reference.
   Load Game, Settings, Exit Campaign and Back. Offer five reusable slots in the
   corner. Show the campaign date and editable description, require an
   explicit save or replacement and keep older timestamped saves loadable.
+  Use a black field for the description so it stands apart from the
+  Save and Back buttons. Highlight the suggested text on entry.
   Both Load Game menus allow loading and deleting individual saves.
   Confirm deletion and replacing an active session with No selected.
   Leave the session intact if loading fails.
@@ -379,6 +388,9 @@ source and the checkout's UQM code as the gameplay reference.
   following UQM's naming flow. Carry both through status displays, roster,
   dialogue text, responses and saves. Older checkpoints should retain
   Zelnick and Vindicator without prompting on load.
+- Show a blinking caret in both names, the save description and star
+  search. Start with the caret visible on focus and after each edit.
+  When the whole value is selected, place the caret at its end.
 - In cinematics, keep F1 and F10 available by keyboard. Right Arrow
   advances one text cue or slide, including successive text on the
   same image. Keep automatic playback and the existing whole-sequence
@@ -1427,3 +1439,27 @@ installation lacks `base/planets/ipganymedemask.ani` and
 `base/ui/nebula.ani` at both scales. The current campaign uses neither
 mapping. The separate `graphics.ganymedemask` and `graphics.nebulae`
 resources are present.
+
+### 2026-12-16. Navigation and text entry playtest
+
+The destination grid now includes the requested cancel icon. Cancel
+preserves inertia. Down makes Resume autopilot available while browsing
+an active course. Local approaches retain focus on the current body.
+Interstellar courses focus Resume autopilot, including during departure.
+
+Flying straight ahead could cost extra campaign time. The pilot now
+compares straight flight, coasting and turns toward all four exits using
+the installed equipment and current zoom. It uses spare coasting time
+to face the next star. On leaving a moon system it plans again from the
+planet's position. The route uses existing checkpoint data.
+
+The three name fields show the selected text with a blinking caret
+before any typing. The save field has a black interior. Star search
+shares the same blink timing.
+
+**Verification.** 257 focused source tests passed. Checked the controls
+and text fields with dummy SDL drivers at 800×500 and 1536×960 using
+temporary profiles. On a course to Sirius, leaving Sol from the starting
+position took 97 flight ticks compared with 765 holding the initial
+heading. Departures from the Earth and Jupiter views also took fewer
+ticks. Reloading during the turn preserved the flight and calendar.

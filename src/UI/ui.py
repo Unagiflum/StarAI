@@ -57,6 +57,11 @@ HANDLE_COLOR = (255, 0, 0)
 BG_COLOR = (0, 0, 20)
 
 
+def caret_visible(since):
+    """Start each focus or edit with a visible half-second."""
+    return (pygame.time.get_ticks() - since) % 1000 < 500
+
+
 def top_corner_rect(width, *, right=False):
     """Align the session controls and training status on every screen."""
     # A 4:3 campaign frame in the 16:10 window leaves 1/12 on each side.

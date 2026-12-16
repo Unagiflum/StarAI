@@ -36,6 +36,7 @@ class Chart:
         self.zoom = 1
         self.drag = None
         self.search = None
+        self.blink_start = 0
         self.matches = []
         self.repeat = 0
         self.frame = 0
@@ -134,6 +135,7 @@ class Chart:
         self.action = "fly"
 
     def search_key(self, event):
+        self.blink_start = pygame.time.get_ticks()
         key = event.key
         if key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL):
             self.search = None

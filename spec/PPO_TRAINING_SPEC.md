@@ -420,6 +420,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     The sprite replaces the ship name and the generic exploiter label. Use the
     battle fleet art at a slightly smaller size, 24 px at 1536×960
     and 16 px at 800×500. Use the name if the art is unavailable.
+    The background is transparent. A one-pixel black outline follows
+    the text and sprite at display resolution to keep both legible
+    over artwork.
   - Keep “Training Starting...”, “Pausing Training...” and the error
     status “Training Stopped” in the same corner. Opening Train AI
     clears the error. Hide the indicator after a normal stop.
@@ -558,9 +561,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   save and training state, and the ship's opponent-pool folder (its
   snapshots, exploiter and exploiter checks). User-Trained falls back to the
   Default pilot, if the ship has one, and the ship's next training starts
-  from a new copy of its baseline. Delete All (typing "Yes" to confirm) does it for every ship, removes
-  the whole pool and clears the schedule. Pilots installed by hand, without
-  training state, stay.
+  from a new copy of its baseline. Delete All (typing "Yes" to confirm)
+  does it for every ship, removes the whole pool and clears the schedule.
+  The confirmation field shows a blinking caret as soon as it opens.
+  Pilots installed by hand, without training state, stay.
 - The rows are the turn order: ticked ships train top to bottom, numbered
   " 1." to "25.", right-aligned; unticked ships keep the number's room, so
   every name starts in the same place (decided 2026-12-07). A ship is

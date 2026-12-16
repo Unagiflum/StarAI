@@ -78,10 +78,9 @@ class CheckpointTests(unittest.TestCase):
             patch.object(naming, "CampaignFrame") as frame,
             patch.object(naming, "draw_training_cue"),
             patch.object(naming, "button_face"),
-            patch.object(naming, "font_for") as font,
             patch.object(pygame.display, "flip"),
             patch.object(pygame.event, "get", side_effect=[
-                [enter, enter, enter],
+                [enter], [enter, enter],
                 [*[key(ord(c), c) for c in "Ain"], key(pygame.K_LEFT), key(pygame.K_LEFT),
                  key(pygame.K_m, "m"), enter],
                 [*[key(ord(c), c) for c in "ORCA"], enter, enter],
@@ -90,9 +89,10 @@ class CheckpointTests(unittest.TestCase):
         ):
             frame.return_value.controls.events = lambda sounds: pygame.event.get()
             frame.return_value.mouse = (0, 0)
-            font.return_value.size.return_value = (10, 20)
             self.assertTrue(naming.name_crew(None, None, None, game))
             self.assertEqual((game.captain_name, game.flagship_name), ("Zelnick", "Vindicator"))
+            fields = frame.return_value.edit_text.call_args_list
+            self.assertEqual([(c.args[0], c.args[4]) for c in fields], [("Zelnick", None), ("Vindicator", None)])
             self.assertTrue(naming.name_crew(None, None, None, game))
             self.assertFalse(naming.name_crew(None, None, None, game))
             self.assertEqual((game.captain_name, game.flagship_name), ("Amin", "ORCA"))

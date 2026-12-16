@@ -186,8 +186,12 @@ def tick(state, turn=0, thrust=False):
         return
 
     state.advance()
-    departing = travel.course is not None
-    result = state.flight.tick(turn, thrust or departing, state.equipment, departing)
+    bearing = None
+    if travel.course:
+        x, y = logical(origin(state))
+        tx, ty = logical(travel.course)
+        bearing = facing(tx - x, ty - y)
+    result = state.flight.tick(turn, thrust, state.equipment, bearing)
     if result == SPACE:
         x, y = logical(origin(state))
         state.travel = Travel(x, y, heading=state.flight.heading, departed=state.location,

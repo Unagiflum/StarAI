@@ -29,7 +29,7 @@ SCRIM_ALPHA = 170
 @lru_cache(maxsize=64)
 def _cue_image(label, ship, size):
     """Keep the label and sprite legible over both black margins and artwork."""
-    image = pygame.Surface(size)
+    image = pygame.Surface(size, pygame.SRCALPHA)
     rect = image.get_rect()
     narrow = rect.width < 96
     sprite = ship_sprite(ship, 16 if narrow else CUE_SPRITE_SIZE) if ship else None
@@ -37,6 +37,9 @@ def _cue_image(label, ship, size):
         font = pygame.font.SysFont(None, 14 if narrow else 23)
         text = font.render(label, True, CUE_COLOR)
         gap = 3 if narrow else 6
+        available = rect.width - sprite.width - gap - 2
+        if text.width > available:
+            text = pygame.transform.smoothscale(text, (available, text.height))
         left = (rect.width - text.width - gap - sprite.width) // 2
         image.blit(text, text.get_rect(midleft=(left, rect.centery)))
         image.blit(sprite, sprite.get_rect(midright=(rect.width - left, rect.centery)))
@@ -48,11 +51,19 @@ def _cue_image(label, ship, size):
         lines = label.split(" ", 1) if narrow else [label]
         for i, line in enumerate(lines):
             text = font.render(line, True, CUE_COLOR)
-            if text.width > rect.width:
-                text = pygame.transform.smoothscale_by(text, rect.width / text.width)
+            if text.width > rect.width - 2:
+                text = pygame.transform.smoothscale_by(text, (rect.width - 2) / text.width)
             offset = (2 * i - len(lines) + 1) * 7
             image.blit(text, text.get_rect(center=rect.center).move(0, offset))
-    return image
+    # Expand the combined silhouette one screen pixel in every direction.
+    silhouette = pygame.mask.from_surface(image)
+    outlined = pygame.Surface(size, pygame.SRCALPHA)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            if dx or dy:
+                silhouette.to_surface(outlined, setcolor="black", unsetcolor=None, dest=(dx, dy))
+    outlined.blit(image, (0, 0))
+    return outlined
 
 
 def draw_training_cue(screen, *, session=None) -> None:

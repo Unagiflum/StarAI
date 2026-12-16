@@ -86,6 +86,7 @@ class ConfirmDialog:
         self.scrim = pygame.Surface(screen_rect.size, pygame.SRCALPHA)
         self.scrim.fill((0, 0, 0, SCRIM_ALPHA))
         if typed:
+            self.blink_start = pygame.time.get_ticks()
             pygame.key.start_text_input()
 
     @property
@@ -121,9 +122,11 @@ class ConfirmDialog:
                     self.focus is None or event.key not in self.focus.key_map):
                 self._confirm()
             elif event.key == pygame.K_BACKSPACE and self.typed:
+                self.blink_start = pygame.time.get_ticks()
                 self.entry = self.entry[:-1]
             return
         if event.type == pygame.TEXTINPUT and self.typed:
+            self.blink_start = pygame.time.get_ticks()
             self.entry = (self.entry + event.text)[:MAX_TYPED]
             return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -142,8 +145,11 @@ class ConfirmDialog:
         if self.typed:
             pygame.draw.rect(surface, ENTRY_COLOR, self.entry_rect, border_radius=4)
             pygame.draw.rect(surface, ui.LIGHT_GREY, self.entry_rect, 2, border_radius=4)
-            text = self.font.render(self.entry + "_", True, ui.WHITE)
-            surface.blit(text, text.get_rect(midleft=(self.entry_rect.x + 10, self.entry_rect.centery)))
+            text = self.font.render(self.entry, True, ui.WHITE)
+            rect = text.get_rect(midleft=(self.entry_rect.x + 10, self.entry_rect.centery))
+            surface.blit(text, rect)
+            if ui.caret_visible(self.blink_start):
+                surface.fill(ui.WHITE, (rect.right, rect.top, 2, rect.height))
         self.confirm_button.enabled = self.can_confirm
         self.confirm_button.draw(surface, self.font)
         self.cancel_button.draw(surface, self.font)

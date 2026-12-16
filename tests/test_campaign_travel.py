@@ -117,6 +117,52 @@ class TravelTests(unittest.TestCase):
         self.assertIsNone(s.travel.course)
         self.assertLess(hs.distance(hs.origin(s), (1806, 1550)), 10)
 
+    def test_departure_turns_for_the_near_edge_and_survives_reload(self):
+        s, f = self.s, self.s.flight
+        # At the start the bow points north, 23 units from the south edge.
+        s.travel.course = list(BY_NAME["Sirius"].point)
+        hs.tick(s)
+        self.assertNotEqual(f.heading, 0)
+        self.assertEqual((f.vx, f.vy, s.ticks), (0, 0, 1))
+        restored = state.load_game(state.save_game(s))
+        for _ in range(120):
+            hs.tick(restored)
+            if hs.tick(s) == hs.SPACE:
+                break
+        self.assertEqual(s, restored)
+        self.assertEqual(s.location, hs.SPACE)
+        self.assertGreater(f.y, 700)
+        self.assertEqual((s.fuel, s.travel.course), (1000, [1806, 1507]))
+
+    def test_departure_time_accounts_for_momentum_and_installed_jets(self):
+        # East is closer, but a ship coasting north with no jets can
+        # cross the north edge before turning far enough to go east.
+        for jets in (0, 8):
+            s = state.new_game({k: v[0] for k, v in state.OPTIONS.items()})
+            f = s.flight
+            f.x, f.y, f.vy = 980, 65, -7
+            s.equipment.jets = list(range(jets))
+            s.travel.course = [1806, 1507]
+            for ticks in range(1, 44):
+                if hs.tick(s) == hs.SPACE:
+                    break
+            self.assertEqual(s.location, hs.SPACE)
+            if jets:
+                self.assertGreater(f.x, 1000)
+                self.assertLess(ticks, 30)
+            else:
+                self.assertLess(f.y, 0)
+                self.assertEqual(ticks, 42)
+                x, y = hs.logical(s.travel.course)
+                self.assertEqual(s.travel.heading, hs.facing(x - s.travel.x, y - s.travel.y))
+
+    def test_manual_steering_interrupts_departure_immediately(self):
+        s = self.s
+        s.travel.course = [1806, 1507]
+        hs.tick(s, thrust=True)
+        self.assertIsNone(s.travel.course)
+        self.assertEqual((s.flight.heading, s.flight.vy), (0, -1))
+
     def test_long_course_checkpoint_keeps_motion_fuel_and_calendar(self):
         s = self.s
         s.flight.arrive("Earth")
@@ -349,7 +395,7 @@ class ChartTests(unittest.TestCase):
         self.game.tick()
         self.s.travel.course = [1806, 1507]
         self.press(pygame.K_DOWN)
-        self.assertEqual(self.game.flight_focus, "brake")
+        self.assertEqual(self.game.flight_focus, "resume")
         before = self.s.ticks, self.s.travel.point
         self.press(pygame.K_LEFT)
         self.assertEqual(self.game.flight_focus, "menu")
@@ -358,6 +404,14 @@ class ChartTests(unittest.TestCase):
         self.press(pygame.K_RSHIFT)
         self.assertEqual(self.s.travel.course, [1806, 1507])
         self.press(pygame.K_DOWN)
+        self.press(pygame.K_RCTRL)
+        self.assertIsNone(self.game.flight_focus)
+        self.assertEqual(self.s.travel.course, [1806, 1507])
+        self.game.tick()
+        self.assertGreater(self.s.ticks, before[0])
+        self.press(pygame.K_DOWN)
+        self.press(pygame.K_DOWN)
+        self.assertEqual(self.game.flight_focus, "brake")
         self.press(pygame.K_RCTRL)
         self.assertIsNone(self.s.travel.course)
         self.assertIsNone(self.game.flight_focus)

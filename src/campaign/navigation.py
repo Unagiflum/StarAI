@@ -1,7 +1,7 @@
 """Interplanetary flight. Coordinates are independent of display scale."""
 
-from dataclasses import dataclass
-from math import atan2, hypot, tau
+from dataclasses import dataclass, replace
+from math import atan2, hypot, inf, tau
 
 from .sol import ANGLES, MOONS, PLANETS, SLOTS, vector
 from .stars import BY_NAME
@@ -54,10 +54,11 @@ def rotate(ship, turn, wait, assisted):
                 turn -= step
 
 
-def destination_columns(flight):
+def destination_grid(flight):
     """Keep the displayed grid and directional navigation in sync."""
+    choices = (*flight.destinations, "cancel")
     numbered = flight.system != "Sol" and flight.system in BY_NAME
-    return max(3 if numbered else 2, (len(flight.destinations) + 4) // 5)
+    return choices, max(3 if numbered else 2, (len(choices) + 4) // 5)
 
 
 @dataclass
@@ -170,25 +171,9 @@ class Flight:
         error = (facing(ax, ay) - self.heading + 32) % 64 - 32
         return error, error == 0
 
-    def tick(self, turn=0, thrust=False, equipment=None, departing=False):
-        if self.orbit:
-            return
-        maximum = 5 + len(equipment.drives) if equipment else 7
-        wait = equipment.turn_wait if equipment else 13
-        if turn or thrust:
-            self.target = None
-            self.braking = False
-        if self.braking:
-            turn, thrust = self.steer(0, 0)
-        elif self.target:
-            x, y = position(self.target, self.system)
-            dx, dy = x - self.x, y - self.y
-            distance = hypot(dx, dy)
-            if distance <= self.contact_radius(self.target):
-                return self.arrive(self.target)
-            turn, thrust = self.steer(maximum * dx / distance, maximum * dy / distance)
-
-        rotate(self, turn, wait, self.target or self.braking)
+    def _move(self, turn, thrust, maximum, wait, assisted):
+        """Advance one flight tick and report whether we crossed an edge."""
+        rotate(self, turn, wait, assisted)
         if self.thrust_wait:
             self.thrust_wait -= 1
         elif thrust and self.braking and hypot(self.vx, self.vy) <= 1:
@@ -208,12 +193,94 @@ class Flight:
         self.x += self.vx * ZOOM_STEP[self.zoom]
         self.y += self.vy * ZOOM_STEP[self.zoom]
         if not (0 <= self.x <= 1000 and 0 <= self.y <= 700):
+            return True
+        self.update_zoom()
+        return False
+
+    def _exit_ticks(self, turn, thrust_arc, maximum, wait, limit=inf):
+        """Project actual motion through zoom changes without advancing game time."""
+        trial = replace(self)
+        ticks = 0
+        while ticks < limit:
+            heading = trial.heading
+            ticks += 1
+            if trial._move(turn, abs(turn) < thrust_arc, maximum, wait, True):
+                return ticks
+            turn -= (trial.heading - heading + 32) % 64 - 32
+        return inf
+
+    def _earliest_exit(self, maximum):
+        """Lower bound at full speed toward the nearest edge of each zoom."""
+        zoom = self.zoom
+        ticks = distance = 0
+        speed = max(maximum, hypot(self.vx, self.vy))
+        while zoom:
+            edge = min(500 / zoom - abs(self.x - 500), 350 / zoom - abs(self.y - 350))
+            step = speed * ZOOM_STEP[zoom]
+            count = max(0, int((edge - distance) / step) + 1)
+            ticks += count
+            distance += count * step
+            zoom //= 2
+        return ticks
+
+    def departure_controls(self, maximum, wait, bearing):
+        # Start with the current heading or drift. If coasting is as
+        # fast, use the spare turn time to line up for HyperSpace.
+        earliest = self._earliest_exit(maximum)
+        aim = 0 if self.system in MOONS else (bearing - self.heading + 32) % 64 - 32
+        best = self._exit_ticks(0, 1, maximum, wait)
+        controls = 0, True
+        if self.vx or self.vy:
+            coast = self._exit_ticks(0, 0, maximum, wait, best)
+            if coast <= best:
+                best, controls = coast, (aim, False)
+
+        # Try accelerating through the turn and waiting to line up to
+        # avoid lateral drift. On a half-turn prefer the next leg's side.
+        for heading in (0, 16, 32, 48):
+            if best <= earliest:
+                break
+            if heading == self.heading:
+                continue
+            turn = (heading - self.heading + 32) % 64 - 32
+            if turn == -32 and aim > 0:
+                turn = 32
+            for arc in (16, 1):
+                ticks = self._exit_ticks(turn, arc, maximum, wait, best - 1)
+                if ticks < best:
+                    best = ticks
+                    controls = turn, abs(turn) < arc
+        return controls
+
+    def tick(self, turn=0, thrust=False, equipment=None, departure_heading=None):
+        if self.orbit:
+            return
+        maximum = 5 + len(equipment.drives) if equipment else 7
+        wait = equipment.turn_wait if equipment else 13
+        if turn or thrust:
+            self.target = None
+            self.braking = False
+        departing = departure_heading is not None
+        if departing:
+            turn, thrust = self.departure_controls(maximum, wait, departure_heading)
+        elif self.braking:
+            turn, thrust = self.steer(0, 0)
+        elif self.target:
+            x, y = position(self.target, self.system)
+            dx, dy = x - self.x, y - self.y
+            distance = hypot(dx, dy)
+            if distance <= self.contact_radius(self.target):
+                return self.arrive(self.target)
+            turn, thrust = self.steer(maximum * dx / distance, maximum * dy / distance)
+
+        if self._move(turn, thrust, maximum, wait, departing or self.target or self.braking):
             if self.target or self.braking:
                 # A course can start too close to an exit to turn in time.
                 # Constrain position at the edge while the engines counter
                 # the outward drift. Never erase velocity or change systems.
                 self.x = min(1000, max(0, self.x))
                 self.y = min(700, max(0, self.y))
+                self.update_zoom()
             elif self.system in MOONS:
                 self.leave_system()
                 return
@@ -221,7 +288,6 @@ class Flight:
                 self.stop()
                 return "HyperSpace"
 
-        self.update_zoom()
         if departing:
             return
         for name in self.destinations:

@@ -7,7 +7,7 @@ import pygame
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .controls import campaign_keys
-from .frame import CampaignFrame, GOLD, ICE, LILAC, WHITE, button_face, font_for
+from .frame import CampaignFrame, GOLD, ICE, LILAC, button_face, font_for
 from .state import NAME_LIMIT
 
 
@@ -53,6 +53,7 @@ def name_crew(content, screen, sounds, state):
 
     focus = 0
     cursor = None  # Whole field selected on entry, ready to replace.
+    blink_start = pygame.time.get_ticks()
     fields = [pygame.Rect(222, y, 620, 85) for y in (345, 568)]
     while True:
         captain, ship = values()
@@ -62,17 +63,10 @@ def name_crew(content, screen, sounds, state):
             view.text(title, (532, rect.y - 47), 49, ICE)
             view.buttons[i] = rect
             button_face(view.canvas, rect, i == focus, rect.collidepoint(view.mouse))
-            text = names[i]
-            font = font_for(text, 53)
-            width = font.size(text)[0]
-            x, y = rect.center
             if focus == i:
-                if cursor is None:
-                    view.canvas.fill((23, 21, 111), (x - width // 2 - 6, y - 24, width + 12, 48))
-                else:
-                    left = x - width // 2 + font.size(text[:cursor])[0]
-                    view.canvas.fill(GOLD, (left, y - 21, 3, 42))
-            view.text(text, rect.center, 53, WHITE if i == focus else LILAC, rect.w - 18)
+                view.edit_text(names[i], rect.center, 53, rect.w - 18, cursor, blink_start)
+            else:
+                view.text(names[i], rect.center, 53, LILAC, rect.w - 18)
         view.button(2, "Start campaign", 0, focus == 2, pygame.Rect(222, 764, 395, 70))
         view.button(3, "Back", 0, focus == 3, pygame.Rect(634, 764, 208, 70))
         view.present()
@@ -87,6 +81,7 @@ def name_crew(content, screen, sounds, state):
                 hit = next((i for i, rect in view.buttons.items() if rect.collidepoint(point)), None)
                 if hit is None:
                     continue
+                blink_start = pygame.time.get_ticks()
                 if hit == focus and focus < 2 and cursor is not None:
                     text = names[focus]
                     font = font_for(text, 53)
@@ -98,6 +93,7 @@ def name_crew(content, screen, sounds, state):
                 if focus < 2:
                     continue
             elif event.type == pygame.KEYDOWN:
+                blink_start = pygame.time.get_ticks()
                 key = event.key
                 command = keys.get(key, (None, None))[1]
                 editing = focus < 2

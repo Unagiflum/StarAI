@@ -146,36 +146,43 @@ class Adventure:
 
     @property
     def navigation_options(self):
-        if self.state.location == hyperspace.SPACE:
-            return ("brake", "menu")
         f = self.state.flight
-        destinations = f.destinations if f.system in BY_NAME else (*f.destinations, "leave")
-        return (*destinations, "brake", "menu")
+        options = ()
+        if self.state.location != hyperspace.SPACE:
+            options, _ = navigation.destination_grid(f)
+            if f.system not in BY_NAME:
+                options += ("leave",)
+        if self.flight_focus is not None and (f.target or self.state.travel.course):
+            options += ("resume",)
+        return (*options, "brake", "menu")
 
     def focus_navigation(self, step=0):
         self.held.clear()
         f = self.state.flight
-        if self.state.location == hyperspace.SPACE:
-            initial = "brake" if self.state.travel.course else "menu"
-        else:
-            initial = "brake" if f.braking else f.target or f.selected
-        options = self.navigation_options
         entering = self.flight_focus is None
-        index = options.index(self.flight_focus or initial)
+        if entering:
+            if self.state.travel.course:
+                self.flight_focus = "resume"
+            elif self.state.location == hyperspace.SPACE:
+                self.flight_focus = "menu"
+            else:
+                self.flight_focus = "brake" if f.braking else f.target or f.selected
+        options = self.navigation_options
+        index = options.index(self.flight_focus)
         self.flight_focus = options[(index + step) % len(options)]
         if self.state.location != hyperspace.SPACE:
-            if self.flight_focus in f.destinations:
-                self.flight_column = f.destinations.index(self.flight_focus) % navigation.destination_columns(f)
+            choices, columns = navigation.destination_grid(f)
+            if self.flight_focus in choices:
+                self.flight_column = choices.index(self.flight_focus) % columns
             elif entering:
-                self.flight_column = f.destinations.index(f.selected) % navigation.destination_columns(f)
+                self.flight_column = choices.index(f.selected) % columns
 
     def move_navigation(self, command):
         step = -1 if command in (menu_keys.UP, menu_keys.LEFT) else 1
         if self.state.location == hyperspace.SPACE:
             return self.focus_navigation(step)
-        flight = self.state.flight
-        columns = navigation.destination_columns(flight)
-        count = len(flight.destinations)
+        choices, columns = navigation.destination_grid(self.state.flight)
+        count = len(choices)
         options = self.navigation_options
         index = options.index(self.flight_focus)
         if command in (menu_keys.LEFT, menu_keys.RIGHT):
@@ -240,6 +247,7 @@ class Adventure:
         elif action == "search":
             self.held.clear()
             chart.search = ""
+            chart.blink_start = pygame.time.get_ticks()
             chart.matches = []
         elif wheel > 0 or action == "zoom in":
             chart.magnify(1)
@@ -404,6 +412,8 @@ class Adventure:
             self.flight_focus = None
         elif not f.orbit and not self.state.stage and (command == menu_keys.DOWN or wheel):
             return self.focus_navigation(step if wheel else 0)
+        if action == "resume":
+            return
         if back or action == "menu" or (select and self.state.location == hyperspace.SPACE):
             self.open_menu()
             return
@@ -442,6 +452,10 @@ class Adventure:
                 self.chart.magnify(1)
             elif command in menu_keys.DIRECTIONS:
                 self.held.add(key)
+        elif action == "cancel":
+            self.held.clear()
+            self.state.travel.course = f.target = None
+            f.braking = False
         elif action == "leave" or (key == pygame.K_BACKSPACE and f.system not in BY_NAME):
             self.state.travel.course = None
             f.leave_system()

@@ -10,7 +10,7 @@ import pygame
 from src.resources import directional_sprite
 from . import hyperspace, lander
 from .galaxy_view import GalaxyView
-from .navigation import FPS, destination_columns, position, radius_of
+from .navigation import FPS, destination_grid, position, radius_of
 from .planet_art import rotation_index
 from .frame import (BLUE, GOLD, GREY, ICE, INK, LILAC, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE,
                     CampaignFrame, font_for, inset)
@@ -129,6 +129,9 @@ class SolView(CampaignFrame):
                 y = MENU_TOP
             else:
                 y = self.flight(game)
+            if "resume" in game.navigation_options:
+                self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume")
+                y += 44
             self.command_button("brake", "Stop" if s.location == hyperspace.SPACE else "Brake",
                                 y, game.flight_focus == "brake")
             self.command_button("menu", "Back", y + 44, game.flight_focus == "menu")
@@ -161,21 +164,28 @@ class SolView(CampaignFrame):
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
     def destinations(self, flight, selected):
-        actions = flight.destinations
-        columns = destination_columns(flight)
+        actions, columns = destination_grid(flight)
         width = PANEL.w // columns
         rows = (len(actions) + columns - 1) // columns
-        self.canvas.fill("black", (PANEL.x, MENU_TOP, PANEL.w, rows * 42))
+        # Keep five rows and three commands in the panel even when paused.
+        height = 40 if rows == 5 else 42
+        self.canvas.fill("black", (PANEL.x, MENU_TOP, PANEL.w, rows * height))
         for i, name in enumerate(actions):
-            rect = pygame.Rect(PANEL.x + i % columns * width, MENU_TOP + i // columns * 42, width, 42)
-            self.button(name, name, 0, name == selected, rect, destination=True)
-        return MENU_TOP + rows * 42
+            rect = pygame.Rect(PANEL.x + i % columns * width, MENU_TOP + i // columns * height, width, height)
+            self.button(name, "" if name == "cancel" else name, 0, name == selected, rect, destination=True)
+            if name == "cancel":
+                x, y = rect.center
+                pygame.draw.aacircle(self.canvas, (224, 40, 50), rect.center, 15)
+                for dy in (-7, 7):
+                    pygame.draw.line(self.canvas, "white", (x - 7, y - dy), (x + 7, y + dy), 4)
+        return MENU_TOP + rows * height
 
     def flight(self, game):
         f = game.state.flight
         selected = game.flight_focus or ("brake" if f.braking else f.target or f.selected)
         if game.flight_focus:
-            f = replace(f, zoom=1, target=selected if selected in f.destinations else None)
+            preview = f.target if selected == "resume" else selected
+            f = replace(f, zoom=1, target=preview if preview in f.destinations else None)
         self.draw_system(game, f, selected)
         y = self.destinations(f, selected)
         if "leave" in game.navigation_options:

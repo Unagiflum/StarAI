@@ -107,6 +107,23 @@ class CampaignFrame:
     def text(self, text, center, size=34, color=WHITE, limit=980):
         label(self.canvas, text, center, size, color, limit)
 
+    def edit_text(self, text, center, size, limit, cursor, blink_start, color=WHITE):
+        """A selected value keeps its caret at the end until the first edit."""
+        font = font_for(text, size)
+        width = font.size(text)[0] if text else 0
+        scale = min(1, limit / max(1, width))
+        left = center[0] - min(width, limit) // 2
+        height = size - 5
+        top = center[1] - height // 2
+        if cursor is None:
+            cursor = len(text)
+            if text:
+                self.canvas.fill((29, 79, 159), (left - 4, top, min(width, limit) + 8, height))
+        self.text(text, center, size, color, limit)
+        if ui.caret_visible(blink_start):
+            offset = round(font.size(text[:cursor])[0] * scale) if cursor else 0
+            self.canvas.fill(GOLD, (left + offset, top, 3, height))
+
     def stamp(self, key, i, center, size):
         self.fit_stamp(self.canvas, key, i, center, size)
 

@@ -184,6 +184,22 @@ class CueAndQuitTests(unittest.TestCase):
             for x in range(rect.centerx, rect.right - sprite.width + 1)
         ))
 
+    def test_training_outline_follows_the_letters_and_sprite_on_a_clear_background(self):
+        sprite = pygame.Surface((16, 16), pygame.SRCALPHA)
+        sprite.fill("red", (6, 6, 4, 4))
+        with mock.patch.object(training_cue, "ship_sprite", return_value=sprite):
+            for width in (800, 1536):
+                size = ui.top_corner_rect(width, right=True).size
+                image = training_cue._cue_image("Training:", "Test ship", size)
+                mask = pygame.mask.from_threshold(image, pygame.Color("red"), (1, 1, 1, 1))
+                red, = mask.get_bounding_rects()
+                self.assertEqual(image.get_at((0, 0)).a, 0)
+                for point in ((red.left - 1, red.top), red.bottomright, red.midright):
+                    self.assertEqual(image.get_at(point), pygame.Color("black"))
+                self.assertEqual(image.get_at((red.right + 1, red.centery)).a, 0)
+                self.assertTrue(any(image.get_at((x, y)) == pygame.Color("black")
+                                    for x in range(image.width // 2) for y in range(image.height)))
+
     def events(self, *batches):
         """``pygame.event.get`` giving each batch in turn, then nothing."""
 

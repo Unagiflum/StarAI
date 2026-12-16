@@ -110,7 +110,9 @@ class GalaxyView:
         canvas.fill(BLUE, (FIELD.x, FIELD.y, FIELD.w, 56))
         canvas.fill(BLUE, (FIELD.x, CHART.bottom + 2, FIELD.w, 56))
         if chart.search is not None:
-            v.text(f"Find star    {chart.search}_      {len(chart.matches)} matches", (532, 68), 36, GOLD)
+            query = f"Find star    {chart.search}"
+            v.edit_text(f"{query}      {len(chart.matches)} matches", (532, 68), 36, 980,
+                        len(query), chart.blink_start, GOLD)
         else:
             v.text(f"{chart.zoom}x       Ship    {coordinates(chart.ship)}", (532, 68), 32, ICE)
         course = (f"Autopilot    {label(chart.course)}    {estimate(chart.ship, chart.course):.1f} fuel"
@@ -206,25 +208,28 @@ class GalaxyView:
         canvas.set_clip(None)
         if menu:
             return
-        canvas.fill((0, 42, 24), RADAR)
-        canvas.set_clip(RADAR)
+        radar = RADAR.copy()
+        radar.top = MENU_TOP + len(game.navigation_options) * 44
+        radar.height = RADAR.bottom - radar.top
+        canvas.fill((0, 42, 24), radar)
+        canvas.set_clip(radar)
         for i in range(1, 5):
-            pygame.draw.circle(canvas, (9, 90, 54), RADAR.center, 32*i, 1)
-        pygame.draw.line(canvas, (9, 90, 54), RADAR.midleft, RADAR.midright)
-        pygame.draw.line(canvas, (9, 90, 54), RADAR.midtop, RADAR.midbottom)
+            pygame.draw.circle(canvas, (9, 90, 54), radar.center, 32*i, 1)
+        pygame.draw.line(canvas, (9, 90, 54), radar.midleft, radar.midright)
+        pygame.draw.line(canvas, (9, 90, 54), radar.midtop, radar.midbottom)
         for star, dx, dy in nearby:
-            pos = RADAR.centerx + round(dx*RADAR.w/756), RADAR.centery + round(dy*RADAR.h/600)
+            pos = radar.centerx + round(dx*radar.w/756), radar.centery + round(dy*radar.h/600)
             icon = self.symbol(50 + star.size * 6 + star.color, 11 + 4 * star.size)
             canvas.blit(icon, icon.get_rect(center=pos))
             hit = pygame.Rect(0, 0, 24, 24)
             hit.center = pos
-            v.buttons["radar " + star.name] = hit.clip(RADAR)
+            v.buttons["radar " + star.name] = hit.clip(radar)
             if travel.course and tuple(travel.course) == star.point:
                 pygame.draw.aacircle(canvas, GOLD, pos, 10, 2)
-        pygame.draw.aacircle(canvas, MINT, RADAR.center, 5, 2)
+        pygame.draw.aacircle(canvas, MINT, radar.center, 5, 2)
         canvas.set_clip(None)
-        pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
+        pygame.draw.rect(canvas, (62, 151, 126), radar, 2)
         if travel.course:
-            v.text(label(travel.course), (PANEL.centerx, RADAR.bottom + 15), 32, GOLD, PANEL.w)
+            v.text(label(travel.course), (PANEL.centerx, radar.bottom + 15), 32, GOLD, PANEL.w)
             cost = estimate(travel.point, travel.course)
-            v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, RADAR.bottom + 43), 29, MINT, PANEL.w)
+            v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, radar.bottom + 43), 29, MINT, PANEL.w)

@@ -6,7 +6,7 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, button_face, font_for
+from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE
 from .naming import edit_name
 from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
                     save_date, save_game, save_summary, slot_path)
@@ -74,6 +74,7 @@ def edit_save(game, frozen, number, previous):
     clock = pygame.time.Clock()
     name = previous[1] if previous and previous[0] else game.state.location
     cursor = None
+    blink_start = pygame.time.get_ticks()
     focus = 0
     field = pygame.Rect(PANEL.x, MENU_TOP, PANEL.w, 53)
     while True:
@@ -88,17 +89,13 @@ def edit_save(game, frozen, number, previous):
             view.text(saved, (PANEL.centerx, 870), 30, ICE, PANEL.w - 10)
         view.text(f"Now   {save_date(game.state.day)}", (PANEL.centerx, 908), 32, MINT, PANEL.w - 10)
         view.buttons[0] = field
-        button_face(view.canvas, field, focus == 0, field.collidepoint(view.mouse))
-        font = font_for(name, 33)
-        width = font.size(name)[0]
-        scale = min(1, (field.w - 16) / max(1, width))
+        view.canvas.fill("black", field)
+        edge = GOLD if focus == 0 else WHITE if field.collidepoint(view.mouse) else ICE
+        pygame.draw.rect(view.canvas, edge, field, 2)
         if focus == 0:
-            if cursor is None:
-                view.canvas.fill(INK, field.inflate(-10, -10))
-            else:
-                x = field.centerx + round((font.size(name[:cursor])[0] - width / 2) * scale)
-                view.canvas.fill(GOLD, (x, field.centery - 14, 2, 28))
-        view.text(name, field.center, 33, WHITE, field.w - 16)
+            view.edit_text(name, field.center, 33, field.w - 16, cursor, blink_start)
+        else:
+            view.text(name, field.center, 33, WHITE, field.w - 16)
         view.command_button(1, "Replace save" if previous else "Save", field.bottom, focus == 1)
         view.command_button(2, "Back", field.bottom + 44, focus == 2)
         view.present()
@@ -115,9 +112,11 @@ def edit_save(game, frozen, number, previous):
                     continue
                 focus = hit
                 if focus == 0:
+                    blink_start = pygame.time.get_ticks()
                     cursor = None
                     continue
             elif event.type == pygame.KEYDOWN:
+                blink_start = pygame.time.get_ticks()
                 key = event.key
                 command = game.keys.get(key, (None, None))[1]
                 if key == pygame.K_ESCAPE or (command == menu_keys.BACK and
