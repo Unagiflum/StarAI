@@ -16,6 +16,7 @@ PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
 GROUPS = ("Thruster", "Turning jet", "Module", "Lander")
 SLOTS = (11, 8, 16, 10)
+PART_COST = 500  # Thrusters, turning jets and landers.
 UP, DOWN, LEFT, RIGHT = menu_keys.DIRECTIONS
 
 
@@ -42,19 +43,26 @@ class Workshop:
         if command == menu_keys.BACK or hit == "Back":
             return self.back()
         if isinstance(hit, tuple):
-            # Pointing at hardware only opens its editor. Purchases and
-            # sales always require a separate action.
+            # A diagram click can open an editor but only the priced
+            # action or keyboard Select can spend or refund RU.
             self.slot = hit
+            self.mode = "slots"
             self.focus = 0
             self.note = ""
-            self.open_slot()
-            return
+            hit = "Select"
         if self.mode == "slots":
             if command in menu_keys.DIRECTIONS:
                 self.move(command)
                 self.note = ""
-            elif command == menu_keys.SELECT or hit == "Select":
+                return
+            action, _ = self.slot_button()
+            if command != menu_keys.SELECT and hit != action:
+                return
+            if action == "Select":
+                self.note = ""
                 self.open_slot()
+            else:
+                self.transact(action)
             return
         if self.mode in ("fuel", "crew"):
             if command == menu_keys.SELECT or hit == "Done":
@@ -205,16 +213,21 @@ class Outfit(Workshop):
         occupied = i < self.state.landers if group == 3 else i in (e.drives, e.jets)[group]
         return GROUPS[group] if occupied else ""
 
+    def slot_button(self):
+        old = self.installed()
+        if old:
+            return "Sell", f"Sell   +{PRICES.get(old, PART_COST):,} RU"
+        group, _ = self.slot
+        if group != 2:
+            return GROUPS[group], f"Install   {PART_COST} RU"
+        return "Select", "Install"
+
     def open_slot(self):
         self.mode = "trade"
         self.focus = 0
 
     def options(self):
-        group, i = self.slot
-        if self.installed():
-            return ("Sell",)
-        if group != 2:
-            return (GROUPS[group],)
+        _, i = self.slot
         return tuple(p for p in PRICES if p != "Ion bolt gun" or i in MOUNTS)
 
     def transact(self, action):
@@ -223,7 +236,7 @@ class Outfit(Workshop):
         buying = action != "Sell"
         if group == 2:
             self.note = trade_module(s, i, action if buying else "")
-        elif buying and s.resource_units < 500:
+        elif buying and s.resource_units < PART_COST:
             self.note = "Insufficient RU."
         else:
             delta = 1 if buying else -1
@@ -235,7 +248,7 @@ class Outfit(Workshop):
                     slots.append(i)
                 else:
                     slots.remove(i)
-            s.resource_units -= 500 * delta
+            s.resource_units -= PART_COST * delta
             self.note = ("Installed " if buying else "Sold ") + GROUPS[group]
         self.mode = "slots"
 
@@ -250,20 +263,17 @@ class Outfit(Workshop):
         group, i = self.slot
         title = MOUNT_NAMES.get(i) if group == 2 else None
         view.text(title or f"{GROUPS[group]} {i+1}", (1180, 102), 29, MINT)
-        old = self.installed()
-        options = self.options()
-        part = old or (options[self.focus] if self.mode == "trade" else "")
+        options = self.options() if self.mode == "trade" else ()
+        part = options[self.focus] if options else self.installed()
         if part:
             view.stamp("graphics.modulesmenu", PARTS[part], (1180, 241), 205)
         else:
             view.text("Empty", (1180, 241), 31, ICE)
         if self.mode == "slots":
-            view.button("Select", "Remove" if old else "Install", 425, True)
+            view.button(*self.slot_button(), 425, True)
             return
         for j, option in enumerate(options):
-            price = PRICES.get(old or option, 500)
-            label = f"Sell   +{price} RU" if old else f"{option}   {price} RU"
-            view.button(option, label, 372 + j * 53, j == self.focus)
+            view.button(option, f"{option}   {PRICES[option]} RU", 372 + j * 53, j == self.focus)
 
     def diagram(self, view, background):
         picture = background.copy()
@@ -335,11 +345,16 @@ class Shipyard(Workshop):
             col = (col + (1 if command == RIGHT else -1)) % 6
         self.slot = row, col
 
+    def slot_button(self):
+        if self.index is None:
+            return "Build", f"Build   {SHIP_COST['Earthling']:,} RU"
+        return "Select", "Edit crew"
+
     def open_slot(self):
-        self.mode = "trade" if self.index is None else "crew"
+        self.mode = "crew"
 
     def options(self):
-        return ("Build",) if self.index is None else ("Scrap",)
+        return ("Scrap",)
 
     def adjust_crew(self, delta):
         if self.index and delta < 0 and self.state.escorts[self.index - 1]["crew"] == 1:
@@ -358,7 +373,7 @@ class Shipyard(Workshop):
             self.bays.append(6 * self.slot[0] + self.slot[1])
             self.mode = "crew"
             self.note = "Cruiser built."
-        else:
+        elif action == "Scrap":
             index = self.index
             change_crew(self.state, index, -1)
             self.bays.pop(index - 1)
@@ -385,12 +400,9 @@ class Shipyard(Workshop):
             view.button("Done", "Done", 624)
             return
         if self.mode == "trade":
-            if index is None:
-                view.button("Build", f"Build   {SHIP_COST[name]} RU", 543, True)
-            else:
-                view.button("Scrap", f"Scrap   +{SHIP_COST[name]} RU", 543, True)
+            view.button("Scrap", f"Scrap  +{SHIP_COST[name]:,} RU", 543, True)
             return
-        view.button("Select", "Build ship" if index is None else "Edit crew", 543, True)
+        view.button(*self.slot_button(), 543, True)
 
     def diagram(self, view, background):
         large = view.art.content.scale == 4

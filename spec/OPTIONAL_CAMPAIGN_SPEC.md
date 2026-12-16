@@ -328,7 +328,7 @@ source and the checkout's UQM code as the gameplay reference.
   selection without changing the current course. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
   Include a teal cancel cell in the local destination grid, marked only
-  by a red circle with a white ×. It returns control to the player,
+  by a 26 px muted red circle with a soft white ×. It returns control to the player,
   retaining velocity and clearing any course or braking. Keep Leave
   where applicable, Brake and Back. When selection pauses a local or
   interstellar course, offer Resume autopilot in systems and HyperSpace.
@@ -344,8 +344,9 @@ source and the checkout's UQM code as the gameplay reference.
   redundant Back row at this level. Use one Cargo page, also available
   with unassigned C in flight. Back on the Star Map cancels pending
   edits and returns to paused Commands. Navigate applies the plotted
-  course or removal and enters active navigation immediately. Confirm
-  clear also allows removing an active course while staying paused.
+  course or removal and enters active navigation immediately. Clear (F7)
+  removes both the preview and active interstellar course in one action.
+  Keep the map open and paused. Back does not restore a cleared course.
   Use the navigation grid instead of a separate local chart. Preserve
   keyboard access to every control. Display Star Map shortcuts on their
   buttons so they work from the map cursor.
@@ -360,6 +361,11 @@ source and the checkout's UQM code as the gameplay reference.
   Leave the session intact if loading fails.
   Back restores the calling menu and selection. Exit Campaign uses the
   F10 confirmation.
+- **Earth Starbase.** Show the cost or refund on the action button.
+  Build a Cruiser, sell equipment or install a thruster, turning jet
+  or lander in one action. Clicking a bay or slot selects it without
+  spending or refunding RU. Keep the picker for empty module slots
+  and require explicit confirmation to scrap an escort.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
@@ -417,8 +423,10 @@ Keep player A1 and A2 as Select and Back. Esc backs out of menus.
   campaign to the Campaign menu, ends a standalone match or requests
   application exit in the outer menus. No restores the prior state.
 - As in UQM, aborting a campaign battle ends the session. Never restore
-  the pre-fight fleet and return to deployment. Deployment requires
-  a ship choice or a confirmed campaign exit. Leave checkpoints intact.
+  the pre-fight fleet and return to deployment. When escorts can deploy,
+  manual selection requires a ship choice or a confirmed campaign exit.
+  Deploy the flagship directly when no escort is available, including
+  after losses or withdrawals. Leave checkpoints intact.
 - In active campaign combat Esc orders emergency warp for the ship in
   play, including under AI control, when the encounter permits retreat.
   A surviving escort withdraws from this encounter. Flagship withdrawal
@@ -1019,7 +1027,8 @@ playthrough notes. Saves remain at version 4.
   two rows of six bays. Select a ship to hire with Up or dismiss with
   Down. Select an empty bay to build. In Modules, Up and Down switch
   hardware groups and Left and Right wrap across slots. Either ship
-  view accepts clicks. Confirm the displayed sale or installation.
+  view accepts clicks. The later starbase revision combines single-item
+  sales and installations into one priced action.
   Fuel uses Up and Down for one unit or Page Up and Page Down for a
   ten-unit bar, limited by budget and capacity. Game is available
   from both service menus. Starbase transactions still use the opening
@@ -1283,8 +1292,8 @@ possible to erase battle losses without leaving play. F10 now asks
 “Exit campaign?” with No selected. Either horizontal key toggles
 the answer. Yes ends the session at StarAI's Campaign menu without
 writing a checkpoint. No keeps the current ship, battle and pause state.
-Deployment requires a selection or a confirmed exit. With no escorts
-at the start, the flagship enters directly.
+Deployment requires a selection or a confirmed exit when a choice
+remains. The flagship enters directly when no escort can deploy.
 
 F1 pauses play, music, speech and scene timers. The shared 4:3 frame
 has smaller versions of the battle buttons, with a two-line label
@@ -1463,3 +1472,23 @@ temporary profiles. On a course to Sirius, leaving Sol from the starting
 position took 97 flight ticks compared with 765 holding the initial
 heading. Departures from the Earth and Jupiter views also took fewer
 ticks. Reloading during the turn preserved the flight and calendar.
+
+### 2026-12-16. Course clearing and cancel icon
+
+Clear replaces Clear course and Confirm clear. The shorter label fits
+beside F7 at the standard button size. A course is easy to plot again,
+so clearing it now takes effect immediately. The local cancel icon uses
+a smaller, muted red circle to reduce contrast against teal. The full
+destination cell remains clickable.
+
+### 2026-12-16. Starbase actions and flagship deployment
+
+The Build, Install and Sell buttons now complete single-item trades
+at the displayed price. These transactions are fully refundable.
+Scrapping still requires confirmation because a unique escort such as
+Fwiffo may be irreplaceable. The deployment screen now skips the ship
+picker when the last escort is lost or withdraws.
+
+**Verification.** All 129 campaign source tests passed. Checked the
+map, local cancel button and starbase actions with temporary profiles
+and dummy SDL drivers at 800×500 and 1536×960.

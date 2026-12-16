@@ -175,9 +175,9 @@ class SolView(CampaignFrame):
             self.button(name, "" if name == "cancel" else name, 0, name == selected, rect, destination=True)
             if name == "cancel":
                 x, y = rect.center
-                pygame.draw.aacircle(self.canvas, (224, 40, 50), rect.center, 15)
-                for dy in (-7, 7):
-                    pygame.draw.line(self.canvas, "white", (x - 7, y - dy), (x + 7, y + dy), 4)
+                pygame.draw.aacircle(self.canvas, (184, 62, 70), rect.center, 13)
+                for dy in (-6, 6):
+                    pygame.draw.line(self.canvas, (255, 240, 237), (x - 6, y - dy), (x + 6, y + dy), 4)
         return MENU_TOP + rows * height
 
     def flight(self, game):

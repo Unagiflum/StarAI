@@ -261,9 +261,11 @@ class ChartTests(unittest.TestCase):
         self.game.open_chart()
         self.press(pygame.K_F7)
         self.assertIsNone(self.game.chart.course)
+        self.assertIsNone(self.s.travel.course)
+        self.assertEqual(self.game.chart.target, self.game.chart.ship)
         self.press(pygame.K_ESCAPE)
         self.assertEqual(self.game.menu, "Star Map")
-        self.assertIsNotNone(self.s.travel.course)
+        self.assertIsNone(self.s.travel.course)
         self.press(pygame.K_RETURN)
         self.press(pygame.K_F7)
         self.press(pygame.K_F8)
@@ -279,7 +281,7 @@ class ChartTests(unittest.TestCase):
         self.assertNotEqual(self.chart.cursor, cursor)
         self.assertEqual(self.game.page, "Star Map")
 
-    def test_navigate_resumes_immediately_and_confirm_clear_stays_paused(self):
+    def test_navigate_resumes_immediately_and_clear_keeps_the_map_paused(self):
         self.chart.focus(BY_NAME["Sirius"].point)
         self.press(pygame.K_RETURN)
         self.press(pygame.K_F8)
@@ -289,11 +291,26 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(self.s.ticks, 1)
         self.game.open_chart()
         self.press(pygame.K_F7)
-        self.assertEqual(self.game.chart.action, "clear")
-        self.press(pygame.K_RETURN)
         self.game.tick()
         self.assertIsNone(self.s.travel.course)
-        self.assertEqual((self.game.menu, self.game.page, self.s.ticks), ("Star Map", None, 1))
+        self.assertEqual((self.game.page, self.game.chart.action, self.s.ticks), ("Star Map", "fly", 1))
+
+    def test_one_click_clears_both_a_hyperspace_course_and_a_new_preview(self):
+        self.s.location = hs.SPACE
+        self.s.travel = hs.Travel(*hs.logical(BY_NAME["Sol"].point), vx=5, course=[2120, 1600])
+        self.game.open_chart()
+        chart = self.game.chart
+        chart.focus(BY_NAME["Sirius"].point)
+        chart.plot()
+        self.game.view.buttons = {"clear": pygame.Rect(0, 0, 10, 10)}
+        self.game.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1))
+        self.assertIsNone(chart.course)
+        self.assertIsNone(self.s.travel.course)
+        self.assertIs(self.game.chart, chart)
+        self.game.tick()
+        self.assertEqual((self.s.ticks, self.s.travel.vx), (0, 5))
+        self.press(pygame.K_ESCAPE)
+        self.assertIsNone(self.s.travel.course)
 
     def test_drag_wheel_hover_click_and_clear(self):
         def mouse(kind, pos):

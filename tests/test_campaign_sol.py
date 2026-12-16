@@ -445,8 +445,9 @@ class FlightMenuTests(Isolated):
         self.assertEqual(pluto.width, frame.PANEL.w // 2)
         cancel = view.buttons["cancel"]
         self.assertEqual(cancel, pluto.move(pluto.w, 0))
-        self.assertEqual(view.canvas.get_at(cancel.center), pygame.Color("white"))
-        self.assertEqual(view.canvas.get_at((cancel.centerx, cancel.centery - 10)).r, 224)
+        self.assertEqual(view.canvas.get_at(cancel.center), pygame.Color("#fff0ed"))
+        self.assertEqual(view.canvas.get_at((cancel.centerx, cancel.centery - 10)), pygame.Color("#b83e46"))
+        self.assertEqual(view.canvas.get_at((cancel.centerx, cancel.centery - 14)), view.canvas.get_at(pluto.center))
         self.assertEqual(view.canvas.get_at(cancel.move(20, 20).topleft), view.canvas.get_at(pluto.center))
         self.assertNotIn("Cancel", [c.args[0] for c in view.text.call_args_list])
         self.assertNotEqual(view.canvas.get_at(pluto.center), view.canvas.get_at(view.buttons["brake"].center))

@@ -74,10 +74,10 @@ class Encounter:
 
     def deploy(self):
         available = [ship for ship in self.escorts if ship.current_hp > 0 and ship not in self.escaped]
-        if not self.escorts:
+        if not available:
             return self.flagship
         if self.game.state.settings["Ship selection"] == "Automatic":
-            return available[0] if available else self.flagship
+            return available[0]
         ships = [*available, self.flagship]
         labels = []
         for ship in ships:

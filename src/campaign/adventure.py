@@ -255,15 +255,9 @@ class Adventure:
             chart.magnify(-1)
         elif action == "clear":
             self.held.clear()
-            if state.travel.course and chart.course is None:
-                # Confirm removal without engaging flight. Navigate can also
-                # accept the same preview and resume immediately.
-                state.travel.course = None
-                self.page = self.chart = None
-                return
-            chart.course = None
+            state.travel.course = chart.course = None
             chart.focus(chart.ship)
-            chart.action = "clear" if state.travel.course else "fly"
+            chart.action = "fly"
         elif command in STEPS:
             self.held.add(key)
             chart.step(*STEPS[command])

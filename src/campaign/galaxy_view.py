@@ -139,8 +139,7 @@ class GalaxyView:
             return
         for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
             v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, MENU_TOP, 126, 39))
-        clear = "Confirm clear" if state.travel.course and chart.course is None else "Clear course"
-        names = {"search": "Find star", "clear": clear, "fly": "Navigate", "back": "Back"}
+        names = {"search": "Find star", "clear": "Clear", "fly": "Navigate", "back": "Back"}
         for i, action in enumerate(chart.actions[3:]):
             key, shortcut = SHORTCUTS[action]
             text = names[action]

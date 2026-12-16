@@ -188,13 +188,12 @@ class SolEncounterTests(Isolated):
         s.resource_units = 2500
         s.escorts.clear()
         yard = Shipyard(s)
-        for command in ("select", "down", "select", "select", "up", "select"):
+        for command in ("select", "down", "select", "up", "select"):
             yard.handle(command)
         self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
         self.assertEqual(s.resource_units, 1397)
         outfit = Outfit(s)
-        for command in ("select", "up", "back", "down", "select", "up", "right", "select", "select",
-                        "up", "select", "select"):
+        for command in ("select", "up", "back", "down", "select", "up", "right", "select", "up", "select"):
             outfit.handle(command)
         s = self.reload()
         self.assertEqual((s.resource_units, s.fuel, s.equipment.turn_wait), (377, 1100, 11))
@@ -204,6 +203,13 @@ class SolEncounterTests(Isolated):
             s.flight.tick(1, False, s.equipment)
         self.assertEqual(s.flight.heading, 4)
 
+    def check_action(self, editor, key, label):
+        view = Mock()
+        editor.controls(view)
+        view.button.assert_called_once()
+        action, text = view.button.call_args.args[:2]
+        self.assertEqual((action, " ".join(text.split())), (key, label))
+
     def test_bay_selection_build_and_cancel_scrap(self):
         s = self.state
         s.resource_units = 1100
@@ -211,9 +217,12 @@ class SolEncounterTests(Isolated):
         yard.handle(None, (1, 5))
         self.assertIsNone(yard.index)
         self.assertEqual(len(s.escorts), 1)
+        self.assertEqual(yard.mode, "slots")
+        self.check_action(yard, "Build", "Build 1,100 RU")
         yard.handle(None, "Build")
-        self.assertEqual((yard.index, s.resource_units), (2, 0))
+        self.assertEqual((yard.mode, yard.index, s.resource_units), ("crew", 2, 0))
         yard.handle("down")
+        self.assertEqual((yard.mode, len(s.escorts), s.resource_units), ("trade", 2, 0))
         yard.handle("back")
         self.assertEqual(len(s.escorts), 2)
         yard.handle("select")
@@ -223,6 +232,44 @@ class SolEncounterTests(Isolated):
         yard.handle("right")
         yard.handle("up")
         self.assertEqual(yard.index, 1)
+
+    def test_unaffordable_build_and_scrap_confirmation_for_unique_escort(self):
+        s = self.state
+        fwiffo = {"ship": "Spathi", "crew": 1, "captain": "Fwiffo"}
+        s.escorts = [fwiffo]
+        s.resource_units = 1099
+        yard = Shipyard(s)
+        yard.handle(None, (0, 1))
+        yard.handle("select")
+        self.assertEqual((yard.index, s.resource_units, yard.note), (None, 1099, "Insufficient RU."))
+        yard.handle(None, (0, 0))
+        yard.handle(None, "Sell")
+        self.assertEqual((s.escorts, s.resource_units), ([fwiffo], 1099))
+        self.check_action(yard, "Scrap", "Scrap +1,800 RU")
+        yard.handle(None, "Back")
+        self.assertEqual(s.escorts, [fwiffo])
+        yard.handle(None, "Select")
+        yard.handle(None, "Sell")
+        yard.handle(None, "Scrap")
+        self.assertEqual((s.escorts, s.resource_units), ([], 2899))
+
+    def test_single_option_install_and_sale_show_prices_and_act_immediately(self):
+        s = self.state
+        s.resource_units = 500
+        outfit = Outfit(s)
+        for slot, part in (((0, 0), "Thruster"), ((1, 1), "Turning jet"), ((3, 1), "Lander")):
+            with self.subTest(part=part):
+                outfit.handle(None, slot)
+                self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "", 500))
+                self.check_action(outfit, part, "Install 500 RU")
+                outfit.handle(None, part)
+                self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", part, 0))
+                self.check_action(outfit, "Sell", "Sell +500 RU")
+                outfit.handle(None, "Sell")
+                self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "", 500))
+        s.resource_units = 499
+        outfit.handle("select")
+        self.assertEqual((outfit.note, s.landers, s.resource_units), ("Insufficient RU.", 1, 499))
 
     def test_outfit_bar_limits_and_slot_trades(self):
         s = self.state
@@ -236,11 +283,15 @@ class SolEncounterTests(Isolated):
         outfit.handle(None, (2, 2))
         outfit.handle("select")
         self.assertEqual(s.equipment.modules[2], "Crew pod")
+        self.assertEqual(outfit.note, "This module is still in use.")
         outfit.handle(None, (2, 15))
+        self.check_action(outfit, "Sell", "Sell +2,000 RU")
         outfit.handle("select")
+        self.assertEqual((s.equipment.modules[15], s.resource_units), ("", 2211))
         outfit.handle(None, (2, 8))
-        self.assertEqual(outfit.options(), ("Sell",))
+        self.check_action(outfit, "Sell", "Sell +750 RU")
         outfit.handle(None, (2, 9))
+        self.assertEqual(outfit.mode, "trade")
         self.assertNotIn("Ion bolt gun", outfit.options())
         outfit.handle(None, (2, 14))
         outfit.handle(None, "Ion bolt gun")
@@ -307,8 +358,10 @@ class BattleTests(Isolated):
         s.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
         s.settings["Escort pilot"] = "Original"
         encounter = combat.Encounter(self.game)
-        with patch.object(combat, "choose", return_value=1):
+        with patch.object(combat, "choose", return_value=1) as deploy:
             ship = encounter.deploy()
+        self.assertTrue(deploy.call_args.kwargs["required"])
+        self.assertEqual(len(deploy.call_args.args[2]), 3)
         self.assertEqual((ship.captain_name, ship.current_hp), ("Fwiffo", 1))
         manager = BattleAIManager({1: "user"}, model_inference_available=False)
         self.assertEqual(combat.pilot_label(manager, 1, ship), "Coded (User-Trained unavailable)")
@@ -321,10 +374,9 @@ class BattleTests(Isolated):
         encounter = combat.Encounter(self.game)
         encounter.escorts[0].current_hp = 0
         encounter.enemy.current_hp = 3
-        with patch.object(combat, "choose", return_value=0) as deploy:
+        with patch.object(combat, "choose") as deploy:
             (ship, enemy), ai = encounter.next_round()
-        self.assertTrue(deploy.call_args.kwargs["required"])
-        self.assertEqual(len(deploy.call_args.args[2]), 1)
+        deploy.assert_not_called()
         self.assertIs(ship, encounter.flagship)
         self.assertEqual(enemy.current_hp, 3)
         self.assertFalse(ai.is_ai_player(1))
@@ -393,7 +445,10 @@ class BattleTests(Isolated):
         for _ in range(130):
             withdrawn = encounter.advance_warp(sim)
         self.assertTrue(withdrawn)
-        (sim.player1, enemy), _ = encounter.next_round()
+        s.settings["Ship selection"] = "Manual"
+        with patch.object(combat, "choose") as deploy:
+            (sim.player1, enemy), _ = encounter.next_round()
+        deploy.assert_not_called()
         self.assertIs(enemy, encounter.enemy)
         self.assertIs(sim.player1, encounter.flagship)
         self.assertEqual(s.fuel, 140)
