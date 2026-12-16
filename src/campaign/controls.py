@@ -93,10 +93,7 @@ class CampaignControls:
             # The training turn can change or end while the scene is paused.
             frozen.fill(ui.BLACK, ui.top_corner_rect(screen.get_width(), right=True))
         frozen.fill((145, 145, 145), special_flags=pygame.BLEND_RGB_MULT)
-        title = ui.uqm_font(round(screen.get_height() * .07)).render("Paused", True, ui.WHITE)
-        rect = title.get_rect(center=frozen.get_rect().center)
-        frozen.fill((8, 12, 48), rect.inflate(40, 20))
-        frozen.blit(title, rect)
+        ui.draw_pause_plate(frozen)
         clock = pygame.time.Clock()
         keys = campaign_keys()
         while True:

@@ -295,7 +295,7 @@ class Transmission:
         v.canvas.blit(*subtitle)
         v.canvas.fill(BLUE, RESPONSES)
         if playing:
-            controls = (("prev", "Previous"), ("next", "Next"), ("skip", "Skip"))
+            controls = (("prev", "Previous [Left]"), ("next", "Next [Right]"), ("skip", "Skip [Space]"))
         else:
             controls = (("replay", "Replay"), ("history", "History"))
             for i, (key, rect, answer, first_line_y) in enumerate(answers):

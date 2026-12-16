@@ -18,7 +18,7 @@ from src.Battle.status_bar import (
 )
 from src.Battle.battle_entry import draw_entry_silhouettes
 from src.Battle.captain_window import draw_captain_window, window_height
-from src.Battle.fleet_hud import draw_fleet_plate, plate_rect
+from src.Battle.fleet_hud import FleetDisplay, draw_fleet_plate, plate_rect
 from src.resources import STARCON_FONT, TINY_FONT, default_assets
 import src.const as const
 from src.toroidal import view_center_and_size, wrapped_delta, wrapped_midpoint
@@ -1040,12 +1040,7 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
 
 
 def _draw_pause_overlay(screen):
-    font = ui.uqm_font(72)
-    text = font.render("PAUSED", True, ui.WHITE)
-    text_rect = text.get_rect(
-        center=(const.SCREEN_WIDTH // 2, const.SCREEN_HEIGHT // 2)
-    )
-    screen.blit(text, text_rect)
+    ui.draw_pause_plate(screen)
 
 
 class BattleDrawController:
@@ -1140,6 +1135,13 @@ class BattleDrawController:
         if options is None:
             options = BattleDrawOptions()
 
+        # Campaign frames can be smaller than the fixed combat layout.
+        # Fit both sidebars with the arena before drawing window controls.
+        window = screen
+        native = const.SCREEN_WIDTH, const.SCREEN_HEIGHT
+        if isinstance((options.fleets or {}).get(1), FleetDisplay) and window.get_size() != native:
+            screen = pygame.Surface(native)
+
         snapshot = RenderSnapshot.capture(game_objects)
         scale_factor, translation, midpoint, show_crosshairs = _battle_camera_state(
             snapshot,
@@ -1179,6 +1181,11 @@ class BattleDrawController:
                 hud_badges=options.hud_badges,
                 fleets=options.fleets,
             )
+
+        if screen is not window:
+            dest = screen.get_rect().fit(window.get_rect())
+            window.blit(pygame.transform.smoothscale(screen, dest.size), dest)
+            screen = window
 
         if options.draw_instructions:
             buttons = options.buttons or BattleButtons(screen.get_width())

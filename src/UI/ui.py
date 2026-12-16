@@ -178,6 +178,19 @@ def draw_embossed(surface, rect, colour, bevel, light=0.55, shade=0.6, *, presse
         surface.fill(dark, (right, top + 1, 1, bottom - top))
 
 
+def draw_pause_plate(screen):
+    height = screen.get_height()
+    edge = max(2, round(height / 310))
+    title = uqm_font(round(height * .07)).render("PAUSED", True, WHITE)
+    ink = title.get_bounding_rect()
+    plate = ink.inflate(round(height * .09), round(height * .045))
+    plate.center = screen.get_rect().center
+    screen.fill(BLACK, plate.inflate(4 * edge, 4 * edge))
+    screen.fill((222, 225, 230), plate.inflate(2 * edge, 2 * edge))
+    draw_embossed(screen, plate, (80, 80, 84), 3 * edge, light=.85, shade=.85)
+    screen.blit(title, (plate.centerx - ink.centerx, plate.centery - ink.centery))
+
+
 def draw_title(screen, text, font_size=40, y_pos=50, font=None):
     """Draw a title centred across the screen at ``y_pos``, in ``font`` or
     pygame's default font at ``font_size``."""

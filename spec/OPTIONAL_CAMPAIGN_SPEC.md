@@ -29,6 +29,14 @@ spending and the decision to retreat.
 - Keep work within the scope of this spec. This includes integrating the
   UQM campaign into StarAI, optional visual enhancements and mouse support.
   Keep unrelated changes separate.
+- Start every UI design from the corresponding UQM design. Adapt its
+  layout, appearance and interactions as needed for mouse input, window
+  size and the user's specifications. Apply this rule to new screens
+  and changes to existing screens alike.
+- Ask the user before adding quest messages or pauses. Keep original
+  dialogue and reports. Flow directly between conversations, combat
+  and its aftermath, stopping for manual ship selection and the
+  original “Two weeks later” transition.
 - Review any bugs found in the original UQM game and discuss them with the
   user before fixing them in StarAI. This requirement applies only to bugs
   present in the original game.
@@ -271,11 +279,14 @@ and screen layout.
 
 #### Visual references and shared layout
 
-Review the three user-supplied screenshots in
+Review the relevant user-supplied screenshots in
 `C:\Users\Murtaza\Desktop\` before implementing the views. They show
 UQM 0.8.2 MegaMod. Use them for composition, proportions and style.
 Keep the [HD BETA installation](#local-hd-installation) as the asset
 source and the checkout's UQM code as the gameplay reference.
+Use `UQM Battle picker.png`, `UQM Cargo.png` and `UQM Roster.png`
+for deployment and inventory. `UQM Outfitting.png` and `UQM Shipyard.png`
+also show the shared ship grid and escort placement.
 
 - **Shared frame.** Follow the 4:3 game area inside the window. Keep
   the large scene on the left, blue location headers, grey dividers
@@ -293,7 +304,9 @@ source and the checkout's UQM code as the gameplay reference.
   the grid, with room for 12 escorts, six per side. Keep the grid clear
   of the crew label. Show one fill gauge per installed storage bay under
   the crew count. Use only the gauges for minerals on the HUD. Keep
-  numeric totals in Cargo and align the date frame with the ship grid.
+  numeric totals in Cargo and centre the visible date lettering in its
+  frame. Keep the blue grid dark and sparse. Outline the ship silhouettes
+  in black at 1.5 screen pixels.
   Reserve a separate row under the date with fixed areas for RU and
   Navigating. Show Navigating only while the ship is moving in active
   flight. Give lower-right menus equal-sized, raised bevel titles at
@@ -374,6 +387,19 @@ source and the checkout's UQM code as the gameplay reference.
   if they clearly distinguish actions and fit the shared design. Preserve
   the scan results and contact symbols on the surface map. Keep landing
   fuel visible during site selection without a touchdown tip.
+  End the scan commands with Back. Omit the separate Menu and Leave
+  orbit buttons. Lock Auto scan focus through all three passes. Space
+  or a direction completes just the current pass, populating its
+  contacts and advancing to the next. Keep completed layers visible.
+  Animate the lander descending and lifting off the surface with its
+  shadow and sound effects. A1 fires the lander's stun bolt.
+- **Cargo, Devices and Roster.** Leave the space or planetary view in
+  place. Show Cargo and Devices in the upper-right status area. In
+  Cargo, A1 or a click jettisons the entire selected mineral category
+  with sound. In Roster, navigate and highlight escorts on the ship
+  grid. Select an escort to transfer crew. Up or wheel up adds crew
+  from the flagship, Down or wheel down returns crew. Respect both
+  capacities and keep at least one crew member on the escort.
 - **`UQM Convo.png`.** Use the portrait and captions above the playback
   strip, the blue response area below and the lower-right speech display.
   Align bullets with each reply's first line and the playback buttons
@@ -408,6 +434,7 @@ source and the checkout's UQM code as the gameplay reference.
   audio and captions from that position. Keep mouse caption advance
   synchronized too.
 - Space still skips to the next response menu or transmission end.
+  Include Left, Right and Space on the Previous, Next and Skip buttons.
   Preserve reply selection, replay and transcript controls at responses.
   Seeking and replay must never select a reply or repeat quest effects.
 
@@ -417,16 +444,25 @@ Reserve Esc, F1 and F10 in Input Keys. Keep Enter assignable. In menus
 it confirms only when unassigned, with normal text entry in edit fields.
 Keep player A1 and A2 as Select and Back. Esc backs out of menus.
 
-- F1 pauses and resumes play. Freeze the simulation, music and speech
+- Either player's bindings operate human-controlled campaign ships in
+  navigation and combat and operate the lander. Keep AI assignments
+  and standalone player bindings independent.
+- F1 pauses and resumes play. Show Paused on a contrasting grey bevel
+  with distinct borders. Freeze the simulation, music and speech
   together. Retain the separate Game menu for saves and settings.
 - F10 requests confirmation with No selected. It exits the active
   campaign to the Campaign menu, ends a standalone match or requests
   application exit in the outer menus. No restores the prior state.
 - As in UQM, aborting a campaign battle ends the session. Never restore
-  the pre-fight fleet and return to deployment. When escorts can deploy,
-  manual selection requires a ship choice or a confirmed campaign exit.
-  Deploy the flagship directly when no escort is available, including
-  after losses or withdrawals. Leave checkpoints intact.
+  the pre-fight fleet and return to deployment. Manual selection always
+  requires a ship choice or a confirmed campaign exit, even if only
+  the flagship remains after losses or withdrawals. Use UQM's central
+  flagship, flanking escort slots, captain, crew and ship name. Omit
+  briefings, warnings and enemy details. Leave checkpoints intact.
+- In campaign battles show only the miniature flagship, grid and
+  escorts at lower left. Omit the status panel text, date and gauges.
+  Retain the enemy fleet grid. Fill it for infinite fleets with
+  infinity symbols for both ships and points.
 - In active campaign combat Esc orders emergency warp for the ship in
   play, including under AI control, when the encounter permits retreat.
   A surviving escort withdraws from this encounter. Flagship withdrawal
@@ -1492,3 +1528,36 @@ picker when the last escort is lost or withdraws.
 **Verification.** All 129 campaign source tests passed. Checked the
 map, local cancel button and starbase actions with temporary profiles
 and dummy SDL drivers at 800×500 and 1536×960.
+
+### 2026-12-16. Campaign controls, inventory and battle presentation
+
+The player's request to choose even a lone flagship supersedes the
+earlier direct deployment rule. Manual selection uses the local HD
+armada picker. Automatic selection keeps its existing preference for
+escorts. Scripted conversations lead directly to the next scene.
+Removed the added encounter briefings and quest announcements. Keep
+the original reports and “Two weeks later”.
+
+Cargo now jettisons the whole selected stack, as requested. The
+selection sound matches UQM's menu sound. Devices uses the icon and
+two-line name layout from `devices.c`. Moon Base is the only device
+in the current story. Roster uses the same escort positions as the
+ship display. Crew transfers preserve the total and cost no RU.
+
+The date uses the visible lettering for alignment. The darker ship
+grid and outlined escorts also appear in the lower-left battle inset
+without the rest of the status panel. Smaller campaign surfaces fit
+both fleet panels and the arena. Human flight accepts both key sets.
+The pause plate and dialogue buttons use the revised presentation.
+Auto scan fills the map one pass at a time, including skipped passes.
+The lander fires directional bolts and has surface descent and ascent
+animations with a moving shadow and HD sound cues.
+
+**Verification.** 361 focused source tests passed. Checked both HD
+packs at 800×500 and 1536×960 with temporary profiles and dummy SDL
+drivers. Exercised all 13 picker targets, flagship-only selection,
+both sets of controls in flagship and Cruiser battles, skipped scans,
+disposal, transfers, lander firing and both transitions. Verified the
+infinite tally and full grid with a simulated fleet. Both playable
+Sol fights have finite enemies. Sound playback was exercised without
+physical speakers. No packaging work or save format changes.

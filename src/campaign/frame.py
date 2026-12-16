@@ -9,6 +9,7 @@ from src.resources import TINY_FONT
 from .controls import CampaignControls
 from .equipment import STORAGE_BAY_CAPACITY
 from .hyperspace import SPACE, coordinates
+from .media import outline_mask
 from .planet_art import Art
 from .starmap import FIELD
 from .stars import BY_NAME
@@ -36,6 +37,14 @@ MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion b
 
 # SUPPORT_SHIP_PTS in sis.h places the first pair near the centre.
 ESCORT_ROWS = (2, 3, 1, 4, 0, 5)
+FORMATION = pygame.Rect(SHIP_GRID.x, 152, SHIP_GRID.w, 300)
+
+
+def escort_rect(index):
+    row = ESCORT_ROWS[index // 2]
+    slot = pygame.Rect(0, 0, 52, 48)
+    slot.center = (216 if index % 2 else 36, FORMATION.y + 25 + row * 50)
+    return slot
 
 
 def storage_bays(panel, capacity, load):
@@ -65,13 +74,16 @@ def font_for(text, size):
     return font if all(ch in font.font.glyphs for ch in text) else ui.key_name_font(size)
 
 
-def label(surface, text, center, size, color, limit):
+def label(surface, text, center, size, color, limit, *, center_ink=False):
     if not text:
         return
     image = font_for(text, size).render(text, True, color)
     if image.width > limit:
         image = pygame.transform.smoothscale_by(image, limit / image.width)
-    surface.blit(image, image.get_rect(center=center))
+    rect = image.get_rect(center=center)
+    if center_ink:
+        rect.y = center[1] - image.get_bounding_rect().centery
+    surface.blit(image, rect)
 
 
 def button_face(surface, rect, selected, hover, *, destination=False, warning=False):
@@ -94,6 +106,7 @@ class CampaignFrame:
         self.art = Art(content)
         self.buttons = {}
         self.status_key = None
+        self.escort_icons = {}
 
     def local(self, point):
         return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
@@ -179,25 +192,61 @@ class CampaignFrame:
             self.status_key = key
         self.canvas.blit(self.status, self.status.get_rect(center=center))
 
-    def build_status(self, state):
+    def escort_icon(self, name, scale, highlighted=False):
+        radius = round(3 / scale)
+        key = name, radius, highlighted
+        if key not in self.escort_icons:
+            icon = self.art.image("ship." + name.lower() + ".icons").copy()
+            icon.fill((255, 255, 255) if highlighted else (76, 84, 100), special_flags=pygame.BLEND_RGB_ADD)
+            # Work at twice canvas resolution for a 1.5 screen pixel outline.
+            size = tuple(round(side * 42 / max(icon.size)) for side in icon.size)
+            layer = pygame.Surface(icon.size, pygame.SRCALPHA)
+            layer.blit(icon, (0, 0))
+            large = pygame.transform.smoothscale(layer.premul_alpha(), tuple(2 * n for n in size))
+            outline = outline_mask(large, radius)
+            outline.fill("black", special_flags=pygame.BLEND_RGB_MULT)
+            outline.blit(large, (radius, radius), special_flags=pygame.BLEND_PREMULTIPLIED)
+            self.escort_icons[key] = pygame.transform.smoothscale_by(outline, .5)
+        return self.escort_icons[key]
+
+    def formation(self, equipment, escorts, scale):
+        grid = pygame.Surface(FORMATION.size)
+        blue = (6, 10, 61)
+        for sign in (-1, 1):
+            for offset in (54, 83, 112):
+                x = grid.width // 2 + sign * offset
+                pygame.draw.line(grid, blue, (x, 0), (x, grid.height), 3)
+        for y in range(5, grid.height, 29):
+            pygame.draw.line(grid, blue, (0, y), (grid.width // 2 - 54, y), 3)
+            pygame.draw.line(grid, blue, (grid.width // 2 + 54, y), (grid.width, y), 3)
         # The BETA packs use different scales and bottom margins. Place the
-        # equipment on the 4x hull before fitting the entire grid to the column.
+        # equipment on the 4x hull, then crop away the dense baked-in grid.
         key = "graphics.flagshipstatus"
         base = self.art.image(key)
-        hull = pygame.transform.smoothscale_by(base, 191 / base.width).subsurface((0, 0, 191, 396))
-        for i, part in enumerate(state.equipment.modules):
+        hull = pygame.transform.smoothscale_by(base, 191 / base.width)
+        for i, part in enumerate(equipment.modules):
             if part:
                 self.fit_stamp(hull, key, MODULES[part], (96, 320 - 9 * i), 32)
-        for slots, index, offset, top in ((state.equipment.drives, 2, 38, 304),
-                                          (state.equipment.jets, 4, 27, 276)):
+        for slots, index, offset, top in ((equipment.drives, 2, 38, 304),
+                                          (equipment.jets, 4, 27, 276)):
             for slot in slots:
                 for side in (0, 1):
                     self.fit_stamp(hull, key, index + side,
                                    (96 + (2 * side - 1) * offset, top - 9 * slot), 6)
-        # Clear just the baked-in lettering at native scale. Keep the
-        # horizontal grid lines above CREW and below FUEL intact.
-        hull.fill("black", (64, 100, 64, 28))
-        hull.fill("black", (65, 357, 61, 19))
+        top = 139 if base.width == 191 else 137
+        body = pygame.transform.smoothscale(hull.subsurface((56, top, 83, 215)), (100, 260))
+        rect = body.get_rect(center=grid.get_rect().center)
+        border = round(3 / scale)
+        grid.fill("black", rect.inflate(border, border))
+        grid.blit(body, rect)
+        for i, name in enumerate(escorts):
+            if name:
+                center = escort_rect(i).move(-FORMATION.x, -FORMATION.y).center
+                icon = self.escort_icon(name, scale)
+                grid.blit(icon, icon.get_rect(center=center), special_flags=pygame.BLEND_PREMULTIPLIED)
+        return grid
+
+    def build_status(self, state):
         # The grid, bay lights and date share the same bevel. Keep the
         # black behind the lights inside the grid's vertical borders.
         panel = pygame.Surface(STATUS.size)
@@ -206,28 +255,21 @@ class CampaignFrame:
         inset(panel, FUNDS.union(MOTION), INK)
         panel.fill((36, 32, 70), FUNDS)
         label(panel, f"{state.resource_units} RU", FUNDS.center, 30, GOLD, FUNDS.w - 8)
-        grid = pygame.transform.smoothscale(hull, (STATUS.w, 486))
-        panel.blit(grid, SHIP_GRID, SHIP_GRID)
-        for i, escort in enumerate(state.escorts):
-            row = ESCORT_ROWS[i // 2]
-            icon = self.art.image("ship." + escort["ship"].lower() + ".icons").copy()
-            # The BETA silhouettes otherwise disappear into the blue grid.
-            icon.fill((76, 84, 100), special_flags=pygame.BLEND_RGB_ADD)
-            icon = pygame.transform.smoothscale_by(icon, 42 / max(icon.size))
-            panel.blit(icon, icon.get_rect(center=(216 if i % 2 else 36, 177 + row * 50)))
+        grid = self.formation(state.equipment, [e["ship"] for e in state.escorts], self.frame.h / self.canvas.height)
+        panel.blit(grid, FORMATION)
         panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))
         storage_bays(panel, state.equipment.storage, sum(state.cargo))
         count = min(10, state.landers)
         for i in range(count):
-            self.fit_stamp(panel, key, 1, (126 + (2 * i - count + 1) * 10, 116), 18)
+            self.fit_stamp(panel, "graphics.flagshipstatus", 1, (126 + (2 * i - count + 1) * 10, 116), 18)
         day = date.fromisoformat(state.day)
         for text, y, color, size in (
                 ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
                 (state.flagship_name, 94, (255, 160, 55), 44),
                 (f"FUEL  {state.fuel / 100:g}", 146, (255, 97, 80), 38),
-                ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35),
-                (day.strftime("%b %d %Y").upper(), DATE.centery, (113, 255, 126), 36)):
-            label(panel, text, (126, y), size, color, 232 if y != 156 else 136)
+                ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35)):
+            label(panel, text, (126, y), size, color, 232)
+        label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 36, (113, 255, 126), 232, center_ink=True)
         return panel
 
     def fit_stamp(self, surface, key, index, center, size):

@@ -1,4 +1,4 @@
-"""Keyboard and pointer choices for Game, deployment and starbase services."""
+"""Keyboard and pointer choices for Game and starbase services."""
 
 from textwrap import wrap
 
@@ -12,8 +12,7 @@ from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoin
                     save_date, save_game, save_summary, slot_path)
 
 
-def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None, required=False,
-           adjust=None):
+def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None):
     view = game.view
     screen = game.screen
     clock = pygame.time.Clock()
@@ -35,10 +34,6 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
         view.buttons.clear()
         if not layout:
             view.text(title, (672, 57), 52, GOLD, 1250)
-        if picture is not None:
-            image = picture() if callable(picture) else picture
-            rect = image.get_rect().fit((34, 132, 590, 385))
-            view.canvas.blit(pygame.transform.smoothscale(image, rect.size), rect)
         for i, line in enumerate(details):
             view.text(line, (330, 550 + i * 42), 29, MINT if i == 0 else WHITE, 595)
         for i, (rect, label) in enumerate(zip(rects, labels)):
@@ -58,7 +53,7 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
                 focus = (focus - event.y) % len(labels)
             if event.type == pygame.KEYDOWN:
                 command = game.keys.get(event.key, (None, None))[1]
-                if command == menu_keys.BACK and not required:
+                if command == menu_keys.BACK:
                     return None
                 if command == menu_keys.SELECT:
                     return focus

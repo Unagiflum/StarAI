@@ -15,6 +15,7 @@ plate's colour fills what is left at its sides.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 import pygame
 
@@ -60,6 +61,13 @@ def fleet_slot_indices(ships):
         occupied.add(slot_index)
         slot_indices.append(slot_index)
     return tuple(slot_indices)
+
+
+@dataclass(frozen=True)
+class FleetDisplay:
+    ships: tuple = ()
+    infinite: bool = False
+    draw_formation: Callable[[pygame.Surface, pygame.Rect], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -195,10 +203,27 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
     """The player's fleet on its plate in ``fill``: ``fleet`` its ships in
     their order, ``current`` the ship it flies, ringed while it lives."""
     ui.draw_embossed(surface, plate, fill, PLATE_BEVEL)
+    infinite = False
+    if isinstance(fleet, FleetDisplay):
+        if fleet.draw_formation:
+            fleet.draw_formation(surface, _inside(plate))
+            return
+        infinite = fleet.infinite
+        fleet = fleet.ships
     ships = list(fleet or ())
     if not ships and current is not None:
         ships = [current]
-    _draw_tally(surface, tally_rect(plate), fleet_tally(ships))
+    tally = tally_rect(plate)
+    if infinite:
+        # The tiny bitmap alphabet has no infinity sign.
+        text = "Ships: ∞  Points: ∞"
+        size = min(tally.h - 2, int((tally.w - 4) / (len(text) * .61)))
+        title = ui.monospace_font(max(1, size), bold=True).render(text, True, ui.WHITE)
+        surface.blit(title, title.get_rect(center=tally.center))
+        if ships:
+            ships = [ships[i % len(ships)] for i in range(CAPACITY)]
+    else:
+        _draw_tally(surface, tally, fleet_tally(ships))
     slots = slot_rects(plate)
     for slot in slots:
         surface.fill(SLOT_COLOR, slot)
@@ -206,7 +231,7 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
     for ship, index in zip(ships, fleet_slot_indices(ships)):
         slot = slots[index]
         ship_room = slot.inflate(-2 * SHIP_INSET, -2 * SHIP_INSET)
-        alive = _alive(ship)
+        alive = infinite or _alive(ship)
         if not alive:
             surface.fill(defeated_ship.BACKGROUND, slot)
         sprite = ship_sprite(
@@ -222,7 +247,7 @@ def draw_fleet_plate(surface, plate, fleet, current, fill):
                 sprite = defeated_ship.outlined(sprite)
         if sprite is not None:
             surface.blit(sprite, sprite.get_rect(center=slot.center))
-        if alive and ship is current:
+        if alive and ship is current and ring is None:
             ring = slot.inflate(-2 * RING_MARGIN, -2 * RING_MARGIN)
     if ring is not None:
         pygame.draw.rect(surface, FOCUS_COLOR, ring, RING_WIDTH)

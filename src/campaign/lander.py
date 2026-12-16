@@ -47,6 +47,19 @@ def tractors(name):
 
 
 @dataclass
+class StunBolt:
+    point: tuple[float, float]
+    heading: int
+    speed: float
+    life: int = 12
+
+    def advance(self):
+        dx, dy = vector(self.heading * 4)
+        self.point = ((self.point[0] + self.speed * dx) % WIDTH, self.point[1] + self.speed * dy)
+        self.life -= 1
+
+
+@dataclass
 class Hazard:
     kind: str
     point: tuple[float, float]
@@ -73,6 +86,10 @@ class Sortie:
         self.rng = Random(SEEDS[self.name] + state.sorties)
         self.heading = self.rng.randrange(16)
         self.turn_wait = 0
+        self.fire_wait = 0
+        self.fire_pressed = False
+        self.shots = []
+        self.impact = None
         # RANDOM_MISS in InitPlanetSide uses the magnified (4x) coordinates.
         self.point = ((site[0] + self.rng.randrange(-64, 64) / 4) % WIDTH,
                       max(0, min(HEIGHT - .25, site[1] + self.rng.randrange(-64, 64) / 4)))
@@ -88,7 +105,7 @@ class Sortie:
         self.done = self.report = False
         self.notice = ""
         self.feedback = None
-        self.sounds = [10]
+        self.sounds = []
 
     def takeoff(self):
         if self.done:
@@ -102,7 +119,6 @@ class Sortie:
         self.state.crew += self.crew
         for i, amount in enumerate(self.cargo):
             self.state.cargo[i] += amount
-        self.sounds.append(11)
         self.notice = f"Recovered {sum(self.cargo)} units. {self.crew} crew returned."
 
     def collect(self):
@@ -177,7 +193,30 @@ class Sortie:
         self.hazards = [h for h in self.hazards if h.age < h.duration]
         self.hazards.extend(spreading)
 
-    def tick(self, turn=0, thrust=False):
+    def update_shots(self, fire, thrust):
+        # LanderFire gives a bolt six magnified map pixels per frame,
+        # plus the lander's velocity. Lunar tractors have zero bio value.
+        if self.fire_wait:
+            self.fire_wait -= 1
+        elif fire or self.fire_pressed:
+            self.shots.append(StunBolt(self.point, self.heading, 1.5 + (.4 if thrust else 0)))
+            self.sounds.append(5)
+            self.fire_wait = 15
+        self.fire_pressed = False
+        if self.impact:
+            point, ticks = self.impact
+            self.impact = (point, ticks - 1) if ticks > 1 else None
+        for bolt in self.shots.copy():
+            if not bolt.life:
+                self.shots.remove(bolt)
+                continue
+            bolt.advance()
+            if any(hypot(*delta(bolt.point, tractor)) <= 2 for tractor in self.tractors):
+                self.impact = bolt.point, 4
+                self.sounds.append(6)
+                self.shots.remove(bolt)
+
+    def tick(self, turn=0, thrust=False, fire=False):
         if self.done:
             return
         if self.feedback:
@@ -198,6 +237,7 @@ class Sortie:
         elif turn:
             self.heading = (self.heading + turn) % 16
             self.turn_wait = 2
+        self.update_shots(fire, thrust)
         if thrust:
             dx, dy = vector(self.heading * 4)
             self.point = ((self.point[0] + dx * .4) % WIDTH,

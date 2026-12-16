@@ -10,9 +10,8 @@ import pygame
 
 from src import const
 from src.audio import NullAudioService
-from src.Battle.battle import BattleSimulation
-from src.Battle.battle_ai import BattleAIManager
-from src.campaign import combat, commander, encounters, lander, starbase, state
+from src.Battle.battle import BattleSimulation, campaign_key_changes
+from src.campaign import combat, commander, encounters, lander, picker, starbase, state
 from src.campaign.adventure import Adventure
 from src.campaign.flagship import Flagship
 from src.campaign.sol_view import SolView
@@ -81,7 +80,7 @@ class SolEncounterTests(Isolated):
         self.assertFalse(self.reload().pluto_found)
         self.assertEqual((self.state.stage, self.state.crew, self.state.landers), ("", 0, 0))
 
-    def test_pluto_report_and_paused_transmission(self):
+    def test_pluto_report_and_transmission(self):
         s = self.state
         s.flight.arrive("Pluto")
         content = Mock()
@@ -353,30 +352,27 @@ class BattleTests(Isolated):
             sim.step(actions)
         self.assertEqual([pilot.status_for_player(i).kind for i in (1, 2)], ["original", "original"])
 
-    def test_manual_eluder_and_unavailable_pilot(self):
+    def test_manual_eluder_deployment(self):
         s = self.state
         s.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
         s.settings["Escort pilot"] = "Original"
         encounter = combat.Encounter(self.game)
-        with patch.object(combat, "choose", return_value=1) as deploy:
+        with patch.object(combat, "pick_ship", return_value=encounter.escorts[1]) as deploy:
             ship = encounter.deploy()
-        self.assertTrue(deploy.call_args.kwargs["required"])
-        self.assertEqual(len(deploy.call_args.args[2]), 3)
+        deploy.assert_called_once_with(self.game, encounter.flagship, encounter.escorts, set())
         self.assertEqual((ship.captain_name, ship.current_hp), ("Fwiffo", 1))
-        manager = BattleAIManager({1: "user"}, model_inference_available=False)
-        self.assertEqual(combat.pilot_label(manager, 1, ship), "Coded (User-Trained unavailable)")
         encounter.enemy.current_hp = 0
         encounter.next_round()
         self.assertEqual(self.reload().escorts[1]["crew"], 1)
 
-    def test_losses_force_deployment_and_flagship_victory(self):
+    def test_manual_picker_after_losses_and_flagship_victory(self):
         s = self.state
         encounter = combat.Encounter(self.game)
         encounter.escorts[0].current_hp = 0
         encounter.enemy.current_hp = 3
-        with patch.object(combat, "choose") as deploy:
+        with patch.object(combat, "pick_ship", return_value=encounter.flagship) as deploy:
             (ship, enemy), ai = encounter.next_round()
-        deploy.assert_not_called()
+        deploy.assert_called_once()
         self.assertIs(ship, encounter.flagship)
         self.assertEqual(enemy.current_hp, 3)
         self.assertFalse(ai.is_ai_player(1))
@@ -411,7 +407,9 @@ class BattleTests(Isolated):
         self.state.stage = "spathi"
         self.state.established = self.state.day
         encounter = combat.Encounter(self.game)
-        self.assertIs(encounter.deploy(), encounter.flagship)
+        with patch.object(combat, "pick_ship", return_value=encounter.flagship) as deploy:
+            self.assertIs(encounter.deploy(), encounter.flagship)
+        deploy.assert_called_once_with(self.game, encounter.flagship, [], set())
         sim = SimpleNamespace(player1=encounter.flagship, aftermath=None, entry=object())
         encounter.start_warp(sim)
         self.assertIsNone(encounter.warp_frame)
@@ -446,9 +444,9 @@ class BattleTests(Isolated):
             withdrawn = encounter.advance_warp(sim)
         self.assertTrue(withdrawn)
         s.settings["Ship selection"] = "Manual"
-        with patch.object(combat, "choose") as deploy:
+        with patch.object(combat, "pick_ship", return_value=encounter.flagship) as deploy:
             (sim.player1, enemy), _ = encounter.next_round()
-        deploy.assert_not_called()
+        deploy.assert_called_once_with(self.game, encounter.flagship, encounter.escorts, {escort})
         self.assertIs(enemy, encounter.enemy)
         self.assertIs(sim.player1, encounter.flagship)
         self.assertEqual(s.fuel, 140)
@@ -457,6 +455,65 @@ class BattleTests(Isolated):
             encounter.advance_warp(sim)
         self.assertIsNone(encounter.next_round())
         self.assertEqual((s.stage, s.fuel, s.escorts[0]["crew"], s.resource_units), ("", 0, 15, 0))
+
+    def test_picker_uses_ship_positions_and_skips_unavailable_escorts(self):
+        self.state.escorts *= 12
+        encounter = combat.Encounter(self.game)
+        encounter.escorts[2].current_hp = 0
+        encounter.escaped.add(encounter.escorts[1])
+        game = self.game
+        game.view = view = Mock(canvas=pygame.Surface((1344, 1008)))
+        game.screen = view.canvas
+        game.sounds = None
+        game.keys = {pygame.K_LEFT: (2, "left"), pygame.K_TAB: (1, "select")}
+        view.local.side_effect = lambda pos: pos
+        view.controls.events.return_value = [pygame.event.Event(pygame.KEYDOWN, key=k)
+                                             for k in (pygame.K_LEFT, pygame.K_TAB)]
+        with patch.object(picker, "draw_training_cue"), patch.object(pygame.display, "flip"):
+            # The closest available slot to the left is on the lower row.
+            self.assertIs(encounter.deploy(), encounter.escorts[8])
+            self.assertNotIn(2, view.buttons)
+            self.assertNotIn(3, view.buttons)
+            view.controls.events.return_value = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
+                                                                     pos=view.buttons[12].center)]
+            self.assertIs(encounter.deploy(), encounter.escorts[11])
+        self.assertEqual(view.text.call_count, 6)
+
+    def test_either_set_of_bindings_controls_human_ship_without_steering_enemy(self):
+        encounter = combat.Encounter(self.game)
+        for ship in (encounter.flagship, encounter.escorts[0]):
+            sim = BattleSimulation(None, ship, encounter.enemy, seed=4, audio_service=self.game.audio)
+            held = set()
+            controls = sim.settings
+            left = controls["Player 1: Left"]
+            other = controls["Player 2: Left"]
+            fire = controls["Player 2: Action 1"]
+            changes = campaign_key_changes(controls, held, [(other, True), (left, True), (other, False),
+                                                            (fire, True), (fire, False)], {})
+            self.assertEqual(changes, [(left, True), (controls["Player 1: Action 1"], True),
+                                       (controls["Player 1: Action 1"], False)])
+            for change in changes:
+                sim.handle_key_change(*change)
+            self.assertIn("turn_left", ship.newly_pressed_controls)
+            self.assertIn("action1", ship.newly_pressed_controls)
+            self.assertFalse(encounter.enemy.newly_pressed_controls)
+            self.assertEqual(campaign_key_changes(controls, held, [(left, False)], {}), [(left, False)])
+            self.assertEqual(campaign_key_changes(controls, held, [], {other: True}), [(left, True)])
+
+    def test_encounter_chain_runs_without_intermediate_scenes(self):
+        self.state.stage = "ilwrath"
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.state)
+        answers = dialogue("surrender", "cook_their_butts", "name_1")
+        def victory():
+            self.assertEqual(self.state.stage, "defend")
+            self.state.stage = "alliance"
+        with patch.object(commander, "contact") as contact, patch.object(combat.Encounter, "run", side_effect=victory):
+            contact.return_value.__enter__.return_value = answers
+            game.advance_encounters()
+        self.assertEqual(self.state.stage, "ready")
+        self.assertEqual([c.args[1] for c in contact.call_args_list], ["ilwrath", "commander"])
+        game.view.draw.assert_not_called()
 
     def test_pluto_salvage_and_retreat_cost(self):
         s = self.state

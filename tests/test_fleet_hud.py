@@ -100,6 +100,13 @@ class FleetTallyTests(unittest.TestCase):
 
 
 class FleetPlateDrawingTests(unittest.TestCase):
+    def test_infinite_fleet_fills_every_slot_and_highlights_only_one_ship(self):
+        current = ship()
+        surface, slots = draw(fleet_hud.FleetDisplay((current,), infinite=True), current)
+        self.assertTrue(all(surface.get_at(r.center)[:3] != fleet_hud.SLOT_COLOR for r in slots))
+        self.assertEqual(sum(colour_in(surface, r, FOCUS_COLOR) for r in slots), 1)
+        self.assertTrue(colour_in(surface, fleet_hud.tally_rect(plate()), (255, 255, 255)))
+
     def test_a_dead_ship_is_outlined_on_dark_red_and_the_ship_flying_is_ringed(self):
         flying = ship("Orz", slot=3)
         dead = ship("Spathi", slot=10, alive=False)

@@ -1167,10 +1167,12 @@ def run(
 
     state = simulation.state()
     accumulated_key_changes = []
+    campaign_held = set()
     fixed_step = FixedStepScheduler(const.FPS)
 
     while running:
         elapsed_seconds = clock.tick()
+        key_events = []
 
         for event in pygame.event.get():
             key = event.key if event.type == pygame.KEYDOWN else buttons.handle_event(event)
@@ -1212,17 +1214,24 @@ def run(
                     clock.reset()
                     break
                 elif key in simulation.key_states:
-                    accumulated_key_changes.append((key, True))
+                    key_events.append((key, True))
             elif event.type == pygame.KEYUP:
                 if event.key in simulation.key_states:
-                    accumulated_key_changes.append((event.key, False))
+                    key_events.append((event.key, False))
+            elif event.type == pygame.WINDOWFOCUSLOST and encounter is not None:
+                key_events.extend((key, False) for key in simulation.key_states)
 
         if not running:
             continue
 
-        accumulated_key_changes.extend(
-            held_key_changes(simulation, ai_manager, accumulated_key_changes)
-        )
+        if encounter is not None:
+            accumulated_key_changes.extend(campaign_key_changes(
+                simulation.settings, campaign_held, key_events, pygame.key.get_pressed()))
+        else:
+            accumulated_key_changes.extend(key_events)
+            accumulated_key_changes.extend(
+                held_key_changes(simulation, ai_manager, accumulated_key_changes)
+            )
 
         if encounter is not None and encounter.warp_frame is not None:
             # Discard even short taps, which the ship remembers for one
@@ -1231,6 +1240,7 @@ def run(
                 change for change in accumulated_key_changes
                 if (binding := simulation._binding_for_key(change[0])) and binding[0] != 1
             ]
+            campaign_held.clear()
 
         if is_paused or resume_countdown_pending:
             for key, pressed in filter_ai_key_changes(
@@ -1295,6 +1305,7 @@ def run(
                             ai_manager=ai_manager,
                         )
                     simulation.select_next_round(selected)
+                    campaign_held.clear()
                     ai_manager.bind_round(simulation)
                     reset_ai_player_inputs(simulation, ai_manager)
                     pygame.event.clear(pygame.KEYDOWN)
@@ -1329,7 +1340,7 @@ def run(
                 is_paused=is_paused,
                 interp_t=interp_t,
                 hud_badges=_controller_hud_badges(ai_manager),
-                fleets=_battle_fleets(player1_ships, player2_ships),
+                fleets=encounter.hud_fleets() if encounter is not None else _battle_fleets(player1_ships, player2_ships),
                 buttons=buttons,
             )
 
@@ -1340,6 +1351,7 @@ def run(
             reset_ship_controls(simulation.player1)
             reset_ship_controls(simulation.player2)
             accumulated_key_changes.clear()
+            campaign_held.clear()
             shortcut = pick_ship.show_battle_countdown(
                 screen,
                 background=resume_countdown_background or screen.copy(),
@@ -1376,6 +1388,41 @@ def filter_ai_key_changes(simulation, key_changes, ai_manager):
         for key, pressed in key_changes or []
         if not _is_ai_action_key(simulation, key, ai_manager)
     ]
+
+
+def campaign_key_changes(settings, held, events, pressed):
+    """Merge physical keys before AI filtering. The enemy pilot still has
+    its own independent simulated player-two action states."""
+    pairs = [(settings.get(f"Player 1: {control}"), settings.get(f"Player 2: {control}"))
+             for control in CONTROL_NAMES]
+    changes = []
+    for primary, secondary in pairs:
+        active = primary in held or secondary in held
+        for key, down in events:
+            if key not in (primary, secondary) or key in RESERVED_KEYS:
+                continue
+            if down:
+                held.add(key)
+            else:
+                held.discard(key)
+            now = primary in held or secondary in held
+            if now != active:
+                changes.append((primary, now))
+                active = now
+        # Recover keys held through the picker, countdown or a rebirth.
+        for key in (primary, secondary):
+            if key in RESERVED_KEYS or key in held:
+                continue
+            try:
+                down = pressed[key]
+            except (IndexError, KeyError, TypeError):
+                continue
+            if down:
+                held.add(key)
+                if not active:
+                    changes.append((primary, True))
+                    active = True
+    return changes
 
 
 def held_key_changes(simulation, ai_manager, pending=(), pressed=None):

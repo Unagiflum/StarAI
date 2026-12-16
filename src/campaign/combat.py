@@ -2,12 +2,14 @@
 
 import pygame
 
+from src import const
 from src.Battle import battle
-from src.Battle.battle_ai import CONTROLLER_LABELS
+from src.Battle.fleet_hud import FleetDisplay
 from src.Objects.Ships.registry import create_ship
 from .controls import CampaignExit, request_exit
 from .flagship import Flagship, FlagshipAssets
-from .panel import choose
+from .frame import FORMATION
+from .picker import pick_ship
 
 
 # UQM's flee_preprocess uses 5-bit colour channels. DoRunAway starts
@@ -21,25 +23,14 @@ def controller(label):
     return "user" if label == "User-Trained" else label.lower()
 
 
-def pilot_label(manager, player, ship):
-    preference = manager.controllers[player]
-    if preference == "human":
-        return "Human"
-    requested = CONTROLLER_LABELS[preference]
-    if preference in ("user", "default"):
-        pilot, _ = manager.resolve_pilot(player, ship.name)
-        actual = CONTROLLER_LABELS[pilot.pilot.source] if pilot else "Coded"
-        if actual != requested:
-            return f"{actual} ({requested} unavailable)"
-    return requested
-
-
 class Encounter:
     def __init__(self, game):
         self.game = game
         state = game.state
         self.stage = state.stage
         self.escaped = set()
+        self.infinite_enemy = False
+        self.formation_key = None
         self.warp_frame = None
         if self.stage == "defend":
             self.enemy = create_ship("Ilwrath", 2, audio_service=game.audio)
@@ -73,27 +64,27 @@ class Encounter:
         return self.managers["Flagship" if ship is self.flagship else "Escort"]
 
     def deploy(self):
-        available = [ship for ship in self.escorts if ship.current_hp > 0 and ship not in self.escaped]
-        if not available:
-            return self.flagship
         if self.game.state.settings["Ship selection"] == "Automatic":
-            return available[0]
-        ships = [*available, self.flagship]
-        labels = []
-        for ship in ships:
-            label = self.game.state.flagship_name if ship is self.flagship else f"{ship.name} {ship.ship_type}"
-            if ship.name == "Spathi":
-                label += " (Fwiffo)"
-            labels.append(f"{label}    {ship.current_hp} crew    {pilot_label(self.manager(ship), 1, ship)}")
-        enemy = self.enemy
-        details = (f"{enemy.name} {enemy.ship_type}     {enemy.current_hp} crew",
-                   "Enemy pilot   " + pilot_label(self.manager(enemy), 2, enemy),
-                   f"Flagship crew includes Captain {self.game.state.captain_name}.",
-                   "Losing the flagship ends the campaign.",
-                   "Emergency warp available" if self.game.state.established else "Emergency warp unavailable")
-        # UQM's DoPickBattleShip requires a selection unless the session ends.
-        index = choose(self.game, "Deploy a ship", labels, details, picture=enemy.sprites[0], required=True)
-        return ships[index]
+            return next((ship for ship in self.escorts if ship.current_hp > 0 and ship not in self.escaped),
+                        self.flagship)
+        return pick_ship(self.game, self.flagship, self.escorts, self.escaped)
+
+    def draw_formation(self, screen, area):
+        escorts = tuple(ship.name if ship.current_hp > 0 else None for ship in self.escorts)
+        dest = FORMATION.fit(area)
+        key = escorts, dest.size
+        if self.formation_key != key:
+            window = self.game.screen.get_rect()
+            scale = min(window.w / const.SCREEN_WIDTH, window.h / const.SCREEN_HEIGHT)
+            grid = self.game.view.formation(self.game.state.equipment, escorts, scale * dest.h / FORMATION.h)
+            self.formation_image = pygame.transform.smoothscale(grid, dest.size)
+            self.formation_key = key
+        screen.fill("black", area)
+        screen.blit(self.formation_image, dest)
+
+    def hud_fleets(self):
+        return {1: FleetDisplay(draw_formation=self.draw_formation),
+                2: FleetDisplay(ships=(self.enemy,), infinite=self.infinite_enemy)}
 
     def finish(self, *, retreat=False):
         # All changes remain on the combat hulls until the encounter ends.

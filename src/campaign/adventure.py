@@ -6,17 +6,19 @@ from pathlib import PurePosixPath
 
 import pygame
 
-from src.UI import menu_keys
+from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from . import commander, encounters, hyperspace, lander, navigation
 from .content import ContentError
 from .controls import campaign_keys
+from .frame import escort_rect
 from .media import campaign_music
 from .panel import choose, game_menu
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
 from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
 from .starmap import CHART_KEYS, Chart, STEPS
 from .stars import BY_NAME
+from .state import ESCORT_CAPACITY
 
 
 SCANS = {"Auto scan": lander.ALL, "Minerals": lander.MINERAL,
@@ -36,6 +38,8 @@ class Adventure:
         self.flight_focus = None
         self.flight_column = 0
         self.menu = self.page = None
+        self.item = 0
+        self.transferring = False
         self.chart = None
         self.active_scan = None
         self.scan_started = None
@@ -62,19 +66,13 @@ class Adventure:
         if s.flight.system == "Earth" and not s.probe_delivered and not s.flight.probe:
             s.flight.probe = list(navigation.CENTER)
 
-    def stage_title(self):
-        return {"fwiffo": "Incoming transmission from Pluto", "spathi": "Spathi Eluder",
-                "ilwrath": "Ilwrath Avenger incoming", "defend": "Defend the starbase",
-                "alliance": "Victory! Commander Hayes is calling", "ready": "Two weeks later",
-                "docked": "Earth Starbase", "lost": "Flagship destroyed"}[self.state.stage]
-
     def actions(self):
         if self.choosing:
             return ("Launch", "Cancel")
         if self.state.flight.orbit == SHIELDED:
-            return ("Leave orbit",)
+            return ("Back",)
         # menustat.h, rotated to start on ScanSystem's default selection.
-        return ("Auto scan", "Dispatch lander", "Minerals", "Energy", "Biological", "Exit scan")
+        return ("Auto scan", "Dispatch lander", "Minerals", "Energy", "Biological", "Back")
 
     @property
     def scan_mask(self):
@@ -87,7 +85,8 @@ class Adventure:
         mask = self.active_scan = SCANS[action]
         self.scan_started = self.frame
         self.focus = self.actions().index(action)
-        self.state.scans[name] = self.state.scans.get(name, 0) | mask
+        if mask != lander.ALL:
+            self.state.scans[name] = self.state.scans.get(name, 0) | mask
         results = []
         if mask & lander.MINERAL:
             nodes = list(lander.remaining(self.state, name))
@@ -101,7 +100,23 @@ class Adventure:
         if mask & lander.BIOLOGICAL:
             results.append("10 moving objects" if name == "Moon" else "No life")
         self.message = "    /    ".join(results)
-        if action == "Auto scan":
+
+    def update_scan(self, *, skip=False, finish=False):
+        phase = (self.frame - self.scan_started) // SCAN_TICKS
+        if skip:
+            phase += 1
+            self.scan_started = self.frame - phase * SCAN_TICKS
+        if self.active_scan != lander.ALL:
+            if phase:
+                self.scan_started = None
+            return
+        complete = finish or phase >= 3
+        discovered = lander.ALL if complete else (1 << phase) - 1
+        if discovered:
+            name = self.state.flight.orbit
+            self.state.scans[name] = self.state.scans.get(name, 0) | discovered
+        if complete:
+            self.scan_started = None
             self.focus = self.actions().index("Dispatch lander")
 
     def choose_site(self):
@@ -123,16 +138,15 @@ class Adventure:
         elif action == "Launch":
             self.scan_started = None
             self.sortie = lander.Sortie(self.state, self.site)
-            self.transit = "graphics.landerlaunch"
+            self.transit = "graphics.landerlaunch", self.sortie
             self.choosing = False
             self.held.clear()
             self.message = ""
-            self.play_effects()
         elif action == "Cancel":
             self.choosing = False
             self.focus = 0
             self.resume()
-        elif action == "Exit scan":
+        elif action == "Back":
             self.open_menu()
         elif action == "Leave orbit":
             self.active_scan = self.scan_started = None
@@ -268,17 +282,72 @@ class Adventure:
         elif event.type == pygame.MOUSEBUTTONDOWN:
             chart.pointer(event, self.view.local(event.pos))
 
+    def open_inventory(self, name):
+        self.held.clear()
+        self.page = name
+        self.item = 0
+        self.transferring = False
+
+    def inventory_input(self, action, command, wheel):
+        state = self.state
+        select = command == menu_keys.SELECT
+        if action == "back" or command == menu_keys.BACK:
+            if self.transferring:
+                self.transferring = False
+            else:
+                self.page = None
+            return
+        step = -wheel if wheel else {menu_keys.UP: -1, menu_keys.DOWN: 1}.get(command, 0)
+        if self.page == "Cargo":
+            if isinstance(action, int):
+                self.item = action
+            elif not select:
+                if command in (menu_keys.LEFT, menu_keys.RIGHT):
+                    step = -1 if command == menu_keys.LEFT else 1
+                self.item = (self.item + step) % len(state.cargo)
+                return
+            success = bool(state.cargo[self.item])
+            state.cargo[self.item] = 0
+        elif self.page == "Roster" and state.escorts:
+            if isinstance(action, int):
+                self.transferring = self.item != action or not self.transferring
+                self.item = action
+                return
+            if select:
+                self.transferring = not self.transferring
+                return
+            if not self.transferring:
+                slots = {i: escort_rect(i) for i in range(len(state.escorts))}
+                if step:
+                    column = sorted((i for i in slots if i % 2 == self.item % 2), key=lambda i: slots[i].y)
+                    self.item = column[(column.index(self.item) + step) % len(column)]
+                elif command in (menu_keys.LEFT, menu_keys.RIGHT):
+                    self.item = menu_keys.next_focus(slots, self.item, command)
+                return
+            if not step:
+                return
+            escort = state.escorts[self.item]
+            if step < 0:
+                berths = ESCORT_CAPACITY[escort["ship"]] - escort["crew"]
+                delta = min(-step, state.crew, max(0, berths))
+            else:
+                berths = state.equipment.crew_capacity - state.crew
+                delta = -min(step, max(0, escort["crew"] - 1), max(0, berths))
+            escort["crew"] += delta
+            state.crew -= delta
+            success = bool(delta)
+        elif self.page == "Devices" and (select or action == "device"):
+            # InvokeDevice in devices.c has no active use for the lunar base.
+            success = False
+        else:
+            return
+        if self.sounds:
+            self.sounds.play_sound(ui.SUCCESS_SOUND if success else ui.FAILURE_SOUND)
+
     def menu_input(self, action, step, select, back):
         f = self.state.flight
         if back or action == "back":
-            if self.page:
-                self.page = None
-            else:
-                self.menu = None
-            return
-        if self.page:
-            if select:
-                self.page = None
+            self.menu = None
             return
         if step:
             self.menu = self.commands[(self.commands.index(self.menu) + step) % len(self.commands)]
@@ -297,11 +366,11 @@ class Adventure:
                 self.focus = 0
             self.menu = None
         else:
-            self.page = self.menu
+            self.open_inventory(self.menu)
 
-    def play_effects(self):
+    def play_effects(self, trip):
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
-            for index in self.sortie.sounds:
+            for index in trip.sounds:
                 if index not in self.effects:
                     path = self.content.lookup("sounds.lander", "SNDRES")
                     files = [s.strip() for s in self.content.text(path).splitlines() if s.strip()]
@@ -310,11 +379,11 @@ class Adventure:
                     data = self.content.read(str(PurePosixPath(path).parent / files[index]))
                     self.effects[index] = pygame.mixer.Sound(file=BytesIO(data))
                 self.effects[index].play()
-        self.sortie.sounds.clear()
+        trip.sounds.clear()
 
     def finish_sortie(self):
         self.sortie.takeoff()
-        self.play_effects()
+        self.play_effects(self.sortie)
         if self.sortie.report:
             key = "text.fwiffo" if self.sortie.name == "Pluto" else "text.moonbase"
             path = self.content.lookup(key, "STRTAB")
@@ -323,7 +392,7 @@ class Adventure:
                 raise ContentError("Missing surface report.")
         self.message = self.sortie.notice
         if self.sortie.crew:
-            self.transit = "graphics.landerreturn"
+            self.transit = "graphics.landerreturn", self.sortie
         self.sortie = None
         self.focus = 0
         self.held.clear()
@@ -337,6 +406,8 @@ class Adventure:
                 self.held.discard(event.key)
             else:
                 self.held.clear()
+                if self.sortie:
+                    self.sortie.fire_pressed = False
                 if self.chart:
                     self.chart.drag = None
             return
@@ -363,6 +434,10 @@ class Adventure:
         if self.sortie:
             if back or action == "takeoff":
                 self.finish_sortie()
+            elif select or action == "fire":
+                self.sortie.fire_pressed = True
+                if select:
+                    self.held.add(key)
             elif click and SURFACE.collidepoint(point):
                 x, y = self.sortie.point
                 self.sortie.target = ((x + (point[0] - SURFACE.centerx) / ZOOM) % WIDTH,
@@ -371,6 +446,13 @@ class Adventure:
                 self.sortie.target = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
             elif command in menu_keys.DIRECTIONS:
                 self.held.add(key)
+            return
+        if self.scan_started is not None and self.active_scan == lander.ALL:
+            if key == pygame.K_SPACE or command in menu_keys.DIRECTIONS or select or action == "Auto scan":
+                if not getattr(event, "repeat", False):
+                    self.update_scan(skip=True)
+            elif back or action == "Back":
+                self.update_scan(finish=True)
             return
         if self.scan_started is not None and back:
             self.scan_started = None
@@ -385,10 +467,12 @@ class Adventure:
         if self.page == "Star Map":
             return self.chart_input(event, key, command, action, select, back, wheel)
         cargo_key = key == pygame.K_c and command is None
-        if self.menu or self.page:
+        if self.page:
             if cargo_key and self.page == "Cargo":
                 self.page = None
                 return
+            return self.inventory_input(action, command, wheel)
+        if self.menu:
             return self.menu_input(action, step if wheel or command in menu_keys.DIRECTIONS else 0, select, back)
         # Browsing never changes the active course or the saved destination.
         if self.flight_focus is not None:
@@ -415,6 +499,9 @@ class Adventure:
             if select or action == "continue":
                 return "continue"
             return
+        if cargo_key and not self.choosing:
+            self.open_inventory("Cargo")
+            return
         if f.orbit:
             if click and MAP.collidepoint(point):
                 self.site = ((point[0] - MAP.x) / 4, (point[1] - MAP.y) / 4)
@@ -426,16 +513,13 @@ class Adventure:
                 self.orbit_action(self.actions()[self.focus])
             elif action in self.actions():
                 self.orbit_action(action)
-            elif key == pygame.K_BACKSPACE or action == "Leave orbit":
+            elif key == pygame.K_BACKSPACE:
                 self.orbit_action("Leave orbit")
             elif not self.choosing and (wheel or command in menu_keys.DIRECTIONS):
                 self.focus = (self.focus + step) % len(self.actions())
             return
 
-        if cargo_key:
-            self.held.clear()
-            self.page = "Cargo"
-        elif self.state.location == hyperspace.SPACE:
+        if self.state.location == hyperspace.SPACE:
             if action == "brake" or key == pygame.K_END:
                 self.state.travel.course = None
                 self.held.clear()
@@ -478,18 +562,18 @@ class Adventure:
                 self.chart.tick({self.keys[key][1] for key in self.held})
             return
         self.frame += 1
-        if self.scan_started is not None and self.frame - self.scan_started >= self.scan_mask.bit_count() * SCAN_TICKS:
-            self.scan_started = None
+        if self.scan_started is not None:
+            self.update_scan()
         pressed = {self.keys[key][1] for key in self.held}
         turn = (menu_keys.RIGHT in pressed) - (menu_keys.LEFT in pressed)
         thrust = menu_keys.UP in pressed
         s, f = self.state, self.state.flight
         if self.sortie:
-            self.sortie.tick(turn, thrust)
+            self.sortie.tick(turn, thrust, menu_keys.SELECT in pressed)
             if self.sortie.done:
                 self.finish_sortie()
             else:
-                self.play_effects()
+                self.play_effects(self.sortie)
                 if self.sortie.notice:
                     self.message = self.sortie.notice
         elif self.choosing:
@@ -524,18 +608,33 @@ class Adventure:
                 f.probe = [f.probe[0] + 9 * dx / distance, f.probe[1] + 9 * dy / distance]
 
     def animate_transit(self, clock):
-        # AnimateLaunch in lander.c plays both sets at 22 frames per second.
-        key, self.transit = self.transit, None
-        for index in range(28 if key == "graphics.landerlaunch" else 20):
-            self.view.draw(self, (key, index))
-            draw_training_cue(self.screen)
-            pygame.display.flip()
-            clock.tick(22)
-            for event in self.view.controls.events(self.sounds):
-                if event.type == pygame.QUIT:
-                    quit_game(self.screen, self.sounds)
-                if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
-                    return
+        (key, trip), self.transit = self.transit, None
+        landing = key == "graphics.landerlaunch"
+        # Accelerate away from the ground, reversing the sequence on
+        # descent. Keep all movement and hazard timers still in transit.
+        steps = 21
+        height = SURFACE.h // 2 + 32
+        offsets = [round(height * i * (i + 1) / (steps * (steps + 1))) for i in range(steps + 1)]
+        for sequence in ((key, "surface") if landing else ("surface", key)):
+            if sequence == "surface":
+                trip.sounds.append(10 if landing else 11)
+                self.play_effects(trip)
+                frames = ((trip, y) for y in (reversed(offsets) if landing else offsets))
+            else:
+                frames = range(28 if landing else 20)
+            for frame in frames:
+                self.view.draw(self, (sequence, frame))
+                draw_training_cue(self.screen)
+                pygame.display.flip()
+                clock.tick(lander.FPS if sequence == "surface" else 22)
+                skip = False
+                for event in self.view.controls.events(self.sounds):
+                    if event.type == pygame.QUIT:
+                        quit_game(self.screen, self.sounds)
+                    if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                        skip = True
+                if skip:
+                    break
 
     def scene(self):
         clock = pygame.time.Clock()
@@ -579,21 +678,36 @@ class Adventure:
         elif stage in ("spathi", "defend"):
             from .combat import Encounter
             Encounter(self).run()
-            if s.stage == "lost":
-                choose(self, "Flagship destroyed", ["Campaign menu"],
-                       (f"Captain {s.captain_name} was lost.",))
-                return True
         elif stage in ("ready", "docked"):
             from .starbase import visit
             return visit(self)
+        if s.stage == "lost":
+            choose(self, "Flagship destroyed", ["Campaign menu"],
+                   (f"Captain {s.captain_name} was lost.",))
+            return True
         self.resume()
-        if stage == "spathi" and not s.stage:
-            self.message = f"Encounter over. {s.resource_units} RU."
-        elif stage == "fwiffo" and not s.stage and any(e["ship"] == "Spathi" for e in s.escorts):
-            self.message = "Captain Fwiffo and his Eluder have joined your fleet."
+
+    def advance_encounters(self, *, confirmed=False):
+        # Loaded checkpoints can start anywhere in the chain. Only wait
+        # for input at the time jump or after an explicit cancel or error.
+        while self.state.stage:
+            stage = self.state.stage
+            if stage == "ready" and not confirmed:
+                break
+            confirmed = False
+            try:
+                if self.proceed():
+                    return True
+            except ContentError as exc:
+                self.message = str(exc)
+                break
+            if self.state.stage == stage:
+                break
 
     def run(self):
         try:
+            if self.advance_encounters():
+                return
             while True:
                 orbit = self.state.flight.orbit
                 key = f"music.orbit{WORLD_TYPES[orbit] % 5 + 1}" if orbit else "music.space"
@@ -605,11 +719,8 @@ class Adventure:
                         music.play(loops=-1)
                     result = self.scene()
                 if result == "continue":
-                    try:
-                        if self.proceed():
-                            return
-                    except ContentError as exc:
-                        self.message = str(exc)
+                    if self.advance_encounters(confirmed=True):
+                        return
                 elif result in ("drone", "hayes"):
                     encounter = commander.drone_warning if result == "drone" else commander.speak_to_commander
                     try:
@@ -625,6 +736,8 @@ class Adventure:
                     if self.state.probe_delivered:
                         self.state.flight.probe = None
                     self.resume()
+                    if self.advance_encounters():
+                        return
         finally:
             if pygame.mixer.get_init():
                 for sound in self.effects.values():

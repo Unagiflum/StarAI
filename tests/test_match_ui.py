@@ -509,6 +509,25 @@ class BattleHudLayoutTests(unittest.TestCase):
         blue = pygame.mask.from_threshold(label, training_cue.CUE_COLOR, (8, 8, 8, 255))
         self.assertGreater(blue.count(), 0)
 
+    def test_campaign_battle_fits_both_fleet_panels_on_the_small_surface(self):
+        from src.Battle.fleet_hud import FleetDisplay
+
+        screen = pygame.Surface((800, 500))
+        fleets = {1: FleetDisplay(draw_formation=lambda surface, rect: surface.fill("green", rect)),
+                  2: FleetDisplay(draw_formation=lambda surface, rect: surface.fill("blue", rect))}
+        arena = pygame.Rect(const.SCREEN_LEFT, 0, const.SCREEN_HEIGHT, const.SCREEN_HEIGHT)
+        with (
+            mock.patch("src.Battle.battle_draw._render_world_to_surface"),
+            mock.patch("src.Battle.battle_draw.pygame.display.flip"),
+            mock.patch("src.Battle.battle_draw.draw_training_cue"),
+        ):
+            draw_battle(screen, [], arena, (255, 255, 255), mock.Mock(), fleets=fleets)
+        # Smooth scaling can round a saturated component down a few levels.
+        left, right = screen.get_at((75, 420)), screen.get_at((725, 420))
+        self.assertGreater(left.g, 248)
+        self.assertGreater(right.b, 248)
+        self.assertEqual((left.r, left.b, right.r, right.g), (0, 0, 0, 0))
+
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect
 

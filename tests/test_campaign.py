@@ -374,6 +374,10 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
         self.assertFalse(tx.skip_to_choices)
         self.assertEqual(tx.portrait.draw.call_count, 2)
+        text = [c.args[0] for c in tx.view.text.call_args_list]
+        self.assertIn("Previous [Left]", text)
+        self.assertIn("Next [Right]", text)
+        self.assertIn("Skip [Space]", text)
 
     def test_reply_bullets_follow_first_line_and_controls_match_scope(self):
         tx = self.transmission([])
