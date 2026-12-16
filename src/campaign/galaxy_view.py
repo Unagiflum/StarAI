@@ -9,12 +9,12 @@ from src.resources import directional_sprite
 from .hyperspace import coordinates, distance, estimate, label, logical
 from .planet_art import rotation_index
 from .starmap import CHART, FIELD, SHORTCUTS
-from .frame import BLUE, GOLD, ICE, MINT, PANEL, font_for
+from .frame import BLUE, GOLD, ICE, MENU_TOP, MINT, PANEL, font_for
 from .stars import BY_POINT, COLORS, STARS
 
 
 WARN = (255, 128, 104)
-RADAR = pygame.Rect(1082, 675, 252, 192)
+RADAR = pygame.Rect(PANEL.x, MENU_TOP + 88, PANEL.w, 188)
 
 
 class GalaxyView:
@@ -118,32 +118,33 @@ class GalaxyView:
         v.text(course, (532, 964), 36, GOLD)
         x = PANEL.centerx
         v.menu_title("Star Map")
-        canvas.fill(BLUE, (PANEL.x, 644, PANEL.w, 135))
-        v.text(star.name if star else "Deep space", (x, 658), 32, GOLD, 243)
-        v.text(coordinates(chart.target), (x, 685), 32)
+        top = MENU_TOP + (40 if chart.search is not None else 5 * 39)
+        canvas.fill(BLUE, (PANEL.x, top, PANEL.w, 138))
+        v.text(star.name if star else "Deep space", (x, top + 14), 32, GOLD, 243)
+        v.text(coordinates(chart.target), (x, top + 41), 32)
         if star:
             kind = ("dwarf", "giant", "supergiant")[star.size]
-            v.text(f"{COLORS[star.color].title()} {kind}", (x, 712), 31, ICE, 242)
+            v.text(f"{COLORS[star.color].title()} {kind}", (x, top + 68), 31, ICE, 242)
         cost = estimate(chart.ship, chart.target)
         enough = distance(chart.ship, chart.target) <= state.fuel
-        v.text(f"Fuel required   {cost:.1f}", (x, 739), 31, MINT if enough else WARN, 242)
+        v.text(f"Fuel required   {cost:.1f}", (x, top + 95), 31, MINT if enough else WARN, 242)
         if not enough:
-            v.text("Outside fuel range", (x, 765), 33, WARN, 242)
+            v.text("Outside fuel range", (x, top + 121), 33, WARN, 242)
         elif distance(chart.ship, chart.target) * 2 > state.fuel:
-            v.text("One way only", (x, 765), 33, GOLD)
+            v.text("One way only", (x, top + 121), 33, GOLD)
         if chart.search is not None:
-            v.command_button("search", "Done", 832, True, 40)
+            v.command_button("search", "Done", MENU_TOP, True, 40)
             return
         for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
-            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, 782, 126, 35))
-        names = {"search": "Find star", "clear": "Clear course", "local": "Local map",
-                 "fly": "Fly course" if chart.course else "Resume", "back": "Back"}
+            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, MENU_TOP, 126, 39))
+        clear = "Confirm clear" if state.travel.course and chart.course is None else "Clear course"
+        names = {"search": "Find star", "clear": clear, "fly": "Navigate", "back": "Back"}
         for i, action in enumerate(chart.actions[3:]):
             key, shortcut = SHORTCUTS[action]
             text = names[action]
             if key not in game.keys or key == pygame.K_ESCAPE:
                 text += f"  [{shortcut}]"
-            v.command_button(action, text, 817 + i * 35, chart.action == action, 35)
+            v.command_button(action, text, MENU_TOP + (i + 1) * 39, chart.action == action, 39)
 
     def prepare_space(self):
         art = self.view.art
@@ -224,7 +225,6 @@ class GalaxyView:
         canvas.set_clip(None)
         pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
         if travel.course:
-            v.text(label(travel.course), (PANEL.centerx, 659), 32, GOLD, PANEL.w)
+            v.text(label(travel.course), (PANEL.centerx, RADAR.bottom + 15), 32, GOLD, PANEL.w)
             cost = estimate(travel.point, travel.course)
-            v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, 885), 29, MINT, PANEL.w)
-        v.command_button("brake", "Stop", 904, game.flight_focus == "brake")
+            v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, RADAR.bottom + 43), 29, MINT, PANEL.w)

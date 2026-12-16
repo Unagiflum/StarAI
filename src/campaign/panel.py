@@ -6,10 +6,10 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, ICE, INK, MINT, MOTION, PANEL, STATUS, WHITE, button_face, font_for
+from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, button_face, font_for
 from .naming import edit_name
-from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, save_date, save_game,
-                    save_summary, slot_path)
+from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
+                    save_date, save_game, save_summary, slot_path)
 
 
 def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None, required=False,
@@ -75,18 +75,18 @@ def edit_save(game, frozen, number, previous):
     name = previous[1] if previous and previous[0] else game.state.location
     cursor = None
     focus = 0
-    field = pygame.Rect(PANEL.x, 786, PANEL.w, 53)
+    field = pygame.Rect(PANEL.x, MENU_TOP, PANEL.w, 53)
     while True:
         view.canvas.blit(frozen, (0, 0))
         view.canvas.fill(INK, PANEL)
         view.mouse = view.local(pygame.mouse.get_pos())
         view.buttons.clear()
-        view.menu_title(f"Save Game   {number}")
+        view.menu_title("Save Name")
+        view.text(f"Slot {number}", (PANEL.centerx, 834), 36, GOLD)
         if previous:
             saved = f"Saved   {previous[0]}" if previous[0] else previous[1]
-            view.text(saved, (PANEL.centerx, 676), 30, ICE, PANEL.w - 10)
-        view.text(f"Now   {save_date(game.state.day)}", (PANEL.centerx, 713), 32, MINT, PANEL.w - 10)
-        view.text("Name", (PANEL.centerx, 765), 32, GOLD)
+            view.text(saved, (PANEL.centerx, 870), 30, ICE, PANEL.w - 10)
+        view.text(f"Now   {save_date(game.state.day)}", (PANEL.centerx, 908), 32, MINT, PANEL.w - 10)
         view.buttons[0] = field
         button_face(view.canvas, field, focus == 0, field.collidepoint(view.mouse))
         font = font_for(name, 33)
@@ -99,8 +99,8 @@ def edit_save(game, frozen, number, previous):
                 x = field.centerx + round((font.size(name[:cursor])[0] - width / 2) * scale)
                 view.canvas.fill(GOLD, (x, field.centery - 14, 2, 28))
         view.text(name, field.center, 33, WHITE, field.w - 16)
-        view.command_button(1, "Replace save" if previous else "Save", 904, focus == 1)
-        view.command_button(2, "Back", 948, focus == 2)
+        view.command_button(1, "Replace save" if previous else "Save", field.bottom, focus == 1)
+        view.command_button(2, "Back", field.bottom + 44, focus == 2)
         view.present()
         draw_training_cue(game.screen)
         pygame.display.flip()
@@ -148,7 +148,7 @@ def save_menu(game, frozen):
     labels = [f"{i}   {summary[1]}\n{summary[0]}" if summary else f"{i}   Empty"
               for i, summary in zip(SAVE_SLOTS, slots)]
     labels.append("Back")
-    rects = [pygame.Rect(PANEL.x, 646 + i * 60, PANEL.w, 60) for i in range(len(slots))]
+    rects = [pygame.Rect(PANEL.x, MENU_TOP + i * 58, PANEL.w, 58) for i in range(len(slots))]
     rects.append(pygame.Rect(PANEL.x, 948, PANEL.w, 44))
 
     def background():
@@ -166,6 +166,93 @@ def save_menu(game, frozen):
         if name is not None:
             save_game(game.state, slot=number, description=name)
             return "Campaign saved."
+
+
+class LoadCampaign(Exception):
+    """Leave nested scenes only after the chosen checkpoint has loaded."""
+
+    def __init__(self, state):
+        super().__init__()
+        self.state = state
+
+
+def browse_saves(prompt, *, in_game=False):
+    """Use the same save actions and confirmations in both menu layouts."""
+    numbers = {slot_path(i): i for i in SAVE_SLOTS}
+    page = focus = 0
+    while True:
+        paths = checkpoints()
+        if not paths:
+            raise SaveError("No saved campaigns yet.")
+        slots = sorted((path for path in paths if path in numbers), key=numbers.get)
+        older = [path for path in paths if path not in numbers]
+        pages = [slots] if slots else []
+        pages.extend(older[i:i + 3] for i in range(0, len(older), 3))
+        page = min(page, len(pages) - 1)
+        visible = pages[page]
+        labels = []
+        for path in visible:
+            day, name = save_summary(path)
+            if path in numbers:
+                labels.append(f"{numbers[path]}   {name}\n{day}")
+            else:
+                labels.append(f"{name}   {day}\n{path.stem.rsplit('-', 1)[0]}")
+        if len(pages) > 1:
+            labels.append("More saves")
+        labels.append("Back")
+        selected, direction = prompt("Load Game", labels, (f"Page {page + 1} of {len(pages)}",),
+                                     first=min(focus, len(visible) - 1), scroll=True)
+        if selected is None or selected == len(labels) - 1:
+            return None
+        if selected == -1 or selected == len(visible):
+            page = (page + direction) % len(pages)
+            focus = 0
+            continue
+        focus = selected
+        path = visible[selected]
+        details = tuple(labels[selected].splitlines())
+        action, _ = prompt("Load Game", ["Load", "Delete", "Back"], details)
+        if action == 0:
+            if in_game:
+                confirm, _ = prompt("Load game?", ["Yes", "No"],
+                                    (*details, "Unsaved progress", "will be lost."), first=1)
+                if confirm != 0:
+                    continue
+            return load_game(path)
+        if action == 1:
+            confirm, _ = prompt("Delete save?", ["Yes", "No"], details, first=1)
+            if confirm != 0:
+                continue
+            delete_game(path)
+            if len(paths) == 1:
+                return None
+
+
+def load_menu(game, frozen):
+    view = game.view
+
+    def prompt(title, labels, details, *, first=0, scroll=False):
+        top = MENU_TOP
+        rects = []
+        for label in labels:
+            height = 50 if "\n" in label else 42
+            rects.append(pygame.Rect(PANEL.x, top, PANEL.w, height))
+            top += height
+
+        def background():
+            view.canvas.blit(frozen, (0, 0))
+            view.canvas.fill(INK, PANEL)
+            view.menu_title(title)
+            if not scroll:
+                for i, line in enumerate(details):
+                    view.text(line, (PANEL.centerx, top + 36 + i * 38), 32, MINT, PANEL.w - 12)
+
+        index = choose(game, "", labels, first=first, layout=(rects, background))
+        return index, 1
+
+    state = browse_saves(prompt, in_game=True)
+    if state is not None:
+        raise LoadCampaign(state)
 
 
 def game_menu(game):
@@ -194,21 +281,20 @@ def game_menu(game):
         else:
             view.menu_title("Game")
             for i, line in enumerate(wrap(message, 19)):
-                view.text(line, (PANEL.centerx, 693 + 31 * i), 30, MINT, PANEL.w - 8)
+                view.text(line, (PANEL.centerx, 899 + 31 * i), 30, MINT, PANEL.w - 8)
 
     editing = False
     focus = 0
     while True:
-        labels = (*names, "Back") if editing else ("Save Game", "Settings", "Exit Campaign", "Back")
-        step = 75 if editing else 44
-        rects = [pygame.Rect(PANEL.x, PANEL.bottom - 44 - step * i, PANEL.w, 44)
-                 for i in reversed(range(len(labels)))]
+        labels = (*names, "Back") if editing else ("Save Game", "Load Game", "Settings", "Exit Campaign", "Back")
+        step = 72 if editing else 44
+        rects = [pygame.Rect(PANEL.x, MENU_TOP + step * i, PANEL.w, 44) for i in range(len(labels))]
         index = choose(game, "", labels, first=focus, layout=(rects, background),
                        adjust=adjust if editing else None)
         if index is None or labels[index] == "Back":
             if not editing:
                 return
-            editing, focus = False, 1
+            editing, focus = False, 2
             continue
         focus = index
         message = ""
@@ -220,6 +306,9 @@ def game_menu(game):
             view.controls.suspend(game.sounds, exiting=True)
         else:
             try:
-                message = save_menu(game, frozen)
+                if labels[index] == "Load Game":
+                    load_menu(game, frozen)
+                else:
+                    message = save_menu(game, frozen)
             except SaveError as exc:
                 message = str(exc)

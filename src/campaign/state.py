@@ -174,6 +174,22 @@ def save_game(state: Campaign, *, slot=None, description="") -> Path:
     return path
 
 
+def delete_game(path: Path):
+    """Remove only the selected campaign file, including damaged standard saves."""
+    if path.parent != save_directory() or path.suffix.lower() != ".json":
+        raise SaveError("Invalid campaign save.")
+    if path not in (slot_path(i) for i in SAVE_SLOTS):
+        try:
+            datetime.strptime(path.stem, "%Y-%m-%d %H-%M-%S-%f")
+        except ValueError:
+            # The browser also lists renamed saves and unrelated JSON files.
+            load_game(path)
+    try:
+        path.unlink()
+    except OSError as exc:
+        raise SaveError("Could not delete the save.") from exc
+
+
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)

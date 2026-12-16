@@ -11,7 +11,7 @@ from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
 from .controls import campaign_keys
-from .frame import BLUE, CYAN, GOLD, PANEL, WHITE, CampaignFrame, button_face, inset
+from .frame import BLUE, CYAN, GOLD, MENU_TOP, PANEL, WHITE, CampaignFrame, button_face, inset
 from .media import campaign_music, load_png, outline_mask, text_mask, tinted
 from .speech import Recording
 from .starmap import FIELD
@@ -21,8 +21,7 @@ from .state import CAPTAIN, FLAGSHIP
 PORTRAIT = pygame.Rect(FIELD.x, FIELD.y, FIELD.w, 442)
 SLIDER = pygame.Rect(FIELD.x, PORTRAIT.bottom, FIELD.w, 56)
 RESPONSES = pygame.Rect(FIELD.x, SLIDER.bottom, FIELD.w, FIELD.bottom - SLIDER.bottom)
-SCOPE = pygame.Rect(PANEL.x + 12, 764, PANEL.w - 24, 212)
-SCOPE_FRAME = SCOPE.inflate(8, 8)
+SCOPE = pygame.Rect(PANEL.x + 4, MENU_TOP + 3 * 39 + 4, PANEL.w - 8, 209)
 REPLY_WIDTH = FIELD.w - 88
 REPLY_HEIGHT = 31
 
@@ -306,9 +305,9 @@ class Transmission:
                 color = WHITE if active else CYAN
                 pygame.draw.circle(v.canvas, color, (rect.x + 22, first_line_y), 5)
                 v.canvas.blit(tinted(answer, color), answer.get_rect(midleft=(rect.x + 43, rect.centery)))
+        v.menu_title("Playback")
         for i, (key, text) in enumerate(controls):
-            y = SCOPE_FRAME.top - 12 - 44 * (len(controls) - i)
-            v.button(key, text, y, rect=pygame.Rect(SCOPE_FRAME.x, y, SCOPE_FRAME.w, 44))
+            v.command_button(key, text, MENU_TOP + 39 * i, height=39)
         self.present()
 
     def hit(self, event):
@@ -334,12 +333,15 @@ class Transmission:
             v.canvas.fill((0, 34, 8), FIELD)
             for row, pos in pages[page]:
                 v.canvas.blit(tinted(row, (122, 255, 160)), pos)
-            v.text(f"{page + 1} / {len(pages)}", (PANEL.centerx, 690), 39, GOLD)
+            top = MENU_TOP
             if page:
-                v.command_button("prev", "Previous", 794)
+                v.command_button("prev", "Previous", top)
+                top += 44
             if page + 1 < len(pages):
-                v.command_button("next", "Next", 838)
-            v.command_button("back", "Back", 899)
+                v.command_button("next", "Next", top)
+                top += 44
+            v.command_button("back", "Back", top)
+            v.text(f"{page + 1} / {len(pages)}", (PANEL.centerx, top + 74), 39, GOLD)
             self.present()
             for event in self.view.controls.events(self.sounds):
                 if event.type == pygame.QUIT:

@@ -9,7 +9,7 @@ from .content import ContentError
 from .equipment import MOUNTS, PRICES
 from .media import campaign_music
 from .panel import choose, game_menu
-from .frame import GOLD, MINT, PANEL
+from .frame import GOLD, MENU_TOP, MINT, PANEL
 from .sol import WORTH
 from .starmap import FIELD
 from .state import ESCORT_CAPACITY
@@ -167,7 +167,7 @@ def base_menu(game, background):
     view = game.view
     # Place the four actions on the plates built into the HD background.
     rects = [pygame.Rect(142, 508 + i * 70, 286, 50) for i in range(4)]
-    rects.insert(3, pygame.Rect(PANEL.x, 880, PANEL.w, 54))
+    rects.insert(3, pygame.Rect(PANEL.x, MENU_TOP, PANEL.w, 44))
     start = view.controls.ticks()
     previous = 0
 
@@ -183,8 +183,9 @@ def base_menu(game, background):
         view.canvas.blit(pygame.transform.smoothscale(frame, (1180, 885)), FIELD.topleft)
         view.canvas.set_clip(None)
         view.text("Earth Starbase", (FIELD.centerx, 953), 44, GOLD)
-        view.text(f"{state.resource_units} RU", (PANEL.centerx, 708), 42, GOLD, 242)
-        view.text(f"Landers {state.landers}", (PANEL.centerx, 762), 36, MINT, 242)
+        view.menu_title("Starbase")
+        view.text(f"{state.resource_units} RU", (PANEL.centerx, 742), 42, GOLD, 242)
+        view.text(f"Landers {state.landers}", (PANEL.centerx, 790), 36, MINT, 242)
 
     focus = 0
     while True:

@@ -21,7 +21,7 @@ from .stars import BY_NAME
 
 SCANS = {"Auto scan": lander.ALL, "Minerals": lander.MINERAL,
          "Energy": lander.ENERGY, "Biological": lander.BIOLOGICAL}
-COMMANDS = ("Scan", "Star Map", "Devices", "Cargo", "Roster", "Game", "Navigate")
+COMMANDS = ("Scan", "Star Map", "Devices", "Cargo", "Roster", "Navigate", "Game")
 
 
 class Adventure:
@@ -34,6 +34,7 @@ class Adventure:
         self.view = SolView(content, screen)
         self.keys = campaign_keys()
         self.flight_focus = None
+        self.flight_column = 0
         self.menu = self.page = None
         self.chart = None
         self.active_scan = None
@@ -159,8 +160,35 @@ class Adventure:
         else:
             initial = "brake" if f.braking else f.target or f.selected
         options = self.navigation_options
+        entering = self.flight_focus is None
         index = options.index(self.flight_focus or initial)
         self.flight_focus = options[(index + step) % len(options)]
+        if self.state.location != hyperspace.SPACE:
+            if self.flight_focus in f.destinations:
+                self.flight_column = f.destinations.index(self.flight_focus) % navigation.destination_columns(f)
+            elif entering:
+                self.flight_column = f.destinations.index(f.selected) % navigation.destination_columns(f)
+
+    def move_navigation(self, command):
+        step = -1 if command in (menu_keys.UP, menu_keys.LEFT) else 1
+        if self.state.location == hyperspace.SPACE:
+            return self.focus_navigation(step)
+        flight = self.state.flight
+        columns = navigation.destination_columns(flight)
+        count = len(flight.destinations)
+        options = self.navigation_options
+        index = options.index(self.flight_focus)
+        if command in (menu_keys.LEFT, menu_keys.RIGHT):
+            target = index + step
+            if index < count and 0 <= target < count and target // columns == index // columns:
+                self.flight_column = target % columns
+                self.flight_focus = options[target]
+            return
+        # Full-width rows belong to every column, including a short last row.
+        column = (*range(self.flight_column, count, columns), *range(count, len(options)))
+        row = column.index(index) + step
+        if 0 <= row < len(column):
+            self.flight_focus = options[column[row]]
 
     def open_menu(self):
         self.held.clear()
@@ -170,6 +198,7 @@ class Adventure:
 
     def open_chart(self):
         self.held.clear()
+        self.menu = "Star Map"
         self.page = "Star Map"
         self.chart = Chart(self.state)
 
@@ -200,9 +229,9 @@ class Adventure:
             if back or action == "back":
                 return
             self.menu = None
+            if state.flight.orbit:
+                self.orbit_action("Leave orbit")
             if chart.course:
-                if state.flight.orbit:
-                    self.orbit_action("Leave orbit")
                 state.flight.target = None
                 state.flight.braking = False
                 state.travel.course = list(chart.course)
@@ -218,13 +247,15 @@ class Adventure:
             chart.magnify(-1)
         elif action == "clear":
             self.held.clear()
+            if state.travel.course and chart.course is None:
+                # Confirm removal without engaging flight. Navigate can also
+                # accept the same preview and resume immediately.
+                state.travel.course = None
+                self.page = self.chart = None
+                return
             chart.course = None
             chart.focus(chart.ship)
-            chart.action = "fly"
-        elif action == "local" and state.location != hyperspace.SPACE:
-            self.held.clear()
-            self.page = "Local map"
-            self.destination = state.flight.selected
+            chart.action = "clear" if state.travel.course else "fly"
         elif command in STEPS:
             self.held.add(key)
             chart.step(*STEPS[command])
@@ -237,27 +268,11 @@ class Adventure:
 
     def menu_input(self, action, step, select, back):
         f = self.state.flight
-        if select and self.page == "Local map":
-            action = self.destination
         if back or action == "back":
-            if self.page == "Local map":
-                self.page = "Star Map"
-            elif self.page:
+            if self.page:
                 self.page = None
             else:
                 self.menu = None
-            return
-        if self.page == "Local map":
-            if step:
-                options = (*f.destinations, "back")
-                self.destination = options[(options.index(self.destination) + step) % len(options)]
-            if action and action.removeprefix("go ") in f.destinations:
-                if f.orbit:
-                    self.orbit_action("Leave orbit")
-                f.selected = f.target = action.removeprefix("go ")
-                self.state.travel.course = None
-                f.braking = False
-                self.menu = self.page = self.chart = None
             return
         if self.page:
             if select:
@@ -378,8 +393,10 @@ class Adventure:
             if back:
                 self.flight_focus = None
                 return
-            if wheel or command in menu_keys.DIRECTIONS:
+            if wheel:
                 return self.focus_navigation(step)
+            if command in menu_keys.DIRECTIONS:
+                return self.move_navigation(command)
             if select:
                 action, select = self.flight_focus, False
             elif not action:

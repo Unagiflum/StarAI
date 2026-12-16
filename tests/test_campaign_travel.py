@@ -209,9 +209,8 @@ class ChartTests(unittest.TestCase):
         self.press(pygame.K_MINUS)
         self.assertEqual(self.chart.zoom, 1)
         self.press(pygame.K_l)
-        self.assertEqual(self.game.page, "Local map")
-        self.press(pygame.K_ESCAPE)
         self.assertEqual(self.game.page, "Star Map")
+        self.assertNotIn("local", self.chart.actions)
         self.s.travel.course = list(BY_NAME["Sirius"].point)
         self.game.open_chart()
         self.press(pygame.K_F7)
@@ -228,11 +227,27 @@ class ChartTests(unittest.TestCase):
 
     def test_chart_shortcuts_respect_assigned_movement_keys(self):
         from src.UI import menu_keys
-        self.game.keys[pygame.K_l] = (1, menu_keys.RIGHT)
+        self.game.keys[pygame.K_F8] = (1, menu_keys.RIGHT)
         cursor = self.chart.cursor
-        self.press(pygame.K_l)
+        self.press(pygame.K_F8)
         self.assertNotEqual(self.chart.cursor, cursor)
         self.assertEqual(self.game.page, "Star Map")
+
+    def test_navigate_resumes_immediately_and_confirm_clear_stays_paused(self):
+        self.chart.focus(BY_NAME["Sirius"].point)
+        self.press(pygame.K_RETURN)
+        self.press(pygame.K_F8)
+        self.assertIsNone(self.game.menu)
+        self.assertEqual(self.s.travel.course, [1806, 1507])
+        self.game.tick()
+        self.assertEqual(self.s.ticks, 1)
+        self.game.open_chart()
+        self.press(pygame.K_F7)
+        self.assertEqual(self.game.chart.action, "clear")
+        self.press(pygame.K_RETURN)
+        self.game.tick()
+        self.assertIsNone(self.s.travel.course)
+        self.assertEqual((self.game.menu, self.game.page, self.s.ticks), ("Star Map", None, 1))
 
     def test_drag_wheel_hover_click_and_clear(self):
         def mouse(kind, pos):
@@ -290,18 +305,7 @@ class ChartTests(unittest.TestCase):
         self.assertEqual((self.game.menu, self.game.page, self.game.chart), ("Star Map", None, None))
         self.assertEqual((self.s.flight.orbit, self.s.travel.course, self.s.ticks), ("Mercury", None, 0))
 
-    def test_local_back_restores_preview_and_radar_back_preserves_course(self):
-        self.chart.focus(BY_NAME["Sirius"].point)
-        self.press(pygame.K_RETURN)
-        self.press(pygame.K_l)
-        for _ in range(len(self.s.flight.destinations)):
-            self.press(pygame.K_DOWN)
-            if self.game.destination == "back":
-                break
-        self.assertEqual(self.game.destination, "back")
-        self.press(pygame.K_RETURN)
-        self.assertEqual(self.game.page, "Star Map")
-        self.assertEqual(self.chart.course, BY_NAME["Sirius"].point)
+    def test_radar_back_preserves_course_and_pauses_in_commands(self):
         self.press(pygame.K_ESCAPE)
         self.press(pygame.K_ESCAPE)
         self.s.flight.y, self.s.flight.vy = 0, -2
@@ -312,7 +316,7 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(self.game.chart.course, BY_NAME["Sirius"].point)
         self.press(pygame.K_RSHIFT)
         self.assertIsNone(self.game.page)
-        self.assertIsNone(self.game.menu)
+        self.assertEqual(self.game.menu, "Star Map")
         self.assertEqual(self.s.travel.course, [2120, 1600])
 
     def test_hyperspace_action_key_menu_and_paused_route(self):

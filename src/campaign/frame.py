@@ -25,6 +25,8 @@ LILAC = (231, 152, 255)
 GREY = (80, 80, 84)
 STATUS = pygame.Rect(1082, 8, 252, 592)
 PANEL = pygame.Rect(1082, 610, 252, 382)
+MENU_TOP = PANEL.top + 48
+BURGUNDY = (99, 21, 49)
 SHIP_GRID = pygame.Rect(4, 4, STATUS.w - 8, 508)
 DATE = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 32)
 FUNDS = pygame.Rect(SHIP_GRID.x, DATE.bottom + 8, 105, 28)
@@ -72,10 +74,12 @@ def label(surface, text, center, size, color, limit):
     surface.blit(image, image.get_rect(center=center))
 
 
-def button_face(surface, rect, selected, hover, *, destination=False):
+def button_face(surface, rect, selected, hover, *, destination=False, warning=False):
     fill = (65, 76, 220) if selected else (25, 55, 185) if hover else BLUE
     if destination:
         fill = (13, 112, 108) if selected else (9, 89, 96) if hover else (3, 57, 69)
+    elif warning:
+        fill = (169, 49, 76) if selected else (138, 35, 61) if hover else BURGUNDY
     surface.fill(fill, rect)
     pygame.draw.rect(surface, GOLD if selected else WHITE if hover else (100, 145, 226),
                      rect, 3 if selected else 2)
@@ -110,18 +114,21 @@ class CampaignFrame:
         if rect is None:
             rect = pygame.Rect(1046, y, 268, 43)
         self.buttons[key] = rect
-        button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse), destination=destination)
-        color = WHITE if selected else CYAN
+        warning = key == "brake" or text == "Delete"
+        button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse),
+                    destination=destination, warning=warning)
+        color = WHITE if selected or warning else CYAN
         if "\n" in text:
             name, detail = text.split("\n", 1)
-            self.text(name, (rect.centerx, rect.centery - 13), 32, color, rect.w - 14)
-            self.text(detail, (rect.centerx, rect.centery + 13), 28, MINT, rect.w - 14)
+            self.text(name, (rect.centerx, rect.centery - 12), 32, color, rect.w - 14)
+            self.text(detail, (rect.centerx, rect.centery + 12), 28, MINT, rect.w - 14)
         else:
             self.text(text, rect.center, min(39, rect.h), color, rect.w - 14)
 
     def menu_title(self, text):
-        self.canvas.fill(INK, (PANEL.x, PANEL.y, PANEL.w, 34))
-        self.text(text, (PANEL.centerx, PANEL.y + 17), 36, GOLD, PANEL.w - 10)
+        plate = pygame.Rect(PANEL.x, PANEL.top, PANEL.w, MENU_TOP - PANEL.top)
+        ui.draw_embossed(self.canvas, plate, (24, 38, 75), 5)
+        self.text(text, plate.center, 44, GOLD, plate.w - 16)
 
     def command_button(self, key, text, y, selected=False, height=44):
         self.button(key, text, y, selected, pygame.Rect(PANEL.x, y, PANEL.w, height))

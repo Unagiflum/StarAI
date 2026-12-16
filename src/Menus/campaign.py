@@ -6,11 +6,11 @@ from src import const
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
 from src.campaign.controls import CampaignExit, campaign_keys, request_exit
-from src.campaign.frame import label as campaign_label
+from src.campaign.frame import BURGUNDY, label as campaign_label
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
-from src.campaign.state import (OPTIONS, SAVE_SLOTS, SaveError, checkpoints, load_game, new_game,
-                                save_summary, slot_path)
+from src.campaign.panel import LoadCampaign, browse_saves
+from src.campaign.state import OPTIONS, SaveError, new_game
 from src.UI import menu_keys, ui, ui_button
 from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue
@@ -36,7 +36,8 @@ class CampaignMenu:
             ui_button.Button(
                 margin, int(height * (0.34 + i * 0.078)),
                 width - 2 * margin, int(height * 0.061), "" if scroll else label, None,
-                ui.MAIN_BUTTON_COLOR, ui.MAIN_BUTTON_COLOR_HI,
+                BURGUNDY if label == "Delete" else ui.MAIN_BUTTON_COLOR,
+                (138, 35, 61) if label == "Delete" else ui.MAIN_BUTTON_COLOR_HI,
             )
             for i, label in enumerate(labels)
         ]
@@ -52,7 +53,7 @@ class CampaignMenu:
             for button, text in zip(buttons, labels):
                 button.draw(self.screen, self.label)
                 if scroll:
-                    campaign_label(self.screen, text, button.rect.center, int(height * .042),
+                    campaign_label(self.screen, text.replace("\n", "    "), button.rect.center, int(height * .042),
                                    ui.WHITE, button.rect.w - 20)
                 pygame.draw.rect(self.screen, (116, 182, 255), button.rect, 2, border_radius=5)
             focus.draw(self.screen)
@@ -108,35 +109,7 @@ class CampaignMenu:
             settings[key] = choices[(choices.index(settings[key]) + direction) % len(choices)]
 
     def load(self):
-        paths = checkpoints()
-        if not paths:
-            raise SaveError("No saved campaigns yet.")
-        numbers = {slot_path(i): i for i in SAVE_SLOTS}
-        slots = sorted((path for path in paths if path in numbers), key=numbers.get)
-        older = [path for path in paths if path not in numbers]
-        pages = [slots] if slots else []
-        pages.extend(older[i:i + 3] for i in range(0, len(older), 3))
-        page = 0
-        while True:
-            visible = pages[page]
-            labels = []
-            for path in visible:
-                day, name = save_summary(path)
-                identifier = str(numbers[path]) if path in numbers else path.stem.rsplit("-", 1)[0]
-                labels.append(f"{identifier}    {name}    {day}")
-            if len(pages) > 1:
-                labels.append("More saves")
-            labels.append("Back")
-            selected, direction = self.choose(
-                "Load Game", labels, (f"Page {page + 1} of {len(pages)}",),
-                scroll=True,
-            )
-            if selected == len(labels) - 1:
-                return None
-            if selected == -1 or selected == len(visible):
-                page = (page + direction) % len(pages)
-                continue
-            return load_game(visible[selected])
+        return browse_saves(self.choose)
 
     def sol(self, state):
         with open_content() as content:
@@ -168,7 +141,12 @@ class CampaignMenu:
                     if state is None:
                         continue
                 self.playing = True
-                self.sol(state)
+                while True:
+                    try:
+                        self.sol(state)
+                        break
+                    except LoadCampaign as loaded:
+                        state = loaded.state
                 settings = state.settings.copy()
             except CampaignExit:
                 first = 0

@@ -54,6 +54,12 @@ def rotate(ship, turn, wait, assisted):
                 turn -= step
 
 
+def destination_columns(flight):
+    """Keep the displayed grid and directional navigation in sync."""
+    numbered = flight.system != "Sol" and flight.system in BY_NAME
+    return max(3 if numbered else 2, (len(flight.destinations) + 4) // 5)
+
+
 @dataclass
 class Flight:
     system: str = "Sol"

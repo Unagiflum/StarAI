@@ -116,7 +116,7 @@ class CheckpointTests(unittest.TestCase):
     def test_new_game_enters_once_and_load_skips_intro(self):
         menu = object.__new__(campaign.CampaignMenu)
         menu.screen = menu.audio = menu.sounds = None
-        menu.choose = Mock(side_effect=[(i, 1) for i in (0, 1, 0, 3)])
+        menu.choose = Mock(side_effect=[(i, 1) for i in (0, 1, 0, 0, 3)])
 
         def play_sol(content, screen, sounds, audio, game):
             return Mock(run=lambda: state.save_game(game))
@@ -169,9 +169,9 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(len(state.checkpoints()), 6)
         self.assertEqual(legacy.read_bytes(), original)
         menu = object.__new__(campaign.CampaignMenu)
-        menu.choose = Mock(side_effect=[(2, 1), (5, 1), (0, 1)])
+        menu.choose = Mock(side_effect=[(2, 1), (0, 1), (5, 1), (0, 1), (0, 1)])
         self.assertEqual(menu.load(), game)
-        labels = menu.choose.call_args.args[1]
+        labels = menu.choose.call_args_list[0].args[1]
         self.assertIn("Return / Sol", labels[2])
         self.assertIn("Feb 23 2155", labels[2])
         self.assertIn("Day 4", labels[3])
@@ -182,9 +182,45 @@ class CheckpointTests(unittest.TestCase):
         state.save_game(game, slot=1).write_text("broken")
         state.save_game(game, slot=2, description="Second")
         menu = object.__new__(campaign.CampaignMenu)
-        menu.choose = Mock(return_value=(1, 1))
+        menu.choose = Mock(side_effect=[(1, 1), (0, 1)])
         self.assertEqual(menu.load(), game)
-        self.assertIn("Unreadable save", menu.choose.call_args.args[1][0])
+        self.assertIn("Unreadable save", menu.choose.call_args_list[0].args[1][0])
+
+    def test_delete_timestamped_save_requires_confirmation_and_refreshes_the_list(self):
+        game = state.new_game(defaults())
+        slot = state.save_game(game, slot=1, description="Before")
+        old = state.save_game(game)
+        menu = object.__new__(campaign.CampaignMenu)
+        # More saves, legacy file, Delete, No, Back.
+        menu.choose = Mock(side_effect=[(i, 1) for i in (1, 0, 1, 1, 2)])
+        self.assertIsNone(menu.load())
+        confirm = menu.choose.call_args_list[3]
+        self.assertEqual(confirm.args[:2], ("Delete save?", ["Yes", "No"]))
+        self.assertEqual(confirm.kwargs["first"], 1)
+        self.assertTrue(old.exists())
+        menu.choose = Mock(side_effect=[(i, 1) for i in (1, 0, 1, 0, 0, 0)])
+        self.assertEqual(menu.load(), game)
+        self.assertFalse(old.exists())
+        self.assertEqual(state.checkpoints(), [slot])
+
+    def test_in_game_load_restarts_the_session_with_the_selected_state(self):
+        first = state.new_game(defaults())
+        second = state.new_game(defaults())
+        second.advance(state.DAY_TICKS)
+        menu = object.__new__(campaign.CampaignMenu)
+        menu.choose = Mock(side_effect=[(1, 1), (3, 1)])
+        menu.load = Mock(return_value=first)
+        menu.sol = Mock(side_effect=[panel.LoadCampaign(second), campaign.CampaignExit])
+        menu.run()
+        self.assertEqual([call.args[0] for call in menu.sol.call_args_list], [first, second])
+        self.assertFalse(menu.playing)
+
+    def test_delete_does_not_remove_unrelated_json(self):
+        path = state.save_directory() / "notes.json"
+        atomic_write_json(path, {"test": 1})
+        with self.assertRaises(state.SaveError):
+            state.delete_game(path)
+        self.assertEqual(read_json(path), {"test": 1})
 
     def test_menu_stays_usable_without_content_or_saves(self):
         menu = object.__new__(campaign.CampaignMenu)
@@ -222,7 +258,7 @@ class CheckpointTests(unittest.TestCase):
             patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
             patch.object(pygame.event, "get", side_effect=[
                 [key(pygame.K_DOWN), key(pygame.K_RIGHT)], [click(2)], [key(pygame.K_ESCAPE)],
-                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)],
+                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)], [click(0)],
             ]),
         ):
             font.return_value.render.return_value = pygame.Surface((20, 10))

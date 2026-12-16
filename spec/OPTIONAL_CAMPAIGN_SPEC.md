@@ -293,7 +293,9 @@ source and the checkout's UQM code as the gameplay reference.
   numeric totals in Cargo and align the date frame with the ship grid.
   Reserve a separate row under the date with fixed areas for RU and
   Navigating. Show Navigating only while the ship is moving in active
-  flight. Give each lower-right menu a title.
+  flight. Give lower-right menus equal-sized, raised bevel titles at
+  least as prominent as the options. Stack actions directly underneath,
+  followed by readings and any unused space.
 - **Readability and interaction.** Retain UQM's palette and visual
   hierarchy. Brighten dark blue text and adjust any other hard-to-read
   colours, including selected and unselected states. Give clickable text
@@ -317,25 +319,33 @@ source and the checkout's UQM code as the gameplay reference.
   travel menus, including the chart and Cargo. Keep music playing.
   Apply the same rule to QuasiSpace when it becomes available.
   In local flight and HyperSpace, Down pauses on the current selection. While paused,
-  the arrows cycle through the navigation options, including Leave where
-  available and Brake. Action 1 (A1) confirms. Action 2 (A2) leaves
+  arrows move spatially in the zoomed-out destination grid. Skip empty
+  cells, retain the column across full-width rows and use the wheel to
+  cycle all options. Action 1 (A1) confirms. Action 2 (A2) leaves
   selection without changing the current course. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
-  Show destinations, Leave where applicable, Brake and Menu locally.
+  Show destinations, Leave where applicable, Brake and Back locally.
   Use distinct destination colours and equal cells, leaving unused
   cells black. Use more columns for numbered planets outside Sol.
-  In HyperSpace show the radar, course and fuel information, Stop and Menu.
-  The command menu contains Star Map, Devices, Cargo, Roster, Game and
-  Navigate, with Scan first in orbit. Navigate resumes flight. Omit the
+  In HyperSpace show Stop and Back above radar and course information.
+  Tint Brake and Stop burgundy. Back pauses flight and opens Commands.
+  Commands contains Star Map, Devices, Cargo, Roster, Navigate and
+  Game, with Scan first in orbit. Navigate resumes flight. Omit the
   redundant Back row at this level. Use one Cargo page, also available
-  with unassigned C in flight. Close pages to their caller. Back cancels
-  chart edits, including pending course removal. Confirm Fly course or
-  Resume explicitly. Preserve keyboard access to every control. Display
-  Star Map shortcuts on their buttons so they work from the map cursor.
+  with unassigned C in flight. Back on the Star Map cancels pending
+  edits and returns to paused Commands. Navigate applies the plotted
+  course or removal and enters active navigation immediately. Confirm
+  clear also allows removing an active course while staying paused.
+  Use the navigation grid instead of a separate local chart. Preserve
+  keyboard access to every control. Display Star Map shortcuts on their
+  buttons so they work from the map cursor.
   Keep Game and Settings in the lower-right corner. Game offers Save Game,
-  Settings, Exit Campaign and Back. Offer five reusable slots in the
+  Load Game, Settings, Exit Campaign and Back. Offer five reusable slots in the
   corner. Show the campaign date and editable description, require an
   explicit save or replacement and keep older timestamped saves loadable.
+  Both Load Game menus allow loading and deleting individual saves.
+  Confirm deletion and replacing an active session with No selected.
+  Leave the session intact if loading fails.
   Back restores the calling menu and selection. Exit Campaign uses the
   F10 confirmation.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
@@ -1347,3 +1357,30 @@ The current generator has at most nine. Checked both HD packs with
 dummy SDL drivers at 800×500 and 1536×960, including the travel display,
 chart, local map, selecting planet IX and writing and reading five
 named slots in temporary profiles. No packaging builds ran.
+
+### 2026-12-15. Direct navigation, menu layout and save management
+
+Navigate on the Star Map now uses the same label as Commands and
+starts flight immediately, including when leaving orbit. F8 selects it.
+Back cancels the preview and returns to paused Commands even when
+the chart was opened from radar. The separate local map repeated the
+destination grid, so browsing the grid now previews the whole system
+without changing the course or zoom. Arrow movement follows the grid
+and remembers the previous column across Leave, Brake and Back.
+
+Navigate precedes Game. Back replaces Menu during flight. Brake and
+Stop have burgundy backgrounds. The corner panels use a common raised
+title plate with controls directly beneath it and readings below.
+
+Load Game is available both outside and inside a campaign. Named and
+timestamped saves share Load, Delete and Back actions. Deletion and
+loading over a running session require confirmation. Loading validates
+the selected save before leaving any nested scene. No save migration
+is required.
+
+**Verification.** 273 focused source tests passed, including 117
+campaign tests. Checked both HD packs using dummy SDL drivers at
+800×500 and 1536×960. Exercised chart navigation, cancellation, course
+removal, grid movement, save editing, confirmed and cancelled deletion,
+and loading from the starbase, outfit and shipyard. Checks used temporary
+profiles. No packaging builds ran.
