@@ -291,7 +291,9 @@ source and the checkout's UQM code as the gameplay reference.
   of the crew label. Show one fill gauge per installed storage bay under
   the crew count. Use only the gauges for minerals on the HUD. Keep
   numeric totals in Cargo and align the date frame with the ship grid.
-  Reserve the lower right for the current view.
+  Reserve a separate row under the date with fixed areas for RU and
+  Navigating. Show Navigating only while the ship is moving in active
+  flight. Give each lower-right menu a title.
 - **Readability and interaction.** Retain UQM's palette and visual
   hierarchy. Brighten dark blue text and adjust any other hard-to-read
   colours, including selected and unselected states. Give clickable text
@@ -320,16 +322,22 @@ source and the checkout's UQM code as the gameplay reference.
   selection without changing the current course. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
   Show destinations, Leave where applicable, Brake and Menu locally.
+  Use distinct destination colours and equal cells, leaving unused
+  cells black. Use more columns for numbered planets outside Sol.
   In HyperSpace show the radar, course and fuel information, Stop and Menu.
   The command menu contains Star Map, Devices, Cargo, Roster, Game and
   Navigate, with Scan first in orbit. Navigate resumes flight. Omit the
   redundant Back row at this level. Use one Cargo page, also available
   with unassigned C in flight. Close pages to their caller. Back cancels
   chart edits, including pending course removal. Confirm Fly course or
-  Resume explicitly. Preserve keyboard access to every control.
+  Resume explicitly. Preserve keyboard access to every control. Display
+  Star Map shortcuts on their buttons so they work from the map cursor.
   Keep Game and Settings in the lower-right corner. Game offers Save Game,
-  Settings, Exit Campaign and Back. Save in place. Back restores the
-  calling menu and selection. Exit Campaign uses the F10 confirmation.
+  Settings, Exit Campaign and Back. Offer five reusable slots in the
+  corner. Show the campaign date and editable description, require an
+  explicit save or replacement and keep older timestamped saves loadable.
+  Back restores the calling menu and selection. Exit Campaign uses the
+  F10 confirmation.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
@@ -1308,3 +1316,34 @@ landing-site Game, Cargo dismissal and chart cancellation. Checked
 wrapped captions, responses and history with player, commander, Spathi
 and Ilwrath fonts. Physical display and audio remain for playtesting.
 No packaging builds ran.
+
+### 2026-12-15. Navigation status, chart actions and named saves
+
+The shared status panel now reserves separate space below the date for
+RU and Navigating. Only moving ships in active local or HyperSpace
+flight show Navigating. This replaces the Paused label during selection.
+The lower-right menus have titles. Teal destination cells use two
+columns for named bodies and three for numbered planets, with empty
+cells left black. Larger sets can add columns to keep the grid to five
+rows. System generation is unchanged.
+
+The Star Map shows shortcuts because Tab normally serves as A1 and
+arrows initially move the cursor. F6 searches, F7 clears the preview,
+L opens the local system view and F8 accepts the preview or resumes
+flight or orbit. Esc discards pending changes and returns to the caller.
+Assigned player controls take priority. Main keyboard zoom keys work
+alongside the keypad, Page Up, Page Down and mouse wheel.
+
+Save Game shows five reusable slots in the corner. Each entry has the
+in-game date and a name of up to 20 characters. Selecting a slot opens
+the editor. Save or Replace save commits the change atomically. Load
+Game lists occupied slots by number before earlier timestamped saves.
+The optional description lives outside the version 6 campaign data.
+
+**Verification.** 265 source tests passed, including 109 campaign
+tests. Checked destination bounds and keyboard order for all 502
+systems, plus layout alone for 12, 15 and 20 numbered destinations.
+The current generator has at most nine. Checked both HD packs with
+dummy SDL drivers at 800×500 and 1536×960, including the travel display,
+chart, local map, selecting planet IX and writing and reading five
+named slots in temporary profiles. No packaging builds ran.

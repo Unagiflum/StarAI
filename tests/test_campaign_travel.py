@@ -203,6 +203,37 @@ class ChartTests(unittest.TestCase):
         self.game.tick()
         self.assertEqual(self.s.fuel, 1000)
 
+    def test_button_shortcuts_work_from_the_map_cursor(self):
+        self.press(pygame.K_EQUALS)
+        self.assertEqual(self.chart.zoom, 2)
+        self.press(pygame.K_MINUS)
+        self.assertEqual(self.chart.zoom, 1)
+        self.press(pygame.K_l)
+        self.assertEqual(self.game.page, "Local map")
+        self.press(pygame.K_ESCAPE)
+        self.assertEqual(self.game.page, "Star Map")
+        self.s.travel.course = list(BY_NAME["Sirius"].point)
+        self.game.open_chart()
+        self.press(pygame.K_F7)
+        self.assertIsNone(self.game.chart.course)
+        self.press(pygame.K_ESCAPE)
+        self.assertEqual(self.game.menu, "Star Map")
+        self.assertIsNotNone(self.s.travel.course)
+        self.press(pygame.K_RETURN)
+        self.press(pygame.K_F7)
+        self.press(pygame.K_F8)
+        self.assertIsNone(self.s.travel.course)
+        self.assertIsNone(self.game.menu)
+        self.assertIsNone(self.game.page)
+
+    def test_chart_shortcuts_respect_assigned_movement_keys(self):
+        from src.UI import menu_keys
+        self.game.keys[pygame.K_l] = (1, menu_keys.RIGHT)
+        cursor = self.chart.cursor
+        self.press(pygame.K_l)
+        self.assertNotEqual(self.chart.cursor, cursor)
+        self.assertEqual(self.game.page, "Star Map")
+
     def test_drag_wheel_hover_click_and_clear(self):
         def mouse(kind, pos):
             self.game.handle(pygame.event.Event(kind, pos=pos, button=1))

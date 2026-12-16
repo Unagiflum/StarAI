@@ -330,6 +330,7 @@ class Transmission:
         while True:
             v = self.view
             v.begin(self.state)
+            v.menu_title("History")
             v.canvas.fill((0, 34, 8), FIELD)
             for row, pos in pages[page]:
                 v.canvas.blit(tinted(row, (122, 255, 160)), pos)

@@ -156,6 +156,36 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(menu.choose.call_args.args[0], "Campaign")
         self.assertEqual(path.read_bytes(), saved)
 
+    def test_named_slots_load_by_number_and_preserve_older_saves(self):
+        game = state.new_game(defaults())
+        legacy = state.save_game(game)
+        original = legacy.read_bytes()
+        for i in range(1, 6):
+            game.advance(state.DAY_TICKS)
+            state.save_game(game, slot=i, description=f"Day {i}")
+        game.advance(state.DAY_TICKS)
+        replacement = state.save_game(game, slot=3, description="Return / Sol")
+        self.assertEqual(replacement, state.slot_path(3))
+        self.assertEqual(len(state.checkpoints()), 6)
+        self.assertEqual(legacy.read_bytes(), original)
+        menu = object.__new__(campaign.CampaignMenu)
+        menu.choose = Mock(side_effect=[(2, 1), (5, 1), (0, 1)])
+        self.assertEqual(menu.load(), game)
+        labels = menu.choose.call_args.args[1]
+        self.assertIn("Return / Sol", labels[2])
+        self.assertIn("Feb 23 2155", labels[2])
+        self.assertIn("Day 4", labels[3])
+        self.assertEqual(menu.load(), state.load_game(legacy))
+
+    def test_damaged_slot_does_not_hide_the_other_slots(self):
+        game = state.new_game(defaults())
+        state.save_game(game, slot=1).write_text("broken")
+        state.save_game(game, slot=2, description="Second")
+        menu = object.__new__(campaign.CampaignMenu)
+        menu.choose = Mock(return_value=(1, 1))
+        self.assertEqual(menu.load(), game)
+        self.assertIn("Unreadable save", menu.choose.call_args.args[1][0])
+
     def test_menu_stays_usable_without_content_or_saves(self):
         menu = object.__new__(campaign.CampaignMenu)
         menu.choose = Mock(side_effect=[(0, 1), (1, 1), (3, 1)])
@@ -185,6 +215,7 @@ class CheckpointTests(unittest.TestCase):
         with (
             patch.object(campaign.ui, "load_background", return_value=None),
             patch.object(campaign.ui, "uqm_font") as font,
+            patch.object(campaign, "campaign_label"),
             patch.object(campaign.menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS),
             patch.object(campaign, "draw_training_cue"),
             patch.object(pygame.display, "flip"),

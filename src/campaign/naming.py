@@ -11,7 +11,7 @@ from .frame import CampaignFrame, GOLD, ICE, LILAC, WHITE, button_face, font_for
 from .state import NAME_LIMIT
 
 
-def edit_name(text, cursor, event):
+def edit_name(text, cursor, event, *, max_chars=None):
     """A missing cursor means the whole name is selected."""
     key = event.key
     if key == pygame.K_HOME:
@@ -34,7 +34,9 @@ def edit_name(text, cursor, event):
         if cursor is None:
             text, cursor = "", 0
         value = text[:cursor] + char + text[cursor:]
-        if len(value.encode()) <= NAME_LIMIT:
+        # Crew names have a byte limit. Save descriptions use a character count.
+        fits = len(value.encode()) <= NAME_LIMIT if max_chars is None else len(value) <= max_chars
+        if fits:
             return value, cursor + len(char)
     return text, cursor
 

@@ -6,9 +6,11 @@ from src import const
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
 from src.campaign.controls import CampaignExit, campaign_keys, request_exit
+from src.campaign.frame import label as campaign_label
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
-from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game
+from src.campaign.state import (OPTIONS, SAVE_SLOTS, SaveError, checkpoints, load_game, new_game,
+                                save_summary, slot_path)
 from src.UI import menu_keys, ui, ui_button
 from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue
@@ -29,10 +31,11 @@ class CampaignMenu:
 
     def choose(self, title, labels, details=(), *, first=0, steppers=(), scroll=False):
         width, height = self.screen.get_size()
+        margin = width // 8 if scroll else width // 4
         buttons = [
             ui_button.Button(
-                width // 4, int(height * (0.34 + i * 0.078)),
-                width // 2, int(height * 0.061), label, None,
+                margin, int(height * (0.34 + i * 0.078)),
+                width - 2 * margin, int(height * 0.061), "" if scroll else label, None,
                 ui.MAIN_BUTTON_COLOR, ui.MAIN_BUTTON_COLOR_HI,
             )
             for i, label in enumerate(labels)
@@ -46,15 +49,18 @@ class CampaignMenu:
             else:
                 self.screen.fill(ui.BG_COLOR)
             ui.draw_title(self.screen, title, y_pos=int(height * 0.18), font=self.title)
-            for button in buttons:
+            for button, text in zip(buttons, labels):
                 button.draw(self.screen, self.label)
+                if scroll:
+                    campaign_label(self.screen, text, button.rect.center, int(height * .042),
+                                   ui.WHITE, button.rect.w - 20)
                 pygame.draw.rect(self.screen, (116, 182, 255), button.rect, 2, border_radius=5)
             focus.draw(self.screen)
             for i, line in enumerate(details):
                 text = self.detail.render(line, True, ui.WHITE)
                 if text.get_width() > width * 0.94:
                     text = pygame.transform.smoothscale_by(text, width * 0.94 / text.get_width())
-                center = width // 2, int(height * (0.77 + i * 0.04))
+                center = width // 2, int(height * ((.93 if scroll else .77) + i * .04))
                 self.screen.blit(text, text.get_rect(center=center))
             draw_training_cue(self.screen)
             pygame.display.flip()
@@ -105,24 +111,30 @@ class CampaignMenu:
         paths = checkpoints()
         if not paths:
             raise SaveError("No saved campaigns yet.")
-        start = 0
+        numbers = {slot_path(i): i for i in SAVE_SLOTS}
+        slots = sorted((path for path in paths if path in numbers), key=numbers.get)
+        older = [path for path in paths if path not in numbers]
+        pages = [slots] if slots else []
+        pages.extend(older[i:i + 3] for i in range(0, len(older), 3))
+        page = 0
         while True:
-            visible = paths[start:start + 3]
-            labels = [
-                f"{len(paths) - start - i}    {path.stem.rsplit('-', 1)[0]}"
-                for i, path in enumerate(visible)
-            ]
-            if len(paths) > 3:
+            visible = pages[page]
+            labels = []
+            for path in visible:
+                day, name = save_summary(path)
+                identifier = str(numbers[path]) if path in numbers else path.stem.rsplit("-", 1)[0]
+                labels.append(f"{identifier}    {name}    {day}")
+            if len(pages) > 1:
                 labels.append("More saves")
             labels.append("Back")
             selected, direction = self.choose(
-                "Load Game", labels, (f"Saves {start + 1} to {start + len(visible)} of {len(paths)}",),
+                "Load Game", labels, (f"Page {page + 1} of {len(pages)}",),
                 scroll=True,
             )
             if selected == len(labels) - 1:
                 return None
             if selected == -1 or selected == len(visible):
-                start = ((start // 3 + direction) % ((len(paths) + 2) // 3)) * 3
+                page = (page + direction) % len(pages)
                 continue
             return load_game(visible[selected])
 

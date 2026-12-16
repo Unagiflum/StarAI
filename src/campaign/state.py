@@ -22,6 +22,8 @@ VERSION = 6
 CAPTAIN = "Zelnick"
 FLAGSHIP = "Vindicator"
 NAME_LIMIT = 15  # SIS_NAME_SIZE includes the terminating byte.
+SAVE_SLOTS = range(1, 6)
+DESCRIPTION_LIMIT = 20
 STAGES = ("", "fwiffo", "spathi", "ilwrath", "defend", "alliance", "ready", "docked", "lost")
 ESCORT_CAPACITY = {"Earthling": 18, "Spathi": 30}
 EVENTS = {"HYPERSPACE_ENCOUNTER_EVENT", "ARILOU_ENTRANCE_EVENT", "ARILOU_EXIT_EVENT",
@@ -135,10 +137,38 @@ def checkpoints():
         raise SaveError("Cannot read the campaign save folder.") from exc
 
 
-def save_game(state: Campaign) -> Path:
-    path = save_directory() / datetime.now().strftime("%Y-%m-%d %H-%M-%S-%f.json")
+def slot_path(number: int) -> Path:
+    if number not in SAVE_SLOTS:
+        raise SaveError("Invalid save slot.")
+    return save_directory() / f"slot-{number}.json"
+
+
+def save_date(day: str) -> str:
+    return date.fromisoformat(day).strftime("%b %d %Y")
+
+
+def save_summary(path: Path) -> tuple[str, str]:
+    """Read only the display fields. A bad file must not hide other saves."""
     try:
-        atomic_write_json(path, {"version": VERSION, "campaign": asdict(state)})
+        record = read_json(path)
+        day = save_date(record["campaign"]["day"])
+        description = record.get("description") or record["campaign"]["location"]
+        if not isinstance(description, str) or not description.isprintable():
+            raise ValueError
+        return day, description[:DESCRIPTION_LIMIT]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", "Unreadable save"
+
+
+def save_game(state: Campaign, *, slot=None, description="") -> Path:
+    record = {"version": VERSION, "campaign": asdict(state)}
+    if slot is None:
+        path = save_directory() / datetime.now().strftime("%Y-%m-%d %H-%M-%S-%f.json")
+    else:
+        path = slot_path(slot)
+        record["description"] = description.strip()[:DESCRIPTION_LIMIT] or state.location
+    try:
+        atomic_write_json(path, record)
     except OSError as exc:
         raise SaveError("Could not save the campaign. Check the data folder.") from exc
     return path

@@ -16,6 +16,7 @@ from src.campaign.content import ContentError
 from src.campaign.controls import CampaignExit
 from src.campaign.planet_art import Art, rotation_index
 from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point
+from src.campaign.stars import STARS
 from src.persistence import atomic_write_json, read_json
 
 
@@ -337,6 +338,10 @@ class FrameTests(Isolated):
                 view.command_button("menu", "Menu", frame.PANEL.y, True)
                 view.present()
             self.assertFalse(any(c.args[1].startswith("Minerals") for c in label.call_args_list))
+            self.assertTrue(any(c.args[1] == "0 RU" and c.args[2] == frame.FUNDS.center
+                                for c in label.call_args_list))
+            self.assertGreater(frame.MOTION.top, frame.DATE.bottom)
+            self.assertFalse(frame.MOTION.colliderect(frame.FUNDS))
             for x in (0, 2, frame.STATUS.width - 2):
                 border = view.status.get_at((x, frame.DATE.centery))
                 self.assertNotEqual(border, pygame.Color("black"))
@@ -363,6 +368,7 @@ class FlightMenuTests(Isolated):
         self.enterContext(patch.object(pygame.mouse, "get_pos", return_value=(0, 0)))
         self.enterContext(patch.object(pygame.display, "flip"))
         self.enterContext(patch.object(panel, "draw_training_cue"))
+        self.enterContext(patch.object(panel, "font_for")).return_value.size.return_value = (48, 20)
         self.enterContext(patch("src.campaign.adventure.draw_training_cue"))
         screen = pygame.Surface((1344, 1008))
         with patch.object(SolView, "__init__", return_value=None):
@@ -412,6 +418,85 @@ class FlightMenuTests(Isolated):
             self.assertEqual((g.menu, g.page), (None, None))
             self.assertEqual((g.frame, self.game.ticks), (0, 0))
 
+    def test_navigation_indicator_follows_motion_and_disappears_in_selection(self):
+        g = self.session
+        def visible():
+            g.view.text.reset_mock()
+            g.view.draw(g)
+            labels = [c.args[0] for c in g.view.text.call_args_list]
+            self.assertNotIn("Paused", labels)
+            self.assertIn("Navigation", labels)
+            return "Navigating" in labels
+        for location, ship in (("Sol", self.game.flight), (hyperspace.SPACE, self.game.travel)):
+            self.game.location = location
+            self.assertFalse(visible())
+            ship.vx = 1
+            self.assertTrue(visible())
+            self.press(pygame.K_DOWN)
+            self.assertFalse(visible())
+            self.press(pygame.K_ESCAPE)
+            self.assertTrue(visible())
+
+    def test_destination_grid_and_keyboard_order_in_every_system(self):
+        g = self.session
+        view = g.view
+        view.draw(g)
+        pluto = view.buttons["Pluto"]
+        self.assertEqual(pluto.width, frame.PANEL.w // 2)
+        self.assertEqual(view.canvas.get_at(pluto.move(pluto.w, 0).center), pygame.Color("black"))
+        self.assertNotEqual(view.canvas.get_at(pluto.center), view.canvas.get_at(view.buttons["brake"].center))
+        for star in STARS:
+            self.game.location = self.game.flight.system = star.name
+            names = self.game.flight.destinations
+            self.game.flight.selected = names[0]
+            view.buttons.clear()
+            view.destinations(self.game.flight, None, 904)
+            self.assertEqual(tuple(view.buttons), names)
+            for name, rect in view.buttons.items():
+                self.assertEqual(rect.width, frame.PANEL.w // (2 if star.name == "Sol" else 3))
+                self.assertTrue(frame.PANEL.top + 34 <= rect.top < rect.bottom <= 904)
+                self.assertEqual(rect.collidedictall(view.buttons, True), [(name, rect)])
+            g.focus_navigation()
+            for name in (*names, "brake", "menu"):
+                self.assertEqual(g.flight_focus, name)
+                g.focus_navigation(1)
+            g.flight_focus = None
+
+    def test_larger_numbered_grids_leave_room_for_the_heading_and_controls(self):
+        view = self.session.view
+        view.begin(self.game)
+        names = "I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX".split()
+        for count in (12, 15, 20):
+            view.buttons.clear()
+            view.destinations(Mock(system="Sirius", destinations=names[:count]), "I", 904)
+            self.assertEqual(len(view.buttons), count)
+            for key, rect in view.buttons.items():
+                self.assertTrue(frame.PANEL.contains(rect))
+                self.assertTrue(frame.PANEL.top + 34 <= rect.top < rect.bottom <= 904)
+                self.assertEqual(rect.collidedictall(view.buttons, True), [(key, rect)])
+
+    def test_edit_slot_description_and_cancel_replacement(self):
+        g = self.session
+        def key(code, char=""):
+            return pygame.event.Event(pygame.KEYDOWN, key=code, unicode=char)
+        def click(y):
+            return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(frame.PANEL.centerx, y))
+        with patch.object(pygame.event, "get", side_effect=[
+            [click(793)],
+            [key(ord(char), char) for char in "At Sol"],
+            [click(925)],
+        ]):
+            self.assertEqual(panel.save_menu(g, g.view.canvas.copy()), "Campaign saved.")
+        path = state.slot_path(3)
+        self.assertEqual(state.save_summary(path), ("Feb 17 2155", "At Sol"))
+        before = path.read_bytes()
+        self.game.advance(state.DAY_TICKS)
+        with patch.object(pygame.event, "get", side_effect=[
+            [click(793)], [key(pygame.K_x, "x"), key(pygame.K_ESCAPE)], [key(pygame.K_ESCAPE)],
+        ]):
+            self.assertEqual(panel.save_menu(g, g.view.canvas.copy()), "")
+        self.assertEqual(path.read_bytes(), before)
+
     def test_corner_save_settings_and_back_keep_the_flight_scene(self):
         def keys(*codes):
             return [pygame.event.Event(pygame.KEYDOWN, key=code) for code in codes]
@@ -425,6 +510,8 @@ class FlightMenuTests(Isolated):
                 keys(pygame.K_DOWN, pygame.K_RETURN),        # Settings
                 keys(pygame.K_RIGHT, pygame.K_ESCAPE),       # change pilot and return
                 keys(pygame.K_UP, pygame.K_RETURN),          # Save Game
+                keys(pygame.K_RETURN),                       # first empty slot
+                keys(pygame.K_RETURN, pygame.K_RETURN),      # accept name and save
                 keys(pygame.K_UP, pygame.K_RETURN),          # wrap to Back
                 CampaignExit,
             ]),

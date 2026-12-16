@@ -25,8 +25,10 @@ LILAC = (231, 152, 255)
 GREY = (80, 80, 84)
 STATUS = pygame.Rect(1082, 8, 252, 592)
 PANEL = pygame.Rect(1082, 610, 252, 382)
-SHIP_GRID = pygame.Rect(4, 4, STATUS.w - 8, 540)
-DATE = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 36)
+SHIP_GRID = pygame.Rect(4, 4, STATUS.w - 8, 508)
+DATE = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 32)
+FUNDS = pygame.Rect(SHIP_GRID.x, DATE.bottom + 8, 105, 28)
+MOTION = pygame.Rect(FUNDS.right, FUNDS.y, SHIP_GRID.right - FUNDS.right, FUNDS.h)
 MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion bolt gun": 12}
 
 
@@ -70,8 +72,10 @@ def label(surface, text, center, size, color, limit):
     surface.blit(image, image.get_rect(center=center))
 
 
-def button_face(surface, rect, selected, hover):
+def button_face(surface, rect, selected, hover, *, destination=False):
     fill = (65, 76, 220) if selected else (25, 55, 185) if hover else BLUE
+    if destination:
+        fill = (13, 112, 108) if selected else (9, 89, 96) if hover else (3, 57, 69)
     surface.fill(fill, rect)
     pygame.draw.rect(surface, GOLD if selected else WHITE if hover else (100, 145, 226),
                      rect, 3 if selected else 2)
@@ -102,12 +106,22 @@ class CampaignFrame:
     def stamp(self, key, i, center, size):
         self.fit_stamp(self.canvas, key, i, center, size)
 
-    def button(self, key, text, y, selected=False, rect=None):
+    def button(self, key, text, y, selected=False, rect=None, *, destination=False):
         if rect is None:
             rect = pygame.Rect(1046, y, 268, 43)
         self.buttons[key] = rect
-        button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse))
-        self.text(text, rect.center, 39, WHITE if selected else CYAN, rect.w - 14)
+        button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse), destination=destination)
+        color = WHITE if selected else CYAN
+        if "\n" in text:
+            name, detail = text.split("\n", 1)
+            self.text(name, (rect.centerx, rect.centery - 13), 32, color, rect.w - 14)
+            self.text(detail, (rect.centerx, rect.centery + 13), 28, MINT, rect.w - 14)
+        else:
+            self.text(text, rect.center, min(39, rect.h), color, rect.w - 14)
+
+    def menu_title(self, text):
+        self.canvas.fill(INK, (PANEL.x, PANEL.y, PANEL.w, 34))
+        self.text(text, (PANEL.centerx, PANEL.y + 17), 36, GOLD, PANEL.w - 10)
 
     def command_button(self, key, text, y, selected=False, height=44):
         self.button(key, text, y, selected, pygame.Rect(PANEL.x, y, PANEL.w, height))
@@ -132,7 +146,7 @@ class CampaignFrame:
 
     def flagship_status(self, state, center, width=STATUS.w):
         equipment = state.equipment
-        key = (state.captain_name, state.flagship_name, state.day, state.crew, state.fuel,
+        key = (state.captain_name, state.flagship_name, state.day, state.crew, state.fuel, state.resource_units,
                state.landers, sum(state.cargo), tuple(equipment.modules), tuple(equipment.drives),
                tuple(equipment.jets), tuple(ship["ship"] for ship in state.escorts), width)
         if self.status_key != key:
@@ -165,7 +179,10 @@ class CampaignFrame:
         panel = pygame.Surface(STATUS.size)
         inset(panel, SHIP_GRID, "black")
         inset(panel, DATE, (0, 51, 13))
-        grid = pygame.transform.smoothscale(hull, (STATUS.w, 518))
+        inset(panel, FUNDS.union(MOTION), INK)
+        panel.fill((36, 32, 70), FUNDS)
+        label(panel, f"{state.resource_units} RU", FUNDS.center, 30, GOLD, FUNDS.w - 8)
+        grid = pygame.transform.smoothscale(hull, (STATUS.w, 486))
         panel.blit(grid, SHIP_GRID, SHIP_GRID)
         for i, escort in enumerate(state.escorts):
             row = ESCORT_ROWS[i // 2]
@@ -173,19 +190,19 @@ class CampaignFrame:
             # The BETA silhouettes otherwise disappear into the blue grid.
             icon.fill((76, 84, 100), special_flags=pygame.BLEND_RGB_ADD)
             icon = pygame.transform.smoothscale_by(icon, 42 / max(icon.size))
-            panel.blit(icon, icon.get_rect(center=(216 if i % 2 else 36, 187 + row * 54)))
+            panel.blit(icon, icon.get_rect(center=(216 if i % 2 else 36, 177 + row * 50)))
         panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))
         storage_bays(panel, state.equipment.storage, sum(state.cargo))
         count = min(10, state.landers)
         for i in range(count):
-            self.fit_stamp(panel, key, 1, (126 + (2 * i - count + 1) * 10, 121), 18)
+            self.fit_stamp(panel, key, 1, (126 + (2 * i - count + 1) * 10, 116), 18)
         day = date.fromisoformat(state.day)
         for text, y, color, size in (
                 ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
                 (state.flagship_name, 94, (255, 160, 55), 44),
-                (f"FUEL  {state.fuel / 100:g}", 156, (255, 97, 80), 38),
-                ("CREW", 480, (91, 244, 110), 34), (str(state.crew), 505, (91, 244, 110), 37),
-                (day.strftime("%b %d %Y").upper(), DATE.centery, (113, 255, 126), 39)):
+                (f"FUEL  {state.fuel / 100:g}", 146, (255, 97, 80), 38),
+                ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35),
+                (day.strftime("%b %d %Y").upper(), DATE.centery, (113, 255, 126), 36)):
             label(panel, text, (126, y), size, color, 232 if y != 156 else 136)
         return panel
 

@@ -12,6 +12,13 @@ CHART = FIELD.inflate(0, -116)
 CENTER = (LIMIT // 2, LIMIT // 2)
 STEPS = {menu_keys.LEFT: (-1, 0), menu_keys.RIGHT: (1, 0),
          menu_keys.UP: (0, -1), menu_keys.DOWN: (0, 1)}
+SHORTCUTS = {"search": (pygame.K_F6, "F6"), "clear": (pygame.K_F7, "F7"),
+             "local": (pygame.K_l, "L"), "fly": (pygame.K_F8, "F8"),
+             "back": (pygame.K_ESCAPE, "Esc")}
+CHART_KEYS = {code: action for action, (code, _) in SHORTCUTS.items()}
+CHART_KEYS[pygame.K_SLASH] = "search"
+CHART_KEYS.update(dict.fromkeys((pygame.K_PAGEUP, pygame.K_KP_PLUS, pygame.K_PLUS, pygame.K_EQUALS), "zoom in"))
+CHART_KEYS.update(dict.fromkeys((pygame.K_PAGEDOWN, pygame.K_KP_MINUS, pygame.K_MINUS), "zoom out"))
 
 
 def bound(value):

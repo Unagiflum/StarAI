@@ -6,15 +6,15 @@ from random import Random
 import pygame
 
 from src.resources import directional_sprite
-from .hyperspace import SPACE, coordinates, distance, estimate, label, logical
+from .hyperspace import coordinates, distance, estimate, label, logical
 from .planet_art import rotation_index
-from .starmap import CHART, FIELD
+from .starmap import CHART, FIELD, SHORTCUTS
 from .frame import BLUE, GOLD, ICE, MINT, PANEL, font_for
 from .stars import BY_POINT, COLORS, STARS
 
 
 WARN = (255, 128, 104)
-RADAR = pygame.Rect(1082, 645, 252, 222)
+RADAR = pygame.Rect(1082, 675, 252, 192)
 
 
 class GalaxyView:
@@ -112,20 +112,21 @@ class GalaxyView:
         if chart.search is not None:
             v.text(f"Find star    {chart.search}_      {len(chart.matches)} matches", (532, 68), 36, GOLD)
         else:
-            v.text(f"Star Map    {chart.zoom}x       Ship    {coordinates(chart.ship)}", (532, 68), 32, ICE)
+            v.text(f"{chart.zoom}x       Ship    {coordinates(chart.ship)}", (532, 68), 32, ICE)
         course = (f"Autopilot    {label(chart.course)}    {estimate(chart.ship, chart.course):.1f} fuel"
                   if chart.course else "Autopilot off")
         v.text(course, (532, 964), 36, GOLD)
         x = PANEL.centerx
-        canvas.fill(BLUE, (PANEL.x, 616, PANEL.w, 169))
-        v.text(star.name if star else "Deep space", (x, 636), 36, GOLD, 243)
-        v.text(coordinates(chart.target), (x, 669), 35)
+        v.menu_title("Star Map")
+        canvas.fill(BLUE, (PANEL.x, 644, PANEL.w, 135))
+        v.text(star.name if star else "Deep space", (x, 658), 32, GOLD, 243)
+        v.text(coordinates(chart.target), (x, 685), 32)
         if star:
             kind = ("dwarf", "giant", "supergiant")[star.size]
-            v.text(f"{COLORS[star.color].title()} {kind}", (x, 701), 33, ICE, 242)
+            v.text(f"{COLORS[star.color].title()} {kind}", (x, 712), 31, ICE, 242)
         cost = estimate(chart.ship, chart.target)
         enough = distance(chart.ship, chart.target) <= state.fuel
-        v.text(f"Fuel required   {cost:.1f}", (x, 733), 35, MINT if enough else WARN, 242)
+        v.text(f"Fuel required   {cost:.1f}", (x, 739), 31, MINT if enough else WARN, 242)
         if not enough:
             v.text("Outside fuel range", (x, 765), 33, WARN, 242)
         elif distance(chart.ship, chart.target) * 2 > state.fuel:
@@ -134,14 +135,15 @@ class GalaxyView:
             v.command_button("search", "Done", 832, True, 40)
             return
         for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
-            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, 792, 126, 40))
-        v.command_button("search", "Find star", 832, chart.action == "search", 40)
-        v.command_button("clear", "Clear course", 872, chart.action == "clear", 40)
-        if state.location != SPACE:
-            v.command_button("local", "Local map", 912, chart.action == "local", 40)
-        v.button("fly", "Fly course" if chart.course else "Resume", 0, chart.action == "fly",
-                 pygame.Rect(PANEL.x, 952, 162, 40))
-        v.button("back", "Back", 0, chart.action == "back", pygame.Rect(PANEL.x + 162, 952, 90, 40))
+            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, 782, 126, 35))
+        names = {"search": "Find star", "clear": "Clear course", "local": "Local map",
+                 "fly": "Fly course" if chart.course else "Resume", "back": "Back"}
+        for i, action in enumerate(chart.actions[3:]):
+            key, shortcut = SHORTCUTS[action]
+            text = names[action]
+            if key not in game.keys or key == pygame.K_ESCAPE:
+                text += f"  [{shortcut}]"
+            v.command_button(action, text, 817 + i * 35, chart.action == action, 35)
 
     def prepare_space(self):
         art = self.view.art
@@ -221,11 +223,8 @@ class GalaxyView:
         pygame.draw.aacircle(canvas, MINT, RADAR.center, 5, 2)
         canvas.set_clip(None)
         pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
-        if game.flight_focus:
-            v.text("Paused", (PANEL.centerx, 625), 35, GOLD)
-        elif travel.course:
-            v.text(label(travel.course), (PANEL.centerx, 625), 32, GOLD, PANEL.w)
         if travel.course:
+            v.text(label(travel.course), (PANEL.centerx, 659), 32, GOLD, PANEL.w)
             cost = estimate(travel.point, travel.course)
             v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, 885), 29, MINT, PANEL.w)
         v.command_button("brake", "Stop", 904, game.flight_focus == "brake")

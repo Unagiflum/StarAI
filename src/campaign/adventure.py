@@ -15,7 +15,7 @@ from .media import campaign_music
 from .panel import choose, game_menu
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
 from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
-from .starmap import Chart, STEPS
+from .starmap import CHART_KEYS, Chart, STEPS
 from .stars import BY_NAME
 
 
@@ -192,35 +192,36 @@ class Adventure:
             return
         if select and chart.action:
             action = chart.action
+        elif key is not None and command is None:
+            action = CHART_KEYS.get(key)
         if back or action in ("back", "fly"):
             self.held.clear()
             self.page = self.chart = None
             if back or action == "back":
                 return
+            self.menu = None
             if chart.course:
                 if state.flight.orbit:
                     self.orbit_action("Leave orbit")
                 state.flight.target = None
                 state.flight.braking = False
                 state.travel.course = list(chart.course)
-                self.menu = None
             else:
                 state.travel.course = None
-                if not state.flight.orbit:
-                    self.menu = None
-        elif key in (pygame.K_SLASH, pygame.K_F6) or action == "search":
+        elif action == "search":
             self.held.clear()
             chart.search = ""
             chart.matches = []
-        elif key in (pygame.K_PAGEUP, pygame.K_KP_PLUS) or wheel > 0 or action == "zoom in":
+        elif wheel > 0 or action == "zoom in":
             chart.magnify(1)
-        elif key in (pygame.K_PAGEDOWN, pygame.K_KP_MINUS) or wheel < 0 or action == "zoom out":
+        elif wheel < 0 or action == "zoom out":
             chart.magnify(-1)
         elif action == "clear":
+            self.held.clear()
             chart.course = None
             chart.focus(chart.ship)
             chart.action = "fly"
-        elif (key == pygame.K_l or action == "local") and state.location != hyperspace.SPACE:
+        elif action == "local" and state.location != hyperspace.SPACE:
             self.held.clear()
             self.page = "Local map"
             self.destination = state.flight.selected

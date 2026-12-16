@@ -12,7 +12,8 @@ from . import hyperspace, lander
 from .galaxy_view import GalaxyView
 from .navigation import FPS, position, radius_of
 from .planet_art import rotation_index
-from .frame import BLUE, GOLD, GREY, ICE, INK, LILAC, MINT, PANEL, WHITE, CampaignFrame, font_for, inset
+from .frame import (BLUE, GOLD, GREY, ICE, INK, LILAC, MINT, MOTION, PANEL, STATUS, WHITE,
+                    CampaignFrame, font_for, inset)
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
 from .state import ESCORT_CAPACITY
 from .starmap import FIELD
@@ -105,6 +106,7 @@ class SolView(CampaignFrame):
             self.report(game.report, f.orbit)
             message = ""
         elif s.stage:
+            self.menu_title("Encounter")
             self.text(game.stage_title(), FIELD.center, 46, GOLD)
             self.command_button("continue", "Continue", 844, True)
             self.command_button("game", "Game", 888)
@@ -118,6 +120,10 @@ class SolView(CampaignFrame):
             self.survey(game)
             message_y = 626
         else:
+            self.menu_title("Navigation")
+            ship = s.travel if s.location == hyperspace.SPACE else f
+            if game.flight_focus is None and (ship.vx or ship.vy):
+                self.text("Navigating", MOTION.move(STATUS.topleft).center, 30, MINT, MOTION.w - 6)
             if s.location == hyperspace.SPACE:
                 self.galaxy.space(game)
             else:
@@ -151,25 +157,28 @@ class SolView(CampaignFrame):
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
-    def destinations(self, actions, selected, bottom=948):
-        top = bottom - ((len(actions) + 1) // 2) * 42
+    def destinations(self, flight, selected, bottom=948):
+        actions = flight.destinations
+        numbered = flight.system != "Sol" and flight.system in BY_NAME
+        # Keep five rows or fewer so the grid clears both map headers.
+        columns = max(3 if numbered else 2, (len(actions) + 4) // 5)
+        width = PANEL.w // columns
+        rows = (len(actions) + columns - 1) // columns
+        top = bottom - rows * 42
+        self.canvas.fill("black", (PANEL.x, top, PANEL.w, rows * 42))
         for i, name in enumerate(actions):
-            rect = pygame.Rect(PANEL.x + i % 2 * 126, top + i // 2 * 42, 126, 42)
-            if i == len(actions) - 1 and i % 2 == 0:
-                rect.width = PANEL.w
-            self.button(name, name, 0, name == selected, rect)
+            rect = pygame.Rect(PANEL.x + i % columns * width, top + i // columns * 42, width, 42)
+            self.button(name, name, 0, name == selected, rect, destination=True)
 
     def flight(self, game):
         f = game.state.flight
         selected = game.flight_focus or ("brake" if f.braking else f.target or f.selected)
         self.draw_system(game, f, selected)
-        title = "Paused" if game.flight_focus else f"{game.state.resource_units} RU"
-        self.text(title, (PANEL.centerx, 646), 35, GOLD)
         if "leave" in game.navigation_options:
-            self.destinations(f.destinations, selected, 860)
+            self.destinations(f, selected, 860)
             self.command_button("leave", "Leave", 860, selected == "leave")
         else:
-            self.destinations(f.destinations, selected, 904)
+            self.destinations(f, selected, 904)
         self.command_button("brake", "Brake", 904, selected == "brake")
 
     def commands(self, game):
@@ -179,11 +188,12 @@ class SolView(CampaignFrame):
             self.galaxy.map(game)
             return
         if game.page == "Local map":
+            self.menu_title("Local Map")
             target = None if game.destination == "back" else game.destination
             self.draw_system(game, replace(f, zoom=1, target=target), target)
-            self.destinations(f.destinations, game.destination)
+            self.destinations(f, game.destination)
             self.command_button("back", "Back", 948, game.destination == "back")
-            self.text("Fuel   0.00", (PANEL.centerx, 646), 35, MINT)
+            self.text("Fuel   0.00", (PANEL.centerx, 684), 35, MINT)
             return
         if game.page:
             self.command_button("back", "Back", 948, True)
@@ -219,6 +229,7 @@ class SolView(CampaignFrame):
         else:
             self.draw_system(game, f, f.target or f.selected)
         self.buttons.clear()
+        self.menu_title("Commands")
         for i, action in enumerate(game.commands):
             y = PANEL.bottom - (len(game.commands) - i) * 44
             self.command_button(action, action, y, game.menu == action)
@@ -392,6 +403,7 @@ class SolView(CampaignFrame):
 
     def survey(self, game):
         name = game.state.flight.orbit
+        self.menu_title("Landing Site" if game.choosing else "Scan")
         self.readings(game)
         self.map(game)
         if name != SHIELDED and name not in GIANTS:
@@ -406,11 +418,11 @@ class SolView(CampaignFrame):
             self.command_button("menu", "Menu", 894)
             self.command_button("Leave orbit", "Leave orbit", 938, True)
         else:
-            inset(self.canvas, pygame.Rect(PANEL.x, 616, PANEL.w, 132), BLUE)
+            inset(self.canvas, pygame.Rect(PANEL.x, 650, PANEL.w, 100), BLUE)
             for i, worth in enumerate(WORTH):
-                x, y = PANEL.x + 29 + 124 * (i // 4), 633 + 32 * (i % 4)
-                self.stamp("graphics.miscdata", 11 + 5 * i, (x, y), 28)
-                self.text(f"x{worth}", (x + 57, y), 38, MINT)
+                x, y = PANEL.x + 29 + 124 * (i // 4), 663 + 25 * (i % 4)
+                self.stamp("graphics.miscdata", 11 + 5 * i, (x, y), 22)
+                self.text(f"x{worth}", (x + 57, y), 32, MINT)
             actions = game.actions()
             # Rotate the list without breaking keyboard wraparound.
             for i, key in enumerate(actions[2:] + actions[:2]):
@@ -444,9 +456,9 @@ class SolView(CampaignFrame):
         for i in range(load):
             radar.blit(self.art.image(key, 43 + i % 2), (1, 147 - i * 3) if large else (2, 99 - i * 2))
         panel = pygame.transform.smoothscale_by(radar, 177 / radar.width)
-        self.canvas.blit(panel, panel.get_rect(center=(PANEL.centerx, 721)))
+        self.canvas.blit(panel, panel.get_rect(center=(PANEL.centerx, 733)))
         if not trip:
-            self.text(f"Crew   {crew}     Hold   {capacity}", (PANEL.centerx, 826), 29, MINT, 252)
+            self.text(f"Crew   {crew}     Hold   {capacity}", (PANEL.centerx, 838), 29, MINT, 252)
             self.text(f"Site   {int(game.site[0])}, {int(game.site[1])}", (PANEL.centerx, 864), 31, ICE)
             return
         self.text(f"Crew   {crew}     Hold   {load} / {capacity}", (PANEL.centerx, 838), 33, MINT, 250)
@@ -456,6 +468,7 @@ class SolView(CampaignFrame):
             self.command_button("takeoff", "Return to orbit", 924, True)
 
     def surface(self, game):
+        self.menu_title("Lander")
         trip = game.sortie
         if not self.terrain or self.terrain[0] != trip.name:
             self.terrain = trip.name, pygame.transform.smoothscale(
@@ -495,6 +508,7 @@ class SolView(CampaignFrame):
         self.lander_panel(game)
 
     def report(self, report, orbit):
+        self.menu_title("Report")
         self.canvas.fill((7, 27, 33), FIELD.inflate(-32, -32))
         lines = [row for line in report.splitlines() for row in (wrap(line.strip(), 74) or [""])]
         spacing = min(42, 858 // len(lines))
