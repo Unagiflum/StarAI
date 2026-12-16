@@ -96,6 +96,22 @@ The smoke test checks the requested flavor. The plain build must exclude
 Torch and NumPy. Each AI build must load the expected CPU or CUDA Torch
 wheel and every bundled Default pilot.
 
+### Campaign assets
+
+In PowerShell, `./buildcpu` and `./buildgpu` automatically pick up the
+[local UQM HD BETA installation](spec/OPTIONAL_CAMPAIGN_SPEC.md#local-hd-installation)
+at `work/hd_assets/uqm-hd/Content/`. Both builds keep the same relative
+paths under `_internal`. With the supplied installation, each includes
+about 664 MiB of campaign data, including both HD scales, speech, music
+and the later story sequences. Players need no separate HD installation.
+The plain build stays lightweight.
+
+The installation is Git-ignored. If `content/uqm.rmp` is missing, the AI
+build warns and continues without campaign assets. Check the build output
+for missing packs as well. After restoring files, rerun the normal build
+to include them. See the [campaign credits and notices](NOTICE.md#campaign-content)
+before sharing a build.
+
 ### Retry a failed ZIP step
 
 If the executable passed its smoke test and only the ZIP step failed,

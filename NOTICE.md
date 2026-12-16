@@ -32,6 +32,23 @@ Attribution-NonCommercial-ShareAlike 2.5 licence. See
 <https://creativecommons.org/licenses/by-nc-sa/2.5/>. Some are renamed or
 adapted, and those changes are shared under the same licence.
 
+## Campaign content
+
+CPU and GPU builds with campaign assets include resources from The
+Ur-Quan Masters 0.7.0 + HD Mod BETA (September 22, 2013). The supplied
+`COPYING` and `license.txt` credit Toys for Bob, Inc. (1992, 1993, 2002)
+and the respective creators and identify CC BY-NC-SA 2.5 as the content
+licence. Both notices and `AUTHORS` accompany the resources under
+`_internal/work/hd_assets/uqm-hd/Content/`.
+
+The base map `content/uqm.rmp` uses `base.uqm` and loose overrides.
+The version 2 `3domusic` and `3dovoice` packs credit Toys for Bob.
+The `hires4x` and `hires2x` maps select HD art and bitmap fonts. The HD
+credits name Damon Czanik and Mike Ling for art, Mark McGill-Smith and
+Jouni Airaksinen for new music, and Lance Meibos and Andy Krieg for new
+voices. See `content/base/cutscene/credits/credits.txt` for the full
+credits. The supplied HD packs have no separate licence statements.
+
 ## Fonts
 
 The DejaVu Sans Mono fonts in `src/Fonts` are under the Bitstream Vera and

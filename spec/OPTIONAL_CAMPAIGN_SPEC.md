@@ -432,8 +432,11 @@ reference and use the HD installation for presentation.
 
 The install root is `work/hd_assets/uqm-hd/Content/` relative to the checkout.
 The nested `content/` is the resource root. Keep the installation read-only
-and Git-ignored. These paths describe this development machine. Distribution
-and player installation remain open.
+and Git-ignored. The [CPU and GPU builds](../PACKAGING.md#campaign-assets)
+include the available campaign resources at the same paths under
+`_internal` so players can use Campaign without the development checkout.
+Keep the plain build lightweight and allow AI builds without local HD
+content to continue with a warning.
 
 | Location relative to the install root | What to inspect |
 | --- | --- |
@@ -509,7 +512,7 @@ verification.
 
 ## Open choices
 
-- HD content distribution, player installation and compatibility with external UQM saves.
+- Redistribution review for third-party HD content and compatibility with external UQM saves.
 - Individual escort overrides, mid-battle takeover and accelerated AI combat.
 - Optional mouse steering within the normal turn and thrust limits.
 - Flagship teaching strategy, automated retreat and a dedicated finale pilot.
@@ -1402,3 +1405,25 @@ and clicks anywhere on a playing slide still skip the introduction.
 matched each slide and its captions, and the session was polled for
 every frame. Tested keyboard pause, cancelled exit and click-to-skip
 in the areas occupied by the controls during gameplay.
+
+### 2026-12-16. Campaign resources in the CPU and GPU builds
+
+Both AI specs use `build_campaign_assets.py` to include the complete
+base, voice, music and 2× and 4× packs for current and future scenes.
+They retain new and changed loose files, the index, version and
+[upstream notices](../NOTICE.md#campaign-content). The unused 3DO video
+map, UQM executables and unrelated development files stay out.
+
+**Verification.** All 151 focused source tests passed in each build
+environment. Restricting the source loader to the selected files from
+the supplied installation gave 153 intro cues at each HD scale. Checked
+voiced dialogue, HyperSpace music, flagship assets and all three ending
+scripts. The selection includes six loose base files. Live training
+continued throughout. No application builds or packaged tests ran.
+
+The map, animation and sound lists referenced 9,512 paths at 4× and
+9,352 at 2×. Both checks retained all available files. The supplied
+installation lacks `base/planets/ipganymedemask.ani` and
+`base/ui/nebula.ani` at both scales. The current campaign uses neither
+mapping. The separate `graphics.ganymedemask` and `graphics.nebulae`
+resources are present.

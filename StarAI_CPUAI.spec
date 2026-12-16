@@ -2,6 +2,8 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
+from build_campaign_assets import campaign_datas
+
 
 project_root = Path(SPECPATH)
 # .ttf and .txt carry the bundled monospaced font and its licence.
@@ -17,6 +19,7 @@ datas += [
     (str(project_root / "NOTICE.md"), "."),
     (str(project_root / "LICENSES"), "LICENSES"),
 ]
+datas += campaign_datas(project_root)
 # The Default pilots (spec D12) and their manifest, which build.ps1 chooses
 # into pilots/release (src.training.release_pilots) before packaging.
 datas += [

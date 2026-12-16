@@ -168,6 +168,14 @@ class CpuAIBuildConfigurationTests(unittest.TestCase):
                 self.assertIn('project_root / "pilots" / "release"', spec)
                 self.assertIn('"pilots/release"', spec)
 
+    def test_ai_specs_include_the_shared_campaign_assets(self):
+        for name in ("StarAI_CPUAI.spec", "StarAI_Train.spec"):
+            with self.subTest(spec=name):
+                spec = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("from build_campaign_assets import campaign_datas", spec)
+                self.assertIn("datas += campaign_datas(project_root)", spec)
+        self.assertNotIn("campaign_datas", (PROJECT_ROOT / "StarAI.spec").read_text(encoding="utf-8"))
+
     def test_every_spec_packages_the_licences(self):
         for name in ("StarAI.spec", "StarAI_CPUAI.spec", "StarAI_Train.spec"):
             with self.subTest(spec=name):
