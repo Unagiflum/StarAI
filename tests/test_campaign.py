@@ -11,6 +11,7 @@ import pygame
 
 from src import const, main
 from src.Menus import campaign
+from src.UI import battle_buttons
 from src.campaign import commander, intro, naming, panel, state
 from src.campaign.content import ContentError
 from src.persistence import read_json, atomic_write_json
@@ -229,7 +230,7 @@ class CheckpointTests(unittest.TestCase):
             for training in (True, False):
                 items = dict(main.main_menu_items(training))
                 self.assertIs(items["Campaign"], campaign.run)
-                self.assertIn("Play Game", items)
+                self.assertIs(items["Melee"], main.pick_fleet.run)
             menu.run()
         self.assertIn("No HD", menu.choose.call_args_list[1].args[2][0])
         self.assertIn("No saved", menu.choose.call_args_list[2].args[2][0])
@@ -610,35 +611,42 @@ FTC 100""")
             patch.object(intro, "timeline", return_value=(cues, (0, b"music"))),
             patch.object(intro, "Slides") as slides,
             patch.object(intro.menu_keys, "menu_key_map", return_value={}),
-            patch.object(intro, "draw_training_cue"),
+            patch.object(intro.training_session, "current") as session,
             patch.object(pygame.display, "flip"),
             patch.object(pygame.time, "get_ticks", side_effect=[0, 0, 10, 20, 30, 40, 50]),
             patch.object(pygame.event, "get", side_effect=[[], [event], [], [event], [event], [event]]),
         ):
-            intro.play_intro(self.content, None, None, None)
+            screen = pygame.Surface((800, 500), pygame.SRCALPHA)
+            session.return_value.cue.return_value = ("Training:", "Orz")
+            intro.play_intro(self.content, screen, None, None)
+        self.assertFalse(screen.get_bounding_rect())
+        self.assertEqual(session.return_value.poll.call_count, slides.return_value.draw.call_count)
         self.assertEqual([c.args[1] for c in slides.return_value.draw.call_args_list],
                          [0, 300, 310, 700, 1100])
 
     def test_finish_skip_and_failure_release_audio(self):
-        for event in (None, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
-                      pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1), "error"):
+        # Cinematic clicks skip even where a button would be during play.
+        clicks = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center)
+                  for rect in battle_buttons.button_rects(800).values()]
+        for event in (None, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE), *clicks, "error"):
             with (
                 self.subTest(event=event),
                 patch.object(intro, "Slides") as slides,
                 patch.object(intro.menu_keys, "menu_key_map", return_value={}),
-                patch.object(intro, "draw_training_cue"),
+                patch.object(intro.training_session, "current"),
                 patch.object(intro.pygame, "mixer") as mixer,
                 patch.object(intro.pygame.display, "flip"),
                 patch.object(intro.pygame.time, "get_ticks", side_effect=[0, 301, 302, 1302]),
                 patch.object(intro.pygame.event, "get", side_effect=[[], [event] if event else []]),
             ):
                 mixer.music.get_pos.return_value = 3000
+                screen = pygame.Surface((800, 500))
                 if event == "error":
                     slides.return_value.draw.side_effect = ContentError("bad image")
                     with self.assertRaises(ContentError):
-                        intro.play_intro(self.content, None, None, Mock(enabled=True))
+                        intro.play_intro(self.content, screen, None, Mock(enabled=True))
                 else:
-                    intro.play_intro(self.content, None, None, Mock(enabled=True))
+                    intro.play_intro(self.content, screen, None, Mock(enabled=True))
                 mixer.music.play.assert_called_once_with(loops=-1)
                 self.assertEqual(mixer.music.fadeout.called, event is None)
                 mixer.music.stop.assert_called_once()

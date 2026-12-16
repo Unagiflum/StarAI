@@ -230,7 +230,7 @@ def handle_menu_selection(
 
 
 def main_menu_items(training_available=TORCH_AVAILABLE):
-    items = [("Play Game", pick_fleet.run), ("Campaign", campaign.run)]
+    items = [("Melee", pick_fleet.run), ("Campaign", campaign.run)]
     if training_available:
         from src.Menus import train_pilots
 

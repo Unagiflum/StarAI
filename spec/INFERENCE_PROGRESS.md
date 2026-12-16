@@ -313,3 +313,18 @@ existing quit prompt if background training is active.
 Verified mouse and keyboard parity, paused and active cancellations,
 held keys, AI control, ship selection and the countdown. Inspected
 the full-size battle controls and both compact campaign layouts.
+
+## Shared battle and campaign controls, 2026-12-16
+
+Pause (F1) and Exit (F10) now share one compact column at the top
+left so both modes have room for the training indicator on the right.
+The buttons keep their positions when Pause changes to Resume and
+during the resume countdown. The active training ship uses the battle
+fleet sprite at 24 px instead of the fleet grid's 29 px at 1536×960.
+Cinematics leave both corners clear.
+
+All 298 focused source tests passed with dummy SDL drivers. Checked
+the same training indicator position in the main menu, fleet and ship
+selection, Train AI, battle, pause and campaign. Verified all 25 ship
+sprites at both sizes and that a completed turn clears from a frozen
+battle frame during the resume countdown.

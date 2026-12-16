@@ -6,7 +6,7 @@ between rounds (spec D8). Training runs in its own process and uses the
 whole CPU; Pause stops it in about a second and frees the CPU, dropping the
 step under way (its time isn't counted), which is flown again on resuming.
 Back leaves training running, to play its pilots meanwhile: the game's
-training session (``session``) holds it, and the other screens show a cue
+training session (``session``) holds it, and all screens show a cue
 while it runs. Quitting the game pauses it.
 While a run is under way (running or paused) its ships and settings are
 fixed: Clear Schedule ends it. Only its length can change, down to the
@@ -72,7 +72,7 @@ from src.UI import loading_screen, ui, ui_button, ui_slider
 from src.UI.confirm_dialog import ConfirmDialog
 from src.UI.history_chart import HistoryChart
 from src.UI.match_dialog import exit_menu
-from src.UI.training_cue import LEFT_IN_BACKGROUND
+from src.UI.training_cue import draw_training_cue
 
 
 TITLE = "Train AI Pilots"
@@ -795,9 +795,7 @@ class TrainingScreen:
         and saves the schedule itself; otherwise the screen saves its checks
         and settings."""
 
-        if self.running:
-            self.session.notify(LEFT_IN_BACKGROUND)
-        else:
+        if not self.running:
             self._save_schedule()
         self.finished = True
 
@@ -1692,6 +1690,7 @@ class TrainingScreen:
             self.chart.draw(self.screen)
         if self.dialog is not None:
             self.dialog.draw(self.screen)
+        draw_training_cue(self.screen, session=self.session)
         pygame.display.flip()
 
     def _draw_exploiter_row(self, plan, mouse, editable):

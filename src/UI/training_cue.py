@@ -1,11 +1,4 @@
-"""Training in the background, as the other screens see it.
-
-While training runs, every screen but the training screen shows a small
-cue in its lower right: "Currently Training: Orz"; battle hangs it under
-the Exit button instead, clear of the fleet plate. Leaving the training
-screen while it runs adds a notice above the cue for a few seconds, except
-in battle. Drawing the cue also reads the
-training's messages (``TrainingSession.poll``).
+"""Training status shared by menus and gameplay.
 
 Quitting the game goes through ``quit_game``: while training runs it asks
 first, then pauses training and waits while it stops, which takes a few
@@ -20,65 +13,58 @@ import sys
 import pygame
 
 import src.const as const
+from src.Battle.fleet_hud import ship_sprite
 from src.frame_timing import PresentationClock
 from src.training.ppo import session as training_session
 from src.UI import ui
 from src.UI.confirm_dialog import ConfirmDialog
 
-# The training screen's colour for the row training now.
 CUE_COLOR = (130, 205, 255)
-NOTICE_COLOR = ui.LIGHT_GREY
-CUE_MARGIN = 20
-CUE_LINE_GAP = 4
-CUE_FONT_FRACTION = 0.024
-LEFT_IN_BACKGROUND = "Training continues in the background. Quitting the game pauses it."
+CUE_SPRITE_SIZE = 24
 QUIT_MESSAGE = "Quit current training and exit program? Training can be resumed again with Start."
 PAUSING_TITLE = "Pausing Training..."
 SCRIM_ALPHA = 170
 
 
-@lru_cache(maxsize=None)
-def _font(size: int):
-    return pygame.font.SysFont(None, size)
+@lru_cache(maxsize=64)
+def _cue_image(label, ship, size):
+    """Keep the label and sprite legible over both black margins and artwork."""
+    image = pygame.Surface(size)
+    rect = image.get_rect()
+    narrow = rect.width < 96
+    sprite = ship_sprite(ship, 16 if narrow else CUE_SPRITE_SIZE) if ship else None
+    if sprite is not None:
+        font = pygame.font.SysFont(None, 14 if narrow else 23)
+        text = font.render(label, True, CUE_COLOR)
+        gap = 3 if narrow else 6
+        left = (rect.width - text.width - gap - sprite.width) // 2
+        image.blit(text, text.get_rect(midleft=(left, rect.centery)))
+        image.blit(sprite, sprite.get_rect(midright=(rect.width - left, rect.centery)))
+    else:
+        # Keep the ship identifiable if its art is unavailable.
+        if ship:
+            label = f"{label} {ship}"
+        font = pygame.font.SysFont(None, 16 if narrow else 18)
+        lines = label.split(" ", 1) if narrow else [label]
+        for i, line in enumerate(lines):
+            text = font.render(line, True, CUE_COLOR)
+            if text.width > rect.width:
+                text = pygame.transform.smoothscale_by(text, rect.width / text.width)
+            offset = (2 * i - len(lines) + 1) * 7
+            image.blit(text, text.get_rect(center=rect.center).move(0, offset))
+    return image
 
 
-def cue_font():
-    return _font(max(12, int(CUE_FONT_FRACTION * const.SCREEN_HEIGHT)))
-
-
-def draw_training_cue(
-    screen, *, top: int | None = None, with_notice: bool = True
-) -> None:
-    """Read the training's messages and draw its cue, with any notice
-    above it unless ``with_notice`` is false, right-aligned at the screen's
-    lower right, or hung from ``top`` if given. Nothing shows while no
-    training runs."""
-
-    session = training_session.current()
-    session.poll()
-    notice = session.notice_text() if with_notice else None
-    lines = [
-        (text, color)
-        for text, color in ((notice, NOTICE_COLOR), (session.cue(), CUE_COLOR))
-        if text
-    ]
-    if not lines:
+def draw_training_cue(screen, *, session=None) -> None:
+    """Train AI passes the session it already polled for table updates."""
+    if session is None:
+        session = training_session.current()
+        session.poll()
+    cue = session.cue()
+    if cue is None:
         return
-    font = cue_font()
-    right = screen.get_width() - CUE_MARGIN
-    if top is not None:
-        for text, color in lines:
-            rendered = font.render(text, True, color)
-            rect = rendered.get_rect(topright=(right, top))
-            screen.blit(rendered, rect)
-            top = rect.bottom + CUE_LINE_GAP
-        return
-    y = screen.get_height() - CUE_MARGIN
-    for text, color in reversed(lines):
-        rendered = font.render(text, True, color)
-        rect = rendered.get_rect(bottomright=(right, y))
-        screen.blit(rendered, rect)
-        y = rect.top - CUE_LINE_GAP
+    rect = ui.top_corner_rect(screen.get_width(), right=True)
+    screen.blit(_cue_image(*cue, rect.size), rect)
 
 
 def quit_game(screen, menu_sound_manager=None, *, confirm=None) -> None:
@@ -122,7 +108,7 @@ def _confirm_quit(screen, menu_sound_manager) -> bool:
             dialog.handle_event(event, menu_sound_manager)
             if dialog.closed:
                 break
-        # The screen beneath already shows the cue.
+        # Preserve the underlying screen, including overlay-free cinematics.
         training_session.current().poll()
         screen.blit(background, (0, 0))
         dialog.draw(screen)

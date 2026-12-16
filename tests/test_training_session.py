@@ -15,10 +15,11 @@ import pygame
 
 import src.const as const
 from src import persistence
+from src.Battle import fleet_hud
 from src.training import torch_backend
 from src.training.ppo import service
 from src.training.ppo import session as training_session
-from src.UI import training_cue
+from src.UI import training_cue, ui
 
 
 class FakeProcess:
@@ -65,19 +66,19 @@ class SessionTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_the_cue_names_the_ship_or_the_exploiters_and_shows_pausing(self):
+    def test_the_cue_identifies_the_ship_in_both_roles_and_shows_pausing(self):
         self.assertIsNone(self.session.cue())
         process = self.session.process = FakeProcess()
-        self.assertEqual(self.session.cue(), "Training Starting...")
+        self.assertEqual(self.session.cue(), ("Training Starting...", None))
         process.messages = [{"kind": "turn", "ship": "Orz", "role": "main", "seconds": 0.0}]
         self.session.poll()
-        self.assertEqual(self.session.cue(), "Currently Training: Orz")
+        self.assertEqual(self.session.cue(), ("Training:", "Orz"))
         process.messages = [{"kind": "turn", "ship": "Vux", "role": "exploiter", "seconds": 0.0}]
         self.session.poll()
-        self.assertEqual(self.session.cue(), "Currently Training: Exploiters")
+        self.assertEqual(self.session.cue(), ("Training:", "Vux"))
         self.assertTrue(self.session.pause())
         self.assertFalse(self.session.pause())
-        self.assertEqual(self.session.cue(), "Pausing Training...")
+        self.assertEqual(self.session.cue(), ("Pausing Training...", None))
 
     def test_an_ended_process_is_read_to_its_last_message_and_let_go(self):
         process = self.session.process = FakeProcess(polls_to_stop=1)
@@ -97,7 +98,7 @@ class SessionTests(unittest.TestCase):
         process.messages = [{"kind": "stopped", "error": "Traceback..."}]
         process.alive = False
         self.session.poll()
-        self.assertEqual(self.session.cue(), "Training Stopped")
+        self.assertEqual(self.session.cue(), ("Training Stopped", None))
 
         from src.Menus import train_pilots
 
@@ -129,14 +130,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(process.call_count, 2)
         register.assert_called_once_with(self.session.stop_and_wait)
 
-    def test_the_notice_shows_for_a_few_seconds(self):
-        with mock.patch.object(training_session.time, "time", return_value=100.0):
-            self.session.notify("Hello")
-            self.assertEqual(self.session.notice_text(), "Hello")
-        later = 100.0 + training_session.NOTICE_SECONDS + 0.1
-        with mock.patch.object(training_session.time, "time", return_value=later):
-            self.assertIsNone(self.session.notice_text())
-
 
 class CueAndQuitTests(unittest.TestCase):
     def setUp(self):
@@ -147,37 +140,49 @@ class CueAndQuitTests(unittest.TestCase):
         pygame.init()
         self.surface = pygame.display.set_mode((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
 
-    def corner(self):
-        """The lower right of the screen, where the cue goes."""
+    def test_only_the_top_right_margin_shows_training_and_the_ship_changes_with_the_turn(self):
+        for size in ((800, 500), (1536, 960)):
+            screen = pygame.Surface(size, pygame.SRCALPHA)
+            frame = pygame.Rect(0, 0, 4, 3).fit(screen.get_rect())
+            training_cue.draw_training_cue(screen)
+            self.assertFalse(screen.get_bounding_rect())
 
-        width, height = self.surface.get_size()
-        return pygame.Rect(width // 2, height - 200, width // 2, 200)
+            process = self.session.process = FakeProcess()
+            previous = None
+            for ship, role in (("Earthling", "main"), ("Orz", "exploiter")):
+                process.messages = [{"kind": "turn", "ship": ship, "role": role}]
+                training_cue.draw_training_cue(screen)
+                self.assertEqual(self.session.current, (ship, role))
+                bounds = screen.get_bounding_rect()
+                self.assertGreaterEqual(bounds.left, frame.right)
+                self.assertLess(bounds.bottom, size[1] // 8)
+                pixels = pygame.image.tobytes(screen.subsurface(bounds), "RGB")
+                self.assertNotEqual(pixels, previous)
+                previous = pixels
+            process.alive = False
+            screen.fill((0, 0, 0, 0))
+            training_cue.draw_training_cue(screen)
+            self.assertFalse(screen.get_bounding_rect())
 
-    def drawn(self, rect):
-        return any(
-            self.surface.get_at((x, y))[:3] != (0, 0, 0)
-            for x in range(rect.left, rect.right, 2)
-            for y in range(rect.top, rect.bottom, 2)
-        )
+    def test_training_uses_a_smaller_version_of_the_battle_fleet_sprite(self):
+        from src.Battle.battle_draw import hud_panel_rect
 
-    def test_the_cue_shows_only_while_training_runs(self):
-        self.surface.fill((0, 0, 0))
+        self.session.process = FakeProcess()
+        self.session.current = ("Earthling", "main")
         training_cue.draw_training_cue(self.surface)
-        self.assertFalse(self.drawn(self.corner()))
-
-        process = self.session.process = FakeProcess()
-        process.messages = [{"kind": "turn", "ship": "Orz", "role": "main", "seconds": 0.0}]
-        training_cue.draw_training_cue(self.surface)
-        # Drawing it read the training's messages.
-        self.assertEqual(self.session.current, ("Orz", "main"))
-        self.assertTrue(self.drawn(self.corner()))
-        # In battle it hangs from the top given, under the exit instruction.
-        self.surface.fill((0, 0, 0))
-        training_cue.draw_training_cue(self.surface, top=60)
-        width = self.surface.get_width()
-        self.assertFalse(self.drawn(pygame.Rect(0, 0, width, 60)))
-        self.assertTrue(self.drawn(pygame.Rect(width // 2, 60, width // 2, 40)))
-        self.assertFalse(self.drawn(self.corner()))
+        sidebar = pygame.Rect(0, 0, const.SCREEN_LEFT, const.SCREEN_HEIGHT)
+        plate = fleet_hud.plate_rect(sidebar, hud_panel_rect(sidebar).bottom)
+        slot = fleet_hud.slot_rects(plate)[0]
+        self.assertLess(training_cue.CUE_SPRITE_SIZE, slot.width - 2 * fleet_hud.SHIP_INSET)
+        sprite = fleet_hud.ship_sprite("Earthling", training_cue.CUE_SPRITE_SIZE)
+        rect = ui.top_corner_rect(self.surface.width, right=True)
+        expected = pygame.Surface(sprite.get_size())
+        expected.blit(sprite, (0, 0))
+        pixels = pygame.image.tobytes(expected, "RGB")
+        self.assertTrue(any(
+            pygame.image.tobytes(self.surface.subsurface(sprite.get_rect(midleft=(x, rect.centery))), "RGB") == pixels
+            for x in range(rect.centerx, rect.right - sprite.width + 1)
+        ))
 
     def events(self, *batches):
         """``pygame.event.get`` giving each batch in turn, then nothing."""

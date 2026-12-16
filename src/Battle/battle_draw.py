@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from src.UI import ui
 from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
 from src.UI.battle_buttons import BattleButtons
+from src.UI.training_cue import draw_training_cue
 from src.Battle.status_bar import (
     draw_player_status,
     draw_boarded_marine_icons,
@@ -1182,6 +1183,7 @@ class BattleDrawController:
         if options.draw_instructions:
             buttons = options.buttons or BattleButtons(screen.get_width())
             buttons.draw(screen, options.is_paused)
+            draw_training_cue(screen)
 
         if options.is_paused:
             _draw_pause_overlay(screen)

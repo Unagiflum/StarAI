@@ -22,27 +22,43 @@ def click(rect):
 class CampaignControlsTests(unittest.TestCase):
     def setUp(self):
         self.screen = pygame.Surface((800, 500))
-        self.controls = controls.CampaignControls(self.screen, 67)
+        self.controls = controls.CampaignControls(self.screen)
         self.pause, self.exit = self.controls.buttons.rects.values()
         self.enterContext(patch.object(menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS))
         self.enterContext(patch.object(pygame.mouse, "get_pos", return_value=(0, 0)))
         self.enterContext(patch.object(pygame.display, "flip"))
-        self.enterContext(patch.object(controls, "draw_training_cue"))
+        self.draw_cue = self.enterContext(patch.object(controls, "draw_training_cue"))
 
-    def test_compact_buttons_stay_in_the_margins_at_both_scales(self):
+    def test_battle_and_campaign_share_the_top_left_margin_at_both_scales(self):
         for size in ((800, 500), (1536, 960)):
             screen = pygame.Surface(size)
             frame = pygame.Rect(0, 0, 4, 3).fit(screen.get_rect())
-            buttons = controls.CampaignControls(screen, frame.left).buttons
+            buttons = controls.CampaignControls(screen).buttons
             self.assertEqual(list(buttons.rects), [pygame.K_F1, pygame.K_F10])
-            left, right = buttons.rects.values()
-            self.assertEqual(left.size, right.size)
-            self.assertEqual(left.left, size[0] - right.right)
-            for rect in (left, right):
+            self.assertEqual(buttons.rects, battle_buttons.button_rects(size[0]))
+            pause, exit_rect = buttons.rects.values()
+            self.assertEqual(pause.size, exit_rect.size)
+            self.assertEqual(pause.left, exit_rect.left)
+            self.assertLess(pause.bottom, exit_rect.top)
+            self.assertLess(exit_rect.bottom, size[1] // 5)
+            for rect in (pause, exit_rect):
                 self.assertTrue(screen.get_rect().contains(rect))
-                self.assertFalse(frame.colliderect(rect))
-                self.assertLess(rect.w, battle_buttons.BUTTON_SIZE[0])
-                self.assertLess(rect.h, battle_buttons.BUTTON_SIZE[1])
+                self.assertLess(rect.right, frame.left)
+
+    def test_cinematic_pause_and_exit_use_keys_without_corner_overlays(self):
+        cinematic = controls.CampaignControls(self.screen, cinematic=True)
+        self.screen.fill("black")
+        with (
+            patch.object(controls.training_session, "current") as session,
+            patch.object(pygame.event, "get", side_effect=[
+                [key(pygame.K_F1)], [key(pygame.K_F10)], [key(pygame.K_RETURN)], [key(pygame.K_F1)],
+            ]),
+        ):
+            list(cinematic.events(None))
+        self.draw_cue.assert_not_called()
+        self.assertEqual(session.return_value.poll.call_count, 2)
+        for rect in (self.pause, self.exit):
+            self.assertEqual(self.screen.get_at(rect.center)[:3], (0, 0, 0))
 
     def test_pause_stays_paused_after_declined_exit_and_excludes_time_from_speech(self):
         with (

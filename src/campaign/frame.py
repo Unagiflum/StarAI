@@ -90,7 +90,7 @@ class CampaignFrame:
         self.screen = screen
         self.canvas = pygame.Surface((1344, 1008))
         self.frame = self.canvas.get_rect().fit(screen.get_rect())
-        self.controls = CampaignControls(screen, self.frame.left)
+        self.controls = CampaignControls(screen)
         self.art = Art(content)
         self.buttons = {}
         self.status_key = None

@@ -410,16 +410,22 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   minutes), which is never saved part-way. Training runs in its own process
   (`src/training/ppo/service.py`); the screen is `src/Menus/train_pilots.py`,
   under "Train AI" in the main menu.
-- Training runs on in the background (decided 2026-12-06), to play its
-  pilots while it trains. Back leaves the screen at once, training on, with
-  a notice for a few seconds that it continues and that quitting the game
-  pauses it; coming back shows it as it stands. The game's training session
-  (`src/training/ppo/session.py`) holds the process, not the screen. Every
-  other screen shows a small cue in its lower right, in the screen's light
-  blue: "Currently Training: Orz" (or "Exploiters", "Pausing Training...",
-  and "Training Stopped" after an error until the screen is opened); in
-  battle it hangs under the Exit (F10) button in the upper right, clear of
-  player 2's fleet plate (`src/UI/training_cue.py`).
+- The game's training session (`src/training/ppo/session.py`) keeps
+  training running in the background so the player can try its pilots.
+  Back leaves the screen immediately without a temporary notice.
+  Returning shows the current progress.
+  - As of 2026-12-16, show a light-blue “Training:” label followed by
+    the active ship's sprite in the upper right on every screen except
+    cinematics. This includes Train AI, Melee, battle and Campaign.
+    The sprite replaces the ship name and the generic exploiter label. Use the
+    battle fleet art at a slightly smaller size, 24 px at 1536×960
+    and 16 px at 800×500. Use the name if the art is unavailable.
+  - Keep “Training Starting...”, “Pausing Training...” and the error
+    status “Training Stopped” in the same corner. Opening Train AI
+    clears the error. Hide the indicator after a normal stop.
+    Train AI processes the session messages for the table. Other
+    screens poll through `src/UI/training_cue.py`. Cinematics poll
+    the session without displaying the indicator.
   - A battle loads its pilots as it begins, and keeps them to its end: the
     game flies the best checked pilot, which a save may change for the next
     battle. Saves replace files whole, and a replacement is tried again for

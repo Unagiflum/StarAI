@@ -35,7 +35,7 @@ from src.Battle.battle_draw import (
     hud_panel_rect,
 )
 from src.Menus.pick_ship import show_battle_countdown
-from src.UI import battle_buttons
+from src.UI import battle_buttons, training_cue, ui
 from src.UI.match_dialog import EndMatchDialog
 
 
@@ -55,14 +55,15 @@ class BattleButtonTests(unittest.TestCase):
         self.assertEqual(pause.size, exit_rect.size)
         arena = pygame.Rect(const.SCREEN_LEFT, 0, const.SCREEN_HEIGHT, const.SCREEN_HEIGHT)
         layout = create_play_battle_layout(arena)
-        for button, sidebar in ((pause, layout.player1_hud_rect), (exit_rect, layout.player2_hud_rect)):
-            self.assertEqual(button.centerx, sidebar.centerx)
-            self.assertTrue(sidebar.contains(button))
-        font = battle_buttons.ui.uqm_font(36)
+        self.assertLess(pause.bottom, exit_rect.top)
+        self.assertEqual(pause.left, exit_rect.left)
+        for button in (pause, exit_rect):
+            self.assertTrue(layout.player1_hud_rect.contains(button))
+            self.assertLess(button.bottom, hud_panel_rect(layout.player1_hud_rect).top)
+        font = battle_buttons.ui.uqm_font(27)
         with (
             mock.patch.object(battle_buttons.ui, "uqm_font", return_value=mock.Mock(wraps=font)) as get_font,
             mock.patch("pygame.mouse.get_pos", return_value=pause.center),
-            mock.patch.object(battle_buttons, "draw_training_cue"),
         ):
             for paused, held, label in (
                 (False, False, "Pause (F1)"), (True, False, "Resume (F1)"), (True, True, "Resume (F1)")
@@ -89,6 +90,28 @@ class BattleButtonTests(unittest.TestCase):
 
 
 class ResumeCountdownTests(unittest.TestCase):
+    def test_countdown_refreshes_the_training_corner_over_a_frozen_battle(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        buttons = battle_buttons.BattleButtons(screen.width)
+        corner = ui.top_corner_rect(screen.width, right=True)
+        background = screen.copy()
+        background.fill("white", corner)
+        session = mock.Mock()
+        session.cue.side_effect = [("Training:", "Orz"), None]
+        frames = []
+
+        def capture():
+            frames.append(pygame.image.tobytes(screen.subsurface(corner), "RGB"))
+
+        with (
+            mock.patch.object(training_cue.training_session, "current", return_value=session),
+            mock.patch("pygame.display.flip", side_effect=capture),
+            mock.patch("pygame.mouse.set_pos"),
+        ):
+            show_battle_countdown(screen, steps=2, step_time=0, background=background, buttons=buttons)
+        self.assertTrue(any(frames[0]))
+        self.assertFalse(any(frames[1]))
+
     def test_exit_and_pause_are_available_during_resume_countdown(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         buttons = battle_buttons.BattleButtons(screen.get_width())
@@ -187,8 +210,6 @@ class EndMatchDialogTests(unittest.TestCase):
 
 
 class BattleHudLayoutTests(unittest.TestCase):
-    CUE_COLOUR = (9, 99, 199)
-
     def _empty_snapshot(self, ships=(), live_ships=()):
         return RenderSnapshot(
             stars=(),
@@ -434,24 +455,19 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(options.interp_t, 0.25)
         flip.assert_not_called()
 
-    def test_panels_hang_from_the_middle_and_buttons_sit_in_the_top_corners(self):
+    def test_panels_hang_from_the_middle_with_controls_top_left_and_training_top_right(self):
         from src.Battle.battle_draw import HUD_DIVIDER_WIDTH
 
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
         session = mock.Mock()
-        session.cue.return_value = "Currently Training: Orz"
-        session.notice_text.return_value = "A notice battle leaves out"
+        session.cue.return_value = ("Training:", "Orz")
         with (
             mock.patch("src.Battle.battle_draw._render_world_to_surface"),
             mock.patch("src.Battle.battle_draw.pygame.display.flip"),
             mock.patch(
                 "src.UI.training_cue.training_session.current", return_value=session
             ),
-            mock.patch("src.UI.training_cue.cue_font") as cue_font,
         ):
-            render = cue_font.return_value.render
-            render.return_value = pygame.Surface((100, 16))
-            render.return_value.fill(self.CUE_COLOUR)
             draw_battle(
                 screen,
                 [],
@@ -484,18 +500,15 @@ class BattleHudLayoutTests(unittest.TestCase):
         self.assertEqual(screen.get_at((exit_rect.left + 8, exit_rect.top + 8))[:3], battle_buttons.RED)
         self.assertTrue(white_in(exit_rect))
         self.assertFalse(white_in(pygame.Rect(15, const.SCREEN_HEIGHT - 45, 200, 30)))
-        rendered = [call.args[0] for call in render.call_args_list]
-        self.assertEqual(rendered, ["Currently Training: Orz"])
-        # The cue hangs under Exit, clear of the fleet plate.
-        cue_rows = [
-            y
-            for y in range(const.SCREEN_HEIGHT)
-            if screen.get_at((const.SCREEN_WIDTH - 21, y))[:3] == self.CUE_COLOUR
-        ]
-        self.assertTrue(cue_rows)
-        self.assertGreater(min(cue_rows), exit_rect.bottom)
-        self.assertLess(max(cue_rows), panel.top)
-        self.assertNotEqual(screen.get_at((const.SCREEN_WIDTH - 20, cue_rows[0]))[:3], self.CUE_COLOUR)
+        session.poll.assert_called_once()
+        corner = ui.top_corner_rect(screen.width, right=True)
+        self.assertEqual(corner.top, pause.top)
+        self.assertLess(corner.bottom, panel.top)
+        self.assertTrue(any(
+            screen.get_at((x, y))[:3] == training_cue.CUE_COLOR
+            for x in range(corner.left, corner.centerx)
+            for y in range(corner.top, corner.bottom)
+        ))
 
     def test_controller_badge_renders_at_the_right_of_the_heading(self):
         from src.Battle.battle_draw import controller_badge_rect

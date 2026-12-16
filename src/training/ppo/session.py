@@ -4,9 +4,9 @@ The training screen starts training, which then runs on while the player
 goes back to the menus and plays, to try the pilots it saves (a battle
 loads them as it begins). One ``TrainingSession`` holds the run for the
 whole game: the training process and what its messages say it is doing.
-The training screen shows it in full; every other screen shows a cue
-(``src.UI.training_cue``), which polls the session every frame, so its
-messages never pile up whatever screen is showing.
+The training screen reads the messages for its table. Cinematics poll
+silently. Elsewhere the training cue (``src.UI.training_cue``) polls
+the session each frame.
 
 Quitting the game pauses training first. ``start`` also registers an exit
 hook that pauses it on any other way out (a crash, say), so the game never
@@ -21,10 +21,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.training.ppo.schedule import EXPLOITER
-
-# How long the notice shown on leaving the training screen stays.
-NOTICE_SECONDS = 5.0
 LOG_LINES_KEPT = 200
 # How long stop_and_wait waits for the process between reading its messages.
 JOIN_SECONDS = 0.1
@@ -48,8 +44,6 @@ class TrainingSession:
         self.run_finished = False
         # Training stopped by an error the training screen hasn't shown yet.
         self.failed = False
-        self.notice: str | None = None
-        self.notice_until = 0.0
         self._exit_hook = False
         self._clear_turn()
 
@@ -101,28 +95,17 @@ class TrainingSession:
         self.log_lines.extend(str(text).splitlines())
         del self.log_lines[:-LOG_LINES_KEPT]
 
-    def notify(self, text: str) -> None:
-        """Show ``text`` with the cue for a few seconds."""
-
-        self.notice = text
-        self.notice_until = time.time() + NOTICE_SECONDS
-
-    def notice_text(self) -> str | None:
-        return self.notice if self.notice and time.time() < self.notice_until else None
-
-    def cue(self) -> str | None:
-        """The line every screen but the training screen shows while
-        training runs, or after it stopped by an error."""
+    def cue(self) -> tuple[str, str | None] | None:
+        """The status label and optional ship to show in the top right."""
 
         if self.running:
             if self.process.pausing:
-                return "Pausing Training..."
+                return "Pausing Training...", None
             if self.current is None:
-                return "Training Starting..."
-            ship, role = self.current
-            return "Currently Training: " + ("Exploiters" if role == EXPLOITER else str(ship))
+                return "Training Starting...", None
+            return "Training:", self.current[0]
         if self.failed:
-            return "Training Stopped"
+            return "Training Stopped", None
         return None
 
     def poll(self) -> list[dict[str, Any]]:

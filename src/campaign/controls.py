@@ -6,6 +6,7 @@ from src.UI import menu_keys, ui
 from src.UI.battle_buttons import BattleButtons
 from src.UI.match_dialog import confirm_exit
 from src.UI.training_cue import draw_training_cue, quit_game
+from src.training.ppo import session as training_session
 
 
 def campaign_keys():
@@ -35,9 +36,9 @@ def request_exit(screen, sounds):
 class CampaignControls:
     """System keys and margin buttons shared by the HD scenes."""
 
-    def __init__(self, screen, margin=0):
+    def __init__(self, screen, *, cinematic=False):
         self.screen = screen
-        self.buttons = BattleButtons(screen.get_width() if margin else 0, margin=margin)
+        self.buttons = None if cinematic else BattleButtons(screen.get_width())
         self.paused_ms = 0
 
     def ticks(self):
@@ -47,7 +48,7 @@ class CampaignControls:
         if event.type == pygame.KEYDOWN:
             if not getattr(event, "repeat", False):
                 return event.key
-        elif self.buttons.rects:
+        elif self.buttons:
             return self.buttons.handle_event(event)
 
     def events(self, sounds):
@@ -59,7 +60,7 @@ class CampaignControls:
                 # drag, text repeat or speech seek held on resume.
                 yield pygame.event.Event(pygame.WINDOWFOCUSLOST)
                 return
-            if event.type == pygame.MOUSEBUTTONDOWN and self.buttons.pressed:
+            if event.type == pygame.MOUSEBUTTONDOWN and self.buttons and self.buttons.pressed:
                 continue
             yield event
 
@@ -77,7 +78,8 @@ class CampaignControls:
             else:
                 self.pause(sounds)
         finally:
-            self.buttons.pressed = None
+            if self.buttons:
+                self.buttons.pressed = None
             if audio and pygame.mixer.get_init():
                 if music:
                     pygame.mixer.music.unpause()
@@ -87,6 +89,9 @@ class CampaignControls:
     def pause(self, sounds):
         screen = self.screen
         frozen = screen.copy()
+        if self.buttons:
+            # The training turn can change or end while the scene is paused.
+            frozen.fill(ui.BLACK, ui.top_corner_rect(screen.get_width(), right=True))
         frozen.fill((145, 145, 145), special_flags=pygame.BLEND_RGB_MULT)
         title = ui.uqm_font(round(screen.get_height() * .07)).render("Paused", True, ui.WHITE)
         rect = title.get_rect(center=frozen.get_rect().center)
@@ -96,8 +101,11 @@ class CampaignControls:
         keys = campaign_keys()
         while True:
             screen.blit(frozen, (0, 0))
-            self.buttons.draw(screen, True)
-            draw_training_cue(screen)
+            if self.buttons:
+                self.buttons.draw(screen, True)
+                draw_training_cue(screen)
+            else:
+                training_session.current().poll()
             pygame.display.flip()
             clock.tick(30)
             for event in pygame.event.get():

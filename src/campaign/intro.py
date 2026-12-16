@@ -8,7 +8,8 @@ import pygame
 
 from src import const
 from src.UI import menu_keys
-from src.UI.training_cue import draw_training_cue, quit_game
+from src.UI.training_cue import quit_game
+from src.training.ppo import session as training_session
 from .content import ContentError
 from .controls import CampaignControls, campaign_keys
 from .media import campaign_music, load_png, outline_mask, text_mask, tinted
@@ -187,7 +188,7 @@ def play_intro(content, screen, sounds, audio):
     cues, (music_at, module) = timeline(content)
     slides = Slides(content, screen)
     keys = campaign_keys()
-    controls = CampaignControls(screen)
+    controls = CampaignControls(screen, cinematic=True)
     clock = pygame.time.Clock()
     with campaign_music(audio, module, const.BATTLE_MUSIC_VOLUME) as music:
         start = controls.ticks()
@@ -247,6 +248,6 @@ def play_intro(content, screen, sounds, audio):
                         clock.tick(60)
                 return
             slides.draw(cues[index], now)
-            draw_training_cue(screen)
+            training_session.current().poll()
             pygame.display.flip()
             clock.tick(60)

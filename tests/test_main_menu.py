@@ -67,7 +67,7 @@ raise SystemExit(main.package_smoke_test("StarAI"))
         labels = [label for label, _ in main.main_menu_items(training_available=False)]
 
         self.assertNotIn("Train AI", labels)
-        self.assertIn("Play Game", labels)
+        self.assertEqual(labels[:2], ["Melee", "Campaign"])
 
     def test_train_ai_is_shown_when_training_is_available(self):
         labels = [label for label, _ in main.main_menu_items(training_available=True)]

@@ -57,6 +57,17 @@ HANDLE_COLOR = (255, 0, 0)
 BG_COLOR = (0, 0, 20)
 
 
+def top_corner_rect(width, *, right=False):
+    """Align the session controls and training status on every screen."""
+    # A 4:3 campaign frame in the 16:10 window leaves 1/12 on each side.
+    margin = round(width / 12)
+    padding = min(6, margin // 20)
+    rect = pygame.Rect(padding, min(16, margin // 7), min(152, margin - 2 * padding), 38)
+    if right:
+        rect.right = width - padding
+    return rect
+
+
 def load_background(path, screen_width, screen_height, resources=None):
     """Load and scale the background image to fit the screen."""
     try:

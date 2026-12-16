@@ -188,7 +188,13 @@ class TrainingScreenTests(unittest.TestCase):
         ]
         screen._poll()
         self.assertEqual(screen._state_label("Yehat")[0], "Copying")
-        screen.draw()
+        with (
+            mock.patch.object(screen.session, "poll") as poll,
+            mock.patch.object(train_pilots, "draw_training_cue", wraps=train_pilots.draw_training_cue) as draw_cue,
+        ):
+            screen.draw()
+        draw_cue.assert_called_once_with(self.surface, session=screen.session)
+        poll.assert_not_called()
 
         with mock.patch.object(train_pilots, "save_schedule") as saved:
             screen._back()
@@ -197,8 +203,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertFalse(process.stop_requested)
         saved.assert_not_called()
         session = training_session.current()
-        self.assertEqual(session.notice_text(), train_pilots.LEFT_IN_BACKGROUND)
-        self.assertEqual(session.cue(), "Currently Training: Yehat")
+        self.assertEqual(session.cue(), ("Training:", "Yehat"))
 
         # Back on the screen, it shows the turn under way and the log so far.
         again = train_pilots.TrainingScreen(self.surface)

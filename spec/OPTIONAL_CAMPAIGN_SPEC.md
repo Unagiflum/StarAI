@@ -36,7 +36,7 @@ spending and the decision to retreat.
   encounter consequences. Use StarAI's simulator for combat in every mode.
   Prefer a progressive native port. The internal division between translated
   code and reused campaign logic remains open.
-- Keep Play Game, ordinary fleet training and existing saves usable without
+- Keep Melee, ordinary fleet training and existing saves usable without
   campaign content. Load HD resources on demand. Keep campaign data separate
   from saved battle fleets, pilot files and training schedules.
 - The [PPO training spec](PPO_TRAINING_SPEC.md), [coded pilot spec](CODED_PILOTS_SPEC.md),
@@ -280,8 +280,11 @@ source and the checkout's UQM code as the gameplay reference.
 - **Shared frame.** Follow the 4:3 game area inside the window. Keep
   the large scene on the left, blue location headers, grey dividers
   and a narrow right column. Preserve proportions at both HD scales.
-  Leave the side margins black except for compact clickable Pause (F1)
-  and Exit (F10) controls at the upper left and upper right.
+  Stack compact clickable Pause (F1) and Exit (F10) controls at the
+  upper left throughout play, in the same positions as in battle.
+  Reserve the upper right for the training indicator. Keep the rest
+  of the side margins black. Cinematics omit both buttons and the
+  training indicator, including during a pause.
 - **Ship status.** Keep the same upper-right panel visible in navigation,
   scans and conversations. Show captain and flagship names, fuel, crew,
   installed equipment, escorts, date, mineral capacity and current load.
@@ -376,10 +379,11 @@ source and the checkout's UQM code as the gameplay reference.
   following UQM's naming flow. Carry both through status displays, roster,
   dialogue text, responses and saves. Older checkpoints should retain
   Zelnick and Vindicator without prompting on load.
-- In cinematics, Right Arrow advances one text cue or slide, including
-  successive text on the same image. Keep automatic playback and the
-  existing whole-sequence skip. Finishing or skipping the introduction
-  must reach the same New Game flow exactly once.
+- In cinematics, keep F1 and F10 available by keyboard. Right Arrow
+  advances one text cue or slide, including successive text on the
+  same image. Keep automatic playback and the existing whole-sequence
+  skip. Finishing or skipping the introduction must reach the same
+  New Game flow exactly once.
 - During speech, Left Arrow seeks to the previous caption and Right
   Arrow to the next. Match the voice to the selected caption. Support
   taps and holding either direction. On release, continue synchronized
@@ -1384,3 +1388,17 @@ campaign tests. Checked both HD packs using dummy SDL drivers at
 removal, grid movement, save editing, confirmed and cancelled deletion,
 and loading from the starbase, outfit and shipyard. Checks used temporary
 profiles. No packaging builds ran.
+
+### 2026-12-16. Melee and shared controls
+
+The main menu calls standalone fleet battles Melee to distinguish them
+from Campaign. Both modes share the upper-left controls so the training
+indicator can stay at the upper right. Cinematics keep the original
+slide and caption layout clear. Training messages are still processed
+and clicks anywhere on a playing slide still skip the introduction.
+
+**Verification.** Checked all 153 introduction cues at 800×500 and
+1536×960 with a simulated training session. The displayed pixels
+matched each slide and its captions, and the session was polled for
+every frame. Tested keyboard pause, cancelled exit and click-to-skip
+in the areas occupied by the controls during gameplay.

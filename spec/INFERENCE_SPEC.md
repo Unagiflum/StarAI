@@ -157,11 +157,12 @@ When a side is AI-controlled:
   and flag conflicts in the editor. An assigned Enter keeps the mapped
   action. Otherwise Enter selects the focused item.
 - The battle can still be paused, resumed, and exited by the user.
-- Center the mouse controls horizontally at the top of their respective
-  sidebars, Pause on the left and Exit on the right. Yellow Pause (F1)
-  becomes Resume (F1) when paused. Red Exit (F10) opens the end-match
-  dialog even while paused. Both buttons keep identical fixed dimensions
-  and positions through label and interaction changes.
+- Stack the mouse controls at the top left, using the same compact
+  layout as the campaign. Yellow Pause (F1) becomes Resume (F1) when
+  paused. Red Exit (F10) below it opens the exit confirmation even
+  while paused. Keep both buttons the same size and in place through
+  label changes, mouse interaction and the resume countdown. Reserve
+  the top right for the [training indicator](PPO_TRAINING_SPEC.md).
 - AI-controlled ship controls must be reset when AI ownership starts for a
   selected round.
 - Stale key-down state from human input must not leak into an AI ship.

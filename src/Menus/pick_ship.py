@@ -70,6 +70,11 @@ def show_battle_countdown(
         number_surface = font.render(str(number), True, ui.WHITE)
         number_rect = number_surface.get_rect(center=screen.get_rect().center)
         screen.blit(number_surface, number_rect)
+        if buttons:
+            buttons.draw(screen, False)
+            # A frozen battle frame may still show a turn that just ended.
+            screen.fill(ui.BLACK, ui.top_corner_rect(screen.get_width(), right=True))
+        draw_training_cue(screen)
         pygame.display.flip()
         clock.reset()
 
