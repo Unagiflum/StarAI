@@ -375,9 +375,9 @@ class CommanderTests(unittest.TestCase):
         self.assertFalse(tx.skip_to_choices)
         self.assertEqual(tx.portrait.draw.call_count, 2)
         text = [c.args[0] for c in tx.view.text.call_args_list]
-        self.assertIn("Previous [Left]", text)
-        self.assertIn("Next [Right]", text)
-        self.assertIn("Skip [Space]", text)
+        self.assertIn("Previous ←", text)
+        self.assertIn("Next →", text)
+        self.assertIn("Skip [spc]", text)
 
     def test_reply_bullets_follow_first_line_and_controls_match_scope(self):
         tx = self.transmission([])
@@ -401,15 +401,28 @@ class CommanderTests(unittest.TestCase):
         def key(code):
             return [pygame.event.Event(pygame.KEYDOWN, key=code)]
 
-        tx = self.transmission([key(code) for code in (
-            pygame.K_SPACE, pygame.K_UP, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_LEFT,
-            pygame.K_SPACE, pygame.K_RETURN)])
+        events = [key(pygame.K_SPACE), key(pygame.K_UP), key(pygame.K_SPACE)]
+        tx = self.transmission(events)
+        tx.view.begin.side_effect = lambda state: tx.view.buttons.clear()
+        rect = tx.view.frame
+        point = (rect.x + commander.PANEL.centerx * rect.w // tx.view.canvas.width,
+                 rect.y + (commander.MENU_TOP + 58) * rect.h // tx.view.canvas.height)
+        events.extend([[pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point)],
+                       key(pygame.K_ESCAPE), key(pygame.K_LEFT), key(pygame.K_SPACE), key(pygame.K_RETURN)])
         tx.exchange("ONE", (), False)
         tx.exchange("TWO", (), False)
         self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
         self.assertEqual([call.args[0] for call in tx.dialogue.speech.call_args_list],
                          ["ONE", "THREE", "ONE", "TWO", "THREE", "ONE", "THREE"])
         self.assertFalse(tx.group)
+
+    def test_history_requires_a_click_at_replies(self):
+        back = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)
+        tx = self.transmission([[back], [back]])
+        tx.summary = Mock()
+        self.assertEqual(tx.input(0, True, ("yes",)), "skip")
+        self.assertEqual(tx.input(1, False, ("yes",)), 0)
+        tx.summary.assert_not_called()
 
     def test_speech_and_response_data(self):
         content = Mock()

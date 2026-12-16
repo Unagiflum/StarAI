@@ -15,7 +15,7 @@ from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.controls import CampaignExit
 from src.campaign.planet_art import Art, rotation_index
-from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point
+from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point, planet_frame
 from src.campaign.stars import STARS
 from src.persistence import atomic_write_json, read_json
 
@@ -162,6 +162,28 @@ class FlightTests(Isolated):
 
     def test_sun_sequences_reverse_within_each_size_and_colour(self):
         self.assertEqual([rotation_index(i, 32) for i in range(34)], [0, *range(31, -1, -1), 31])
+
+    def test_small_moon_moves_each_tick_across_midnight_and_freezes_in_orbit(self):
+        s = self.game
+        s.flight.arrive("Earth")
+        s.ticks = state.DAY_TICKS - 3
+        art = Art(None)
+        texture = pygame.Surface((108, 36))
+        texture.fill("white", (0, 0, 54, 36))
+        art.texture = Mock(return_value=texture)
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, s)
+        frames = set()
+        for _ in range(8):
+            game.tick()
+            globe = art.globe("Moon", 36, planet_frame(s))
+            frames.add(pygame.image.tobytes(globe, "RGBA"))
+        self.assertEqual(len(frames), 8)
+        s.flight.arrive("Moon")
+        game.scan("Autoscan")
+        for _ in range(SCAN_TICKS):
+            game.tick()
+        self.assertIs(art.globe("Moon", 36, planet_frame(s)), globe)
 
     def test_original_chart_and_64_headings(self):
         f = self.game.flight
@@ -484,24 +506,25 @@ class FlightMenuTests(Isolated):
         self.assertTrue(self.game.moonbase_on_ship)
         self.assertEqual(g.view.stamp.call_args.args[:2], ("graphics.miscdata", 104))
 
-    def test_navigation_indicator_follows_motion_and_disappears_in_selection(self):
+    def test_navigation_indicator_follows_time_even_when_stationary(self):
         g = self.session
-        def visible():
+        def status():
             g.view.text.reset_mock()
             g.view.draw(g)
             labels = [c.args[0] for c in g.view.text.call_args_list]
             self.assertNotIn("Paused", labels)
             self.assertIn("Navigation", labels)
-            return "Navigating" in labels
+            return ("Navigating" in labels, "Choose Target" in labels, "Press [down] for autopilot" in labels)
         for location, ship in (("Sol", self.game.flight), (hyperspace.SPACE, self.game.travel)):
             self.game.location = location
-            self.assertFalse(visible())
+            local = location == "Sol"
+            self.assertEqual(status(), (True, False, local))
             ship.vx = 1
-            self.assertTrue(visible())
+            self.assertEqual(status(), (True, False, local))
             self.press(pygame.K_DOWN)
-            self.assertFalse(visible())
+            self.assertEqual(status(), (False, local, False))
             self.press(pygame.K_ESCAPE)
-            self.assertTrue(visible())
+            self.assertEqual(status(), (True, False, local))
 
     def test_destination_grid_and_keyboard_order_in_every_system(self):
         g = self.session
@@ -533,6 +556,34 @@ class FlightMenuTests(Isolated):
                 self.assertEqual(g.flight_focus, name)
                 g.focus_navigation(1)
             g.flight_focus = None
+
+    def test_starbase_course_ends_at_ring_and_only_appears_in_navigation(self):
+        g, f = self.session, self.game.flight
+        f.arrive("Earth")
+        f.target = "Starbase"
+        view = g.view
+        del view.draw_system  # Exercise the renderer with synthetic sprites.
+        view.orbit_paths = Mock()
+        view.art.globe = Mock(return_value=pygame.Surface((1, 1)))
+        view.ship = [pygame.Surface((1, 1))]
+        with patch.object(pygame.draw, "aaline") as line, patch.object(pygame.draw, "aacircle") as ring:
+            view.draw(g)
+            self.assertEqual(view.buttons["brake"].bottom, view.buttons["leave"].top)
+            self.assertEqual(view.buttons["leave"].bottom, view.buttons["menu"].top)
+            center, radius = next(c.args[2:4] for c in ring.call_args_list if c.args[1] == frame.GOLD)
+            self.assertEqual(center, view.buttons["go Starbase"].center)
+            self.assertGreater(radius, 26)
+            end = pygame.Vector2(line.call_args.args[3])
+            self.assertAlmostEqual(end.distance_to(center), radius)
+            line.reset_mock()
+            ring.reset_mock()
+            with patch.object(panel, "choose", return_value=None):
+                panel.game_menu(g)
+            g.open_menu()
+            view.draw(g)
+            line.assert_not_called()
+            ring.assert_not_called()
+            self.assertEqual(f.target, "Starbase")
 
     def test_larger_numbered_grids_leave_room_for_the_heading_and_controls(self):
         view = self.session.view
@@ -767,7 +818,7 @@ class SurveyTests(Isolated):
         press(pygame.K_UP)
         press(pygame.K_DOWN)
         self.assertFalse(game.held)
-        expected = (*sol.MOONS["Jupiter"], "Jupiter", "cancel", "leave", "resume", "brake", "menu")
+        expected = (*sol.MOONS["Jupiter"], "Jupiter", "cancel", "resume", "brake", "leave", "menu")
         for option in expected:
             self.assertEqual(game.flight_focus, option)
             game.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
@@ -784,13 +835,13 @@ class SurveyTests(Isolated):
         press(pygame.K_ESCAPE)
         self.assertEqual(f.target, "Io")
         press(pygame.K_DOWN)
-        for _ in range(5):
+        for _ in range(4):
             press(pygame.K_DOWN)
         press(pygame.K_RETURN)
         self.assertTrue(f.braking)
         self.assertIsNone(f.target)
         press(pygame.K_DOWN)
-        press(pygame.K_UP)
+        press(pygame.K_DOWN)
         press(pygame.K_v)
         self.assertEqual((f.system, f.selected), ("Sol", "Jupiter"))
         self.assertIsNone(game.flight_focus)
@@ -813,6 +864,12 @@ class SurveyTests(Isolated):
         self.assertEqual(game.message, "")
         SolView.survey(game.view, game)
         self.assertEqual([c.args[0] for c in game.view.text.call_args_list], ["Landing fuel   0.74"])
+        self.assertEqual([c.args[0] for c in game.view.command_button.call_args_list], ["Launch", "Cancel"])
+        game.orbit_action("Launch")
+        game.view.command_button.reset_mock()
+        game.view.art.image.return_value = pygame.Surface((112, 100))
+        SolView.lander_panel(game.view, game)
+        self.assertEqual([c.args[0] for c in game.view.command_button.call_args_list], ["takeoff"])
 
     def test_map_filters_previous_discoveries_and_auto_restores_all(self):
         self.game.flight.arrive("Earth")
@@ -825,12 +882,14 @@ class SurveyTests(Isolated):
         view.stamp = Mock()
         point = map_point(lander.tractors("Moon")[0][:2])
         signal = map_point(sol.BASE)
-        for action, mask in (("Auto scan", 7), ("Energy", 2), ("Biological", 4), ("Minerals", 1), ("Auto scan", 7)):
+        for action, mask in (("Autoscan", 7), ("Energy", 2), ("Biological", 4), ("Minerals", 1), ("Autoscan", 7)):
             game.scan(action)
+            self.assertEqual(game.message, "")
             view.stamp.reset_mock()
             for _ in range(SCAN_TICKS * mask.bit_count()):
                 game.tick()
             self.assertIsNone(game.scan_started)
+            self.assertEqual(game.actions()[game.focus], action)
             view.map(game)
             self.assertEqual(self.game.scans["Moon"], lander.ALL)
             self.assertEqual(game.scan_mask, mask)
@@ -856,15 +915,15 @@ class SurveyTests(Isolated):
         self.assertEqual(game.menu, "Game")
         press(pygame.K_ESCAPE)
         self.game.flight.arrive("Mercury")
+        self.assertEqual(game.actions(), ("Autoscan", "Minerals", "Energy", "Biological", "Dispatch", "Back"))
         press(pygame.K_KP6)
-        self.assertEqual(game.actions()[game.focus], "Dispatch lander")
-        press(pygame.K_KP6)
+        self.assertEqual(game.actions()[game.focus], "Minerals")
         press(pygame.K_KP_ENTER)
         self.assertEqual(game.scan_mask, lander.MINERAL)
         self.assertIsNotNone(game.scan_started)
         press(pygame.K_SPACE)
         self.assertIsNone(game.scan_started)
-        press(pygame.K_LEFT)
+        self.assertEqual(game.actions()[game.focus], "Minerals")
         press(pygame.K_LEFT)
         press(pygame.K_RCTRL)
         self.assertEqual(game.scan_mask, lander.ALL)
@@ -879,7 +938,7 @@ class SurveyTests(Isolated):
         view.chart = "Moon", pygame.Surface(MAP.size)
         view.stamp = Mock()
         view.text = Mock()
-        game.scan("Auto scan")
+        game.scan("Autoscan")
         signal = map_point(sol.BASE)
         for offset, visible in ((0, False), (12, True), (SCAN_TICKS - 1, True)):
             game.frame = SCAN_TICKS + offset
@@ -905,19 +964,39 @@ class SurveyTests(Isolated):
             game = Adventure(Mock(), None, None, None, self.game)
         for arrow in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             self.game.scans.clear()
-            game.scan("Auto scan")
+            game.scan("Autoscan")
             for i, key in enumerate((arrow, pygame.K_SPACE, arrow), 1):
                 game.tick()
                 game.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=1))
-                self.assertEqual(game.actions()[game.focus], "Auto scan")
+                self.assertEqual(game.actions()[game.focus], "Autoscan")
                 game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
                 self.assertEqual(self.game.scans["Mercury"], (1 << i) - 1)
                 self.assertEqual(game.scan_started is None, i == 3)
-            self.assertEqual(game.actions()[game.focus], "Dispatch lander")
+            self.assertEqual(game.actions()[game.focus], "Autoscan")
             self.assertEqual(game.actions()[-1], "Back")
             game.orbit_action("Back")
             self.assertEqual(game.menu, "Scan")
             game.menu = None
+
+    def test_scan_dismissal_consumes_arrows_and_clicks_on_map_and_buttons(self):
+        self.game.flight.arrive("Mercury")
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            game = Adventure(Mock(), None, None, None, self.game)
+        game.view.local.side_effect = lambda pos: pos
+        game.view.buttons = {"Dispatch": frame.PANEL}
+        down = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)
+        for action in ("Autoscan", "Minerals", "Energy", "Biological"):
+            for event in (down, pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=MAP.center),
+                          pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=frame.PANEL.center)):
+                game.scan(action)
+                count = game.scan_mask.bit_count()
+                for i in range(count):
+                    game.handle(event)
+                    self.assertEqual(game.scan_started is None, i == count - 1)
+                    self.assertFalse(game.choosing)
+                    self.assertEqual(game.actions()[game.focus], action)
+                game.handle(down)
+                self.assertEqual(game.focus, game.actions().index(action) + 1)
 
     def test_navigation_browsing_pauses_and_only_commits_on_selection(self):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
@@ -978,6 +1057,7 @@ class LanderTests(Isolated):
         trip.collect()
         self.assertEqual((trip.cargo[6], s.cargo[6]), (10, 0))
         trip.takeoff()
+        self.assertEqual(trip.notice, "")
         s = self.reload()
         self.assertEqual(s.cargo[6], 10)
         self.assertNotIn(nodes[0], [n for _, n in lander.remaining(s, "Mercury")])
@@ -1071,7 +1151,8 @@ class OpeningTests(Isolated):
             game.tick()
             game.handle(pygame.event.Event(pygame.KEYUP, key=key))
 
-        press(pygame.K_DOWN)
+        press(pygame.K_UP)
+        press(pygame.K_UP)
         press(pygame.K_RETURN)
         start = game.site
         press(pygame.K_LEFT)
@@ -1079,7 +1160,8 @@ class OpeningTests(Isolated):
         press(pygame.K_ESCAPE)
         self.assertFalse(game.choosing)
         self.assertEqual(s.fuel, 1000)
-        press(pygame.K_DOWN)
+        press(pygame.K_UP)
+        press(pygame.K_UP)
         press(pygame.K_RETURN)
         press(pygame.K_RETURN)
         pos = game.sortie.point
@@ -1113,6 +1195,8 @@ class OpeningTests(Isolated):
         trip.tractors = []
         sounds = []
         def effects(sortie):
+            if 10 in sortie.sounds or 11 in sortie.sounds:
+                game.view.draw.assert_not_called()
             sounds.extend(sortie.sounds)
             sortie.sounds.clear()
         game.play_effects = effects
@@ -1138,6 +1222,7 @@ class OpeningTests(Isolated):
         game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RSHIFT))
         self.assertEqual(heights(), descent[::-1])
         self.assertEqual(sounds, [10, 5, 5, 11])
+        self.assertEqual(game.message, "")
         self.assertEqual(self.game.crew, 50)
 
     def test_play_from_sol_to_ilwrath_handoff(self):

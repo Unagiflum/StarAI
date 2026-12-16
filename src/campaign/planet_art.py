@@ -134,14 +134,33 @@ class Art:
             pixels = memoryview(pygame.image.tobytes(strip, "RGBA")).cast("I")
             self.geometry[key] = pixels, *sphere(name, size, w, h)
         pixels, offsets, light, rim = self.geometry[key]
-        shift = rotation_index(frame, 240) * size * 3 // 240
-        mapped = array("I", (pixels[offset + shift] for offset in offsets))
-        result = pygame.image.frombuffer(mapped, (size, size), "RGBA")
+        # Blend adjacent longitudes before lighting. Small moons move
+        # less than one texel per tick, so reuse the two projections.
+        width = size * 3
+        longitude = rotation_index(frame, 240) * width / 240
+        shift = int(longitude)
+        alpha = round((longitude - shift) * 255)
+        previous = self.globes[key][2] if key in self.globes else {}
+        projections = {}
+        for column in (shift, (shift + 1) % width):
+            if column in previous:
+                projections[column] = previous[column]
+            else:
+                mapped = array("I", (pixels[offset + column] for offset in offsets))
+                projections[column] = pygame.image.frombuffer(mapped, (size, size), "RGBA")
+            if not alpha:
+                break
+        result = projections[shift].copy()
+        if alpha:
+            neighbor = projections[(shift + 1) % width]
+            neighbor.set_alpha(alpha)
+            result.blit(neighbor, (0, 0))
+            neighbor.set_alpha(255)
         result.blit(light, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         result.blit(rim, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         if name == "redgas":
             result = self.ringed_planet(result)
-        self.globes[key] = frame, result
+        self.globes[key] = frame, result, projections
         return result
 
     def ringed_planet(self, globe):

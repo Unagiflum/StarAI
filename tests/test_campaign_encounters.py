@@ -88,7 +88,8 @@ class SolEncounterTests(Isolated):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
             game = Adventure(content, None, None, None, s)
         game.scan("Energy")
-        self.assertIn("Energy signal", game.message)
+        self.assertEqual(game.message, "")
+        self.assertEqual(s.scans["Pluto"], lander.ENERGY)
         game.orbit_action("Launch")
         game.sortie.point = lander.FWIFFO
         game.tick()
@@ -102,7 +103,7 @@ class SolEncounterTests(Isolated):
         game.tick()
         self.assertEqual((s.crew, s.ticks, s.stage), (42, 0, "fwiffo"))
         game.scan("Energy")
-        self.assertEqual(game.message, "No energy")
+        self.assertEqual(game.message, "")
 
     def recruit(self):
         trip = self.contact_pluto()

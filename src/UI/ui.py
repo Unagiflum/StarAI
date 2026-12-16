@@ -185,8 +185,7 @@ def draw_pause_plate(screen):
     ink = title.get_bounding_rect()
     plate = ink.inflate(round(height * .09), round(height * .045))
     plate.center = screen.get_rect().center
-    screen.fill(BLACK, plate.inflate(4 * edge, 4 * edge))
-    screen.fill((222, 225, 230), plate.inflate(2 * edge, 2 * edge))
+    screen.fill(BLACK, plate.inflate(2 * edge, 2 * edge))
     draw_embossed(screen, plate, (80, 80, 84), 3 * edge, light=.85, shade=.85)
     screen.blit(title, (plate.centerx - ink.centerx, plate.centery - ink.centery))
 

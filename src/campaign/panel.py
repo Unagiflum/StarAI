@@ -8,6 +8,7 @@ from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE
 from .naming import edit_name
+from .starmap import FIELD
 from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
                     save_date, save_game, save_summary, slot_path)
 
@@ -252,6 +253,10 @@ def load_menu(game, frozen):
 def game_menu(game):
     """Keep the current scene and music alive while the corner owns input."""
     view = game.view
+    # The Pause shortcut can bypass Commands while the local grid is up.
+    if "brake" in view.buttons and "cancel" in view.buttons:
+        view.canvas.blit(view.sky, FIELD)
+        view.draw_system(game, game.state.flight)
     frozen = view.canvas.copy()
     if not game.state.stage:
         # The Pause key can open Game directly from moving flight.

@@ -26,6 +26,10 @@ spending and the decision to retreat.
 
 ## Scope and authority
 
+**Propose new campaign features to the user first.** Think through how
+they fit the existing controls, gameplay and presentation. Wait for the
+user to request them before implementing them.
+
 - Keep work within the scope of this spec. This includes integrating the
   UQM campaign into StarAI, optional visual enhancements and mouse support.
   Keep unrelated changes separate.
@@ -308,8 +312,11 @@ also show the shared ship grid and escort placement.
   frame. Keep the blue grid dark and sparse. Outline the ship silhouettes
   in black at 1.5 screen pixels.
   Reserve a separate row under the date with fixed areas for RU and
-  Navigating. Show Navigating only while the ship is moving in active
-  flight. Give lower-right menus equal-sized, raised bevel titles at
+  Navigating. Show Navigating whenever flight time advances, including
+  at rest and while turning. In a system, show “Press [down] for autopilot”
+  at bottom right while navigating. Replace Navigating with Choose Target
+  during local destination selection and hide the hint.
+  Give lower-right menus equal-sized, raised bevel titles at
   least as prominent as the options. Stack actions directly underneath,
   followed by readings and any unused space.
 - **Readability and interaction.** Retain UQM's palette and visual
@@ -342,8 +349,10 @@ also show the shared ship grid and escort placement.
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
   Include a teal cancel cell in the local destination grid, marked only
   by a 26 px muted red circle with a soft white ×. It returns control to the player,
-  retaining velocity and clearing any course or braking. Keep Leave
-  where applicable, Brake and Back. When selection pauses a local or
+  retaining velocity and clearing any course or braking. Order the rows
+  Brake, Leave where applicable, then Back. Only show the target ring in
+  Navigation. Fit it around the full target, including the starbase, and
+  end the course line at its edge. When selection pauses a local or
   interstellar course, offer Resume autopilot in systems and HyperSpace.
   Preserve the current course and motion until a choice is made.
   For interstellar routes choose the fastest system exit by flight time,
@@ -387,12 +396,16 @@ also show the shared ship grid and escort placement.
   if they clearly distinguish actions and fit the shared design. Preserve
   the scan results and contact symbols on the surface map. Keep landing
   fuel visible during site selection without a touchdown tip.
-  End the scan commands with Back. Omit the separate Menu and Leave
-  orbit buttons. Lock Auto scan focus through all three passes. Space
-  or a direction completes just the current pass, populating its
-  contacts and advancing to the next. Keep completed layers visible.
-  Animate the lander descending and lifting off the surface with its
-  shadow and sound effects. A1 fires the lander's stun bolt.
+  Order the scan commands Autoscan, Minerals, Energy, Biological,
+  Dispatch and Back. Omit scan counts and summaries. A keypress or
+  left click completes just the current sweep and reveals its contacts.
+  Keep completed layers visible and leave focus on the chosen scan
+  even after the final sweep. Dispatch offers only Launch and Cancel.
+  Animate the lander and its shadow. Play each sound once at the start
+  of departure from the flagship or surface. A1 fires the lander's stun
+  bolt without a Fire button. Outline minerals in thin black instead of
+  circling them. Show pickups at 1.5× size in white with a black outline.
+  Omit the routine cargo and crew return summary.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
   Cargo, A1 or a click jettisons the entire selected mineral category
@@ -413,6 +426,8 @@ also show the shared ship grid and escort placement.
   of rotation about each body's own axis to all campaign planets, moons
   and stars, including outside Sol. Keep their individual tilts. Discuss
   any suspected original UQM bug before changing its behaviour.
+  Interpolate planetary rotation every flight tick. Freeze it with the
+  campaign clock, including during orbital surveys.
 
 #### New Game and playback
 
@@ -434,8 +449,9 @@ also show the shared ship grid and escort placement.
   audio and captions from that position. Keep mouse caption advance
   synchronized too.
 - Space still skips to the next response menu or transmission end.
-  Include Left, Right and Space on the Previous, Next and Skip buttons.
-  Preserve reply selection, replay and transcript controls at responses.
+  Label the buttons Previous ←, Next → and Skip [spc].
+  At responses, open the transcript only by clicking History. Preserve
+  reply selection and replay, including after skipping speech.
   Seeking and replay must never select a reply or repeat quest effects.
 
 #### System controls and campaign exit
@@ -448,7 +464,7 @@ Keep player A1 and A2 as Select and Back. Esc backs out of menus.
   navigation and combat and operate the lander. Keep AI assignments
   and standalone player bindings independent.
 - F1 pauses and resumes play. Show Paused on a contrasting grey bevel
-  with distinct borders. Freeze the simulation, music and speech
+  with one black border. Freeze the simulation, music and speech
   together. Retain the separate Game menu for saves and settings.
 - F10 requests confirmation with No selected. It exits the active
   campaign to the Campaign menu, ends a standalone match or requests
@@ -1561,3 +1577,32 @@ disposal, transfers, lander firing and both transitions. Verified the
 infinite tally and full grid with a simulated fleet. Both playable
 Sol fights have finite enemies. Sound playback was exercised without
 physical speakers. No packaging work or save format changes.
+
+### 2026-12-16. Navigation, survey and playback playtest
+
+The player reported that a stationary flagship could advance time
+without showing Navigating. The indicator now follows active flight.
+Down replaces the local autopilot hint with Choose Target in the status
+row. The course ends at the target ring, which clears the starbase
+and disappears outside Navigation. Brake precedes Leave.
+
+Planetary rotation uses the campaign clock so paused views and scans
+keep the same longitude. Interpolation between adjacent texture columns
+keeps the existing two-day turn smooth even on small moons. Survey
+sweeps and the landing cursor still animate independently.
+
+Keypresses and clicks dismiss one sweep without changing focus or
+activating another control. The new scan order keeps the channels
+together. Removed scan summaries, the crew and cargo return message,
+and the Game and Fire buttons from the landing controls. Each transit
+sound starts with the first animation. Mineral outlines and larger
+white pickup labels improve contrast against terrain. History opens
+only on a click, so pressing Space again after a skip leaves replies
+visible. Updated the playback labels and the shared pause border.
+
+**Verification.** 271 focused source tests passed. Checked rendered
+frames with the local 2× and 4× packs at 800×500 and 1536×960 using
+temporary profiles and dummy SDL drivers. Earth and the Moon each
+produced 40 distinct images in 40 consecutive flight ticks at both
+scales. Tests checked sound order and both effects played through the
+dummy mixer. Physical audio timing remains unverified.

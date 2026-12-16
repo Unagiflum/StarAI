@@ -74,10 +74,26 @@ def font_for(text, size):
     return font if all(ch in font.font.glyphs for ch in text) else ui.key_name_font(size)
 
 
+def outlined(image, radius):
+    border = outline_mask(image, radius)
+    border.fill("black", special_flags=pygame.BLEND_RGB_MULT)
+    border.blit(image, (radius, radius))
+    return border
+
+
 def label(surface, text, center, size, color, limit, *, center_ink=False):
     if not text:
         return
-    image = font_for(text, size).render(text, True, color)
+    # Keep the bitmap lettering on playback buttons. Only the arrow
+    # needs the fallback font.
+    if text.endswith((" ←", " →")):
+        caption = font_for(text[:-1], size).render(text[:-1], True, color)
+        arrow = ui.monospace_font(size, bold=True).render(text[-1], True, color)
+        image = pygame.Surface((caption.width + arrow.width, caption.height), pygame.SRCALPHA)
+        image.blit(caption, (0, 0))
+        image.blit(arrow, (caption.width, image.height // 2 - arrow.get_bounding_rect().centery))
+    else:
+        image = font_for(text, size).render(text, True, color)
     if image.width > limit:
         image = pygame.transform.smoothscale_by(image, limit / image.width)
     rect = image.get_rect(center=center)
@@ -107,6 +123,7 @@ class CampaignFrame:
         self.buttons = {}
         self.status_key = None
         self.escort_icons = {}
+        self.outlined_icons = {}
 
     def local(self, point):
         return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
@@ -137,8 +154,8 @@ class CampaignFrame:
             offset = round(font.size(text[:cursor])[0] * scale) if cursor else 0
             self.canvas.fill(GOLD, (left + offset, top, 3, height))
 
-    def stamp(self, key, i, center, size):
-        self.fit_stamp(self.canvas, key, i, center, size)
+    def stamp(self, key, i, center, size, *, outline=0):
+        self.fit_stamp(self.canvas, key, i, center, size, outline=outline)
 
     def button(self, key, text, y, selected=False, rect=None, *, destination=False):
         if rect is None:
@@ -272,7 +289,12 @@ class CampaignFrame:
         label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 36, (113, 255, 126), 232, center_ink=True)
         return panel
 
-    def fit_stamp(self, surface, key, index, center, size):
-        image = self.art.image(key, index)
-        image = pygame.transform.smoothscale_by(image, size / max(image.size))
+    def fit_stamp(self, surface, key, index, center, size, *, outline=0):
+        cache_key = key, index, size, outline
+        image = self.outlined_icons.get(cache_key) if outline else None
+        if image is None:
+            image = self.art.image(key, index)
+            image = pygame.transform.smoothscale_by(image, size / max(image.size))
+            if outline:
+                image = self.outlined_icons[cache_key] = outlined(image, outline)
         surface.blit(image, image.get_rect(center=center))

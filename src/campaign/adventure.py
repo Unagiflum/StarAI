@@ -21,7 +21,7 @@ from .stars import BY_NAME
 from .state import ESCORT_CAPACITY
 
 
-SCANS = {"Auto scan": lander.ALL, "Minerals": lander.MINERAL,
+SCANS = {"Autoscan": lander.ALL, "Minerals": lander.MINERAL,
          "Energy": lander.ENERGY, "Biological": lander.BIOLOGICAL}
 COMMANDS = ("Scan", "Star Map", "Devices", "Cargo", "Roster", "Navigate", "Game")
 
@@ -71,8 +71,7 @@ class Adventure:
             return ("Launch", "Cancel")
         if self.state.flight.orbit == SHIELDED:
             return ("Back",)
-        # menustat.h, rotated to start on ScanSystem's default selection.
-        return ("Auto scan", "Dispatch lander", "Minerals", "Energy", "Biological", "Back")
+        return (*SCANS, "Dispatch", "Back")
 
     @property
     def scan_mask(self):
@@ -87,21 +86,9 @@ class Adventure:
         self.focus = self.actions().index(action)
         if mask != lander.ALL:
             self.state.scans[name] = self.state.scans.get(name, 0) | mask
-        results = []
-        if mask & lander.MINERAL:
-            nodes = list(lander.remaining(self.state, name))
-            results.append(f"{len(nodes)} deposits")
-        if mask & lander.ENERGY:
-            if ((name == "Moon" and not self.state.moonbase_destroyed)
-                    or (name == "Pluto" and not self.state.pluto_found)):
-                results.append("Energy signal")
-            else:
-                results.append("No energy")
-        if mask & lander.BIOLOGICAL:
-            results.append("10 moving objects" if name == "Moon" else "No life")
-        self.message = "    /    ".join(results)
+        self.message = ""
 
-    def update_scan(self, *, skip=False, finish=False):
+    def update_scan(self, *, skip=False):
         phase = (self.frame - self.scan_started) // SCAN_TICKS
         if skip:
             phase += 1
@@ -110,14 +97,13 @@ class Adventure:
             if phase:
                 self.scan_started = None
             return
-        complete = finish or phase >= 3
+        complete = phase >= 3
         discovered = lander.ALL if complete else (1 << phase) - 1
         if discovered:
             name = self.state.flight.orbit
             self.state.scans[name] = self.state.scans.get(name, 0) | discovered
         if complete:
             self.scan_started = None
-            self.focus = self.actions().index("Dispatch lander")
 
     def choose_site(self):
         self.scan_started = None
@@ -133,7 +119,7 @@ class Adventure:
         f = self.state.flight
         if action in SCANS:
             self.scan(action)
-        elif action == "Dispatch lander":
+        elif action == "Dispatch":
             self.choose_site()
         elif action == "Launch":
             self.scan_started = None
@@ -164,11 +150,12 @@ class Adventure:
         options = ()
         if self.state.location != hyperspace.SPACE:
             options, _ = navigation.destination_grid(f)
-            if f.system not in BY_NAME:
-                options += ("leave",)
         if self.flight_focus is not None and (f.target or self.state.travel.course):
             options += ("resume",)
-        return (*options, "brake", "menu")
+        options += ("brake",)
+        if self.state.location != hyperspace.SPACE and f.system not in BY_NAME:
+            options += ("leave",)
+        return (*options, "menu")
 
     def focus_navigation(self, step=0):
         self.held.clear()
@@ -434,10 +421,9 @@ class Adventure:
         if self.sortie:
             if back or action == "takeoff":
                 self.finish_sortie()
-            elif select or action == "fire":
+            elif select:
                 self.sortie.fire_pressed = True
-                if select:
-                    self.held.add(key)
+                self.held.add(key)
             elif click and SURFACE.collidepoint(point):
                 x, y = self.sortie.point
                 self.sortie.target = ((x + (point[0] - SURFACE.centerx) / ZOOM) % WIDTH,
@@ -447,15 +433,11 @@ class Adventure:
             elif command in menu_keys.DIRECTIONS:
                 self.held.add(key)
             return
-        if self.scan_started is not None and self.active_scan == lander.ALL:
-            if key == pygame.K_SPACE or command in menu_keys.DIRECTIONS or select or action == "Auto scan":
-                if not getattr(event, "repeat", False):
-                    self.update_scan(skip=True)
-            elif back or action == "Back":
-                self.update_scan(finish=True)
-            return
-        if self.scan_started is not None and back:
-            self.scan_started = None
+        if self.scan_started is not None:
+            # Consume the dismissal even on the last sweep, before a click
+            # can pick a site or a direction can change the selected button.
+            if click or (key is not None and not getattr(event, "repeat", False)):
+                self.update_scan(skip=True)
             return
         if self.choosing and (back or key == pygame.K_BACKSPACE):
             self.orbit_action("Cancel")
@@ -615,10 +597,10 @@ class Adventure:
         steps = 21
         height = SURFACE.h // 2 + 32
         offsets = [round(height * i * (i + 1) / (steps * (steps + 1))) for i in range(steps + 1)]
+        trip.sounds.append(10 if landing else 11)
+        self.play_effects(trip)
         for sequence in ((key, "surface") if landing else ("surface", key)):
             if sequence == "surface":
-                trip.sounds.append(10 if landing else 11)
-                self.play_effects(trip)
                 frames = ((trip, y) for y in (reversed(offsets) if landing else offsets))
             else:
                 frames = range(28 if landing else 20)

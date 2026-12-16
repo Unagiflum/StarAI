@@ -295,7 +295,7 @@ class Transmission:
         v.canvas.blit(*subtitle)
         v.canvas.fill(BLUE, RESPONSES)
         if playing:
-            controls = (("prev", "Previous [Left]"), ("next", "Next [Right]"), ("skip", "Skip [Space]"))
+            controls = (("prev", "Previous ←"), ("next", "Next →"), ("skip", "Skip [spc]"))
         else:
             controls = (("replay", "Replay"), ("history", "History"))
             for i, (key, rect, answer, first_line_y) in enumerate(answers):
@@ -410,7 +410,7 @@ class Transmission:
                 continue
             if command == menu_keys.LEFT or click and action == "replay":
                 return "replay"
-            if command == menu_keys.BACK or click and action == "history":
+            if click and action == "history":
                 self.summary()
                 return 0
             if command == menu_keys.SELECT:

@@ -119,7 +119,7 @@ class Sortie:
         self.state.crew += self.crew
         for i, amount in enumerate(self.cargo):
             self.state.cargo[i] += amount
-        self.notice = f"Recovered {sum(self.cargo)} units. {self.crew} crew returned."
+        self.notice = ""
 
     def collect(self):
         if self.name == "Pluto" and not self.state.pluto_found and hypot(*delta(self.point, FWIFFO)) <= 5:
@@ -147,7 +147,7 @@ class Sortie:
             self.cargo[node.category] += amount
             self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << i)
             self.notice = f"+{amount} {node.element}  /  {CATEGORIES[node.category]}"
-            self.feedback = (f"+{amount} {node.element}", 0, (255, 236, 130))
+            self.feedback = (f"+{amount} {node.element}", 0, True)
             self.sounds.append(8)
 
     def hazards_tick(self):
@@ -185,7 +185,7 @@ class Sortie:
                   or rng.randrange(100) >= 25):
                 continue
             self.crew -= 1
-            self.feedback = ("Crew lost", 0, (255, 111, 86))
+            self.feedback = ("Crew lost", 0, False)
             self.sounds.append(4)
             if not self.crew:
                 self.takeoff()
@@ -220,8 +220,8 @@ class Sortie:
         if self.done:
             return
         if self.feedback:
-            text, age, color = self.feedback
-            self.feedback = (text, age + 1, color) if age < FPS else None
+            text, age, pickup = self.feedback
+            self.feedback = (text, age + 1, pickup) if age < FPS else None
         if turn or thrust:
             self.target = None
         if self.target:
