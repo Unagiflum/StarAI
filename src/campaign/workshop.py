@@ -6,6 +6,7 @@ from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import MOUNTS, MOUNT_NAMES, PRICES
 from .frame import GOLD, ICE, INK, MINT, WHITE
+from .panel import game_menu
 from .starbase import SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
@@ -83,7 +84,8 @@ class Workshop:
         elif action == "Exit":
             return "exit"
         elif action == "Game":
-            return "pause"
+            self.focus = self.menu.index(action)
+            return "game"
         else:
             self.transact(action)
 
@@ -158,8 +160,8 @@ class Workshop:
                 result = self.handle(command, hit)
                 if result == "exit":
                     return False
-                if result == "pause" and game.pause(self.state):
-                    return True
+                if result == "game":
+                    game_menu(game)
                 if hit or result:
                     break
             # Repeat movement and unit changes only within the original

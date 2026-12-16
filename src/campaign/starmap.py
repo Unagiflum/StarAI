@@ -3,7 +3,7 @@
 import pygame
 
 from src.UI import menu_keys
-from .hyperspace import LIMIT, origin
+from .hyperspace import LIMIT, SPACE, origin
 from .stars import STARS
 
 
@@ -31,6 +31,15 @@ class Chart:
         self.search = None
         self.matches = []
         self.repeat = 0
+        self.frame = 0
+        self.action = None
+        self.actions = (None, "zoom out", "zoom in", "search", "clear")
+        if state.location != SPACE:
+            self.actions += ("local",)
+        self.actions += ("fly", "back")
+
+    def cycle(self, step):
+        self.action = self.actions[(self.actions.index(self.action) + step) % len(self.actions)]
 
     @property
     def scale(self):
@@ -77,6 +86,7 @@ class Chart:
             self.center = self.cursor
 
     def tick(self, pressed):
+        self.frame += 1
         if self.repeat:
             self.repeat -= 1
         elif pressed and self.search is None:
@@ -88,6 +98,7 @@ class Chart:
     def pointer(self, event, pos):
         if event.type == pygame.MOUSEBUTTONDOWN and CHART.collidepoint(pos):
             if event.button in (1, 2, 3):
+                self.action = None
                 self.drag = pos, self.center
                 if event.button == 1:
                     self.point_at(pos)
@@ -116,11 +127,13 @@ class Chart:
     def plot(self):
         self.pinned = self.target
         self.course = None if self.target == self.ship else self.target
+        self.action = "fly"
 
     def search_key(self, event):
         key = event.key
         if key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_RCTRL):
             self.search = None
+            self.action = None
             return
         if key == pygame.K_TAB and self.matches:
             self.matches.append(self.matches.pop(0))

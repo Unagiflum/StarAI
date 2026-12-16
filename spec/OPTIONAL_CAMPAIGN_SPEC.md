@@ -310,12 +310,26 @@ source and the checkout's UQM code as the gameplay reference.
 - **`UQM Navigation.png`.** Keep the starfield and orbital view clear.
   Put the compact command menu in the lower right. Preserve local and
   interstellar course selection, manual flight and visible travel costs.
+  Advance travel, fuel use and the calendar only in active navigation,
+  including autopilot. Freeze the scene during selection and in all
+  travel menus, including the chart and Cargo. Keep music playing.
+  Apply the same rule to QuasiSpace when it becomes available.
   In local flight and HyperSpace, Down pauses on the current selection. While paused,
   the arrows cycle through the navigation options, including Leave where
   available and Brake. Action 1 (A1) confirms. Action 2 (A2) leaves
   selection without changing the current course. Unassigned Enter and
   Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
-  This supersedes the earlier Down-to-cycle control.
+  Show destinations, Leave where applicable, Brake and Menu locally.
+  In HyperSpace show the radar, course and fuel information, Stop and Menu.
+  The command menu contains Star Map, Devices, Cargo, Roster, Game and
+  Navigate, with Scan first in orbit. Navigate resumes flight. Omit the
+  redundant Back row at this level. Use one Cargo page, also available
+  with unassigned C in flight. Close pages to their caller. Back cancels
+  chart edits, including pending course removal. Confirm Fly course or
+  Resume explicitly. Preserve keyboard access to every control.
+  Keep Game and Settings in the lower-right corner. Game offers Save Game,
+  Settings, Exit Campaign and Back. Save in place. Back restores the
+  calling menu and selection. Exit Campaign uses the F10 confirmation.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
@@ -1264,4 +1278,33 @@ a lethal hit interrupts warp even when the simulation processes
 multiple ticks in one frame. Tests used temporary profiles and dummy
 SDL drivers. Physical input, display and audible sync remain for
 playtesting. Save formats, live training and distribution are unchanged.
+No packaging builds ran.
+
+### 2026-12-15. Travel menus and Cargo
+
+The old flight tally stayed enabled behind other screens and allowed
+time to pass. Removed that overlay and both duplicate flight buttons.
+Cargo now opens the same paused page from the command menu or C.
+Navigation selection and menus freeze travel and the background scene.
+HyperSpace keeps the radar with destination and fuel cost in the corner.
+QuasiSpace travel remains deferred.
+
+The command menu ends in Navigate. Game, Settings and save feedback
+stay in the corner, preserving the calling scene and music. This also
+applies at the starbase and in its editors. Exit Campaign uses the
+existing confirmation. Back returns one level and restores the selection.
+Plotting on the Star Map focuses Fly course or Resume for confirmation.
+Back discards chart edits, including Clear course. Local map returns to
+the chart on cancellation. This supersedes the earlier chart controls.
+
+Split the existing two rows of dialogue padding above and below the
+letters so scaling can sample the bottom of glyphs such as g and Q.
+The supplied artwork and slide layout are unchanged.
+
+**Verification.** 257 source tests passed, including 101 campaign tests.
+With dummy SDL drivers and temporary save folders, checked both HD packs
+at 800×500 and 1536×960. Exercised local and HyperSpace menus, saving,
+landing-site Game, Cargo dismissal and chart cancellation. Checked
+wrapped captions, responses and history with player, commander, Spathi
+and Ilwrath fonts. Physical display and audio remain for playtesting.
 No packaging builds ran.

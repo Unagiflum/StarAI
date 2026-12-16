@@ -10,9 +10,10 @@ from unittest.mock import Mock, patch
 import pygame
 
 from src import const
-from src.campaign import commander, frame, lander, navigation, sol, state
+from src.campaign import commander, frame, hyperspace, lander, navigation, panel, sol, state
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
+from src.campaign.controls import CampaignExit
 from src.campaign.planet_art import Art, rotation_index
 from src.campaign.sol_view import MAP, SCAN_TICKS, SolView, map_point
 from src.persistence import atomic_write_json, read_json
@@ -355,11 +356,116 @@ class FrameTests(Isolated):
             self.assertTrue(rect.collidepoint(view.local(center)))
 
 
+class FlightMenuTests(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("src.UI.menu_keys.load_bindings", return_value=const.DEFAULT_KEYS))
+        self.enterContext(patch.object(pygame.mouse, "get_pos", return_value=(0, 0)))
+        self.enterContext(patch.object(pygame.display, "flip"))
+        self.enterContext(patch.object(panel, "draw_training_cue"))
+        self.enterContext(patch("src.campaign.adventure.draw_training_cue"))
+        screen = pygame.Surface((1344, 1008))
+        with patch.object(SolView, "__init__", return_value=None):
+            self.session = Adventure(Mock(), screen, None, None, self.game)
+        view = self.session.view
+        frame.CampaignFrame.__init__(view, Mock(), screen)
+        view.sky = pygame.Surface(frame.FIELD.size)
+        view.text = Mock()
+        view.stamp = Mock()
+        view.flagship_status = Mock()
+        view.draw_system = Mock()
+        view.galaxy = Mock()
+        view.present = Mock()
+
+    def press(self, key):
+        return self.session.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
+
+    def click(self, name):
+        view = self.session.view
+        view.draw(self.session)
+        point = view.buttons[name].center
+        return self.session.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point))
+
+    def test_cargo_has_one_paused_page_and_returns_to_its_caller(self):
+        g = self.session
+        for location in ("Sol", hyperspace.SPACE):
+            self.game.location = location
+            self.press(pygame.K_UP)
+            self.press(pygame.K_c)
+            self.assertFalse(g.held)
+            self.assertEqual(g.page, "Cargo")
+            g.tick()
+            self.click("back")
+            self.assertIsNone(g.menu)
+            self.assertIsNone(g.page)
+            self.click("menu")
+            self.assertNotIn("cargo", g.view.buttons)
+            self.assertNotIn("chart", g.view.buttons)
+            self.click("Cargo")
+            self.assertNotIn("back", g.view.buttons)
+            g.tick()
+            self.press(pygame.K_ESCAPE)
+            self.assertEqual((g.menu, g.page), ("Cargo", None))
+            self.assertEqual(self.click("Game"), "game")
+            self.assertEqual(g.menu, "Game")
+            self.click("Navigate")
+            self.assertEqual((g.menu, g.page), (None, None))
+            self.assertEqual((g.frame, self.game.ticks), (0, 0))
+
+    def test_corner_save_settings_and_back_keep_the_flight_scene(self):
+        def keys(*codes):
+            return [pygame.event.Event(pygame.KEYDOWN, key=code) for code in codes]
+
+        g = self.session
+        g.open_menu()
+        g.menu = "Game"
+        with (
+            patch.object(pygame.event, "get", side_effect=[
+                keys(pygame.K_RETURN),                       # Game
+                keys(pygame.K_DOWN, pygame.K_RETURN),        # Settings
+                keys(pygame.K_RIGHT, pygame.K_ESCAPE),       # change pilot and return
+                keys(pygame.K_UP, pygame.K_RETURN),          # Save Game
+                keys(pygame.K_UP, pygame.K_RETURN),          # wrap to Back
+                CampaignExit,
+            ]),
+            patch.object(g.view.controls, "suspend") as suspend,
+            self.assertRaises(CampaignExit),
+        ):
+            g.scene()
+        suspend.assert_not_called()
+        self.assertEqual(g.menu, "Game")
+        self.assertIsNone(g.page)
+        self.assertEqual(self.game.ticks, 0)
+        self.assertEqual(self.game.settings["Escort pilot"], "Original")
+        self.assertEqual(state.load_game(state.checkpoints()[0]), self.game)
+        self.assertIn("Campaign saved.", [call.args[0] for call in g.view.text.call_args_list])
+
+    def test_exit_requires_confirmation_and_mouse_back_only_closes_game(self):
+        g = self.session
+        g.view.canvas.fill("green")
+        def click(y):
+            return [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(frame.PANEL.centerx, y))]
+        with (
+            patch.object(pygame.event, "get", side_effect=[click(925), click(970)]),
+            patch("src.campaign.controls.confirm_exit", return_value=False) as confirm,
+        ):
+            panel.game_menu(g)
+        confirm.assert_called_once()
+        self.assertEqual(g.view.canvas.get_at((300, 300)), pygame.Color("green"))
+        with (
+            patch.object(pygame.event, "get", side_effect=[click(925)]),
+            patch("src.campaign.controls.confirm_exit", return_value=True),
+            self.assertRaises(CampaignExit),
+        ):
+            panel.game_menu(g)
+        self.assertFalse(state.checkpoints())
+
+
 class SurveyTests(Isolated):
     def test_navigation_pauses_and_all_jupiter_options_are_reachable(self):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={
                 "Player 1: Action 1": pygame.K_v, "Player 1: Action 2": pygame.K_b}):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         f = self.game.flight
         f.arrive("Jupiter")
         f.target, f.vy = "Io", -2
@@ -369,7 +475,7 @@ class SurveyTests(Isolated):
         press(pygame.K_UP)
         press(pygame.K_DOWN)
         self.assertFalse(game.held)
-        expected = (*sol.MOONS["Jupiter"], "Jupiter", "leave", "brake", "chart", "cargo", "menu")
+        expected = (*sol.MOONS["Jupiter"], "Jupiter", "leave", "brake", "menu")
         for option in expected:
             self.assertEqual(game.flight_focus, option)
             press(pygame.K_RIGHT)
@@ -402,7 +508,7 @@ class SurveyTests(Isolated):
 
     def test_flight_has_no_quest_prompts_and_site_retains_landing_cost(self):
         with patch("src.campaign.adventure.SolView"):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         self.assertEqual(game.message, "")
         self.game.starbase_visited = True
         for amount in (0, 13):
@@ -420,7 +526,7 @@ class SurveyTests(Isolated):
         self.game.flight.arrive("Earth")
         self.game.flight.arrive("Moon")
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         view = object.__new__(SolView)
         view.canvas = pygame.Surface((1344, 1008))
         view.chart = "Moon", pygame.Surface(MAP.size)
@@ -446,7 +552,7 @@ class SurveyTests(Isolated):
 
     def test_original_menu_keys_and_scan_skip(self):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         def press(key):
             return game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
 
@@ -455,7 +561,9 @@ class SurveyTests(Isolated):
         press(pygame.K_UP)
         self.assertEqual(game.menu, "Navigate")
         press(pygame.K_UP)
-        self.assertEqual(press(pygame.K_RETURN), "pause")
+        self.assertEqual(press(pygame.K_RETURN), "game")
+        self.assertEqual(game.menu, "Game")
+        press(pygame.K_ESCAPE)
         self.game.flight.arrive("Mercury")
         press(pygame.K_KP6)
         self.assertEqual(game.actions()[game.focus], "Dispatch lander")
@@ -474,7 +582,7 @@ class SurveyTests(Isolated):
         self.game.flight.arrive("Earth")
         self.game.flight.arrive("Moon")
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         view = object.__new__(SolView)
         view.canvas = pygame.Surface((1344, 1008))
         view.chart = "Moon", pygame.Surface(MAP.size)
@@ -497,7 +605,7 @@ class SurveyTests(Isolated):
 
     def test_local_chart_pauses_and_only_commits_on_selection(self):
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
-            game = Adventure(Mock(), None, None, None, self.game, None)
+            game = Adventure(Mock(), None, None, None, self.game)
         f = self.game.flight
         f.target = f.selected = "Earth"
         def press(key):
@@ -509,7 +617,7 @@ class SurveyTests(Isolated):
         self.assertEqual((self.game.ticks, f.target, f.vy), (0, "Earth", 0))
         self.assertFalse(game.held)
         press(pygame.K_ESCAPE)
-        press(pygame.K_RETURN)
+        self.assertEqual(game.page, "Star Map")
         press(pygame.K_l)
         self.assertEqual(game.destination, "Earth")
         press(pygame.K_DOWN)
@@ -621,16 +729,16 @@ class OpeningTests(Isolated):
         s.flight.arrive("Earth")
         s.flight.arrive("Starbase")
         s.probe_delivered = True
-        pause = Mock(return_value=True)
         with (
             patch("src.campaign.adventure.SolView"),
             patch("src.UI.menu_keys.load_bindings", return_value=const.DEFAULT_KEYS),
-            patch.object(Adventure, "scene", side_effect=["hayes", "pause"]),
+            patch.object(Adventure, "scene", side_effect=["hayes", CampaignExit]) as scene,
             patch.object(commander, "speak_to_commander", side_effect=ContentError("missing speech")),
         ):
-            game = Adventure(Mock(), None, None, None, s, pause)
-            game.run()
-        pause.assert_called_once_with(s)
+            game = Adventure(Mock(), None, None, None, s)
+            with self.assertRaises(CampaignExit):
+                game.run()
+        self.assertEqual(scene.call_count, 2)
         self.assertFalse(s.starbase_visited)
         self.assertIn("missing speech", game.message)
 
@@ -641,7 +749,7 @@ class OpeningTests(Isolated):
             patch("src.campaign.adventure.SolView"),
             patch("src.UI.menu_keys.load_bindings", return_value=const.DEFAULT_KEYS),
         ):
-            game = Adventure(Mock(), None, None, None, s, None)
+            game = Adventure(Mock(), None, None, None, s)
         def press(key):
             game.handle(pygame.event.Event(pygame.KEYDOWN, key=key))
             game.tick()
@@ -669,7 +777,7 @@ class OpeningTests(Isolated):
         self.enterContext(patch("src.UI.menu_keys.load_bindings", return_value=const.DEFAULT_KEYS))
         content = Mock()
         content.text.return_value = "#(MOONBASE 1)\nSurface report"
-        game = Adventure(content, None, None, None, self.game, None)
+        game = Adventure(content, None, None, None, self.game)
         game.view.local.side_effect = lambda point: point
         game.view.buttons = {}
         s = self.game
@@ -683,7 +791,7 @@ class OpeningTests(Isolated):
 
         def fly(target):
             key(pygame.K_DOWN)
-            for _ in range(len(game.navigation_options) + 3):
+            for _ in range(len(game.navigation_options)):
                 if game.flight_focus == target:
                     break
                 key(pygame.K_DOWN)

@@ -35,7 +35,7 @@ def load_png(content, path):
         raise ContentError(f"Invalid UQM HD image {path}") from exc
 
 
-def text_mask(content, font, text, glyphs, *, line_spacing=2):
+def text_mask(content, font, text, glyphs, *, line_spacing=2, bottom_padding=0):
     """Compose the supplied alpha glyphs at native resolution, centred line by line."""
     if not text.strip():
         raise ContentError("Empty UQM HD caption.")
@@ -59,7 +59,7 @@ def text_mask(content, font, text, glyphs, *, line_spacing=2):
     for i, row in enumerate(lines):
         x = (mask.get_width() - widths[i]) // 2
         for glyph in row:
-            mask.blit(glyph, (x, (i + 1) * leading - glyph.get_height()))
+            mask.blit(glyph, (x, (i + 1) * leading - bottom_padding - glyph.get_height()))
             x += glyph.get_width() + 1
     return mask
 

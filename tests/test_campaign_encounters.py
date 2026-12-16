@@ -87,7 +87,7 @@ class SolEncounterTests(Isolated):
         content = Mock()
         content.text.return_value = "#(SPAPLUTO 1)\nMayday"
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
-            game = Adventure(content, None, None, None, s, None)
+            game = Adventure(content, None, None, None, s)
         game.scan("Energy")
         self.assertIn("Energy signal", game.message)
         game.orbit_action("Launch")
@@ -99,7 +99,7 @@ class SolEncounterTests(Isolated):
         game.handle(enter)
         self.assertEqual(game.report, "")
         self.assertEqual(game.handle(enter), "continue")
-        self.assertEqual(game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)), "pause")
+        self.assertEqual(game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)), "game")
         game.tick()
         self.assertEqual((s.crew, s.ticks, s.stage), (42, 0, "fwiffo"))
         game.scan("Energy")

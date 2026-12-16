@@ -1,13 +1,17 @@
-"""Keyboard and pointer choices for deployment and starbase services."""
+"""Keyboard and pointer choices for Game, deployment and starbase services."""
+
+from textwrap import wrap
 
 import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, INK, MINT, WHITE
+from .frame import GOLD, INK, MINT, PANEL, WHITE
+from .state import OPTIONS, SaveError, save_game
 
 
-def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None, required=False):
+def choose(game, title, labels, details=(), *, first=0, picture=None, layout=None, required=False,
+           adjust=None):
     view = game.view
     screen = game.screen
     clock = pygame.time.Clock()
@@ -56,5 +60,62 @@ def choose(game, title, labels, details=(), *, first=0, picture=None, layout=Non
                     return None
                 if command == menu_keys.SELECT:
                     return focus
+                if adjust and focus < len(labels) - 1 and command in (menu_keys.LEFT, menu_keys.RIGHT):
+                    adjust(focus, 1 if command == menu_keys.RIGHT else -1)
+                    continue
                 if command in menu_keys.DIRECTIONS:
                     focus = (focus + (1 if command in (menu_keys.DOWN, menu_keys.RIGHT) else -1)) % len(labels)
+
+
+def game_menu(game):
+    """Keep the current scene and music alive while the corner owns input."""
+    view = game.view
+    frozen = view.canvas.copy()
+    settings = game.state.settings
+    names = tuple(OPTIONS)
+    message = ""
+
+    def adjust(index, direction):
+        name = names[index]
+        values = OPTIONS[name]
+        settings[name] = values[(values.index(settings[name]) + direction) % len(values)]
+
+    def background():
+        view.canvas.blit(frozen, (0, 0))
+        view.canvas.fill(INK, PANEL)
+        if editing:
+            for i, name in enumerate(names):
+                view.text(settings[name], (PANEL.centerx, rects[i].bottom + 16), 30, MINT, PANEL.w - 8)
+        else:
+            view.text("Game", (PANEL.centerx, 648), 39, GOLD)
+            for i, line in enumerate(wrap(message, 19)):
+                view.text(line, (PANEL.centerx, 693 + 31 * i), 30, MINT, PANEL.w - 8)
+
+    editing = False
+    focus = 0
+    while True:
+        labels = (*names, "Back") if editing else ("Save Game", "Settings", "Exit Campaign", "Back")
+        step = 82 if editing else 44
+        rects = [pygame.Rect(PANEL.x, PANEL.bottom - 44 - step * i, PANEL.w, 44)
+                 for i in reversed(range(len(labels)))]
+        index = choose(game, "", labels, first=focus, layout=(rects, background),
+                       adjust=adjust if editing else None)
+        if index is None or labels[index] == "Back":
+            if not editing:
+                return
+            editing, focus = False, 1
+            continue
+        focus = index
+        message = ""
+        if editing:
+            adjust(index, 1)
+        elif labels[index] == "Settings":
+            editing, focus = True, 0
+        elif labels[index] == "Exit Campaign":
+            view.controls.suspend(game.sounds, exiting=True)
+        else:
+            try:
+                save_game(game.state)
+                message = "Campaign saved."
+            except SaveError as exc:
+                message = str(exc)

@@ -11,7 +11,7 @@ import pygame
 
 from src import const, main
 from src.Menus import campaign
-from src.campaign import commander, intro, naming, state
+from src.campaign import commander, intro, naming, panel, state
 from src.campaign.content import ContentError
 from src.persistence import read_json, atomic_write_json
 
@@ -116,10 +116,10 @@ class CheckpointTests(unittest.TestCase):
     def test_new_game_enters_once_and_load_skips_intro(self):
         menu = object.__new__(campaign.CampaignMenu)
         menu.screen = menu.audio = menu.sounds = None
-        menu.choose = Mock(side_effect=[(i, 1) for i in (0, 1, 3, 1, 0, 3, 3)])
+        menu.choose = Mock(side_effect=[(i, 1) for i in (0, 1, 0, 3)])
 
-        def play_sol(content, screen, sounds, audio, game, pause):
-            return Mock(run=lambda: pause(game))
+        def play_sol(content, screen, sounds, audio, game):
+            return Mock(run=lambda: state.save_game(game))
 
         with (
             patch.object(campaign, "open_content"),
@@ -149,7 +149,7 @@ class CheckpointTests(unittest.TestCase):
             raise campaign.CampaignExit
 
         menu.sol = abort
-        with patch.object(campaign, "save_game") as save:
+        with patch.object(panel, "save_game") as save:
             menu.run()
         save.assert_not_called()
         self.assertFalse(menu.playing)
@@ -203,6 +203,23 @@ class CheckpointTests(unittest.TestCase):
 
 
 class CommanderTests(unittest.TestCase):
+    def test_dialogue_keeps_bottom_row_of_hd_letters_inside_each_line(self):
+        tx = object.__new__(commander.Transmission)
+        tx.dialogue = Mock()
+        for height in (17, 33):
+            glyph = pygame.Surface((10, height), pygame.SRCALPHA)
+            glyph.fill("white", (0, height - 1, 10, 1))
+            tx.glyphs = {f"test/{ord(ch):05x}.png": glyph for ch in "gQ "}
+            line = tx.label("gQ", "test", 100, height + 2)
+            self.assertEqual(line.get_bounding_rect(), pygame.Rect(0, height, 21, 1))
+            for size in (29, 31, 35):
+                label = tx.label("gQ gQ", "test", 42, size)
+                self.assertEqual(label.height, 2 * (size + 4))
+                for y in (0, size + 4):
+                    row = label.subsurface((0, y, label.width, size + 4))
+                    self.assertGreater(row.get_bounding_rect().height, 0)
+                    self.assertLess(row.get_bounding_rect().bottom, row.height)
+
     def transmission(self, events):
         self.enterContext(patch.object(commander, "Portrait"))
         dialogue = self.enterContext(patch.object(commander, "Dialogue")).return_value

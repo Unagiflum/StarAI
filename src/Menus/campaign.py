@@ -8,7 +8,7 @@ from src.campaign.content import ContentError, open_content
 from src.campaign.controls import CampaignExit, campaign_keys, request_exit
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
-from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game, save_game
+from src.campaign.state import OPTIONS, SaveError, checkpoints, load_game, new_game
 from src.UI import menu_keys, ui, ui_button
 from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue
@@ -128,32 +128,7 @@ class CampaignMenu:
 
     def sol(self, state):
         with open_content() as content:
-            Adventure(content, self.screen, self.sounds, self.audio, state, self.pause).run()
-
-    def pause(self, state):
-        first = 0
-        message = ""
-        while True:
-            first, direction = self.choose(
-                (state.flight.orbit or state.flight.system) if state.location == "Sol" else state.location,
-                ["Resume", "Save Game", "Settings", "Campaign menu"],
-                (f"{state.day}    Crew {state.crew}    Fuel {state.fuel / 100:.2f}"
-                 f"    Landers {state.landers}    Escorts {len(state.escorts)}", message),
-                first=first,
-            )
-            if first == 0 or not direction:
-                return False
-            if first == 3:
-                return True
-            if first == 2:
-                self.settings(state.settings)
-                message = ""
-            else:
-                try:
-                    save_game(state)
-                    message = "Campaign saved."
-                except SaveError as exc:
-                    message = str(exc)
+            Adventure(content, self.screen, self.sounds, self.audio, state).run()
 
     def run(self):
         settings = {key: values[0] for key, values in OPTIONS.items()}

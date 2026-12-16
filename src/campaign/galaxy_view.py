@@ -92,12 +92,12 @@ class GalaxyView:
             end = chart.project(chart.course)
             dx, dy = end[0] - ship[0], end[1] - ship[1]
             length = max(1, hypot(dx, dy))
-            for i in range(game.frame % 12, int(length), 12):
+            for i in range(chart.frame % 12, int(length), 12):
                 pygame.draw.circle(canvas, GOLD, (ship[0] + dx*i/length, ship[1] + dy*i/length), 2)
             pygame.draw.aacircle(canvas, GOLD, end, 13, 2)
         v.stamp("graphics.miscdata", 49, ship, 19)
         v.stamp("graphics.miscdata", 48, cursor, 39)
-        pygame.draw.aacircle(canvas, GOLD, cursor, 18 + game.frame // 5 % 3, 2)
+        pygame.draw.aacircle(canvas, GOLD, cursor, 18 + chart.frame // 5 % 3, 2)
         star = BY_POINT.get(chart.target)
         if star:
             x = max(150, min(876, cursor[0]))
@@ -134,12 +134,14 @@ class GalaxyView:
             v.command_button("search", "Done", 832, True, 40)
             return
         for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
-            v.button(action, text, 0, rect=pygame.Rect(PANEL.x + i * 126, 792, 126, 40))
-        v.command_button("search", "Find star", 832, height=40)
-        v.command_button("clear", "Clear course", 872, height=40)
+            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, 792, 126, 40))
+        v.command_button("search", "Find star", 832, chart.action == "search", 40)
+        v.command_button("clear", "Clear course", 872, chart.action == "clear", 40)
         if state.location != SPACE:
-            v.command_button("local", "Local map", 912, height=40)
-        v.command_button("fly", "Fly course" if chart.course else "Resume", 952, bool(chart.course), 40)
+            v.command_button("local", "Local map", 912, chart.action == "local", 40)
+        v.button("fly", "Fly course" if chart.course else "Resume", 0, chart.action == "fly",
+                 pygame.Rect(PANEL.x, 952, 162, 40))
+        v.button("back", "Back", 0, chart.action == "back", pygame.Rect(PANEL.x + 162, 952, 90, 40))
 
     def prepare_space(self):
         art = self.view.art
@@ -221,5 +223,9 @@ class GalaxyView:
         pygame.draw.rect(canvas, (62, 151, 126), RADAR, 2)
         if game.flight_focus:
             v.text("Paused", (PANEL.centerx, 625), 35, GOLD)
-        v.button("chart", "Star Map", 0, game.flight_focus == "chart", pygame.Rect(1082, 897, 150, 44))
-        v.button("brake", "Stop", 0, game.flight_focus == "brake", pygame.Rect(1232, 897, 102, 44))
+        elif travel.course:
+            v.text(label(travel.course), (PANEL.centerx, 625), 32, GOLD, PANEL.w)
+        if travel.course:
+            cost = estimate(travel.point, travel.course)
+            v.text(f"Fuel required   {cost:.1f}", (PANEL.centerx, 885), 29, MINT, PANEL.w)
+        v.command_button("brake", "Stop", 904, game.flight_focus == "brake")

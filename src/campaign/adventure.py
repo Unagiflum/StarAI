@@ -12,6 +12,7 @@ from . import commander, encounters, hyperspace, lander, navigation
 from .content import ContentError
 from .controls import campaign_keys
 from .media import campaign_music
+from .panel import choose, game_menu
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
 from .sol_view import MAP, SCAN_TICKS, SURFACE, ZOOM, SolView, button_at
 from .starmap import Chart, STEPS
@@ -24,16 +25,14 @@ COMMANDS = ("Scan", "Star Map", "Devices", "Cargo", "Roster", "Game", "Navigate"
 
 
 class Adventure:
-    def __init__(self, content, screen, sounds, audio, state, pause):
+    def __init__(self, content, screen, sounds, audio, state):
         self.content = content
         self.screen = screen
         self.sounds = sounds
         self.audio = audio
         self.state = state
-        self.pause = pause
         self.view = SolView(content, screen)
         self.keys = campaign_keys()
-        self.show_cargo = False
         self.flight_focus = None
         self.menu = self.page = None
         self.chart = None
@@ -146,19 +145,20 @@ class Adventure:
 
     @property
     def navigation_options(self):
+        if self.state.location == hyperspace.SPACE:
+            return ("brake", "menu")
         f = self.state.flight
-        return f.destinations + (("leave", "brake") if f.system not in BY_NAME else ("brake",))
+        destinations = f.destinations if f.system in BY_NAME else (*f.destinations, "leave")
+        return (*destinations, "brake", "menu")
 
     def focus_navigation(self, step=0):
         self.held.clear()
         f = self.state.flight
         if self.state.location == hyperspace.SPACE:
-            initial = "brake" if self.state.travel.course else "chart"
-            options = ("chart", "brake")
+            initial = "brake" if self.state.travel.course else "menu"
         else:
             initial = "brake" if f.braking else f.target or f.selected
-            options = self.navigation_options + ("chart",)
-        options += ("cargo", "menu")
+        options = self.navigation_options
         index = options.index(self.flight_focus or initial)
         self.flight_focus = options[(index + step) % len(options)]
 
@@ -170,21 +170,33 @@ class Adventure:
 
     def open_chart(self):
         self.held.clear()
-        self.page = self.menu = "Star Map"
+        self.page = "Star Map"
         self.chart = Chart(self.state)
 
     def chart_input(self, event, key, command, action, select, back, wheel):
         chart = self.chart
         state = self.state
         if chart.search is not None:
-            if key is not None:
-                chart.search_key(event)
-            elif action in ("back", "search"):
+            if action in ("back", "search") or (back and not getattr(event, "unicode", "").isprintable()):
                 chart.search = None
+                chart.action = None
+            elif key is not None:
+                chart.search_key(event)
             return
+        if key == pygame.K_TAB and command is None:
+            chart.cycle(1)
+            self.held.clear()
+            return
+        if chart.action and command in menu_keys.DIRECTIONS:
+            chart.cycle(-1 if command in (menu_keys.UP, menu_keys.LEFT) else 1)
+            return
+        if select and chart.action:
+            action = chart.action
         if back or action in ("back", "fly"):
             self.held.clear()
             self.page = self.chart = None
+            if back or action == "back":
+                return
             if chart.course:
                 if state.flight.orbit:
                     self.orbit_action("Leave orbit")
@@ -207,6 +219,7 @@ class Adventure:
         elif action == "clear":
             chart.course = None
             chart.focus(chart.ship)
+            chart.action = "fly"
         elif (key == pygame.K_l or action == "local") and state.location != hyperspace.SPACE:
             self.held.clear()
             self.page = "Local map"
@@ -216,28 +229,34 @@ class Adventure:
             chart.step(*STEPS[command])
             chart.repeat = 6
         elif select:
+            self.held.clear()
             chart.plot()
         elif event.type == pygame.MOUSEBUTTONDOWN:
             chart.pointer(event, self.view.local(event.pos))
 
     def menu_input(self, action, step, select, back):
         f = self.state.flight
+        if select and self.page == "Local map":
+            action = self.destination
         if back or action == "back":
-            if self.page:
+            if self.page == "Local map":
+                self.page = "Star Map"
+            elif self.page:
                 self.page = None
             else:
                 self.menu = None
             return
         if self.page == "Local map":
             if step:
-                self.destination = f.destinations[(f.destinations.index(self.destination) + step) % len(f.destinations)]
-            if select or action and action.removeprefix("go ") in f.destinations:
+                options = (*f.destinations, "back")
+                self.destination = options[(options.index(self.destination) + step) % len(options)]
+            if action and action.removeprefix("go ") in f.destinations:
                 if f.orbit:
                     self.orbit_action("Leave orbit")
-                f.selected = f.target = action.removeprefix("go ") if action else self.destination
+                f.selected = f.target = action.removeprefix("go ")
                 self.state.travel.course = None
                 f.braking = False
-                self.menu = self.page = None
+                self.menu = self.page = self.chart = None
             return
         if self.page:
             if select:
@@ -250,8 +269,7 @@ class Adventure:
         elif not select:
             return
         if self.menu == "Game":
-            self.menu = None
-            return "pause"
+            return "game"
         if self.menu == "Star Map":
             self.open_chart()
         elif self.menu in ("Navigate", "Scan"):
@@ -262,7 +280,6 @@ class Adventure:
             self.menu = None
         else:
             self.page = self.menu
-            self.destination = f.selected
 
     def play_effects(self):
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
@@ -344,12 +361,16 @@ class Adventure:
             self.orbit_action("Cancel")
             return
         step = -1 if wheel > 0 or command in (menu_keys.UP, menu_keys.LEFT) else 1
-        if action == "pause" or (key == pygame.K_PAUSE and not command) or (back and self.state.stage):
+        if action == "game" or (key == pygame.K_PAUSE and not command) or (back and self.state.stage):
             self.held.clear()
-            return "pause"
+            return "game"
         if self.page == "Star Map":
             return self.chart_input(event, key, command, action, select, back, wheel)
-        if self.menu:
+        cargo_key = key == pygame.K_c and command is None
+        if self.menu or self.page:
+            if cargo_key and self.page == "Cargo":
+                self.page = None
+                return
             return self.menu_input(action, step if wheel or command in menu_keys.DIRECTIONS else 0, select, back)
         # Browsing never changes the active course or the saved destination.
         if self.flight_focus is not None:
@@ -389,10 +410,9 @@ class Adventure:
                 self.focus = (self.focus + step) % len(self.actions())
             return
 
-        if action == "chart":
-            self.open_chart()
-        elif action == "cargo" or (key == pygame.K_c and command is None):
-            self.show_cargo = not self.show_cargo
+        if cargo_key:
+            self.held.clear()
+            self.page = "Cargo"
         elif self.state.location == hyperspace.SPACE:
             if action == "brake" or key == pygame.K_END:
                 self.state.travel.course = None
@@ -427,11 +447,11 @@ class Adventure:
     def tick(self):
         if self.flight_focus is not None:
             return
-        self.frame += 1
-        if self.menu:
+        if self.menu or self.page:
             if self.page == "Star Map":
                 self.chart.tick({self.keys[key][1] for key in self.held})
             return
+        self.frame += 1
         if self.scan_started is not None and self.frame - self.scan_started >= self.scan_mask.bit_count() * SCAN_TICKS:
             self.scan_started = None
         pressed = {self.keys[key][1] for key in self.held}
@@ -506,6 +526,9 @@ class Adventure:
             clock.tick(lander.FPS if self.sortie else rate)
             for event in self.view.controls.events(self.sounds):
                 result = self.handle(event)
+                if result == "game":
+                    game_menu(self)
+                    break
                 if result:
                     return result
                 if (self.transit and not self.report) or orbit != self.state.flight.orbit:
@@ -531,7 +554,6 @@ class Adventure:
             from .combat import Encounter
             Encounter(self).run()
             if s.stage == "lost":
-                from .panel import choose
                 choose(self, "Flagship destroyed", ["Campaign menu"],
                        (f"Captain {s.captain_name} was lost.",))
                 return True
@@ -556,10 +578,7 @@ class Adventure:
                     if music:
                         music.play(loops=-1)
                     result = self.scene()
-                if result == "pause":
-                    if self.pause(self.state):
-                        return
-                elif result == "continue":
+                if result == "continue":
                     try:
                         if self.proceed():
                             return

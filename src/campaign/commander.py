@@ -227,7 +227,9 @@ class Transmission:
         # Custom names can contain characters outside the supplied font.
         def mask(line):
             try:
-                return text_mask(self.dialogue.content, font, line, self.glyphs)
+                # Some HD descenders use the very last source pixel. Split
+                # the two spare rows around the ink before interpolation.
+                return text_mask(self.dialogue.content, font, line, self.glyphs, bottom_padding=1)
             except ContentError:
                 # BETA's 4x player font also omits the vertical bar.
                 if line.isascii() and "|" not in line:

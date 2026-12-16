@@ -107,8 +107,8 @@ class SolView(CampaignFrame):
         elif s.stage:
             self.text(game.stage_title(), FIELD.center, 46, GOLD)
             self.command_button("continue", "Continue", 844, True)
-            self.command_button("pause", "Game", 888)
-        elif game.menu:
+            self.command_button("game", "Game", 888)
+        elif game.menu or game.page:
             self.commands(game)
             message = ""
             if game.page == "Star Map":
@@ -122,28 +122,15 @@ class SolView(CampaignFrame):
                 self.galaxy.space(game)
             else:
                 self.flight(game)
-            if game.show_cargo:
-                self.manifest(s)
-            cargo = game.flight_focus == "cargo" if game.flight_focus else game.show_cargo
-            self.button("cargo", "Cargo", 0, cargo, pygame.Rect(PANEL.x, 950, 124, 42))
-            self.button("menu", "Menu", 0, game.flight_focus == "menu", pygame.Rect(PANEL.x + 124, 950, 128, 42))
+            self.command_button("menu", "Menu", 948, game.flight_focus == "menu")
             if s.location == hyperspace.SPACE and not s.fuel:
                 message = "Out of fuel. Rescue encounters are not available yet."
-            elif s.travel.course:
+            elif s.travel.course and s.location != hyperspace.SPACE:
                 cost = hyperspace.estimate(hyperspace.origin(s), s.travel.course)
                 message = f"Autopilot    {hyperspace.label(s.travel.course)}     Fuel required   {cost:.1f}"
         if message:
             self.text(message, (FIELD.centerx, message_y), 35, GOLD, 968)
         self.present()
-
-    def manifest(self, state):
-        rect = pygame.Rect(50, 65, 330, 375)
-        self.buttons = {key: hit for key, hit in self.buttons.items() if not hit.colliderect(rect)}
-        inset(self.canvas, rect, BLUE)
-        self.text(f"Hold   {sum(state.cargo)} / {state.equipment.storage}", (215, 97), 34, GOLD)
-        for i, n in enumerate(state.cargo):
-            self.text(CATEGORIES[i], (170, 150 + 37*i), 32, ICE, 217)
-            self.text(str(n), (320, 150 + 37*i), 32, WHITE, 76)
 
     def orbit_paths(self, f):
         # Supersample once per zoom level. Draw only the visible field,
@@ -164,14 +151,13 @@ class SolView(CampaignFrame):
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
-    def destinations(self, actions, selected, local=False):
-        bottom = 936 if local else 897
+    def destinations(self, actions, selected, bottom=948):
         top = bottom - ((len(actions) + 1) // 2) * 42
         for i, name in enumerate(actions):
             rect = pygame.Rect(PANEL.x + i % 2 * 126, top + i // 2 * 42, 126, 42)
             if i == len(actions) - 1 and i % 2 == 0:
                 rect.width = PANEL.w
-            self.button(name, {"leave": "Leave", "brake": "Brake"}.get(name, name), 0, name == selected, rect)
+            self.button(name, name, 0, name == selected, rect)
 
     def flight(self, game):
         f = game.state.flight
@@ -179,8 +165,12 @@ class SolView(CampaignFrame):
         self.draw_system(game, f, selected)
         title = "Paused" if game.flight_focus else f"{game.state.resource_units} RU"
         self.text(title, (PANEL.centerx, 646), 35, GOLD)
-        self.destinations(game.navigation_options, selected)
-        self.command_button("chart", "Star Map", 897, selected == "chart")
+        if "leave" in game.navigation_options:
+            self.destinations(f.destinations, selected, 860)
+            self.command_button("leave", "Leave", 860, selected == "leave")
+        else:
+            self.destinations(f.destinations, selected, 904)
+        self.command_button("brake", "Brake", 904, selected == "brake")
 
     def commands(self, game):
         state = game.state
@@ -188,13 +178,15 @@ class SolView(CampaignFrame):
         if game.page == "Star Map":
             self.galaxy.map(game)
             return
-        self.command_button("back", "Back", 948)
         if game.page == "Local map":
-            self.draw_system(game, replace(f, zoom=1, target=game.destination), game.destination)
-            self.destinations(f.destinations, game.destination, local=True)
+            target = None if game.destination == "back" else game.destination
+            self.draw_system(game, replace(f, zoom=1, target=target), target)
+            self.destinations(f.destinations, game.destination)
+            self.command_button("back", "Back", 948, game.destination == "back")
             self.text("Fuel   0.00", (PANEL.centerx, 646), 35, MINT)
             return
         if game.page:
+            self.command_button("back", "Back", 948, True)
             self.canvas.fill(INK, FIELD.inflate(-58, -54))
             self.text(game.page, (FIELD.centerx, 154), 49, GOLD)
             if game.page == "Cargo":
@@ -228,9 +220,8 @@ class SolView(CampaignFrame):
             self.draw_system(game, f, f.target or f.selected)
         self.buttons.clear()
         for i, action in enumerate(game.commands):
-            y = 940 - (len(game.commands) - i) * 44
+            y = PANEL.bottom - (len(game.commands) - i) * 44
             self.command_button(action, action, y, game.menu == action)
-        self.command_button("back", "Back", 948)
 
     def draw_system(self, game, f, selected):
         self.canvas.set_clip(FIELD)
@@ -409,7 +400,7 @@ class SolView(CampaignFrame):
             self.lander_panel(game)
             self.command_button("Launch", "Launch", 897, True)
             self.button("Cancel", "Cancel", 0, rect=pygame.Rect(PANEL.x, 941, 126, 44))
-            self.button("pause", "Game", 0, rect=pygame.Rect(PANEL.x + 126, 941, 126, 44))
+            self.button("game", "Game", 0, rect=pygame.Rect(PANEL.x + 126, 941, 126, 44))
             return
         if name == SHIELDED:
             self.command_button("menu", "Menu", 894)

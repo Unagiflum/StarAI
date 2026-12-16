@@ -8,7 +8,7 @@ from .commander import contact
 from .content import ContentError
 from .equipment import MOUNTS, PRICES
 from .media import campaign_music
-from .panel import choose
+from .panel import choose, game_menu
 from .frame import GOLD, MINT, PANEL
 from .sol import WORTH
 from .starmap import FIELD
@@ -186,8 +186,15 @@ def base_menu(game, background):
         view.text(f"{state.resource_units} RU", (PANEL.centerx, 708), 42, GOLD, 242)
         view.text(f"Landers {state.landers}", (PANEL.centerx, 762), 36, MINT, 242)
 
-    return choose(game, "Earth Starbase", ["Talk to Hayes", "Outfit starship", "Shipyard",
-                                            "Menu / Save", "Depart starbase"], layout=(rects, rotate))
+    focus = 0
+    while True:
+        focus = choose(game, "Earth Starbase", ["Talk to Hayes", "Outfit starship", "Shipyard",
+                                                "Game", "Depart starbase"], first=focus, layout=(rects, rotate))
+        if focus != 3:
+            return focus
+        opened = view.controls.ticks()
+        game_menu(game)
+        start += view.controls.ticks() - opened
 
 
 def visit(game):
@@ -202,9 +209,6 @@ def visit(game):
                 return True
         elif selected == 2:
             if service(game, "shipyard", shipyard):
-                return True
-        elif selected == 3:
-            if game.pause(state):
                 return True
         else:
             state.starbase_visited = False
