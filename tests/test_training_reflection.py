@@ -164,7 +164,7 @@ class PenaltyTests(unittest.TestCase):
                 getattr(model, branch).parameters(), getattr(control, branch).parameters()
             )))
 
-    def test_legacy_normalization_stays_usable_without_penalty(self):
+    def test_penalty_cannot_reflect_incompatibly_normalized_samples(self):
         model = learner.PPOLearner(random_pilot(), device="cpu")
         with self.assertRaisesRegex(ValueError, "symmetric input normalization"):
             model.update([], 0, symmetry=.05)

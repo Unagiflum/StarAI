@@ -67,8 +67,8 @@ def copy_pair(pool, ship, device, directory):
                 data = stack((data, stack(pool.map(rollout.copy_rollout, jobs))))
                 times["fly"] += time.monotonic() - start
             start = time.monotonic()
-            pilot, loss = learner.fit_copy(*data, device=device, mirror=mirror,
-                seed=learner.stream_seed("copy", ship, trainer.TRAINING_SEED_BASE, i))
+            fit_seed = learner.stream_seed("copy", ship, trainer.TRAINING_SEED_BASE, i)
+            pilot, loss = learner.fit_copy(*data, device=device, mirror=mirror, seed=fit_seed)
             times["fit"] += time.monotonic() - start
             path = directory / f"{name}_round{i}.npz"
             pilot.save(path)
@@ -126,8 +126,6 @@ def screen(pool, ship, device, directory):
     diagnostics_by_name = {name: diagnostics(p, sample) for name, p in policies.items()}
     atomic_write_json(directory / "diagnostics.json", diagnostics_by_name)
     log(f"{ship} {diagnostics_by_name}")
-    for name, policy in policies.items():
-        policy.save(directory / f"{name}.npz")
     panels = {name: panel(pool, directory, ship, name, p) for name, p in policies.items()}
     for base, other in (("control_copy", "mirror_copy"), ("control", "mirror"), ("mirror", "penalty")):
         delta = compare(panels[base], panels[other], SEEDS)

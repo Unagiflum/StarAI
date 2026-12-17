@@ -55,7 +55,7 @@ STAGES = {
     "inputs =": "assembly", "count =": "old_policy_and_critic",
     "advantage =": "advantages", "returns =": "normalization_and_keep",
     "order =": "minibatching", "standardized =": "minibatching",
-    "critic_loss =": "critic", "if stopped:": "policy",
+    "predicted =": "critic", "if stopped:": "policy",
     "teacher_log =": "teacher", "distance =": "policy",
     "kls.append(": "kl", "lives =": "statistics",
 }

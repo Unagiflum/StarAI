@@ -1396,6 +1396,83 @@ Record timings by stage. There are only two training checkpoints for
 comparison and one training seed stream per arm. This cannot establish
 time to a fixed skill or final release strength.
 
+#### Coded action check
+
+On 2026-12-17, flew all 25 Coded pilots for one 50 s fight per strength
+cell (seed 78903, standard starts and delay). For each hull in catalog
+order the opponents were 1, 7, 13 and 19 slots ahead, wrapping in
+`arena.CELLS` order. A second independent Coded controller received
+the reflected observation history, with both controllers reset together.
+Only the original commands flew the ship. After reversing the second
+controller's action, 311 of 110,507 decisions (0.28%) differed, including
+303 steering differences.
+
+Arilou against Chenjesu accounted for 140 differences. At decision
+index 361 the original dodge planner compared 219° and 309° while
+the reflected planner compared 51° and 141°. Each option predicted
+zero loss and 0.125 s turning. Both chose the first equal-cost option
+and remembered it. Retain the existing teacher for the comparison.
+Mirrored labels can teach a different valid tie choice from a fresh
+teacher query. This check samples four opponents per ship.
+
+#### Reflection results and decision
+
+2026-12-17. **Enable mirrored copying. Keep the additional PPO
+penalty experimental.** The largest improvement in steering consistency
+came from copying. All four copies also agreed more often with unseen
+teacher actions. The penalty helped consistency a little further and
+reduced the average absolute turn bias, but did not establish a combat
+gain. Standard training retains the existing PPO objective.
+
+Ran `.venv\Scripts\python.exe -B -u -m work.ppo.reflection_trials --workers 22`
+with OpenBLAS, MKL and OpenMP set to one thread each. The implementation
+is in `27a82341`, game prefix `19fc6dbffce3c396`, Torch 2.15.0+cu132,
+RTX 3090, deterministic cuBLAS workspace `:4096:8`. The local records in
+`work/measurements/ppo/reflection/trials` include the run settings, per-stage
+times, pilot weights, update statistics and 4,000 deployment results.
+The first four iterations shared identical flights between the two
+mirrored branches while their policies matched. Subsequent flights
+used each branch's own policy. No installed pilots changed.
+
+Means weight each ship equally. Steering error is the share of paired
+observations with different left, neutral or right decisions after
+undoing reflection. Bias is the absolute difference between right and
+left command rates over both orientations, computed per ship before
+averaging. Agreement uses all 24 actions on the original 44,298 sampled
+observations. Early loss counts permanent losses with zero output
+within 15 active seconds.
+
+| Stage | Harm dealt | Steering error | Bias | Agreement | Early loss |
+|---|---:|---:|---:|---:|---:|
+| Control copy | 1.101 | 18.46% | 0.53 pp | 78.40% | 24.25% |
+| Mirrored copy | 1.161 | 7.53% | 0.22 pp | 82.51% | 20.75% |
+| Control after PPO | 1.147 | 19.23% | 0.77 pp | 77.83% | 23.75% |
+| Mirrored copy after PPO | 1.170 | 9.03% | 0.78 pp | 81.63% | 20.38% |
+| Mirrored copy with PPO penalty | 1.166 | 8.19% | 0.27 pp | 82.29% | 18.88% |
+
+| Ship | Control copy | Mirrored copy | Control PPO | Mirrored then PPO | With penalty |
+|---|---:|---:|---:|---:|---:|
+| Yehat | 1.522 | 1.572 | 1.618 | 1.613 | 1.643 |
+| VUX | 0.156 | 0.163 | 0.138 | 0.200 | 0.177 |
+| Pkunk | 0.756 | 0.917 | 0.776 | 0.867 | 0.861 |
+| Chmmr | 1.968 | 1.994 | 2.056 | 2.001 | 1.985 |
+
+Paired 95% intervals for harm dealt over 800 starts per comparison
+use `arena.paired_difference`. Mirroring gained +0.061 [−0.004, +0.125]
+at copy time and +0.023 [−0.035, +0.082] after PPO. The incremental
+penalty effect was −0.004 [−0.067, +0.060]. These intervals describe
+the selected pilots and starts. They do not measure variation from
+independent training runs. In particular, the overall left/right
+preference after PPO was about the same with mirrored copying alone.
+
+The two copy fits averaged 14.85 s for control and 14.12 s with
+mirroring. Six learner updates averaged 4.85 s, 4.70 s and 5.42 s
+respectively. Including collection, mean times through the sixth
+update were 148, 137 and 135 s per ship, charging shared flights
+to each branch. System load varied during the screen, including
+concurrent source tests. Do not infer a speedup from these times.
+The final source suite passed 2,407 tests.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
