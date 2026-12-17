@@ -418,16 +418,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     the active ship's sprite in the upper right on every screen except
     cinematics. This includes Train AI, Melee, battle and Campaign.
     The sprite replaces the ship name and the generic exploiter label. Use the
-    battle fleet art at a slightly smaller size, 24 px at 1536×960
-    and 16 px at 800×500. Use the name if the art is unavailable.
+    battle fleet art at 30 px at 1536×960 and 20 px at 800×500.
+    Use the name if the art is unavailable.
     Center the visible lettering and hull on the same horizontal line.
     Measure both at half opacity to ignore transparent padding and
     faint edge pixels. Keep the background transparent.
-    On 2026-12-16 the player chose option D for both display sizes
-    after comparing outline weights over artwork. The indicator now
-    renders the lettering, original fleet art and rounded black outline
-    at 4× resolution, then downsamples them together. The outline is
-    two display pixels wide.
+    On 2026-12-16 the player chose a 25% larger sprite and option C
+    to make dark ships visible on black while keeping light hulls distinct.
+    The ship has a 1 px black inner outline and a 1 px pale blue outer
+    outline (#D0ECFF). The lettering keeps its 2 px black outline.
+    Render the lettering, original fleet art and rounded outlines at 4×
+    resolution, then downsample them together.
   - Keep “Training Starting...”, “Pausing Training...” and the error
     status “Training Stopped” in the same corner. Opening Train AI
     clears the error. Hide the indicator after a normal stop.

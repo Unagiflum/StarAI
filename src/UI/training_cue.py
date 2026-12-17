@@ -20,7 +20,9 @@ from src.UI import ui
 from src.UI.confirm_dialog import ConfirmDialog
 
 CUE_COLOR = (130, 205, 255)
-CUE_SPRITE_SIZE = 24
+CUE_SPRITE_SIZE = 30
+NARROW_SPRITE_SIZE = 20
+SPRITE_OUTER_COLOR = (208, 236, 255)
 SUPERSAMPLE = 4
 OUTLINE_WIDTH = 2
 QUIT_MESSAGE = "Quit current training and exit program? Training can be resumed again with Start."
@@ -49,15 +51,22 @@ def _cue_text(label, font_size, available):
     return pygame.transform.smoothscale(ink.premul_alpha(), (width * SUPERSAMPLE, height * SUPERSAMPLE))
 
 
-def _outlined_cue(layer, size):
-    silhouette = pygame.mask.from_surface(layer)
-    outline = pygame.mask.Mask(layer.size)
-    radius = OUTLINE_WIDTH * SUPERSAMPLE
+def _outline(silhouette, width, color):
+    outline = pygame.mask.Mask(silhouette.get_size())
+    radius = width * SUPERSAMPLE
     for dx in range(-radius, radius + 1):
         for dy in range(-radius, radius + 1):
             if dx * dx + dy * dy <= radius * radius:
                 outline.draw(silhouette, (dx, dy))
-    outlined = outline.to_surface(setcolor="black", unsetcolor=(0, 0, 0, 0))
+    return outline.to_surface(setcolor=color, unsetcolor=(0, 0, 0, 0))
+
+
+def _outlined_cue(layer, size, sprite_mask):
+    outlined = _outline(pygame.mask.from_surface(layer), OUTLINE_WIDTH, "black")
+    if sprite_mask is not None:
+        # Keep a black rim against the hull and a pale edge against dark scenes.
+        outlined.blit(_outline(sprite_mask, OUTLINE_WIDTH, SPRITE_OUTER_COLOR), (0, 0))
+        outlined.blit(_outline(sprite_mask, 1, "black"), (0, 0))
     outlined.blit(layer, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
     image = pygame.transform.smoothscale(outlined, size)
     # Filter premultiplied colors to avoid dark fringes. Restore straight
@@ -78,7 +87,8 @@ def _cue_image(label, ship, size):
     layer = pygame.Surface((width * SUPERSAMPLE, height * SUPERSAMPLE), pygame.SRCALPHA)
     narrow = width < 96
     available = width - 2 * OUTLINE_WIDTH
-    sprite = _cue_sprite(ship, 16 if narrow else CUE_SPRITE_SIZE) if ship else None
+    sprite = _cue_sprite(ship, NARROW_SPRITE_SIZE if narrow else CUE_SPRITE_SIZE) if ship else None
+    sprite_mask = None
     if sprite is not None:
         gap = 3 if narrow else 6
         sprite_width = sprite.width // SUPERSAMPLE
@@ -88,6 +98,9 @@ def _cue_image(label, ship, size):
         for part, x in ((text, left), (sprite, layer.width - left - sprite.width)):
             y = layer.height // 2 - part.get_bounding_rect(min_alpha=128).centery
             layer.blit(part, (x, y), special_flags=pygame.BLEND_PREMULTIPLIED)
+            if part is sprite:
+                sprite_mask = pygame.mask.Mask(layer.size)
+                sprite_mask.draw(pygame.mask.from_surface(sprite), (x, y))
     else:
         if ship:
             label = f"{label} {ship}"
@@ -97,7 +110,7 @@ def _cue_image(label, ship, size):
             offset = (2 * i - len(lines) + 1) * 7 * SUPERSAMPLE
             rect = text.get_rect(center=layer.get_rect().center).move(0, offset)
             layer.blit(text, rect, special_flags=pygame.BLEND_PREMULTIPLIED)
-    return _outlined_cue(layer, size)
+    return _outlined_cue(layer, size, sprite_mask)
 
 
 def draw_training_cue(screen, *, session=None) -> None:
