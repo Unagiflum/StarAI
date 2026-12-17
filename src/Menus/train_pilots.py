@@ -29,6 +29,7 @@ shorter than the checks', or a pace limit that never ends before the fight.
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import lru_cache
 import math
 import os
 import time
@@ -40,6 +41,7 @@ from src.frame_timing import PresentationClock
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
+from src.training.ppo.display import damage
 from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
 from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
@@ -115,7 +117,8 @@ ENDLESS_LABEL = "Endless"
 # been still this long, not at every notch.
 RUN_WHEEL_SECONDS = 0.5
 HARM_SEPARATOR = " | "
-HARM_HEADING = "Harm | vs. Coded"
+HARM_HEADING = "Damage | vs. Coded"
+DAMAGE_UNIT = "1.00 damage equals a kill of a fully healthy 30-point ship."
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
     ("dealt", HARM_HEADING), ("panel", "Net vs. Pool"), ("pace", "Pace"),
@@ -130,8 +133,7 @@ WIDEST_ENTRIES = {
     "state": ("Checking 9999/9999...",),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
-    # A two-digit mean extends one place left of the centred heading.
-    "dealt": ("99.99 | -99.99", f" {HARM_HEADING} "),
+    "dealt": ("99.99 | -99.99",),
     "panel": ("-9.99",),
     "pace": ("99.9s (99.9)",),
     "time": (WIDEST_TIME,),
@@ -153,13 +155,15 @@ HEADER_TOOLTIPS = {
     "run": "Iterations completed / planned this run. The total includes exploiters.",
     "iterations": "Lifetime iterations / target at the end of this run.",
     "dealt": (
-        "Mean harm dealt per deployment | trainee minus coded.\n"
-        "Selection uses the highest mean on identical starts."
+        "Mean damage dealt per deployment | trainee minus coded.\n"
+        "Selection uses the highest mean on identical starts.\n"
+        f"{DAMAGE_UNIT}"
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
-        "Average harm dealt minus harm taken per fight against the newer half of the pool. "
-        "Measured on the first turn, every {every} iterations and the last turn of a run."
+        "Average damage dealt minus damage taken per fight against the newer half of the pool. "
+        "Measured on the first turn, every {every} iterations and the last turn of a run.\n"
+        f"{DAMAGE_UNIT}"
     ),
     "pace": "90th percentile of each fight's longest gap in pressure, in seconds. Coded pilot in parentheses.",
 }
@@ -170,8 +174,9 @@ PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off
 FIGHT_SHORT_WARNING = "Shorter than checks. Late tactics may go untrained."
 PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 QUIET_COST_TOOLTIP = (
-    "{cost:.2f} harm per 10 s past the pace limit.\n"
-    "Equal to {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew."
+    "{cost:.2f} damage per 10 s past the pace limit.\n"
+    "Equal to {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
+    f"{DAMAGE_UNIT}"
 )
 TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
 RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
@@ -185,31 +190,32 @@ EXPLOITER_TOOLTIP = (
     "Waiting counts all ships' iterations until then."
 ).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
 FOUND_TOOLTIP = (
-    "Latest exploiter's gain over coded in net harm per fight (± 95% margin). "
-    "Best shows the opponent with the largest gain."
+    "Latest exploiter's gain over coded in net damage per fight (± 95% margin). "
+    "Best shows the opponent with the largest gain.\n"
+    f"{DAMAGE_UNIT}"
 )
 LOCKED_TOOLTIP = "Pause and clear the schedule to edit."
 # The run's length can change while it is under way.
 RUN_LENGTH_TOOLTIP = "Run length in whole turns. Current minimum is {shortest} iterations per ship."
 # Charted scores keep the same colours across checks. The comparison
 # scales to the largest displayed change in either direction.
-SCORE_SATURATION = {"dealt": 3.5, "panel": 2.25}
-MIN_DIFFERENCE_SCALE = 0.10
+SCORE_SATURATION = {"dealt": damage(3.5), "panel": damage(2.25)}
+MIN_DIFFERENCE_SCALE = damage(0.10)
 # Exploiter checks retain their own scale and confidence threshold.
-RESULT_FULL_COLOR = 2.0
+RESULT_FULL_COLOR = damage(2.0)
 RESULT_CLEAR_SHARE = 0.5
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # A ship's results chart their history (``HistoryChart``): the columns, the
 # chart's title and its notes.
 CHARTED = ("dealt", "panel")
-CHART_VALUE_LABEL = {"dealt": "Harm per deployment", "panel": "Net harm per fight"}
+CHART_VALUE_LABEL = {"dealt": "Damage per deployment", "panel": "Net damage per fight"}
 CHART_NOTES = {
-    "dealt": "Mean harm dealt per deployment. Bars show 95% margins.",
-    "panel": "Mean net harm per fight against the newer half of the pool. Opponents change as training progresses.",
+    "dealt": "Mean damage dealt per deployment. Bars show 95% margins.",
+    "panel": "Mean net damage per fight against the newer half of the pool. Opponents change as training progresses.",
 }
 CHART_OLDER = {
-    "dealt": "{count} earlier check{s} scored under an older harm not shown.",
-    "panel": "{count} earlier panel{s} scored under an older harm not shown.",
+    "dealt": "{count} earlier check{s} omitted because the scoring rules changed.",
+    "panel": "{count} earlier panel{s} omitted because the scoring rules changed.",
 }
 # A result with a history is a black button, so its coloured result reads
 # clearly, with a light grey border that turns white under the mouse.
@@ -315,18 +321,25 @@ def _count_text(done, wanted) -> str:
     return f"{done}" if wanted is None else f"{done}/{wanted}"
 
 
+@lru_cache(maxsize=1)
+def _damage_history(history: tuple) -> tuple:
+    """Convert the open chart's means and optional margins once per history update."""
+    return tuple((iteration, *map(damage, values)) for iteration, *values in history)
+
+
 def _scores(progress):
     """The latest check and panel, with the paired gain beside the mean."""
 
     if progress.dealt_mean is not None:
-        text = f"{progress.dealt_mean:.2f}"
+        mean = damage(progress.dealt_mean)
+        text = f"{mean:.2f}"
         difference = None
         if progress.dealt_difference is not None:
-            difference = round(progress.dealt_difference, 2)
+            difference = round(damage(progress.dealt_difference), 2)
             text += f"{HARM_SEPARATOR}{difference:+.2f}"
-        yield "dealt", progress.dealt_mean, text, difference
+        yield "dealt", mean, text, difference
     if progress.panel.get("pool_newer") is not None:
-        value = float(progress.panel["pool_newer"])
+        value = damage(progress.panel["pool_newer"])
         yield "panel", value, f"{value:+.2f}", None
 
 
@@ -373,14 +386,15 @@ def dealt_details(progress) -> str:
     lines = []
     if progress.dealt_mean is not None:
         label = "Latest and selected" if selected else "Latest"
-        latest = f"{label} {progress.dealt_mean:.2f}{at(progress.checked_iteration)}"
+        latest = f"{label} {damage(progress.dealt_mean):.2f}{at(progress.checked_iteration)}"
         if progress.dealt_difference is not None:
-            latest += f"  |  {progress.dealt_difference:+.2f} vs. coded"
+            latest += f"  |  {damage(progress.dealt_difference):+.2f} vs. coded"
         lines.append(latest)
     if progress.coded_mean is not None:
-        lines.append(f"Coded {progress.coded_mean:.2f}")
+        lines.append(f"Coded {damage(progress.coded_mean):.2f}")
     if not selected and progress.playable_mean is not None:
-        lines.append(f"Selected {progress.playable_mean:.2f}{at(progress.playable_iteration)}")
+        lines.append(f"Selected {damage(progress.playable_mean):.2f}{at(progress.playable_iteration)}")
+    lines.append(DAMAGE_UNIT)
     return "\n".join(lines)
 
 
@@ -393,13 +407,13 @@ def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
     difference = check.get("net_difference")
     if difference is None:
         return f"{ship}: ", "-", None, ""
-    difference, half = float(difference), float(check.get("net_half_width") or 0.0)
+    difference, half = damage(difference), damage(check.get("net_half_width") or 0.0)
     clear = result_color(difference, half)
     gains = check.get("by_opponent") if isinstance(check.get("by_opponent"), dict) else {}
     best = None
     for opponent, values in gains.items():
         try:
-            gain = float(values[0])
+            gain = damage(values[0])
         except (TypeError, ValueError, IndexError):
             continue
         if best is None or gain > best[1]:
@@ -509,7 +523,7 @@ class TrainingScreen:
             ("pace_slider", (LIMIT_SECONDS_RANGE[0], LIMIT_SECONDS_RANGE[1], int(pace.limit_seconds), "Pace Limit"),
              dict(is_int=True, value_suffix=" s"), LIMIT_SECONDS_RANGE[1]),
             ("cost_slider", (COST_RANGE[0], COST_RANGE[1], float(pace.cost_per_10_seconds), "Quiet Cost"),
-             dict(step=COST_STEP, decimal_places=2, value_suffix=" / 10 s"), COST_RANGE[1]),
+             dict(step=COST_STEP, decimal_places=2, value_suffix=" / 10 s", display_value=damage), COST_RANGE[1]),
             ("turn_slider", (TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
                              "Iterations per Turn"),
              dict(is_int=True), TURN_ITERATIONS_RANGE[1]),
@@ -1062,7 +1076,7 @@ class TrainingScreen:
         self.chart = HistoryChart(
             self.screen.get_rect(), f"{ship} — {dict(HEADERS)[column]}", self.font, self.small,
             value_label=CHART_VALUE_LABEL[column], color=lambda point: score_color(column, point[1]),
-            signed=column != "dealt",
+            signed=column != "dealt", unit_note=DAMAGE_UNIT,
         )
         self.charted = ship, column
         self._chart_data()
@@ -1081,8 +1095,8 @@ class TrainingScreen:
             note += "\n" + CHART_OLDER[column].format(count=older, s="" if older == 1 else "s")
         playable = None if column == "panel" else progress.playable_iteration
         self.chart.set_data(
-            self._history(ship, column), note=note, playable=playable, iteration=progress.iteration,
-            reference=reference,
+            _damage_history(self._history(ship, column)), note=note, playable=playable, iteration=progress.iteration,
+            reference=damage(reference) if reference is not None else None,
         )
 
     def _draw_result_button(self, index, ship, column, mouse):
@@ -1771,7 +1785,7 @@ class TrainingScreen:
             cost = float(slider.value)
             (low, low_ship), (high, high_ship) = crew_shares(cost)
             text = QUIET_COST_TOOLTIP.format(
-                cost=cost, low=low, low_ship=low_ship, high=high, high_ship=high_ship
+                cost=damage(cost), low=low, low_ship=low_ship, high=high, high_ship=high_ship
             )
             if self.pace_off:
                 text += "\nPace limit off. No penalty applies."

@@ -42,7 +42,7 @@ The prototype is `work/ppo/ppo_prototype.py`. Its runs are in
 Stage 4 of [pilot effectiveness](PILOT_EFFECTIVENESS_SPEC.md) updates
 D5–D7 and D10–D12. Use paired **harm dealt** per deployment for playable
 selection and release margins. Show the trainee's mean and the coded
-pilot's reference score together in the Harm Dealt chart.
+pilot's reference score together in the Damage chart.
 Keep the newer pilot on a tie. Retain net exchange for the fleet picker,
 the pool panel and exploiters. Own losses reduce future opportunities
 and the full net penalty can favor an idle pilot over a productive one.
@@ -459,10 +459,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   The Yehat prototype is retrained this way, with the new reward (D10),
   rather than continued.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
-  Run Iterations, Ship Iterations, Harm | vs. Coded, Net vs. Pool, Pace,
+  Run Iterations, Ship Iterations, Damage | vs. Coded, Net vs. Pool, Pace,
   Time and Remaining. The headings are bright yellow on a dark band.
   Keep tooltips brief. Explain units, paired values, timing and restrictions
   where relevant. Buttons and highlights already signal clickability.
+  - Display units (2026-12-16). To make a full kill easy to interpret,
+    show damage equal to harm divided by 1.5. Tell players in the relevant
+    tooltips that 1.00 damage equals a kill of a fully healthy 30-point ship.
+    Convert before rounding, including historical scores, comparisons,
+    margins, chart references, exploiter results, Quiet Cost and new log
+    entries. Keep rewards, saved measurements, slider settings, selection
+    and the harm version unchanged.
   - Colours (decided 2026-12-06): ticked rows are white; unticked rows are
     grey except for clickable results, which keep their colours. The row training now (a
     ship's, or the exploiters') is white like the others, with a border in
@@ -472,14 +479,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     central value alone so that colour consistently shows magnitude and
     direction. Shade from white at zero towards green for positive values
     and red for negative ones on a square-root curve. Use fixed full-colour
-    magnitudes of 3.50 for mean harm and 2.25 for Net vs. Pool in both the
-    table and the charts. Trained pilots can exceed 2.50 even on routine
-    50 s checks. To highlight the largest changes from coded on the current
+    magnitudes of 3.50 / 1.5 for mean damage and 1.50 for Net vs. Pool in
+    both the table and charts. To highlight the largest changes from coded on the current
     table, use the largest absolute displayed difference across all ships,
-    including unticked ships, with a minimum of 0.10. Use this same scale
+    including unticked ships, with a minimum of 0.10 / 1.5. Use this same scale
     for both signs. Shade differences at the displayed precision, so a
     difference that rounds to zero is white. Leave colour out of the tooltips.
-    Keep the exploiter's existing confidence rule and the red pace warning.
+    The exploiter reaches full colour at 2.00 / 1.5. Keep its existing
+    confidence rule and the red pace warning.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
@@ -501,14 +508,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     turn's last iteration is saved only after its check, which showed it one
     short for the whole check. A pause during the check drops that iteration,
     and the counts fall back to the saved one when training stops.
-  - **Harm | vs. Coded** shows the latest checked pilot's mean harm dealt per
+  - **Damage | vs. Coded** shows the latest checked pilot's mean damage dealt per
     deployment and its signed difference from the coded pilot on the same
     starts, for example `0.95 | -0.56`. This makes the comparison visible
     without a separate column. Align each number independently around a
     neutral separator and shade each by its own value. Line up the separator
     with the heading's vertical bar. Omit a missing comparison and keep
     the mean in place. Selection still uses the mean. Hover for the latest,
-    selected and coded scores. The single Harm Dealt chart highlights
+    selected and coded scores. The single Damage chart highlights
     the selected iteration and shows 95% margins on the mean. Draw the
     latest coded mean as an orange dashed line behind the trajectory,
     bars and points. Label its value with a matching dash in the legend.
@@ -516,7 +523,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     checks and diagnostics. Store absolute means and margins in
     compact history from the existing fights, including saved earlier checks
     where available. Omit unavailable margins.
-  - **Net vs. Pool** shows mean net harm against the newer half of the
+  - **Net vs. Pool** shows mean net damage against the newer half of the
     recent pool versions (D8), without a margin or selection marker.
     Click any score to see its history. Use two decimals throughout.
   - **Pace**: the pilot's P90 with the baseline's in brackets (D11). Hovering
@@ -549,7 +556,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   own saying what they mean there, it shows the newest finished exploiter's
   check (D8) as one line (decided 2026-12-07), such as "ZoqFotPik: +0.06
   ±0.14, best vs Earthling +1.42": the ship whose exploiter it was; its net
-  harm minus its baseline's with a 95% margin, that figure alone green when
+  damage minus its baseline's with a 95% margin, that figure alone green when
   it found a weakness (red when worse); and the pilot it gained most
   against, with the gain. Its Time is all the
   exploiters' time in the run, and its Remaining the run's exploiter phases
@@ -595,7 +602,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the affected column's entries together to preserve alignment.
 - The controls sit in a slimmer strip along the bottom. On the left, the
   fight controls: Fight Length (50–200 s, D5) and the pacing (D11), Pace
-  Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–1.00 harm
+  Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
   per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
   iterations in a run, up to 1,000, or Endless at its top); then Clear
   Schedule, Delete All, Start and Back. Clear Schedule, whose words are

@@ -56,6 +56,7 @@ from src.training.model_registry import (
 )
 from src.training.pilot_network import PilotWeights, is_pilot_architecture
 from src.training.ppo import identity
+from src.training.ppo.display import damage
 from src.training.ppo.identity import fingerprint_files, game_fingerprint
 from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
@@ -719,10 +720,10 @@ class PilotChecks:
         pilot, base = result["pilot"], result["baseline"]
         self.log(
             f"{self.ship} {tag} over {result['frame_limit'] / const.FPS:g} s, "
-            f"harm dealt {pilot['dealt']:.3f} vs baseline {base['dealt']:.3f} "
-            f"({result['dealt_difference']:+.3f} ±{result['dealt_half_width']:.3f}), "
-            f"taken {pilot['taken']:.3f} vs {base['taken']:.3f}, "
-            f"net {pilot['net']:+.3f} vs {base['net']:+.3f}"
+            f"damage dealt {damage(pilot['dealt']):.3f} vs baseline {damage(base['dealt']):.3f} "
+            f"({damage(result['dealt_difference']):+.3f} ±{damage(result['dealt_half_width']):.3f}), "
+            f"taken {damage(pilot['taken']):.3f} vs {damage(base['taken']):.3f}, "
+            f"net {damage(pilot['net']):+.3f} vs {damage(base['net']):+.3f}"
         )
         self.log(
             f"{self.ship} progress gap P90 {pilot['progress_p90']:.1f}s vs {base['progress_p90']:.1f}s, "
@@ -734,7 +735,7 @@ class PilotChecks:
         )
         if losses:
             self.log(f"{self.ship} opponents with clear output losses ({len(losses)}), worst first, "
-                     + ", ".join(f"{name} {mean:+.3f}" for mean, name in losses[:5]))
+                     + ", ".join(f"{name} {damage(mean):+.3f}" for mean, name in losses[:5]))
         pace = result["pace"]
         line = (
             f"{self.ship} {tag} pace: P90 quiet spell {pace['pilot_p90']:.1f}s (baseline "
@@ -1183,12 +1184,13 @@ class ShipTraining:
             if difference < -TIE_TOLERANCE:
                 self.log(
                     f"{self.ship} {pilot_name(iteration)} vs the playable "
-                    f"{pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it stays out of play"
+                    f"{pilot_name(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; "
+                    "it stays out of play"
                 )
                 return False
             self.log(
                 f"{self.ship} {pilot_name(iteration)} vs the playable "
-                f"{pilot_name(champion['iteration'])}: {difference:+.3f} ±{half:.3f}; it plays now"
+                f"{pilot_name(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; it plays now"
             )
         self.state["champion"] = {
             "iteration": iteration,
@@ -1235,8 +1237,8 @@ class ShipTraining:
         )
         self.log(
             f"{self.ship} {pilot_name(iteration)}, the playable pilot, checked again under "
-            f"the new {'evaluation rules' if same_harm else 'harm'}, harm dealt "
-            f"{result['dealt_difference']:+.3f} ±{result['dealt_half_width']:.3f} vs baseline"
+            f"the new {'evaluation rules' if same_harm else 'scoring rules'}, damage dealt "
+            f"{damage(result['dealt_difference']):+.3f} ±{damage(result['dealt_half_width']):.3f} vs baseline"
         )
 
     def _check_copy_for_play(self, pool) -> None:
@@ -1403,8 +1405,8 @@ class ShipTraining:
                   "learn_seconds": time.time() - began - flown}
         self.state["history"].append(record)
         self.log(
-            f"{self.ship} iteration {iteration + 1}: net harm per life {stats.net_harm_per_life:+.3f}, "
-            f"quiet cost per fight {stats.quiet_cost_per_fight:.3f}, "
+            f"{self.ship} iteration {iteration + 1}: net damage per life {damage(stats.net_harm_per_life):+.3f}, "
+            f"quiet cost per fight {damage(stats.quiet_cost_per_fight):.3f}, "
             f"{stats.samples} samples, explained {stats.explained_variance:.2f}, "
             f"entropy {stats.entropy:.3f}, kl {stats.approximate_kl:.4f}, "
             f"stray weight {stats.stray_weight:.3f} [{flown:.0f}s + {record['learn_seconds']:.0f}s]"
@@ -1607,21 +1609,21 @@ def _exploiter_check_line(ship: str, check: Mapping[str, Any]) -> str:
         verdict = "no clear edge"
     gains = sorted(check["by_opponent"].items(), key=lambda item: -item[1][0])[:EXPLOITER_GAINS_SHOWN]
     return (
-        f"{ship} exploiter check vs {len(check['targets'])} main pilots: net harm "
-        f"{check['exploiter']:+.3f} vs the baseline's {check['baseline']:+.3f}: "
-        f"{difference:+.3f} ±{half:.3f}, {verdict}; most gained vs "
-        + ", ".join(f"{opponent} {gain:+.2f}" for opponent, (gain, _half) in gains)
+        f"{ship} exploiter check vs {len(check['targets'])} main pilots: net damage "
+        f"{damage(check['exploiter']):+.3f} vs the baseline's {damage(check['baseline']):+.3f}: "
+        f"{damage(difference):+.3f} ±{damage(half):.3f}, {verdict}; most gained vs "
+        + ", ".join(f"{opponent} {damage(gain):+.2f}" for opponent, (gain, _half) in gains)
     )
 
 
 def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:
     def shown(value):
-        return "-" if value is None else f"{value:+.3f}"
+        return "-" if value is None else f"{damage(value):+.3f}"
 
     kept = summary.get("pool_kept")
     pace = summary.get("pace_p90")
     return (
-        f"{ship} panel at iteration {summary['iteration']}: net harm vs the newest pool versions, "
+        f"{ship} panel at iteration {summary['iteration']}: net damage vs the newest pool versions, "
         f"older half {shown(summary['pool_older'])}, newer half {shown(summary['pool_newer'])}"
         + ("" if kept is None else f"; vs kept older versions {shown(kept)}")
         + f" ({summary['pool_versions']} versions); P90 quiet spell "
@@ -1736,7 +1738,7 @@ def check_pilot(
         result = checks.evaluate_pilot(pool, checks.pilot_file(pilot, "evaluate"), seeds)
         checks.report(result, "final test" if final else "evaluation")
         for opponent, (difference, half) in result["by_opponent"].items():
-            log(f"  {opponent:<11} {difference:+.2f} ±{half:.2f}")
+            log(f"  {opponent:<11} {damage(difference):+.2f} ±{damage(half):.2f}")
     finally:
         checks.close()
     if final:

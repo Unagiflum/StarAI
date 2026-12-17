@@ -16,6 +16,17 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | [High-speed openings](#high-speed-openings) | Implemented | 20.11% of 10,000 eligible draws, forced openings checked across all 25 hulls |
 | [Warp-in gate](#warp-in-gate) | **Passed** | Reveal at 22, activation at 35 in all four modes |
 
+## 2026-12-16 training display
+
+Stage 4 now shows **Damage | vs. Coded**. A fully healthy 30-point ship
+is worth 1.00 damage. The training screen and new log entries divide harm
+by 1.5 before rounding. Historical chart points, margins, colours, reference
+lines and Quiet Cost use the same conversion. Stored results, reward rules
+and training settings are unchanged.
+
+All 257 targeted source tests passed. A headless render confirmed the
+heading, divider, score tooltip and chart summary fit at the existing size.
+
 ## 2026-12-13 training results
 
 Stage 4 now shows **Harm | vs. Coded** and **Net vs. Pool** in equal-width

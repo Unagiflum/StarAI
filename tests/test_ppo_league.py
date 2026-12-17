@@ -821,7 +821,9 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertAlmostEqual(checks[0]["exploiter"], 0.5)
         self.assertAlmostEqual(checks[0]["baseline"], 0.1)
         self.assertAlmostEqual(checks[0]["net_difference"], 0.4)
-        self.assertIn("found an edge", trainer._exploiter_check_line("Yehat", checks[0]))
+        line = trainer._exploiter_check_line("Yehat", checks[0])
+        self.assertIn("found an edge", line)
+        self.assertIn("net damage +0.333 vs the baseline's +0.067: +0.267", line)
 
     def test_a_pause_cuts_an_exploiters_fights_short_too(self):
         from src.training.ppo import trainer
@@ -1292,7 +1294,7 @@ class PlayablePilotTests(TrainerTestCase):
         again = [job for job in workers.jobs if isinstance(job, rollout.EvaluationJob)
                  and job.pilot_path and job.pilot_path.endswith("playable.npz")]
         self.assertEqual(len(again), len(latest["nets"]))
-        self.assertTrue(any("checked again under the new harm" in line for line in lines))
+        self.assertTrue(any("checked again under the new scoring rules" in line for line in lines))
         # Compared like for like (both at 0.25, so the newer plays), and
         # nothing is flown again at the next check.
         self.assertEqual(training.state["champion"]["iteration"], 10)

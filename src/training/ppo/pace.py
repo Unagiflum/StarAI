@@ -18,6 +18,7 @@ import math
 from typing import Any, Mapping
 
 import src.const as const
+from src.training.ppo.display import damage
 
 # Seconds a pilot may go without pressing before the quiet cost starts. Up
 # to 30 s: the quiet clock input reaches its cap there (``observation``), so
@@ -61,7 +62,7 @@ class PaceRule:
     def describe(self) -> str:
         if not self.on:
             return "pace limit off"
-        return f"pace limit {int(self.limit_seconds)} s, quiet cost {float(self.cost_per_10_seconds):.2f} per 10 s"
+        return f"pace limit {int(self.limit_seconds)} s, quiet cost {damage(self.cost_per_10_seconds):.2f} damage per 10 s"
 
     def to_json(self) -> dict[str, Any]:
         return {

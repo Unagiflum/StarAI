@@ -380,6 +380,7 @@ class HistoryChart:
     def __init__(
         self, screen_rect: pygame.Rect, title: str, font, small, *, value_label: str,
         color: Callable[[tuple], tuple] = lambda _point: DOT_COLOR, signed: bool = True,
+        unit_note: str = "",
     ):
         self.title = title
         self.color = color
@@ -389,6 +390,7 @@ class HistoryChart:
         self.small = small
         self.title_font = pygame.font.SysFont(None, round(screen_rect.height * 0.036), bold=True)
         self.value_label = value_label
+        self.unit_note = unit_note
         self.closed = False
         self.points: tuple = ()
         self.note = ""
@@ -851,4 +853,6 @@ class HistoryChart:
             text += f" ±{point[2]:.2f}"
         if self.playable is not None and point[0] == self.playable:
             text += "\n" + PLAYABLE_LABEL
+        if self.unit_note:
+            text += "\n" + self.unit_note
         return text
