@@ -1808,7 +1808,6 @@ class TrainingScreen:
                 pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=5)
                 self.screen.blit(layer, button)
             if ship in plan.pace_overrides:
-                pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, button, 1, border_radius=5)
                 x, y = button.right - 3, button.top + 2
                 side = _advance(self.table_font, "0")
                 pygame.draw.polygon(self.screen, ui.BRIGHT_GREEN, [(x - side, y), (x, y), (x, y + side)])

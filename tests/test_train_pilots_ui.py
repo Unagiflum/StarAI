@@ -882,7 +882,7 @@ class TrainingScreenTests(unittest.TestCase):
         def marked():
             screen.draw()
             button = screen._ship_button_rect(screen.order.index(ship))
-            # Inside the triangle, clear of the one-pixel outline.
+            self.assertNotEqual(self.surface.get_at(button.midtop)[:3], train_pilots.ui.BRIGHT_GREEN)
             return self.surface.get_at((button.right - 5, button.top + 4))[:3] == train_pilots.ui.BRIGHT_GREEN
 
         self.assertFalse(screen.included[ship])
