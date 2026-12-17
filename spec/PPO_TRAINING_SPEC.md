@@ -1545,6 +1545,80 @@ Exclude checks, probes, model export and copy preparation from training
 time. Keep the same single training seed stream per arm. Stop after the
 iteration 10 checks.
 
+#### Enforced reflection results
+
+2026-12-17. The two arms finished within 0.001 harm dealt per
+deployment. Enforced reflection removed the observed left/right
+inconsistency at a cost of 37.6% more training time. Keep ordinary PPO
+and paired copying as the defaults.
+
+Ran `.venv\Scripts\python.exe -B -u -m work.ppo.enforced_reflection --workers 22`
+at `4070b5b6` with OpenBLAS, MKL and OpenMP limited to one thread each,
+Torch 2.15.0+cu132 on the RTX 3090 and deterministic cuBLAS. The screen
+took 11 min 41 s, including 8,000 training fights, 4,800 deployments and
+400 Coded probe flights. The paired copy fits were already available.
+The local records in
+`work/measurements/ppo/reflection/enforced/fd6116bcf8564293` include
+the settings, raw weights, per-iteration statistics and deployment
+results. Verified identical starting weights per pair, unchanged
+policies through the critic warmup, seven policy updates each and
+identical deployment keys at all three checks. All 161 targeted source
+tests passed.
+
+Each entry is mean harm dealt per deployment. The difference is
+enforced minus ordinary PPO on the same starts, with paired 95%
+intervals from `arena.paired_difference`.
+
+| Iterations | Ordinary | Enforced | Difference over 800 starts |
+|---:|---:|---:|---:|
+| 0 | 0.7827 | 0.7317 | −0.0509 [−0.0988, −0.0031] |
+| 5 | 0.8067 | 0.8077 | +0.0009 [−0.0474, +0.0493] |
+| 10 | 0.8501 | 0.8500 | −0.0001 [−0.0547, +0.0544] |
+
+| Ship at iteration 10 | Ordinary | Enforced | Difference over 200 starts |
+|---|---:|---:|---:|
+| Yehat | 0.830 | 0.891 | +0.061 [−0.050, +0.173] |
+| VUX | 0.128 | 0.129 | +0.001 [−0.026, +0.028] |
+| Pkunk | 0.794 | 0.760 | −0.033 [−0.152, +0.085] |
+| Chmmr | 1.649 | 1.620 | −0.029 [−0.172, +0.114] |
+
+Enforcing symmetry immediately reduced mean harm. It recovered the
+gap by iteration 5 and tracked ordinary PPO over the next five
+iterations. Comparing each arm to its own start gives gains of +0.0675
+and +0.1183 respectively. Pairing these gains by deployment gives a
+difference of +0.0508 [−0.0194, +0.1211]. Final net harm differed by
++0.0071 [−0.0572, +0.0715]. These intervals cover variation over
+starts for these particular pilots. A single training stream cannot
+establish faster learning or equal long-run combat strength.
+
+| Measure | Ordinary | Enforced |
+|---|---:|---:|
+| Decisions collected | 1,693,681 | 1,693,659 |
+| Fight collection | 155.1 s | 210.9 s |
+| Learner updates | 20.5 s | 30.7 s |
+| Combined training | 175.6 s | 241.6 s |
+| Mean iteration | 4.39 s | 6.04 s |
+| Peak allocated GPU memory with both learners loaded | 406 MiB | 830 MiB |
+| Deployment checks | 106.4 s | 147.1 s |
+| Harm gained per iteration from own start | 0.0067 | 0.0118 |
+| Harm gained per minute from own start | 0.092 | 0.117 |
+
+Divide the mean gain by the mean training minutes per ship, including
+warmup. With those timings held fixed, the difference in gain per
+minute was +0.025 [−0.056, +0.107]. Most of the extra time was spent
+collecting fights. The learner update time includes CPU work and GPU
+synchronization.
+
+On 44,039 held-out Coded observations and their reflections, the
+enforced pilot had zero greedy action mismatches at all three checks.
+Weighting ships equally, ordinary PPO's steering disagreement rose
+from 3.60% to 4.95% to 5.82%. Its final disagreement across all actions
+was 7.29%. The mean absolute right minus left command rate on the paired
+observations was already small at iteration 10, 0.10 percentage points
+for ordinary PPO and zero for enforced reflection. A pilot can turn
+equally often in each direction and still make different decisions
+in mirrored situations.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
