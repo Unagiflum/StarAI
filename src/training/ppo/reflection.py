@@ -51,10 +51,6 @@ class Reflection:
     def observations(self, rows):
         return rows.index_select(1, self.columns) * self.signs
 
-    def copy_batch(self, rows, labels, flip):
-        return (self.observations(rows).where(flip[:, None], rows),
-                self.actions[labels].where(flip, labels))
-
     def compatible(self, torch, policy):
         return (policy.input_mean.shape == self.signs.shape
                 and torch.equal(policy.input_mean, policy.input_mean[self.columns] * self.signs)

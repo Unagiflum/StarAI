@@ -46,6 +46,7 @@ STRAY_HALF_LIVES = 6
 # Copying: rescaling spreads get this floor, so constant inputs stay finite.
 SCALE_FLOOR = 1e-2
 COPY_EPOCHS = 12
+# Original draws per update. Each contributes two supervised examples.
 COPY_BATCH = 2048
 COPY_LEARNING_RATE = 1e-3
 COPY_WEIGHT_DECAY = 1e-4
@@ -189,7 +190,7 @@ def input_rescaling(observations: np.ndarray, chunk: int = 65536, *, mirror: boo
 def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int = 0,
              mirror: bool = True) -> tuple[PilotWeights, float]:
     """Train a pilot to choose the baseline's actions; return it and its last
-    loss. Sample either orientation per draw. The offline control can
+    loss. Pair every draw with its reflection. The offline control can
     disable mirroring without changing initialization or sampled rows."""
 
     torch = torch_backend.require_torch()
@@ -204,7 +205,6 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
     generator = torch.Generator().manual_seed(stream_seed("copy rows", seed))
     if mirror:
         transform = reflection.Reflection(torch, device)
-        flips = torch.Generator().manual_seed(stream_seed("copy reflection", seed))
     with torch.no_grad():
         network.input_mean.copy_(torch.as_tensor(mean))
         network.input_scale.copy_(torch.as_tensor(scale))
@@ -226,8 +226,9 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
         batch = inputs[rows].to(device).float()
         actions = targets[rows].to(device)
         if mirror:
-            flip = torch.randint(2, rows.shape, generator=flips, dtype=torch.bool).to(device)
-            batch, actions = transform.copy_batch(batch, actions, flip)
+            # One mean loss and optimizer step over both orientations.
+            batch = torch.cat((batch, transform.observations(batch)))
+            actions = torch.cat((actions, transform.actions[actions]))
         logits = network(batch)
         loss = torch.nn.functional.cross_entropy(logits, actions)
         optimizer.zero_grad()

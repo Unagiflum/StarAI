@@ -1341,11 +1341,16 @@ fight workers use NumPy alone.
 
 2026-12-17. After the [fleet audit](SHIP_MECHANICS_AND_DEFENSE_SPEC.md#reflection-audit),
 teach both orientations of a decision. This updates D5 for all four
-copy rounds, including student-flown stretches. Each draw from the
-existing rows independently has a half chance of reflection. Keep the
-same number of draws, recorded frames, optimizer steps and battles.
-Use a separate `ppo-v1` stream named `copy reflection` with the copy's
-seed to keep existing initialization and row streams independent.
+copy rounds, including student-flown stretches. Pair every sampled
+decision with its reflection in the same optimizer update. This replaces
+the independent 50% reflection draw to balance each batch exactly.
+Draw 2,048 originals as before (or the available count for a smaller
+dataset). Append their reflected observations and labels in the same
+order on the learner device. Average cross-entropy over all 4,096
+examples in a full batch. Take one optimizer and scheduler step.
+Keep the existing initialization, row stream, epoch count, recorded
+frames and battles. The `copy reflection` random stream is no longer
+needed.
 
 Reflect across the vertical world axis. Negate both ships' heading
 sines, world x and local right velocities, bearing and turret sines,
@@ -1362,6 +1367,35 @@ measure agreement and combat on the original examples and starts.
 Keep inference, schema 15, action schema 1, pilot files and state v4.
 Existing copies keep their own rescaling when resumed. Training a new
 copy is the point at which augmentation starts.
+
+#### Paired batch check
+
+2026-12-17. Compared random reflection at `cde6f27d` with paired batches
+on the same first-round Coded observations for Yehat, VUX, Pkunk and
+Chmmr. Used seed 0 across all 100 opponent and strength combinations
+per ship, the usual first-round network and row seeds, 12 epochs and
+the same unseen decisions as the earlier screen below. Warmed both
+methods on CUDA and ran each twice per ship, reversing order on repeat.
+All four random controls reproduced the earlier saved first-round
+weights. Both methods reproduced their own weights on repeat.
+
+| Across four ships | Random | Paired |
+|---|---:|---:|
+| Optimizer steps | 2,544 | 2,544 |
+| Examples processed | 5,210,112 | 10,420,224 |
+| Total fit time, mean of two runs | 21.89 s | 21.88 s |
+| Peak allocated GPU memory | 63.1 MiB | 85.9 MiB |
+| Mean agreement with Coded | 85.76% | 85.57% |
+| Mean steering disagreement | 3.53% | 3.69% |
+| Mean absolute right minus left rate | 0.19 pp | 0.21 pp |
+
+Means weight the four ships equally over 44,298 unseen decisions.
+The RTX 3090 timings exclude collection and vary with system load.
+Pairing doubled examples per draw with similar fit time here. This
+short check did not establish faster convergence or less steering
+bias. It did not measure combat or change PPO. Local measurements
+are in `work/measurements/ppo/reflection/paired`. The 157 targeted
+source tests passed.
 
 #### PPO reflection experiment
 
@@ -1415,10 +1449,10 @@ and remembered it. Retain the existing teacher for the comparison.
 Mirrored labels can teach a different valid tie choice from a fresh
 teacher query. This check samples four opponents per ship.
 
-#### Reflection results and decision
+#### Previous results with random reflection
 
-2026-12-17. **Enable mirrored copying. Keep the additional PPO
-penalty experimental.** The largest improvement in steering consistency
+2026-12-17. These results used the original 50% random reflection
+before paired batches. The largest improvement in steering consistency
 came from copying. All four copies also agreed more often with unseen
 teacher actions. The penalty helped consistency a little further and
 reduced the average absolute turn bias, but did not establish a combat

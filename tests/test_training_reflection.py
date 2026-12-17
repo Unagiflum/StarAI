@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -96,7 +97,37 @@ class ReflectionTests(unittest.TestCase):
         np.testing.assert_array_equal(actual, expected)
 
     @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
-    def test_copy_uses_matching_actions_and_observations_and_commutes_with_clipping(self):
+    def test_copy_updates_pair_original_draws_and_labels_in_one_mean_loss(self):
+        torch = torch_backend.require_torch()
+        for count in (24, 2048):
+            with self.subTest(count=count):
+                data = np.random.default_rng(4).normal(size=(count, OBSERVATION_INPUT_SIZE)).astype(np.float16)
+                labels = np.arange(count) % len(ACTION_INDEX_TABLE)
+                generator = torch.Generator().manual_seed(learner.stream_seed("copy rows", 7))
+                indices = torch.randint(count, (count,), generator=generator).numpy()
+                network = learner.build_pilot_network(learner.pilot_architecture_metadata())
+                optimizer = torch.optim.AdamW(network.parameters())
+                loss = torch.nn.functional.cross_entropy
+                with (patch.object(learner, "COPY_EPOCHS", 1),
+                      patch.object(learner, "build_pilot_network", return_value=network),
+                      patch.object(torch.optim, "AdamW", return_value=optimizer),
+                      patch.object(network, "forward", wraps=network.forward) as forward,
+                      patch.object(torch.nn.functional, "cross_entropy", wraps=loss) as objective):
+                    _, actual_loss = learner.fit_copy(data, labels, device="cpu", seed=7)
+                forward.assert_called_once()
+                objective.assert_called_once()
+                x, = forward.call_args.args
+                logits, y = objective.call_args.args
+                self.assertEqual(len(x), 2 * count)
+                np.testing.assert_array_equal(x[:count], data[indices])
+                np.testing.assert_array_equal(x[count:], data[indices][:, reflection.COLUMNS] * reflection.SIGNS)
+                np.testing.assert_array_equal(y[:count], labels[indices])
+                np.testing.assert_array_equal(y[count:], reflection.ACTIONS[labels[indices]])
+                self.assertEqual(actual_loss, loss(logits.detach(), y).item())
+                self.assertEqual(optimizer.state[next(network.parameters())]["step"].item(), 1)
+
+    @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+    def test_copy_normalization_commutes_with_reflection_and_clipping(self):
         torch = torch_backend.require_torch()
         data = np.random.default_rng(2).normal(2., 1., (24, OBSERVATION_INPUT_SIZE)).astype(np.float16)
         labels = np.arange(24)
@@ -106,14 +137,8 @@ class ReflectionTests(unittest.TestCase):
         data[0] *= 100
         raw = torch.tensor(data, dtype=torch.float32)
         transform = reflection.Reflection(torch, "cpu")
-        flip = torch.arange(24) % 2 == 0
-        x, y = transform.copy_batch(raw, torch.tensor(labels), flip)
-        np.testing.assert_array_equal(x[::2], data[::2, reflection.COLUMNS] * reflection.SIGNS)
-        np.testing.assert_array_equal(x[1::2], data[1::2])
-        np.testing.assert_array_equal(y[::2], reflection.ACTIONS[::2])
-        np.testing.assert_array_equal(y[1::2], labels[1::2])
-        np.testing.assert_array_equal(policy.standardize(x[::2]),
-                                      transform.observations(torch.tensor(policy.standardize(data[::2]))))
+        np.testing.assert_array_equal(policy.standardize(transform.observations(raw)),
+                                      transform.observations(torch.tensor(policy.standardize(data))))
         np.testing.assert_array_equal(raw, data)
 
 
