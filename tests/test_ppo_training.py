@@ -404,7 +404,7 @@ class LearnerTests(unittest.TestCase):
         observations = rng.normal(3.0, 2.0, (4096, OBSERVATION_INPUT_SIZE)).astype(np.float16)
         labels = rng.integers(0, 24, 4096)
 
-        pilot, loss = learner.fit_copy(observations, labels, device="cpu")
+        pilot, loss = learner.fit_copy(observations, labels, device="cpu", mirror=False)
 
         self.assertIsInstance(loss, float)
         self.assertTrue(np.isfinite(loss))

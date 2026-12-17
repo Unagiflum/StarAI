@@ -1,0 +1,56 @@
+"""Left/right reflection across the arena's vertical axis (PPO D21).
+
+An observation transforms by a signed permutation. Use it on raw rows,
+or on standardized rows only when their normalization commutes with it.
+"""
+
+import numpy as np
+
+from src.training.contracts import ACTION_INDEX_TABLE, OBSERVATION_FIELD_NAMES
+
+
+def _observation_map():
+    odd = {
+        "absolute_heading_sine", "absolute_x_velocity", "local_right_velocity",
+        "opponent_bearing_sine", "orz_turret_relative_sine",
+        "relative_bearing_sine", "relative_right_velocity", "relative_lateral_velocity",
+        "self_confusion_turn", "enemy_confusion_turn", "omitted_attack_bearing_sine",
+    }
+    fields = OBSERVATION_FIELD_NAMES
+    columns = np.arange(len(fields), dtype=np.int64)
+    signs = np.array([-1 if field.rsplit(".", 1)[-1] in odd else 1 for field in fields],
+                     dtype=np.float32)
+    for ship in ("self", "enemy"):
+        for suffix in ("held", "repeat_countdown"):
+            left = fields.index(f"{ship}.left_{suffix}")
+            right = fields.index(f"{ship}.right_{suffix}")
+            columns[left], columns[right] = right, left
+    return columns, signs
+
+
+def _action_map():
+    index = {a.held_controls: i for i, a in enumerate(ACTION_INDEX_TABLE)}
+    swap = {"turn_left": "turn_right", "turn_right": "turn_left"}
+    # Simultaneous left and right are excluded, so control order is stable.
+    return np.array([index[tuple(swap.get(key, key) for key in a.held_controls)]
+                     for a in ACTION_INDEX_TABLE], dtype=np.int64)
+
+
+COLUMNS, SIGNS = _observation_map()
+ACTIONS = _action_map()
+
+
+class Reflection:
+    """Create index tensors once per fit on the learner device."""
+
+    def __init__(self, torch, device):
+        self.columns = torch.as_tensor(COLUMNS, device=device)
+        self.signs = torch.as_tensor(SIGNS, device=device)
+        self.actions = torch.as_tensor(ACTIONS, device=device)
+
+    def observations(self, rows):
+        return rows.index_select(1, self.columns) * self.signs
+
+    def copy_batch(self, rows, labels, flip):
+        return (self.observations(rows).where(flip[:, None], rows),
+                self.actions[labels].where(flip, labels))

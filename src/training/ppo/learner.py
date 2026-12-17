@@ -19,6 +19,7 @@ from src.training.pilot_network import (
     build_pilot_network,
     pilot_architecture_metadata,
 )
+from src.training.ppo import reflection
 from src.training.ppo.rollout import Fight, stable_seed
 
 
@@ -166,7 +167,7 @@ def _critic(torch, input_size: int, device):
     ).to(device)
 
 
-def input_rescaling(observations: np.ndarray, chunk: int = 65536):
+def input_rescaling(observations: np.ndarray, chunk: int = 65536, *, mirror: bool = False):
     """Each input's mean and spread (plus ``SCALE_FLOOR``), in float64."""
 
     total = np.zeros(observations.shape[1])
@@ -176,17 +177,23 @@ def input_rescaling(observations: np.ndarray, chunk: int = 65536):
         total += part.sum(0)
         squares += (part * part).sum(0)
     count = max(1, len(observations))
+    if mirror:
+        # Pool both orientations exactly without duplicating the dataset.
+        total = (total + total[reflection.COLUMNS] * reflection.SIGNS) / 2
+        squares = (squares + squares[reflection.COLUMNS]) / 2
     mean = total / count
     spread = np.sqrt(np.maximum(squares / count - mean * mean, 0.0))
     return mean.astype(np.float32), (spread + SCALE_FLOOR).astype(np.float32)
 
 
-def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int = 0) -> tuple[PilotWeights, float]:
+def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int = 0,
+             mirror: bool = True) -> tuple[PilotWeights, float]:
     """Train a pilot to choose the baseline's actions; return it and its last
-    loss. Rescaling comes from these observations."""
+    loss. Sample either orientation per draw. The offline control can
+    disable mirroring without changing initialization or sampled rows."""
 
     torch = torch_backend.require_torch()
-    mean, scale = input_rescaling(observations)
+    mean, scale = input_rescaling(observations, mirror=mirror)
     # Linear layers initialize on CPU before moving to the learner device.
     # Seed only that generator, and restore it even if construction fails.
     with torch.random.fork_rng(devices=[]):
@@ -195,6 +202,9 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
             pilot_architecture_metadata(input_size=observations.shape[1]), device=device
         )
     generator = torch.Generator().manual_seed(stream_seed("copy rows", seed))
+    if mirror:
+        transform = reflection.Reflection(torch, device)
+        flips = torch.Generator().manual_seed(stream_seed("copy reflection", seed))
     with torch.no_grad():
         network.input_mean.copy_(torch.as_tensor(mean))
         network.input_scale.copy_(torch.as_tensor(scale))
@@ -213,8 +223,13 @@ def fit_copy(observations: np.ndarray, labels: np.ndarray, *, device, seed: int 
     network.train()
     for _ in range(steps):
         rows = torch.randint(0, count, (min(COPY_BATCH, count),), generator=generator)
-        logits = network(inputs[rows].to(device).float())
-        loss = torch.nn.functional.cross_entropy(logits, targets[rows].to(device))
+        batch = inputs[rows].to(device).float()
+        actions = targets[rows].to(device)
+        if mirror:
+            flip = torch.randint(2, rows.shape, generator=flips, dtype=torch.bool).to(device)
+            batch, actions = transform.copy_batch(batch, actions, flip)
+        logits = network(batch)
+        loss = torch.nn.functional.cross_entropy(logits, actions)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

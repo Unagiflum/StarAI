@@ -1337,6 +1337,32 @@ worker must match its parent. A change during a batch invalidates it.
 Torch and the learner device remain separate resume requirements because
 fight workers use NumPy alone.
 
+### D21. Reflection during copying
+
+2026-12-17. After the [fleet audit](SHIP_MECHANICS_AND_DEFENSE_SPEC.md#reflection-audit),
+teach both orientations of a decision. This updates D5 for all four
+copy rounds, including student-flown stretches. Each draw from the
+existing rows independently has a half chance of reflection. Keep the
+same number of draws, recorded frames, optimizer steps and battles.
+Use a separate `ppo-v1` stream named `copy reflection` with the copy's
+seed to keep existing initialization and row streams independent.
+
+Reflect across the vertical world axis. Negate both ships' heading
+sines, world x and local right velocities, bearing and turret sines,
+confusion directions, every object's bearing sine, right and lateral
+velocity, and the omitted attack bearing sine. Swap held left/right
+and their countdowns on both ships. Preserve slot order and other
+fields. Mirror the teacher label through the 24-action table, including
+weapon combinations. Keep thrust and both weapons unchanged.
+
+Pool the first and second moments of both orientations before clipping.
+Signed fields have zero mean. Exchanged fields share mean and scale.
+Generate reflections on demand for the sampled batch. Continue to
+measure agreement and combat on the original examples and starts.
+Keep inference, schema 15, action schema 1, pilot files and state v4.
+Existing copies keep their own rescaling when resumed. Training a new
+copy is the point at which augmentation starts.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
