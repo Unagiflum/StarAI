@@ -158,7 +158,7 @@ class Schedule:
     # A run without an end: its ships train until it is paused and cleared.
     endless: bool = False
     exploiters: bool = True
-    # The pace rule the run's pilots and exploiters train under.
+    # Default for ships without an individual rule.
     pace: PaceRule = DEFAULT_PACE
     # How long their training fights last, in seconds.
     fight_seconds: int = DEFAULT_FIGHT_SECONDS
@@ -185,6 +185,13 @@ class Schedule:
     exploiter_iterations: int = 0
     # Retain an older paused run for display and Clear Schedule only.
     version: int = SCHEDULE_VERSION
+    # Keep settings for unchecked ships too, just like the fleet defaults.
+    pace_overrides: Mapping[str, PaceRule] = field(default_factory=dict)
+
+    def pace_for(self, ship: str) -> PaceRule:
+        """The rule for both the ship's main pilot and its exploiter."""
+
+        return self.pace_overrides.get(ship, self.pace)
 
     # ----- the run --------------------------------------------------------
 
@@ -272,6 +279,7 @@ class Schedule:
             endless=self.endless,
             exploiters=self.exploiters,
             pace=self.pace,
+            pace_overrides=self.pace_overrides,
             fight_seconds=self.fight_seconds,
         )
 
@@ -477,6 +485,7 @@ class Schedule:
         data["starts"] = dict(self.starts)
         data["seconds"] = dict(self.seconds)
         data["pace"] = self.pace.to_json()
+        data["pace_overrides"] = {ship: rule.to_json() for ship, rule in self.pace_overrides.items()}
         return data
 
     @classmethod
@@ -513,6 +522,7 @@ class Schedule:
             ship for ship in dict.fromkeys(ships if isinstance(ships, (list, tuple)) else ())
             if ship in SHIP_TYPE_CATALOG_ORDER
         )
+        overrides = data.get("pace_overrides")
         settings = cls(
             ships=ships,
             # Schedules from before turns were iterations hold turn_minutes:
@@ -524,6 +534,11 @@ class Schedule:
             endless=bool(data.get("endless", defaults.endless)),
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
             pace=PaceRule.from_json(data.get("pace")),
+            pace_overrides={
+                ship: PaceRule.from_json(rule)
+                for ship, rule in overrides.items()
+                if ship in SHIP_TYPE_CATALOG_ORDER and isinstance(rule, Mapping)
+            } if isinstance(overrides, Mapping) else {},
             fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
         )
         version = data.get("version", 1)

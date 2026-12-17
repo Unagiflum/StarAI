@@ -1754,6 +1754,7 @@ def check_pilot(
             )
     checks = PilotChecks(
         ship, log=log, store=baseline_checks_directory(repository),
+        pace=PaceRule.from_json(training.get("pace")),
         fight_frames=fight_seconds(training.get("fight_seconds")) * const.FPS,
     )
     try:

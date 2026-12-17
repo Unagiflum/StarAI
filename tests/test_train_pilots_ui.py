@@ -655,6 +655,97 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertFalse(screen.fight_slider.enabled)
         self.assertEqual(screen._plan().fight_seconds, 80)
 
+    def test_ship_pacing_follows_live_defaults_until_overridden_and_can_revert(self):
+        from src.training.ppo.pace import PaceRule
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.pace_slider.value, screen.cost_slider.value = 18, 0.15
+        ship = "Slylandro"
+        button = screen._ship_button_rect(screen.order.index(ship))
+        self.click(screen, button.center)
+        dialog = screen.dialog
+        self.assertFalse(dialog.override)
+        self.assertFalse(dialog.pace_slider.enabled or dialog.cost_slider.enabled)
+        self.click(screen, dialog.pace_slider.line_rect.midleft)
+        self.click(screen, dialog.pace_off_rect.center)
+        self.assertEqual(dialog._rule(), screen._pace_rule())
+        self.click(screen, dialog.override_rect.center)
+        self.assertTrue(dialog.pace_slider.enabled and dialog.cost_slider.enabled)
+        for slider, value in ((dialog.pace_slider, 10), (dialog.cost_slider, 0.30)):
+            self.drag(screen, slider.get_handle_rect().center, (slider.value_to_position(value), slider.line_rect.centery))
+        rule = PaceRule(limit_seconds=10, cost_per_10_seconds=0.30)
+        self.assertEqual(dialog._rule(), rule)
+        self.assertEqual(dialog.cost_slider.format_value(), "0.20 / 10 s")
+        self.click(screen, dialog.override_rect.center)
+        self.assertEqual(dialog._rule(), screen._pace_rule())
+        self.click(screen, dialog.override_rect.center)
+        screen.draw()
+        self.click(screen, dialog.confirm_button.rect.center)
+        self.assertIsNone(screen.dialog)
+        self.assertFalse(screen.included[ship])
+        self.assertEqual(load_schedule().pace_overrides, {ship: rule})
+        screen.pace_slider.value = 22
+        self.assertEqual(screen._plan().pace_for(ship), rule)
+        self.assertEqual(screen._plan().pace_for("Ilwrath").limit_seconds, 22)
+        screen._back()
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        self.click(screen, button.center)
+        self.assertEqual(screen.dialog._rule(), rule)
+        self.click(screen, screen.dialog.override_rect.center)
+        self.assertEqual(screen.dialog.pace_slider.value, 22)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertEqual(load_schedule().pace_overrides, {})
+        self.assertEqual(screen._plan().pace_for(ship), screen._pace_rule())
+
+    def test_ship_pacing_off_cancel_and_locked_schedule(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        ship = screen.order[0]
+        button = screen._ship_button_rect(0)
+        self.click(screen, button.center)
+        self.click(screen, screen.dialog.override_rect.center)
+        self.click(screen, screen.dialog.pace_off_rect.center)
+        self.assertFalse(screen.dialog.pace_slider.enabled or screen.dialog.cost_slider.enabled)
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+        self.assertFalse(load_schedule().pace_for(ship).on)
+        self.assertTrue(screen._pace_rule().on)
+        for escape in (False, True):
+            self.click(screen, button.center)
+            self.click(screen, screen.dialog.pace_off_rect.center)
+            self.assertTrue(screen.dialog.pace_slider.enabled)
+            if escape:
+                screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+            else:
+                self.click(screen, screen.dialog.cancel_button.rect.center)
+            self.assertIsNone(screen.dialog)
+            self.assertFalse(screen.finished)
+            self.assertFalse(screen._plan().pace_for(ship).on)
+        save_schedule(screen._plan().with_ships([ship]).start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.click(screen, button.center)
+        self.assertIsNone(screen.dialog)
+        screen._clear()
+        self.assertFalse(load_schedule().pace_for(ship).on)
+
+    def test_ship_can_enable_pacing_when_the_default_is_off(self):
+        from src.training.ppo.pace import PaceRule
+
+        default = PaceRule(on=False, limit_seconds=20)
+        save_schedule(Schedule(ships=("Ilwrath", "Slylandro"), pace=default, fight_seconds=20))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.click(screen, screen._ship_button_rect(1).center)
+        dialog = screen.dialog
+        self.click(screen, dialog.override_rect.center)
+        self.assertTrue(dialog.pace_off)
+        self.click(screen, dialog.pace_off_rect.center)
+        screen.draw()
+        self.assertEqual(dialog.pace_slider.label_color, train_pilots.ui.RED)
+        self.click(screen, dialog.confirm_button.rect.center)
+        screen._sort_by_name()
+        self.assertEqual(screen._plan().pace_for("Slylandro"), replace(default, on=True))
+        self.assertEqual(screen._plan().pace_for("Ilwrath"), default)
+
     def test_a_run_fixes_its_pace_rule(self):
         from src.training.ppo.pace import PaceRule
 
@@ -1680,8 +1771,9 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         schedule_file = Path(directory.name) / "pilot_training.json"
         rule = PaceRule(limit_seconds=11, cost_per_10_seconds=0.7)
-        save_schedule(Schedule(ships=("Yehat",), pace=rule, fight_seconds=90).start_run({"Yehat": 0}),
-                      schedule_file)
+        default = PaceRule(on=False)
+        schedule = Schedule(ships=("Yehat", "Vux"), pace=default, pace_overrides={"Yehat": rule}, fight_seconds=90)
+        save_schedule(schedule.start_run({}), schedule_file)
         paces = []
         lengths = []
 
@@ -1708,12 +1800,15 @@ class ServiceTests(unittest.TestCase):
         with mock.patch.object(trainer, "ShipTraining", Training):
             service._ship_turn(Step(MAIN, "Yehat", 10), schedule_file, None, None, None, lines.append,
                                None, lambda: False)
-            service._exploiter_turn("Yehat", schedule_file, None, None, None, lambda _: None, None,
-                                    lambda: False)
+            service._ship_turn(Step(MAIN, "Vux", 10), schedule_file, None, None, None, lines.append,
+                               None, lambda: False)
+            for ship in schedule.ships:
+                service._exploiter_turn(ship, schedule_file, None, None, None, lines.append, None, lambda: False)
 
-        self.assertEqual(paces, [rule, rule])
-        self.assertEqual(lengths, [90 * const.FPS, 90 * const.FPS])
+        self.assertEqual(paces, [rule, default, rule, default])
+        self.assertEqual(lengths, [90 * const.FPS] * 4)
         self.assertIn("90 s fights, pace limit 11 s, quiet cost 0.47 damage per 10 s", lines[0])
+        self.assertTrue(any("Yehat exploiter" in line and rule.describe() in line for line in lines))
 
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})

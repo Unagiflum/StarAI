@@ -38,11 +38,13 @@ import pygame
 
 import src.const as const
 from src.frame_timing import PresentationClock
+from src.Menus import pilot_pacing
+from src.Menus.pilot_pacing import PACE_PAST_FIGHT_WARNING, draw_box
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
 from src.training.ppo.display import damage
-from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
+from src.training.ppo.pace import PaceRule
 from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
@@ -170,7 +172,6 @@ HEADER_TOOLTIPS = {
 # with its Off box, and the quiet cost.
 FIGHT_LENGTH_TOOLTIP = "Time limit for PPO fights, checks and panels. Final tests get twice as long."
 PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off disables the cost."
-PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 QUIET_COST_TOOLTIP = (
     "{cost:.2f} damage per 10 s past the pace limit.\n"
     "Equal to {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
@@ -178,7 +179,6 @@ QUIET_COST_TOOLTIP = (
 )
 TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
 RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
-PACE_OFF_LABEL = "Off"
 
 # While a run is under way the turn order can't be sorted, dragged or deleted from.
 SHIP_LOCKED_TOOLTIP = "Checked ships train top to bottom. Pause and clear the schedule to change the order."
@@ -511,17 +511,13 @@ class TrainingScreen:
             self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
             "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
-        pace = self.schedule.pace
         # Each slider: its attribute, its settings, and the value whose
         # label is widest.
         sliders = (
             ("fight_slider", (FIGHT_SECONDS_RANGE[0], FIGHT_SECONDS_RANGE[1], int(self.schedule.fight_seconds),
                               "Fight Length"),
              dict(is_int=True, step=FIGHT_SECONDS_STEP, value_suffix=" s"), FIGHT_SECONDS_RANGE[1]),
-            ("pace_slider", (LIMIT_SECONDS_RANGE[0], LIMIT_SECONDS_RANGE[1], int(pace.limit_seconds), "Pace Limit"),
-             dict(is_int=True, value_suffix=" s"), LIMIT_SECONDS_RANGE[1]),
-            ("cost_slider", (COST_RANGE[0], COST_RANGE[1], float(pace.cost_per_10_seconds), "Quiet Cost"),
-             dict(step=COST_STEP, decimal_places=2, value_suffix=" / 10 s", display_value=damage), COST_RANGE[1]),
+            *pilot_pacing.slider_specs(self.schedule.pace),
             ("turn_slider", (TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
                              "Iterations per Turn"),
              dict(is_int=True), TURN_ITERATIONS_RANGE[1]),
@@ -535,7 +531,7 @@ class TrainingScreen:
         # Off box), and an even share of what is left. A slider's widest
         # value may be several, the widest of whose labels counts.
         box = max(10, self.font.get_height() - 6)
-        off_width = 6 + box + 5 + self.font.size(PACE_OFF_LABEL)[0]
+        off_width = 6 + box + 5 + self.font.size(pilot_pacing.OFF_LABEL)[0]
         needs = []
         for name, settings, options, widest in sliders:
             probe = ui_slider.Slider(0, strip_y, 100, *settings, height=strip_height, **options)
@@ -555,14 +551,7 @@ class TrainingScreen:
             x = slider.rect.right + (group_gap if index == 2 else gap)
         # The pace limit's Off box sits in its slider's top right corner,
         # level with the slider's label.
-        slider = self.pace_slider
-        box = max(10, self.font.get_height() - 6)
-        label = self.font.size(PACE_OFF_LABEL)[0]
-        right = slider.rect.right - slider.padding_x
-        self.pace_off_box = pygame.Rect(right - label - 5 - box, slider.rect.y + slider.padding_y + 1, box, box)
-        self.pace_off_rect = pygame.Rect(
-            self.pace_off_box.x - 3, self.pace_off_box.y - 3, right - self.pace_off_box.x + 6, box + 6
-        )
+        self.pace_off_box, self.pace_off_rect = pilot_pacing.off_rects(self.pace_slider, self.font)
         self._fit_run_slider()
 
     def _column_characters(self):
@@ -752,11 +741,16 @@ class TrainingScreen:
     def _pace_rule(self) -> PaceRule:
         """The pace rule the pacing controls set."""
 
-        return PaceRule(
-            limit_seconds=int(self.pace_slider.value),
-            on=not self.pace_off,
-            cost_per_10_seconds=round(float(self.cost_slider.value), 2),
-        )
+        return pilot_pacing.slider_rule(self.pace_slider, self.cost_slider, self.pace_off)
+
+    def _apply_ship_pace(self, ship, rule):
+        overrides = dict(self.schedule.pace_overrides)
+        if rule is None:
+            overrides.pop(ship, None)
+        else:
+            overrides[ship] = rule
+        self.schedule = replace(self.schedule, pace_overrides=overrides)
+        self._save_schedule()
 
     def _save_schedule(self):
         self.schedule = self._plan()
@@ -1030,6 +1024,13 @@ class TrainingScreen:
             self.exploiters = not self.exploiters
             return
         for index, ship in enumerate(self.order):
+            if self._ship_button_rect(index).collidepoint(event.pos):
+                if self.sounds:
+                    self.sounds.play_sound(ui.SUCCESS_SOUND)
+                self.dialog = pilot_pacing.PaceDialog(
+                    self.screen.get_rect(), self.font, ship, self._plan(), self._apply_ship_pace,
+                )
+                return
             if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
                 self.included[ship] = not self.included[ship]
                 return
@@ -1499,15 +1500,12 @@ class TrainingScreen:
     def _blit(self, font, text, left, row, color):
         self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
 
-    def _draw_box(self, box, state, enabled=True):
-        """A check box: ``state`` True, False or None (some checked)."""
-
-        pygame.draw.rect(self.screen, ui.WHITE if enabled else ui.GREY, box, 2)
-        if state is True:
-            pygame.draw.rect(self.screen, ui.BRIGHT_GREEN if enabled else ui.GREY, box.inflate(-8, -8))
-        elif state is None:
-            inner = box.inflate(-8, -8)
-            pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, inner.inflate(0, -inner.height + 3))
+    def _ship_button_rect(self, index):
+        rect = self._result_rect(index, "ship")
+        prefix = (TURN_DIGITS + 2) * _advance(self.table_font, "0")
+        rect.x += prefix
+        rect.width -= prefix
+        return rect
 
     def _draw_sort_button(self, mouse, editable):
         """The Ship heading's button and its arrows: up when sorted A to Z,
@@ -1604,9 +1602,8 @@ class TrainingScreen:
             self._blit(self.table_font, text, self._header_rect(column).x, self._row_rect(-1), HEADING_COLOR)
         self._draw_step_bar()
         ticked = sum(self.included.values())
-        self._draw_box(
-            self._check_all_rect(), True if ticked == len(self.included) else (False if not ticked else None), editable
-        )
+        all_checked = True if ticked == len(self.included) else (False if not ticked else None)
+        draw_box(self.screen, self._check_all_rect(), all_checked, editable)
         tooltip = None
         turn = 0
         for index, ship in enumerate(self.order):
@@ -1618,13 +1615,27 @@ class TrainingScreen:
                 if self.trained.get(ship):
                     delete = self._delete_rect(index)
                     self._draw_delete(delete, delete.collidepoint(mouse))
-            self._draw_box(self._check_rect(index), bool(self.included[ship]), editable)
+            draw_box(self.screen, self._check_rect(index), bool(self.included[ship]), editable)
             if self.included[ship]:
                 turn += 1
             ticked = ship in plan.ships
             color = ui.WHITE if ticked else INACTIVE_COLOR
             number = f"{turn:>{TURN_DIGITS}}." if self.included[ship] else ""
-            self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, color)
+            button = self._ship_button_rect(index)
+            hovered = button.collidepoint(mouse)
+            if editable:
+                fill = ui.MENU_BUTTON_COLOR_HI if hovered else ui.MENU_BUTTON_COLOR
+                layer = pygame.Surface(button.size, pygame.SRCALPHA)
+                pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=5)
+                self.screen.blit(layer, button)
+            if ship in plan.pace_overrides:
+                pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, button, 1, border_radius=5)
+            if hovered:
+                tooltip = (plan.pace_for(ship).describe(), button, 420)
+            name_color = color
+            if editable and not ticked:
+                name_color = ui.WHITE if hovered else ui.LIGHT_GREY
+            self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, name_color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
             values, scores = numbers[ship]
@@ -1667,7 +1678,8 @@ class TrainingScreen:
         self._draw_status(mouse)
         for slider in self._sliders():
             slider.draw(self.screen, self.font)
-        self._draw_pace_off(mouse, editable)
+        pilot_pacing.draw_off(self.screen, self.font, self.pace_off_box, self.pace_off, editable,
+                              self.pace_off_rect.collidepoint(mouse))
         if self.running:
             self.start_button.text = "Pausing..." if self.pausing else "Pause"
         else:
@@ -1709,7 +1721,7 @@ class TrainingScreen:
         self._shade(row, EXPLOITER_BAND)
         stats = self._exploiter_stats_rect()
         self._shade(stats, EXPLOITER_STATS_BAND)
-        self._draw_box(self._exploiter_check_rect(), bool(self.exploiters), editable)
+        draw_box(self.screen, self._exploiter_check_rect(), bool(self.exploiters), editable)
         (name, color), (state, _color), iterations = self._exploiter_labels()
         ticked = bool(plan.exploiters)
         self._text(name, "ship", row, color)
@@ -1747,15 +1759,6 @@ class TrainingScreen:
 
     def _sliders(self):
         return (self.fight_slider, self.pace_slider, self.cost_slider, self.turn_slider, self.run_slider)
-
-    def _draw_pace_off(self, mouse, editable):
-        """The pace limit's Off box and its label, over its slider."""
-
-        hovered = editable and self.pace_off_rect.collidepoint(mouse)
-        self._draw_box(self.pace_off_box, bool(self.pace_off), editable)
-        color = (ui.WHITE if hovered or self.pace_off else ui.LIGHT_GREY) if editable else ui.GREY
-        label = self.font.render(PACE_OFF_LABEL, True, color)
-        self.screen.blit(label, label.get_rect(midleft=(self.pace_off_box.right + 5, self.pace_off_box.centery + 1)))
 
     def _strip_tooltip(self, mouse):
         """Keep each setting's meaning visible even when it is locked."""

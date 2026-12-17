@@ -609,12 +609,24 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the affected column's entries together to preserve alignment.
 - The controls sit in a slimmer strip along the bottom. On the left, the
   fight controls: Fight Length (20–200 s, D5) and the pacing (D11), Pace
-  Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
+  Limit (5–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
   per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
   iterations in a run, up to 1,000, or Endless at its top); then Clear
   Schedule, Delete All, Start and Back. Clear Schedule, whose words are
   long, is wider than the other buttons.
   Like the run's other settings, they are fixed while a run is under way.
+- **Per-ship pacing (implemented 2026-12-17).** A fast ship can prolong a
+  fight by staying out of reach. A slower ship may spend as long trying to
+  catch its opponent. Keep the strip's pacing controls as fleet defaults so
+  either ship can be tuned independently without changing the others.
+  Each ship name opens a dialog with **Override Default Pacing Settings**,
+  the same Pace Limit, Off and Quiet Cost controls, and OK and Cancel.
+  With the box unchecked the controls show the current defaults and are
+  disabled. OK saves the ship's rule or removes it when unchecked. Cancel
+  and Escape discard edits. Outline overridden names in green. Hovering
+  shows the effective rule even while a running or paused schedule locks
+  edits. Keep overrides by ship name across sorting, unchecking and Clear
+  Schedule. Existing schedules inherit their saved defaults.
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)
@@ -825,13 +837,17 @@ rule into training rather than rely on checks):
   Coded confirmation stays at 100 s. PPO checks follow D5.
   The separate 30 s progress warning is diagnostic.
   Its regeneration counts as pressure, so it needs no longer window.
-- **The quiet cost.** Each frame a pilot spends in play past 15 s without
-  pressure costs it `QUIET_COST_PER_SECOND` / 50 of reward
-  (`src/training/ppo/rollout.py`). Since 2026-12-08 the training screen sets
-  the limit (10–30 s), the cost (0–1.00 per 10 s) and whether the rule is on
-  at all (`pace.PaceRule`, kept in the schedule); 15 s and 0.25 per 10 s
-  stay the defaults. The rule changes only what a pilot is paid: the clock
-  input keeps its 15 s unit under any rule, so a pilot trained under one
+- **The quiet cost.** Each frame a pilot spends in play without pressure
+  past its limit costs it `PaceRule.cost_per_frame` of reward
+  (`src/training/ppo/rollout.py`). The schedule stores the limit (5–30 s),
+  cost (0–1.00 harm per 10 s) and whether the rule is on. The defaults
+  remain 15 s and 0.25 harm per 10 s (displayed as 0.17 damage).
+  Both the main pilot and its exploiter use the ship's override when
+  present and the fleet rule otherwise. Use that rule for their
+  training and pace reports. Standalone checks read the saved training rule
+  and fall back to the original defaults if absent. Keep each past check's
+  recorded limit. The clock input keeps its 15 s unit under any rule,
+  so a pilot trained under one
   rule can fly, or train on, under another. The clock input reaches its cap
   at 30 s, so a pilot sees every limit coming; past it the cost per frame is
   flat. The pace limit doesn't scale with Fight Length: a quiet spell is as

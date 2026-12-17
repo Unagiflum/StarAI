@@ -201,6 +201,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
 
     ship = step.ship
     schedule = load_schedule(schedule_file)
+    pace = schedule.pace_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN, seconds=schedule.seconds.get(ship, 0.0))
     began = time.time()
     ended = False
@@ -214,12 +215,12 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             pool=opponent_pool,
             status=_status(messages, ship),
             on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration),
-            pace=schedule.pace,
+            pace=pace,
             fight_frames=schedule.fight_frames,
         )
         log(
             f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {step.end}"
-            f" ({schedule.fight_seconds} s fights, {schedule.pace.describe()})"
+            f" ({schedule.fight_seconds} s fights, {pace.describe()})"
         )
         try:
             training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
@@ -254,13 +255,14 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     from src.training.ppo.schedule import load_schedule, update_schedule
 
     schedule = load_schedule(schedule_file)
+    pace = schedule.pace_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER, seconds=schedule.exploiter_seconds)
     began = time.time()
     try:
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
             exploiter_run=(schedule.starts[ship], schedule.phases),
-            status=_status(messages, ship), pace=schedule.pace, fight_frames=schedule.fight_frames,
+            status=_status(messages, ship), pace=pace, fight_frames=schedule.fight_frames,
         )
     except trainer.MissingCopyError as error:
         # The ship has no copy to start from: its exploiter is skipped.
@@ -270,7 +272,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     first = training.iteration
     finished = False
     try:
-        log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS}")
+        log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS} ({pace.describe()})")
         try:
             training.run(
                 pool, target_iterations=trainer.EXPLOITER_ITERATIONS, should_stop=stopping, should_abort=stopping

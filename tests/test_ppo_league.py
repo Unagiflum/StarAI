@@ -1363,9 +1363,10 @@ class PlayablePilotTests(TrainerTestCase):
 
     def test_standalone_checks_use_saved_training_length_and_double_it_for_finals(self):
         from src.training.ppo import trainer
+        from src.training.ppo.pace import PaceRule
 
         for ship, seconds in (("Yehat", 20), ("Vux", 200)):
-            self.trained(ship, fight_frames=seconds * const.FPS)
+            self.trained(ship, fight_frames=seconds * const.FPS, pace=PaceRule(limit_seconds=11, on=ship == "Yehat"))
             for final in (False, True):
                 with self.subTest(ship=ship, final=final):
                     workers = FakeWorkers()
@@ -1373,6 +1374,7 @@ class PlayablePilotTests(TrainerTestCase):
                         ship, workers, repository=self.repository, final=final, log=lambda _: None
                     )
                     limit = seconds * const.FPS * (2 if final else 1)
+                    self.assertEqual(result["pace"]["limit"], 11 if ship == "Yehat" else None)
                     self.assertEqual(result["frame_limit"], limit)
                     self.assertEqual({job.frame_limit for job in workers.jobs}, {limit})
                     self.assertEqual({job.pilot_path is None for job in workers.jobs}, {True, False})
@@ -1861,6 +1863,23 @@ class ScheduleTests(unittest.TestCase):
         path.write_text('{"version": 2, "pace": {"limit_seconds": "x", "cost_per_10_seconds": "nan"}}',
                         encoding="utf-8")
         self.assertEqual(load_schedule(path).pace, DEFAULT_PACE)
+
+    def test_ship_pacing_is_optional_and_independent_of_schedule_order(self):
+        from src.training.ppo.pace import PaceRule
+        from src.training.ppo.schedule import Schedule
+
+        old = {"version": 4, "ships": ["Ilwrath"], "pace": {"limit_seconds": 20}}
+        schedule = Schedule.from_json(old)
+        self.assertEqual(schedule.pace_for("Ilwrath"), PaceRule(limit_seconds=20))
+        self.assertEqual(schedule.pace_overrides, {})
+        schedule = Schedule.from_json(dict(old, pace_overrides={
+            "Slylandro": {"limit_seconds": 1, "cost_per_10_seconds": 2},
+            "Ilwrath": None, "unknown": {"on": False},
+        }))
+        self.assertEqual(schedule.pace_overrides, {"Slylandro": PaceRule(limit_seconds=5, cost_per_10_seconds=1)})
+        run = schedule.with_ships(["Slylandro", "Ilwrath"]).start_run({})
+        self.assertEqual(Schedule.from_json(run.to_json()), run)
+        self.assertEqual(run.cleared().pace_overrides, schedule.pace_overrides)
 
     def test_the_schedule_keeps_its_fight_length_in_whole_steps_within_range(self):
         from src.training.baseline import arena
