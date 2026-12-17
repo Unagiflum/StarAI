@@ -16,6 +16,23 @@ Follow [the specification](PILOT_EFFECTIVENESS_SPEC.md). Reference
 | [High-speed openings](#high-speed-openings) | Implemented | 20.11% of 10,000 eligible draws, forced openings checked across all 25 hulls |
 | [Warp-in gate](#warp-in-gate) | **Passed** | Reveal at 22, activation at 35 in all four modes |
 
+## 2026-12-16 PPO evaluation duration
+
+Routine checks, pool panels and exploiter checks now use the PPO fight
+length. Final tests use twice that length. Both sides of a paired check
+use the same cap. Standalone tests read the pilot's saved fight length,
+with a 50 s fallback. A change in length triggers a new comparison of the
+playable pilot before selection. Charts group results by the latest
+check's duration. Earlier scores stay in the training state. Legacy
+champions and panels without a recorded limit were checked at 50 s.
+
+All 240 targeted source tests passed, covering cache separation, a
+resumed champion, chart history, standalone evaluations and the training
+screen. A headless Androsynth mirror on seed 70000 reached all four
+limits at 480, 960, 4,800 and 9,600 frames (20/40 s and 200/400 s).
+Shofixti against Kzer-Za ended at frame 79 under the 400 s limit.
+No packaged build or packaged test ran.
+
 ## 2026-12-16 training display
 
 Stage 4 now shows **Damage | vs. Coded**. A fully healthy 30-point ship

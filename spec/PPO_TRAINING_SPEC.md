@@ -47,15 +47,16 @@ Keep the newer pilot on a tie. Retain net exchange for the fleet picker,
 the pool panel and exploiters. Own losses reduce future opportunities
 and the full net penalty can favor an idle pilot over a productive one.
 Keep the PPO reward and discount as experiment controls. Ordinary checks
-use 50 seconds and the independent final panel uses 100 seconds. Require
-matching objective, game, horizon, harm version and starts for comparisons.
+use the PPO fight length and the independent final panel uses twice that
+length. Require matching objective, game, horizon, harm version and starts
+for comparisons.
 These rules take precedence over the earlier net selection instructions.
 
 - **Baseline:** a ship's scripted strategy (`src/training/baseline`).
 - **Copy:** a network trained to choose the baseline's actions.
 - **Pilot:** a copy improved with PPO.
-- **Harm** measures output before permanent loss, capped at 50 s for a
-  routine check and 100 s for the final panel. See
+- **Harm** measures output before permanent loss, capped at the selected
+  fight length for routine checks and twice that for the final panel. See
   `src/training/baseline/deployment.py`.
 - **Iteration:** one PPO round: 300 fights, then one update.
 
@@ -236,10 +237,13 @@ the first run):
   limit, and the pilot can't see the fight's clock. Its last decision
   bootstraps from the critic's value of the observation after the last
   frame, so its reward counts and it is trained on.
-- Training fights last 50 s unless the training screen's Fight Length
-  (50–200 s in 10 s steps, kept in the schedule, 2026-12-08) says longer.
-  Turns and exploiters fly it; the copy, the checks and the panels keep the
-  50 s deployment, so their results compare across runs. Since the pilot
+- From 2026-12-16, Fight Length (20–200 s in 5 s steps, default 50 s)
+  sets the limit for PPO training, checks of the copy and later pilots,
+  their paired coded opponents, pool panels and exploiter checks. This
+  lets late damage learned in longer fights count toward selection.
+  The independent final test allows twice that time, up to 400 s.
+  Standalone evaluations use the pilot's saved fight length, defaulting
+  to 50 s when absent. Copy data collection stays at 50 s. Since the pilot
   can't see the fight's clock, a pilot trained at one length flies or trains
   at another. An iteration is a set number of fights, so 200 s fights take
   about four times as long.
@@ -346,7 +350,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   harm version, objective, ship, ordered opponents, cells, seeds, decision
   mode, delay and frame cap. Recheck a champion with outdated harm,
   a different panel or incomplete rows. Use the saved harm, seeds and
-  row counts for earlier version 4 champions without panel details.
+  row counts for earlier version 4 champions without panel details at
+  their original 50 s limit. When Fight Length changes, keep the weights
+  and recheck the incumbent before comparing. Keep the full history in
+  the training state and show scores from comparable durations together.
   Keep the incumbent if a pair cannot be compared.
 - The baseline's half of a check is kept (decided 2026-12-08). On the same
   seeds the baseline flies the same fights the same way, so its results are
@@ -601,7 +608,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   numeric column. On overflow, tighten count spacing first, then shrink
   the affected column's entries together to preserve alignment.
 - The controls sit in a slimmer strip along the bottom. On the left, the
-  fight controls: Fight Length (50–200 s, D5) and the pacing (D11), Pace
+  fight controls: Fight Length (20–200 s, D5) and the pacing (D11), Pace
   Limit (10–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
   per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
   iterations in a run, up to 1,000, or Endless at its top); then Clear
@@ -798,7 +805,7 @@ cost (staying slow for the rest of the battle, and dying sooner) went unseen.
 Under D10 a pilot that loses its trades can score better by running than by
 fighting: running scores about 0, fighting below 0. In a real battle running
 only postpones the loss, since nothing times out. In training it pays, because
-a fight stops after 50 s and harm far ahead counts little (γ 0.998: harm 20 s
+a default fight stops after 50 s and harm far ahead counts little (γ 0.998: harm 20 s
 away counts 38%, 50 s away 9%). It would show where a ship can outrun an
 opponent it can't beat, such as a Skiff or Arilou against a Kohr-Ah.
 Hit-and-run that keeps dealing harm is good play; running without engaging
@@ -814,8 +821,8 @@ rule into training rather than rely on checks):
   even when harm doesn't credit it again, an opponent Utwig's falling
   battery counts, and marines or fighters launched at a cloaked Ilwrath
   don't (harm spec D17).
-- **Every ship has a 15 s pressure warning and a 50 s routine check.**
-  Coded confirmation and independent final checks extend to 100 s.
+- **Every ship has a 15 s default pressure warning.**
+  Coded confirmation stays at 100 s. PPO checks follow D5.
   The separate 30 s progress warning is diagnostic.
   Its regeneration counts as pressure, so it needs no longer window.
 - **The quiet cost.** Each frame a pilot spends in play past 15 s without
@@ -1305,6 +1312,11 @@ Balance changes to ships or weapons have the same effect, for the ships
 involved.
 
 ## Phases
+
+**2026-12-16**. Implemented the D5 fight limits for training checks,
+standalone checks, pool panels and exploiter comparisons. Duration is
+part of each comparison and chart history. The [verification record](PILOT_EFFECTIVENESS_PROGRESS.md#2026-12-16-ppo-evaluation-duration)
+covers short and long fights and resuming from earlier checkpoints.
 
 | Phase | Work | Depends on | Status |
 |---|---|---|---|

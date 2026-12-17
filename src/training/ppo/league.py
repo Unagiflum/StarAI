@@ -267,7 +267,9 @@ def update_scores(scores: dict[str, float], names: Sequence[str], fights: Sequen
         scores[name] = net if previous is None else (1 - SCORE_SMOOTHING) * previous + SCORE_SMOOTHING * net
 
 
-def panel_jobs(ship: str, pilot_path: str, pool: OpponentPool, *, include_kept: bool = True):
+def panel_jobs(
+    ship: str, pilot_path: str, pool: OpponentPool, *, include_kept: bool = True, frame_limit: int = arena.DEFAULT_FRAMES
+):
     """The panel's fights: (job, opponent name) for every pool version (the
     kept older ones only with ``include_kept``). The baselines are left to
     the check that ends every turn."""
@@ -283,7 +285,8 @@ def panel_jobs(ship: str, pilot_path: str, pool: OpponentPool, *, include_kept: 
         for entry in entries:
             opponent = Opponent(pilot_path=str(entry.path(pool)), greedy=True)
             for match in matches:
-                jobs.append((EvaluationJob(match, pilot_path, opponent=opponent), entry.name))
+                job = EvaluationJob(match, pilot_path, opponent=opponent, frame_limit=frame_limit)
+                jobs.append((job, entry.name))
     return jobs
 
 

@@ -46,7 +46,6 @@ from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, Pa
 from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
-    DEFAULT_FIGHT_SECONDS,
     EXPLOITER,
     EXPLOITER_ITERATIONS,
     EXPLOITERS_EVERY,
@@ -169,9 +168,8 @@ HEADER_TOOLTIPS = {
 }
 # The fight controls, left of the run's: the fight length, the pace limit
 # with its Off box, and the quiet cost.
-FIGHT_LENGTH_TOOLTIP = f"Training fight limit. Checks and panels stay at {DEFAULT_FIGHT_SECONDS} s."
+FIGHT_LENGTH_TOOLTIP = "Time limit for PPO fights, checks and panels. Final tests get twice as long."
 PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off disables the cost."
-FIGHT_SHORT_WARNING = "Shorter than checks. Late tactics may go untrained."
 PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 QUIET_COST_TOOLTIP = (
     "{cost:.2f} damage per 10 s past the pace limit.\n"
@@ -214,8 +212,8 @@ CHART_NOTES = {
     "panel": "Mean net damage per fight against the newer half of the pool. Opponents change as training progresses.",
 }
 CHART_OLDER = {
-    "dealt": "{count} earlier check{s} omitted because the scoring rules changed.",
-    "panel": "{count} earlier panel{s} omitted because the scoring rules changed.",
+    "dealt": "{count} earlier check{s} omitted due to different scoring rules or fight lengths.",
+    "panel": "{count} earlier panel{s} omitted due to different scoring rules or fight lengths.",
 }
 # A result with a history is a black button, so its coloured result reads
 # clearly, with a light grey border that turns white under the mouse.
@@ -897,22 +895,18 @@ class TrainingScreen:
         self.fight_slider.enabled = editable
         self.pace_slider.enabled = editable and not self.pace_off
         self.cost_slider.enabled = editable and not self.pace_off
-        short, past = self._fight_warnings()
-        self.fight_slider.label_color = ui.RED if short else None
-        self.pace_slider.label_color = ui.RED if past else None
+        self.pace_slider.label_color = ui.RED if self._pace_past_fight() else None
         self.clear_button.enabled = not self.running and bool(
             self._scheduled_ships() or self.schedule.starts
         )
         self.delete_all_button.enabled = not self.running and any(self.trained.values())
         self.start_button.enabled = not self.pausing
 
-    def _fight_warnings(self) -> tuple[bool, bool]:
-        """Whether the fights are shorter than the checks', and whether the
-        pace limit, when on, is as long as the fights or longer."""
+    def _pace_past_fight(self) -> bool:
+        """Whether the enabled pace limit leaves no time for a quiet cost."""
 
         plan = self._plan()
-        seconds = int(plan.fight_seconds)
-        return seconds < DEFAULT_FIGHT_SECONDS, plan.pace.on and int(plan.pace.limit_seconds) >= seconds
+        return plan.pace.on and plan.pace.limit_seconds >= plan.fight_seconds
 
     def _fit_run_slider(self):
         """The run slider moves in whole turns, from one turn up, and one
@@ -1772,14 +1766,11 @@ class TrainingScreen:
         if slider is self.run_slider and self.schedule.in_run:
             return RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run), slider.rect, 420
 
-        short, past = self._fight_warnings()
         if slider is self.fight_slider:
             text = FIGHT_LENGTH_TOOLTIP
-            if short:
-                text += "\n" + FIGHT_SHORT_WARNING
         elif slider is self.pace_slider:
             text = PACE_LIMIT_TOOLTIP
-            if past:
+            if self._pace_past_fight():
                 text += "\n" + PACE_PAST_FIGHT_WARNING
         elif slider is self.cost_slider:
             cost = float(slider.value)

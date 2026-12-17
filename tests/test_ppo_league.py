@@ -481,13 +481,13 @@ class TrainerTestCase(unittest.TestCase):
         self.addCleanup(training.close)
         return training
 
-    def trained(self, ship="Yehat", iteration=12):
+    def trained(self, ship="Yehat", iteration=12, **options):
         """A main pilot past its copy, saved as if it had trained."""
 
         from src.training.ppo import learner, trainer
 
         copy = random_pilot(width=512)
-        training = self.training(ship)
+        training = self.training(ship, **options)
         training.state["copy"] = trainer.pilot_arrays(copy)
         training.state["stage"] = trainer.STAGE_PPO
         training.state["iteration"] = iteration
@@ -594,7 +594,7 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertFalse((path.parent / "models_backup").exists())
 
     def test_a_turn_ends_with_a_snapshot_and_a_panel_the_screen_can_show(self):
-        training = self.trained()
+        training = self.trained(fight_frames=120 * const.FPS)
         workers = FakeWorkers(net=0.25)
 
         summary = training.end_turn(workers)
@@ -605,6 +605,7 @@ class TrainerLeagueTests(TrainerTestCase):
         # Only the pool's one version: the baselines are the check's.
         per_pairing = len(league.PANEL_SEEDS) * 4
         self.assertEqual(len(workers.jobs), per_pairing)
+        self.assertEqual({job.frame_limit for job in workers.jobs}, {120 * const.FPS})
         progress = read_progress("Yehat", self.repository.user_dir)
         self.assertEqual(progress.panel["pool_newer"], 0.25)
         self.assertNotIn("results", progress.panel)
@@ -784,7 +785,7 @@ class TrainerLeagueTests(TrainerTestCase):
         vux = self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=4)
         self.pool.add("Vux", random_pilot(width=8), kind=league.EXPLOITER, iteration=30)
 
-        exploiter = self.training(role=trainer.ROLE_EXPLOITER)
+        exploiter = self.training(role=trainer.ROLE_EXPLOITER, fight_frames=35 * const.FPS)
         matches = trainer.training_matches("Yehat", ["Vux", "Spathi"], [1])
         names = {name for _opponent, name in exploiter.opponents_for(matches)}
 
@@ -813,6 +814,7 @@ class TrainerLeagueTests(TrainerTestCase):
         # pilots it hunted, and was kept.
         checked = [job for job in workers.jobs if job.opponent.pilot_path is not None]
         self.assertEqual(len(checked), 2 * 2 * len(league.PANEL_SEEDS) * 4)
+        self.assertEqual({job.frame_limit for job in checked}, {35 * const.FPS})
         self.assertEqual({job.opponent.pilot_path for job in checked},
                          {str(vux.path(self.pool)), str(yehat.path(self.pool))})
         checks = json.loads((self.pool.ship_directory("Yehat") / trainer.EXPLOITER_CHECKS_FILE).read_text())
@@ -894,11 +896,11 @@ class BaselineCheckStoreTests(unittest.TestCase):
         self.store = self.root / "baseline_checks"
         self.statuses = []
 
-    def checks(self, ship="Yehat"):
+    def checks(self, ship="Yehat", *, fight_frames=arena.DEFAULT_FRAMES):
         from src.training.ppo import trainer
 
         checks = trainer.PilotChecks(
-            ship, log=lambda _: None, store=self.store,
+            ship, log=lambda _: None, store=self.store, fight_frames=fight_frames,
             status=lambda text, done=None, total=None: self.statuses.append((text, done, total)),
         )
         self.addCleanup(checks.close)
@@ -911,6 +913,16 @@ class BaselineCheckStoreTests(unittest.TestCase):
 
         result = self.checks(ship).evaluate_pilot(workers, "pilot.npz", seeds or trainer.EVALUATION_SEEDS)
         return result, sum(job.pilot_path is None for job in workers.jobs)
+
+    def test_baselines_are_cached_separately_by_fight_length(self):
+        for seconds, cached in ((50, False), (20, False), (200, False), (20, True), (50, True)):
+            with self.subTest(seconds=seconds, cached=cached):
+                workers = FakeWorkers()
+                frames = seconds * const.FPS
+                result = self.checks(fight_frames=frames).evaluate_pilot(workers, "pilot.npz")
+                self.assertEqual(result["frame_limit"], frames)
+                self.assertEqual({job.frame_limit for job in workers.jobs}, {frames})
+                self.assertEqual(any(job.pilot_path is None for job in workers.jobs), not cached)
 
     def test_a_check_flies_the_baseline_once_until_the_game_changes(self):
         from src.training.ppo import trainer
@@ -1228,6 +1240,43 @@ class PlayablePilotTests(TrainerTestCase):
                 training._recheck_playable(workers)
                 self.assertFalse(workers.jobs)
 
+    def test_changing_duration_rechecks_legacy_champion_and_separates_history(self):
+        from src.training.ppo import trainer
+
+        training = self.trained(iteration=9)
+        pilot = training.learner.pilot()
+        old = check(0, [0.5] * 200)
+        old.pop("panel_key")
+        training.consider_playable(old, pilot)
+        training.state["champion"].pop("frame_limit")
+        training.state["evaluations"] = [old, check(5, [0.2] * 200)]
+        training.state["panels"] = [{"iteration": 5, "harm": old["harm"], "pool_newer": 0.1}]
+        training._save(pilot, note="before changing duration")
+
+        frames = 125 * const.FPS
+        resumed = self.training(fight_frames=frames)
+        workers = FakeWorkers(net=0.75)
+        resumed._recheck_playable(workers)
+        self.assertEqual(len(workers.jobs), 400)
+        self.assertEqual({job.frame_limit for job in workers.jobs}, {frames})
+        champion = resumed.state["champion"]
+        self.assertEqual(champion["frame_limit"], frames)
+        self.assertIsNone(trainer.playable_comparison(old, champion))
+        resumed._recheck_playable(workers)
+        self.assertEqual(len(workers.jobs), 400)
+
+        result = resumed.evaluate_pilot(FakeWorkers(net=0.6), "pilot.npz")
+        resumed.state["evaluations"].append(result)
+        self.assertFalse(resumed.consider_playable(result, pilot))
+        resumed._save(pilot, note="after changing duration")
+        progress = read_progress("Yehat", self.repository.user_dir)
+        self.assertEqual(progress.playable_mean, 0.75)
+        self.assertEqual([row[0] for row in progress.dealt_history], [0, 9])
+        self.assertEqual((progress.older_checks, progress.older_panels), (1, 1))
+        self.assertFalse(progress.panel_history)
+        self.assertFalse(progress.panel)
+        self.assertEqual(len(resumed.state["evaluations"]), 3)
+
     def test_a_turn_is_checked_once_at_its_end(self):
         # Checks used to come every 10 iterations, whatever the turn (2026-12-05).
         training = self.trained(iteration=3)
@@ -1244,7 +1293,8 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertLess(events.index(5), events.index("Checking"))
 
     def test_a_check_keeps_each_fight_but_the_pilots_metadata_does_not(self):
-        training = self.trained(iteration=9)
+        frames = 200 * const.FPS
+        training = self.trained(iteration=9, fight_frames=frames)
         training.state["champion"] = None
         workers = FakeWorkers(net=0.25)
 
@@ -1252,6 +1302,9 @@ class PlayablePilotTests(TrainerTestCase):
         training.iterate(workers, check=True)
 
         latest = training.state["evaluations"][-1]
+        self.assertEqual({j.frames for j in workers.jobs if isinstance(j, rollout.RolloutJob)}, {frames})
+        self.assertEqual({j.frame_limit for j in workers.jobs if isinstance(j, rollout.EvaluationJob)}, {frames})
+        self.assertEqual(latest["frame_limit"], frames)
         self.assertEqual(len(latest["nets"]), len(latest["baseline_nets"]))
         self.assertGreater(len(latest["nets"]), 0)
         metadata = self.repository.user_pilot("Yehat").metadata
@@ -1308,6 +1361,23 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertFalse(any(isinstance(job, rollout.EvaluationJob) and job.pilot_path
                              and job.pilot_path.endswith("playable.npz") for job in workers.jobs))
 
+    def test_standalone_checks_use_saved_training_length_and_double_it_for_finals(self):
+        from src.training.ppo import trainer
+
+        for ship, seconds in (("Yehat", 20), ("Vux", 200)):
+            self.trained(ship, fight_frames=seconds * const.FPS)
+            for final in (False, True):
+                with self.subTest(ship=ship, final=final):
+                    workers = FakeWorkers()
+                    result = trainer.check_pilot(
+                        ship, workers, repository=self.repository, final=final, log=lambda _: None
+                    )
+                    limit = seconds * const.FPS * (2 if final else 1)
+                    self.assertEqual(result["frame_limit"], limit)
+                    self.assertEqual({job.frame_limit for job in workers.jobs}, {limit})
+                    self.assertEqual({job.pilot_path is None for job in workers.jobs}, {True, False})
+            self.assertEqual(trainer.final_tests(self.repository)[-1]["frame_limit"], 2 * seconds * const.FPS)
+
     def test_any_pilot_the_game_flies_can_be_checked_and_final_tests_are_counted(self):
         from src.training.ppo import trainer
 
@@ -1318,6 +1388,7 @@ class PlayablePilotTests(TrainerTestCase):
         result = trainer.check_pilot("Yehat", FakeWorkers(), repository=self.repository, final=True,
                                      log=lines.append)
         self.assertEqual(result["seeds"], list(trainer.FINAL_SEEDS))
+        self.assertEqual(result["frame_limit"], 100 * const.FPS)
         self.assertEqual(len(trainer.final_tests(self.repository)), 1)
         self.assertFalse(any("final seeds" in line for line in lines))
 

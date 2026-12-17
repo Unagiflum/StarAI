@@ -59,14 +59,8 @@ TURN_ITERATIONS_RANGE = (5, 50)
 # The iterations each ship gets in a run: as few as one of the shortest turns.
 DEFAULT_RUN_ITERATIONS = 200
 RUN_ITERATIONS_RANGE = (TURN_ITERATIONS_RANGE[0], 1000)
-# How long each training fight lasts, in seconds (turns and exploiters). A
-# fight cut off there bootstraps from the critic, so the length sets which
-# states a pilot meets, not what it is paid. The checks and panels keep the
-# deployment cap (``deployment.deployment_frames``, 50 s), so their results
-# compare across runs. An iteration is a set number of fights, so 200 s
-# fights take about four times as long as 50 s ones. Fights shorter than the
-# checks' never reach the rest of the fight the pilot is judged on: the
-# screen warns of them.
+# The PPO fight limit also caps routine checks and panels. Independent
+# final tests allow twice as long. Only training bootstraps at the limit.
 DEFAULT_FIGHT_SECONDS = 50
 FIGHT_SECONDS_RANGE = (20, 200)
 FIGHT_SECONDS_STEP = 5
@@ -104,6 +98,12 @@ def fight_seconds(value) -> int:
     low, high = FIGHT_SECONDS_RANGE
     steps = round((max(low, min(high, seconds)) - low) / FIGHT_SECONDS_STEP)
     return int(low + steps * FIGHT_SECONDS_STEP)
+
+
+def recorded_limit(result: Mapping[str, Any]) -> int:
+    # Older champions, panels and chart points omit the cap. Their checks
+    # always lasted up to 50 s, regardless of the saved training duration.
+    return result.get("frame_limit", 50 * const.FPS)
 
 
 def schedule_path() -> Path:
@@ -609,9 +609,9 @@ class ShipProgress:
     pace_longest: tuple = ()
     pace_quieter: tuple = ()
     panel: Mapping[str, Any] = field(default_factory=dict)
-    # Every check and panel under the current harm, for the screen's chart:
+    # Checks and panels under the current harm and latest check's duration:
     # (iteration, output or difference, margin) and (iteration, net vs the pool);
-    # and how many earlier ones were scored under another harm.
+    # and how many earlier ones used other scoring rules or durations.
     dealt_history: tuple = ()
     check_history: tuple = ()
     panel_history: tuple = ()
@@ -663,11 +663,18 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         # Scored under another harm: blank until the ship's next check.
         latest = {}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
+    playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
+    # Until a new run's first check, the displayed scores still belong to
+    # the previous run. Use the recorded limit, not the new slider setting.
+    limit = recorded_limit(latest or panel or playable)
+    if recorded_limit(panel) != limit:
+        panel = {}
+    if recorded_limit(playable) != limit:
+        playable = {}
     pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
     history = training.get("history") if isinstance(training.get("history"), Mapping) else {}
-    checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"))
-    panels, older_panels = _history(history.get("panels"), ("pool_newer",))
-    playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
+    checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"), limit)
+    panels, older_panels = _history(history.get("panels"), ("pool_newer",), limit)
     checked = _optional_iteration(latest.get("iteration"))
     selected = _optional_iteration(playable.get("iteration"))
     mean = _dealt_mean(latest.get("pilot"))
@@ -683,7 +690,7 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     difference = _finite(playable.get("dealt_difference"))
     if selected_mean is None and coded is not None and difference is not None:
         selected_mean = coded + difference
-    absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"))
+    absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"), limit)
     # Older metadata has no absolute margins. Show known means without
     # bars until the trainer saves the intervals from its per-fight rows.
     points = {row[0]: row for row in absolute}
@@ -732,9 +739,9 @@ def _dealt_mean(summary) -> float | None:
     return _finite(summary.get("dealt")) if isinstance(summary, Mapping) else None
 
 
-def _history(entries, keys) -> tuple[tuple, int]:
+def _history(entries, keys, limit) -> tuple[tuple, int]:
     """The entries of a pilot's result history (``trainer.result_history``)
-    scored under the current harm, as (iteration, *``keys``) in iteration
+    scored under the current harm and limit, as (iteration, *``keys``) in iteration
     order, and how many were scored under another. Entries that can't be
     read are left out."""
 
@@ -742,7 +749,7 @@ def _history(entries, keys) -> tuple[tuple, int]:
     for entry in entries if isinstance(entries, (list, tuple)) else ():
         if not isinstance(entry, Mapping):
             continue
-        if entry.get("harm") != HARM_VERSION:
+        if entry.get("harm") != HARM_VERSION or recorded_limit(entry) != limit:
             older += 1
             continue
         try:

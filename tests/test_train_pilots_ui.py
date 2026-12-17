@@ -1147,7 +1147,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, (button.left + 2, button.centery))
         self.assertEqual(screen.order[:2], ["Vux", "Arilou"])
 
-    def test_the_fight_controls_warn_of_short_fights_and_a_pace_limit_that_never_applies(self):
+    def test_short_fights_match_checks_and_warn_only_if_the_pace_limit_never_applies(self):
         from src.training.ppo.pace import PaceRule
 
         red = train_pilots.ui.RED
@@ -1166,26 +1166,23 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(tooltip(screen, screen.pace_slider), train_pilots.PACE_LIMIT_TOOLTIP)
 
         screen.fight_slider.value = 35
-        self.assertEqual(warnings(screen), (red, None))
-        self.assertEqual(
-            tooltip(screen, screen.fight_slider),
-            f"{train_pilots.FIGHT_LENGTH_TOOLTIP}\n{train_pilots.FIGHT_SHORT_WARNING}",
-        )
+        self.assertEqual(warnings(screen), (None, None))
+        self.assertEqual(tooltip(screen, screen.fight_slider), train_pilots.FIGHT_LENGTH_TOOLTIP)
         screen.fight_slider.value = 30
-        self.assertEqual(warnings(screen), (red, red))
+        self.assertEqual(warnings(screen), (None, red))
         self.assertEqual(
             tooltip(screen, screen.pace_slider),
             f"{train_pilots.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
         )
         # Off, the limit never applies anyway.
         self.click(screen, screen.pace_off_rect.center)
-        self.assertEqual(warnings(screen), (red, None))
+        self.assertEqual(warnings(screen), (None, None))
 
         # A run's fixed controls keep their warnings, their red halfway to grey.
         rule = PaceRule(limit_seconds=25)
         save_schedule(Schedule(ships=("Vux",), fight_seconds=25, pace=rule).start_run({"Vux": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
-        self.assertEqual(warnings(screen), (red, red))
+        self.assertEqual(warnings(screen), (None, red))
         self.assertFalse(screen.pace_slider.enabled)
         self.assertEqual(screen.pace_slider._label_color(), (177, 50, 50))
         self.assertEqual(

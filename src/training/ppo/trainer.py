@@ -64,7 +64,7 @@ from src.training.ppo import league as ppo_league
 # joins the opponent pool (spec D8).
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 from src.training.ppo.pilot_files import STATE_VERSION
-from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY
+from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY, fight_seconds, recorded_limit
 from src.training.ppo.rollout import (
     CopyJob,
     Evaluation,
@@ -469,18 +469,20 @@ def summarize(rows) -> dict[str, float]:
     }
 
 
-def check_frames(ship, seeds):
-    """Keep routine comparisons short and let final-panel survivors continue."""
+def check_frames(fight_frames: int, seeds) -> int:
+    """Routine checks match PPO. Final-test survivors get twice as long."""
 
-    return deployment.CONFIRMATION_FRAMES if tuple(seeds) == FINAL_SEEDS else deployment.deployment_frames(ship)
+    return 2 * fight_frames if tuple(seeds) == FINAL_SEEDS else fight_frames
 
 
-def evaluation_fingerprint(ship: str, seeds=EVALUATION_SEEDS, *, greedy=True) -> str:
+def evaluation_fingerprint(
+    ship: str, seeds=EVALUATION_SEEDS, *, greedy=True, fight_frames: int = arena.DEFAULT_FRAMES
+) -> str:
     """Key the ordered fight panel independently of the build that flew it."""
     seeds = tuple(seeds)
     rules = (
         HARM_VERSION, CHECK_OBJECTIVE, ship, seeds, bool(greedy), SHIP_TYPE_CATALOG_ORDER,
-        arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, check_frames(ship, seeds),
+        arena.CELLS, arena.DEFAULT_PERCEPTION_DELAY, check_frames(fight_frames, seeds),
     )
     return hashlib.sha256(repr(rules).encode("utf-8")).hexdigest()
 
@@ -500,8 +502,8 @@ class PilotChecks:
     can be checked: the Default pilot, one installed by hand or in training.
 
     ``status`` hears progress as ``ShipTraining``'s does. With ``store``, a
-    folder, the baseline's results are kept there and flown again only when
-    the game changes (``BASELINE_CHECKS_DIRECTORY``).
+    folder, the baseline's results are kept there by game and fight panel
+    (``BASELINE_CHECKS_DIRECTORY``).
     """
 
     def __init__(
@@ -512,9 +514,11 @@ class PilotChecks:
         status: Callable[[str, int | None, int | None], None] | None = None,
         store: Path | None = None,
         pace: PaceRule = DEFAULT_PACE,
+        fight_frames: int = arena.DEFAULT_FRAMES,
     ):
         self.ship = ship
         self.pace = pace
+        self.fight_frames = int(fight_frames)
         self.log = log
         self.status = status or (lambda text, done=None, total=None: None)
         self.store = Path(store) if store is not None else None
@@ -554,6 +558,9 @@ class PilotChecks:
         self.status(label, done + len(results), total)
         return results
 
+    def _panel_key(self, seeds, *, greedy=True) -> str:
+        return evaluation_fingerprint(self.ship, seeds, greedy=greedy, fight_frames=self.fight_frames)
+
     def baseline_rows(self, pool, seeds=EVALUATION_SEEDS, *, label="Checking", total=None):
         """The baseline's results on ``seeds``: kept from earlier, or flown
         (and kept)."""
@@ -562,12 +569,12 @@ class PilotChecks:
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         rows = self._known_baseline_rows(seeds, matches)
         if rows is None:
+            limit = check_frames(self.fight_frames, seeds)
             rows = self.fly(
-                pool, evaluate, [EvaluationJob(m, None, frame_limit=check_frames(self.ship, seeds))
-                                 for m in matches], label,
+                pool, evaluate, [EvaluationJob(m, None, frame_limit=limit) for m in matches], label,
                 total=total or 2 * len(matches),
             )
-            self._baseline_rows[evaluation_fingerprint(self.ship, seeds)] = rows
+            self._baseline_rows[self._panel_key(seeds)] = rows
             self._store_baseline_rows(seeds, rows)
         return rows
 
@@ -575,7 +582,7 @@ class PilotChecks:
         """The baseline's results on ``seeds`` from this process or the
         store, or None if they must be flown."""
 
-        key = evaluation_fingerprint(self.ship, seeds)
+        key = self._panel_key(seeds)
         if key in self._baseline_rows:
             return self._baseline_rows[key]
         stored = self._read_store().get(key)
@@ -642,7 +649,7 @@ class PilotChecks:
             # These were flown by code that is no longer on disk.
             return
         checks = self._read_store(check_disk=False)
-        checks[evaluation_fingerprint(self.ship, seeds)] = [asdict(row) for row in rows]
+        checks[self._panel_key(seeds)] = [asdict(row) for row in rows]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(path, {
@@ -664,7 +671,7 @@ class PilotChecks:
         fresh = self._known_baseline_rows(seeds, matches) is None
         total = len(matches) * (2 if fresh else 1)
         base = self.baseline_rows(pool, seeds, total=total)
-        limit = check_frames(self.ship, seeds)
+        limit = check_frames(self.fight_frames, seeds)
         rows = self.fly(
             pool, evaluate, [EvaluationJob(m, pilot_path, greedy, frame_limit=limit) for m in matches], "Checking",
             done=total - len(matches), total=total,
@@ -699,7 +706,7 @@ class PilotChecks:
             "harm": HARM_VERSION,
             "objective": CHECK_OBJECTIVE,
             "frame_limit": limit,
-            "panel_key": evaluation_fingerprint(self.ship, seeds, greedy=greedy),
+            "panel_key": self._panel_key(seeds, greedy=greedy),
             "seeds": list(seeds),
             "pilot": summarize(rows),
             "baseline": summarize(base),
@@ -841,6 +848,7 @@ def result_history(evaluations, panels, *, champion=None) -> dict[str, list[dict
         checks.append({
             "iteration": int(result.get("iteration") or 0),
             "harm": result.get("harm"),
+            "frame_limit": recorded_limit(result),
             "dealt_mean": result.get("dealt_mean"),
             "dealt_mean_half_width": result.get("dealt_mean_half_width"),
             "dealt_difference": result.get("dealt_difference"),
@@ -858,17 +866,21 @@ def result_history(evaluations, panels, *, champion=None) -> dict[str, list[dict
         else:
             earlier = [check for check in checks if check["iteration"] <= iteration]
             harm = earlier[-1]["harm"] if earlier else None
-        pools.append({"iteration": iteration, "harm": harm, "pool_newer": float(panel["pool_newer"])})
+        pools.append({
+            "iteration": iteration, "harm": harm, "frame_limit": recorded_limit(panel),
+            "pool_newer": float(panel["pool_newer"]),
+        })
     return {"checks": checks, "panels": pools}
 
 
-def _routine_panel(ship: str, result: Mapping[str, Any]) -> bool:
+def _routine_panel(ship: str, result: Mapping[str, Any], fight_frames: int) -> bool:
     # Earlier v4 records have seeds and harm, but their fingerprint also
     # covered the entire build. Only new records have a separate panel key.
     return (
         result.get("harm") == HARM_VERSION
         and tuple(result.get("seeds", ())) == EVALUATION_SEEDS
-        and result.get("panel_key") in (None, evaluation_fingerprint(ship))
+        and recorded_limit(result) == fight_frames
+        and result.get("panel_key") in (None, evaluation_fingerprint(ship, fight_frames=fight_frames))
     )
 
 
@@ -879,6 +891,7 @@ def playable_comparison(champion: Mapping[str, Any], result: Mapping[str, Any]) 
     panel, other = champion.get("panel_key"), result.get("panel_key")
     if (
         champion.get("harm") != result.get("harm")
+        or recorded_limit(champion) != recorded_limit(result)
         or (panel is not None and other is not None and panel != other)
         or list(champion.get("seeds", ())) != list(result.get("seeds", ()))
     ):
@@ -959,7 +972,6 @@ class ShipTraining:
             raise ValueError(f"unknown ship {ship!r}")
         self.ship = ship
         self.pace = pace
-        # How long its training fights last; its checks keep the deployment cap.
         self.fight_frames = int(fight_frames)
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
@@ -997,7 +1009,8 @@ class ShipTraining:
             self.state["seed_base"] = EXPLOITER_SEED_BASE + EXPLOITER_SEED_STRIDE * slot
         self.learner: ppo_learner.PPOLearner | None = None
         self.checks = PilotChecks(
-            ship, log=log, status=self.status, store=baseline_checks_directory(self.repository), pace=pace
+            ship, log=log, status=self.status, store=baseline_checks_directory(self.repository),
+            pace=pace, fight_frames=self.fight_frames,
         )
         # When this training last saved (time.time()), or None: a pause
         # drops the work after it.
@@ -1091,6 +1104,7 @@ class ShipTraining:
             scored = champion.get("harm") == HARM_VERSION
             playable = {
                 "iteration": int(champion["iteration"]),
+                "frame_limit": recorded_limit(champion),
                 "dealt_mean": float(np.mean(champion["outputs"])) if scored and champion.get("outputs") else None,
                 "dealt_difference": champion.get("dealt_difference") if scored else None,
                 "dealt_half_width": champion.get("dealt_half_width") if scored else None,
@@ -1169,7 +1183,7 @@ class ShipTraining:
         is how good the chosen pilot is.
         """
 
-        if not _routine_panel(self.ship, result):
+        if not _routine_panel(self.ship, result, self.fight_frames):
             self.log(f"{self.ship} needs a current check before choosing a playable pilot")
             return False
         iteration = int(result.get("iteration") or 0)
@@ -1195,6 +1209,7 @@ class ShipTraining:
         self.state["champion"] = {
             "iteration": iteration,
             "harm": result.get("harm"),
+            "frame_limit": self.fight_frames,
             "panel_key": result.get("panel_key"),
             "pilot": pilot_arrays(pilot),
             "seeds": list(result.get("seeds", ())),
@@ -1216,7 +1231,7 @@ class ShipTraining:
         same_harm = champion.get("harm") == HARM_VERSION
         fights = len(EVALUATION_SEEDS) * len(arena.CELLS) * len(SHIP_TYPE_CATALOG_ORDER)
         if (
-            _routine_panel(self.ship, champion)
+            _routine_panel(self.ship, champion, self.fight_frames)
             and len(champion.get("nets", ())) == fights
             and len(champion.get("outputs", ())) == fights
         ):
@@ -1226,6 +1241,7 @@ class ShipTraining:
         result = self.checks.evaluate_pilot(pool, self._pilot_file(pilot, "playable"), iteration=iteration)
         champion.update(
             harm=result["harm"],
+            frame_limit=result["frame_limit"],
             panel_key=result["panel_key"],
             seeds=list(result.get("seeds", ())),
             outputs=list(result["outputs"]),
@@ -1502,8 +1518,8 @@ class ShipTraining:
         for ship, entry in targets.items():
             opponent = Opponent(pilot_path=str(entry.path(self.pool)), greedy=True)
             for match in training_matches(self.ship, [ship], ppo_league.PANEL_SEEDS):
-                jobs.append(EvaluationJob(match, None, opponent=opponent))
-                jobs.append(EvaluationJob(match, pilot_path, opponent=opponent))
+                jobs.append(EvaluationJob(match, None, opponent=opponent, frame_limit=self.fight_frames))
+                jobs.append(EvaluationJob(match, pilot_path, opponent=opponent, frame_limit=self.fight_frames))
         rows = self._fly(pool, evaluate, jobs, "Checking")
         base, mine = rows[0::2], rows[1::2]
         difference, half_width = paired_difference([row.net for row in base], [row.net for row in mine])
@@ -1514,6 +1530,7 @@ class ShipTraining:
             by_opponent[ship] = list(paired_difference(theirs, ours))
         return {
             "iteration": self.iteration,
+            "frame_limit": self.fight_frames,
             "created": time.time(),
             "targets": {ship: entry.name for ship, entry in targets.items()},
             "exploiter": float(np.mean([row.net for row in mine])),
@@ -1579,7 +1596,9 @@ class ShipTraining:
             self.state["last_snapshot"] = self.iteration
         path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
         include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
-        jobs = ppo_league.panel_jobs(self.ship, path, self.pool, include_kept=include_kept)
+        jobs = ppo_league.panel_jobs(
+            self.ship, path, self.pool, include_kept=include_kept, frame_limit=self.fight_frames
+        )
         since = self.panel_iteration()
         due = self.panel_due(every) or (last and since != self.iteration)
         if not jobs or not due:
@@ -1592,6 +1611,7 @@ class ShipTraining:
         summary = ppo_league.summarize_panel([name for _job, name in jobs], rows, self.pool)
         summary["iteration"] = self.iteration
         summary["harm"] = HARM_VERSION
+        summary["frame_limit"] = self.fight_frames
         self.state["panels"].append(summary)
         self.log(_panel_line(self.ship, summary))
         self._spent(began)
@@ -1732,7 +1752,10 @@ def check_pilot(
                 f"{ship} has met the final seeds {len(earlier)} time(s) before: a pilot chosen "
                 "after seeing them is no longer fairly tested by them"
             )
-    checks = PilotChecks(ship, log=log, store=baseline_checks_directory(repository))
+    checks = PilotChecks(
+        ship, log=log, store=baseline_checks_directory(repository),
+        fight_frames=fight_seconds(training.get("fight_seconds")) * const.FPS,
+    )
     try:
         seeds = FINAL_SEEDS if final else EVALUATION_SEEDS
         result = checks.evaluate_pilot(pool, checks.pilot_file(pilot, "evaluate"), seeds)

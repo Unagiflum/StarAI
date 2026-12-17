@@ -109,6 +109,12 @@ Recheck regressions on fresh seeds.
 
 ## 4. Neural evaluation and selection
 
+From 2026-12-16, PPO routine evaluations use the training fight length
+so selection accounts for damage in longer fights. The independent final
+test doubles this limit. Apply the same cap to both pilots in each pair
+and recheck incumbents when the limit changes. The coded tactic screens
+and separate challenge experiments retain their own limits.
+
 Use paired deployment output to compare checkpoints of the same ship
 and to qualify releases. Retain net exchange for the fleet picker and as
 a diagnostic. Carry separate dealt and net rows through caches, metadata,
