@@ -289,8 +289,8 @@ and screen layout.
 
 #### Visual references and shared layout
 
-Review the relevant user-supplied screenshots in
-`C:\Users\Murtaza\Desktop\` before implementing the views. They show
+Review the relevant user-supplied screenshots, kept outside the
+repository, before implementing the views. They show
 UQM 0.8.2 MegaMod. Use them for composition, proportions and style.
 Keep the [HD BETA installation](#local-hd-installation) as the asset
 source and the checkout's UQM code as the gameplay reference. For
