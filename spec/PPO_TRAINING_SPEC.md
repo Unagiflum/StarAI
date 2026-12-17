@@ -577,7 +577,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   button, in the table's font, cut with "..." to fit. Clicking it opens the
   log; hovering shows the whole line and the log's path.
 - **Clear History (implemented 2026-12-17).** When no run is running or
-  paused, a small muted red `(x)` follows the Ship Iterations count on a
+  paused, a small muted red X drawn with two thin strokes follows the Ship Iterations count on a
   trained ship with history to clear. It brightens on hover. Confirm once
   to reset that ship's count, charts, scores, pace, time estimates and
   time in the last run. Keep its ticks, settings and run order. The Damage
@@ -585,6 +585,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   margin when available. Keep that point after a new champion wins, subject
   to the usual scoring and duration filters. Leave the table scores and
   pace blank until new results arrive.
+  - When any ship has history to clear, draw a matching X beside the
+    Ship Iterations heading. **Clear All Histories** asks once and applies
+    the same reset to every eligible ship, including unchecked ships.
+    Each ship keeps its own champion's score at iteration zero.
   - Use the reset count for targets, turn alignment, panels and log messages.
     Clearing at 143 with 10 per turn gives a first turn from 0 to 10,
     with no seven-iteration alignment turn. Other ships keep their counts.

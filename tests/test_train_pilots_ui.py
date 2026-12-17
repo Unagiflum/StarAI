@@ -937,22 +937,26 @@ class TrainingScreenTests(unittest.TestCase):
             path.write_text("x", encoding="utf-8")
         return model
 
-    def test_clear_history_is_separate_from_deletion_and_starts_the_next_turn_at_zero(self):
+    def make_history(self, ship, count=143, score=1.5):
         from src.persistence import atomic_write_json
         from src.training.harm import HARM_VERSION
         from src.training.pilot_network import pilot_architecture_metadata
 
-        model = self.make_trained("Yehat")
+        model = self.make_trained(ship)
         metadata = model.with_suffix(".json")
         atomic_write_json(metadata, {
             "architecture": pilot_architecture_metadata(),
-            "progress": {"completed_batches": 143, "stage": "ppo", "seconds": 200},
+            "progress": {"completed_batches": count, "stage": "ppo", "seconds": 200},
             "training": {
                 "harm": HARM_VERSION, "state_version": train_pilots.pilot_files.STATE_VERSION,
-                "playable": {"iteration": 120, "dealt_mean": 1.5},
+                "playable": {"iteration": 120, "dealt_mean": score},
                 "latest_evaluation": {"iteration": 140, "dealt_mean": 1.2},
             },
         })
+        return model
+
+    def test_clear_history_is_separate_from_deletion_and_starts_the_next_turn_at_zero(self):
+        model = self.make_history("Yehat")
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=50)
         finished = schedule.start_run({}).add_seconds("Yehat", 20).add_seconds("Vux", 30)
         save_schedule(replace(finished, finished=True))
@@ -994,6 +998,57 @@ class TrainingScreenTests(unittest.TestCase):
         step, _ = plan.next_step(reopened._iterations())
         self.assertEqual((step.ship, step.end), ("Yehat", 10))
 
+    def test_heading_x_confirms_once_and_clears_checked_and_unchecked_histories(self):
+        models = [self.make_history("Yehat"), self.make_history("Vux", count=182, score=2.0)]
+        schedule = Schedule(ships=("Yehat",)).start_run({}).add_seconds("Yehat", 9)
+        save_schedule(replace(schedule, finished=True))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        heading = screen._clear_all_histories_rect()
+        self.assertFalse(heading.colliderect(screen._header_rect("iterations")))
+        self.assertFalse(heading.colliderect(screen._sort_button_rect("dealt")))
+        self.assertFalse(screen.included["Vux"])
+        self.click(screen, heading.center)
+        self.assertIn("unchecked", screen.dialog.message)
+        self.click(screen, screen.dialog.cancel_button.rect.center)
+        self.assertEqual(load_schedule().seconds, {"Yehat": 9})
+        self.assertEqual([screen.progress[ship].iteration for ship in ("Yehat", "Vux")], [143, 182])
+        self.click(screen, heading.center)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertIsNone(screen.dialog)
+        self.assertEqual(load_schedule().seconds, {})
+        self.assertEqual(load_schedule().ships, ("Yehat",))
+        self.assertTrue(all(model.exists() for model in models))
+        for ship, score in (("Yehat", 1.5), ("Vux", 2.0)):
+            self.assertEqual(screen.progress[ship].iteration, 0)
+            self.assertEqual(screen.progress[ship].dealt_history, ((0, score),))
+        screen.draw()
+        self.assertFalse(screen.history_buttons)
+        self.click(screen, heading.center)
+        self.assertIsNone(screen.dialog)
+
+    def test_clear_all_histories_keeps_the_time_of_a_ship_that_could_not_be_saved(self):
+        self.make_history("Vux")
+        self.make_history("Yehat")
+        schedule = Schedule(ships=("Vux", "Yehat")).start_run({}).add_seconds("Vux", 9).add_seconds("Yehat", 20)
+        save_schedule(replace(schedule, finished=True))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.draw()
+        self.click(screen, screen._clear_all_histories_rect().center)
+        clear = train_pilots.pilot_files.clear_history
+
+        def fail_vux(directory, ship):
+            if ship == "Vux":
+                raise OSError("write failed")
+            clear(directory, ship)
+
+        with mock.patch.object(train_pilots.pilot_files, "clear_history", fail_vux):
+            self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertEqual(screen.progress["Vux"].iteration, 143)
+        self.assertEqual(screen.progress["Yehat"].iteration, 0)
+        self.assertEqual(load_schedule().seconds, {"Vux": 9})
+        self.assertIn("Vux", screen.log_lines[-1])
+
     def test_history_and_delete_are_locked_for_running_and_paused_schedules(self):
         from src.training.ppo.schedule import ShipProgress
 
@@ -1002,11 +1057,13 @@ class TrainingScreenTests(unittest.TestCase):
         screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 143)
         screen.draw()
         clear = screen.history_buttons["Yehat"].center
+        clear_all = screen._clear_all_histories_rect().center
         delete = screen._delete_rect(screen.order.index("Yehat")).center
         screen.schedule = Schedule(ships=("Vux",)).start_run({})
         for process in (FakeProcess(), None):
             screen.session.process = process
             self.click(screen, clear)
+            self.click(screen, clear_all)
             self.click(screen, delete)
             self.assertIsNone(screen.dialog)
             screen.draw()

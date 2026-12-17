@@ -562,6 +562,8 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
+        # Leave room for the clear-history X beside the heading and counts.
+        chars["iterations"] += 2
         # Leave a triangle on either side of the paired heading, keeping
         # the separator centred over the data. Remaining needs one too.
         chars["dealt"] = max(chars["dealt"], len(HARM_HEADING) + 3)
@@ -588,9 +590,8 @@ class TrainingScreen:
             size -= 1
         self.table_size = size
         self.table_font = ui.monospace_font(size, bold=True)
-        self.history_font = ui.monospace_font(max(9, round(size * 0.85)))
-        self.history_width = _advance(self.history_font, "(x)") + 4
         advance = _advance(self.table_font, "0")
+        self.history_width = 2 * advance
         gap = (right - left - sum(chars.values()) * advance) / (len(names) - 1)
         self.columns, self.right_edges = {}, {}
         x = float(left)
@@ -882,31 +883,58 @@ class TrainingScreen:
             message += " Its selected score starts the new graph at iteration 0."
         self.dialog = ConfirmDialog(
             self.screen.get_rect(), message,
-            "Clear History", lambda: self._clear_history(ship), self.font,
+            "Clear History", lambda: self._clear_histories((ship,)), self.font,
         )
 
-    def _clear_history(self, ship):
-        if self.locked or not self._can_clear_history(ship):
+    def _ask_clear_all_histories(self):
+        ships = tuple(ship for ship in self.order if self._can_clear_history(ship))
+        if not ships:
             return
-        cleared = False
+        self.dialog = ConfirmDialog(
+            self.screen.get_rect(),
+            "Clear all training histories, including unchecked ships? "
+            "Iteration counts, statistics and graphs will reset. All trained pilots stay. "
+            "Each Damage graph keeps the selected score at iteration 0.",
+            "Clear All Histories", lambda: self._clear_histories(ships), self.font,
+        )
+
+    def _clear_histories(self, ships):
+        if self.locked:
+            return
+        cleared, failed = [], []
         try:
             with schedule_lock():
                 schedule = load_schedule()
                 if schedule.in_run:
                     self._log("Cannot clear history during a running or paused schedule.")
                     return
-                pilot_files.clear_history(const.MODELS_PATH, ship)
-                cleared = True
-                if ship in schedule.seconds:
-                    self.schedule = schedule.without(ship)
-                    save_schedule(self.schedule)
+                original_times = schedule.seconds
+                for ship in ships:
+                    if not self._can_clear_history(ship):
+                        continue
+                    try:
+                        pilot_files.clear_history(const.MODELS_PATH, ship)
+                    except (OSError, ValueError) as error:
+                        failed.append(ship)
+                        self._log(f"Cannot clear {ship}'s history. {error}")
+                        continue
+                    cleared.append(ship)
+                    schedule = schedule.without(ship)
+                if schedule.seconds != original_times:
+                    save_schedule(schedule)
+                    self.schedule = schedule
         except (OSError, ValueError) as error:
             if cleared:
-                self._log(f"Cleared {ship}'s history but couldn't reset its last run time. {error}")
+                self._log(f"Cleared history but couldn't reset last run times. {error}")
             else:
-                self._log(f"Cannot clear {ship}'s history. {error}")
+                self._log(f"Cannot clear history. {error}")
         else:
-            self._log(f"Cleared {ship}'s training history.")
+            if failed and len(ships) > 1:
+                self._log(f"Cleared {len(cleared)} histories. Could not clear {', '.join(failed)}.")
+            elif len(cleared) == 1:
+                self._log(f"Cleared {cleared[0]}'s training history.")
+            elif cleared:
+                self._log(f"Cleared all {len(cleared)} training histories.")
         self._refresh_progress(force=True)
 
     def _ask_delete(self, ship):
@@ -1087,6 +1115,9 @@ class TrainingScreen:
                 if self.sounds:
                     self.sounds.play_sound(ui.SUCCESS_SOUND)
                 self.order = self._schedule_order()
+            return
+        if self.history_buttons and self._clear_all_histories_rect().collidepoint(event.pos):
+            self._ask_clear_all_histories()
             return
         if self.pace_off_rect.collidepoint(event.pos):
             if self.sounds:
@@ -1518,7 +1549,7 @@ class TrainingScreen:
         font = self._fitting(fits)
         return font, bar - (first + 1) * _advance(font, "0"), second
 
-    def _fit_numbers(self, column, entries, reserve=0):
+    def _fit_numbers(self, column, entries):
         """Fit all rows including totals. Right-align each fixed-precision
         number separately so decimal places and separators line up."""
 
@@ -1528,7 +1559,9 @@ class TrainingScreen:
         parts = {text: text.partition(separator) if separator else (text, "", "") for text in entries if text}
         first = max((len(before) for before, _, _ in parts.values()), default=0)
         second = max((len(after) for _, _, after in parts.values()), default=0)
-        room = self.right_edges[column] - self.columns[column] - reserve
+        room = self.right_edges[column] - self.columns[column]
+        if column == "iterations":
+            room -= self.history_width
         join = separator if second else ""
         if join == "/" and (first + second + 3) * _advance(self.table_font, "0") <= room:
             join = " / "
@@ -1650,13 +1683,23 @@ class TrainingScreen:
         pygame.draw.line(self.screen, color, inset.topleft, inset.bottomright, weight)
         pygame.draw.line(self.screen, color, inset.bottomleft, inset.topright, weight)
 
+    def _clear_all_histories_rect(self):
+        row = self._row_rect(-1)
+        return pygame.Rect(self._header_rect("iterations").right, row.y, self.history_width, row.height)
+
+    def _draw_history_x(self, rect, mouse):
+        color = (255, 103, 103) if rect.collidepoint(mouse) else (202, 92, 92)
+        x, y = rect.center
+        radius = max(2, rect.width // 4)
+        pygame.draw.line(self.screen, color, (x - radius, y - radius), (x + radius, y + radius), 2)
+        pygame.draw.line(self.screen, color, (x - radius, y + radius), (x + radius, y - radius), 2)
+
     def _draw_clear_history(self, ship, row, text, mouse):
         font, offset, aligned = self.number_layout["iterations"]
         left = self.columns["iterations"] + offset + _advance(font, aligned[text])
         rect = pygame.Rect(left, row.y, self.history_width, row.height)
         self.history_buttons[ship] = rect
-        color = (255, 103, 103) if rect.collidepoint(mouse) else (202, 100, 100)
-        self._blit(self.history_font, "(x)", left + 4, row, color)
+        self._draw_history_x(rect, mouse)
 
     def _shade(self, row, color):
         shade = pygame.Surface(row.size, pygame.SRCALPHA)
@@ -1708,9 +1751,8 @@ class TrainingScreen:
         columns["run"].append(self._exploiter_labels()[2])
         for key, text in totals.items():
             columns[key].append(text)
-        reserve = self.history_width if not self.locked and any(map(self._can_clear_history, rows)) else 0
         for key, entries in columns.items():
-            self._fit_numbers(key, entries, reserve if key == "iterations" else 0)
+            self._fit_numbers(key, entries)
         return difference_scale
 
     def draw(self):
@@ -1808,6 +1850,11 @@ class TrainingScreen:
                 self._outline(row)
             if self.locked and self._check_rect(index).inflate(8, 4).collidepoint(mouse):
                 tooltip = (LOCKED_TOOLTIP, self._check_rect(index), 420)
+        if self.history_buttons:
+            clear_all = self._clear_all_histories_rect()
+            self._draw_history_x(clear_all, mouse)
+            if clear_all.collidepoint(mouse):
+                tooltip = ("Clear All Histories", clear_all, 420)
         tooltip = self._draw_exploiter_row(plan, mouse, editable) or tooltip
         totals_row = self._totals_rect()
         self._shade(totals_row, HEADER_BAND)
