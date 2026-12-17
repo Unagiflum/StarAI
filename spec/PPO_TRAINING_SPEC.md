@@ -669,8 +669,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the same Pace Limit, Off and Quiet Cost controls, and OK and Cancel.
   With the box unchecked the controls show the current defaults and are
   disabled. OK saves the ship's rule or removes it when unchecked. Cancel
-  and Escape discard edits. A solid green triangle in the top right corner
-  of the ship button replaces the green outline as the sole override marker.
+  and Escape discard edits. The sole override marker is a solid green
+  triangle flush with the ship button's top and right edges. Follow the
+  button's rounded corner so no strip of button colour shows around it.
   Show it even for Off and overrides equal to the fleet defaults. Hovering
   shows the effective rule even while a running or paused schedule locks
   edits. Keep overrides by ship name across sorting, unchecking and Clear

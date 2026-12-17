@@ -146,6 +146,7 @@ WIDEST_FOUND = "{ship}: -9.99 ±9.99, best vs {ship} -9.99"
 # Turn numbers are right-aligned, so the ships' names line up; unchecked ships,
 # without one, keep its room.
 TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
+SHIP_BUTTON_RADIUS = 5
 # The columns of iteration counts: the run's, and the ships' all told.
 COUNT_COLUMNS = ("run", "iterations")
 # The least room between columns, in characters.
@@ -473,6 +474,7 @@ class TrainingScreen:
         self.delete_left = self.table_right - size - 6
         pad = int(0.006 * width)
         self._lay_out_columns(self.table_left + int(0.043 * width), self.delete_left - pad)
+        self.pace_marker = self._pace_marker()
         self.columns["handle"] = self.table_left
         self.columns["check"] = self.table_left + int(0.017 * width)
         # The log's box stands apart from the table and the buttons, which
@@ -1628,6 +1630,15 @@ class TrainingScreen:
         rect.width -= prefix
         return rect
 
+    def _pace_marker(self):
+        """Keep the button's rounded top right corner and cut away the lower left half."""
+
+        side = _advance(self.table_font, "0") + 3
+        marker = pygame.Surface((side, side), pygame.SRCALPHA)
+        pygame.draw.rect(marker, ui.BRIGHT_GREEN, marker.get_rect(), border_top_right_radius=SHIP_BUTTON_RADIUS)
+        pygame.draw.polygon(marker, (0, 0, 0, 0), [(0, 1), (0, side - 1), (side - 2, side - 1)])
+        return marker
+
     def _heading_button(self, rect, mouse, active=False):
         hovered = rect.collidepoint(mouse)
         pygame.draw.rect(self.screen, SORT_BUTTON_COLORS[hovered], rect, border_radius=2)
@@ -1805,12 +1816,10 @@ class TrainingScreen:
             if editable:
                 fill = ui.MENU_BUTTON_COLOR_HI if hovered else ui.MENU_BUTTON_COLOR
                 layer = pygame.Surface(button.size, pygame.SRCALPHA)
-                pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=5)
+                pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=SHIP_BUTTON_RADIUS)
                 self.screen.blit(layer, button)
             if ship in plan.pace_overrides:
-                x, y = button.right - 3, button.top + 2
-                side = _advance(self.table_font, "0")
-                pygame.draw.polygon(self.screen, ui.BRIGHT_GREEN, [(x - side, y), (x, y), (x, y + side)])
+                self.screen.blit(self.pace_marker, self.pace_marker.get_rect(topright=button.topright))
             if hovered:
                 tooltip = (plan.pace_for(ship).describe(), button, 420)
             name_color = color

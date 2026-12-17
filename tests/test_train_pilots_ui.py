@@ -879,22 +879,26 @@ class TrainingScreenTests(unittest.TestCase):
         save_schedule(Schedule(pace_overrides={ship: PaceRule()}))
         screen = train_pilots.TrainingScreen(self.surface)
 
-        def marked():
+        def check_marker(expected):
             screen.draw()
             button = screen._ship_button_rect(screen.order.index(ship))
-            self.assertNotEqual(self.surface.get_at(button.midtop)[:3], train_pilots.ui.BRIGHT_GREEN)
-            return self.surface.get_at((button.right - 5, button.top + 4))[:3] == train_pilots.ui.BRIGHT_GREEN
+            green = train_pilots.ui.BRIGHT_GREEN
+            self.assertNotEqual(self.surface.get_at(button.midtop)[:3], green)
+            self.assertNotEqual(self.surface.get_at((button.right - 1, button.top))[:3], green)
+            for point in ((button.right - 5, button.top + 4), (button.right - 7, button.top),
+                          (button.right - 1, button.top + 6)):
+                self.assertEqual(self.surface.get_at(point)[:3] == green, expected, point)
 
         self.assertFalse(screen.included[ship])
-        self.assertTrue(marked())
+        check_marker(True)
         self.click(screen, screen._ship_button_rect(screen.order.index(ship)).center)
         self.click(screen, screen.dialog.override_rect.center)
         self.click(screen, screen.dialog.confirm_button.rect.center)
-        self.assertFalse(marked())
+        check_marker(False)
         save_schedule(Schedule(ships=(ship,), pace_overrides={ship: PaceRule(on=False)}).start_run({}))
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertTrue(screen.locked)
-        self.assertTrue(marked())
+        check_marker(True)
 
     def test_ship_pacing_off_cancel_and_locked_schedule(self):
         screen = train_pilots.TrainingScreen(self.surface)
