@@ -304,9 +304,11 @@ also show the shared ship grid and escort placement.
   and a narrow right column. Preserve proportions at both HD scales.
   Stack compact clickable Pause (F1) and Exit (F10) controls at the
   upper left throughout play, in the same positions as in battle.
-  Reserve the upper right for the training indicator. Keep the rest
-  of the side margins black. Cinematics omit both buttons and the
-  training indicator, including during a pause.
+  Reserve the upper right for the training indicator. During combat,
+  show the shared [fight and match timers](BATTLE_AND_TRAINING_REVIEW_SPEC.md#fight-and-match-timers-2026-12-17)
+  beside Pause. Keep the rest of the side margins black.
+  Cinematics omit both buttons and the training indicator, including
+  during a pause.
 - **Ship status.** Keep the same upper-right panel visible in navigation,
   scans and conversations. Show captain and flagship names, fuel, crew,
   installed equipment, escorts, date, mineral capacity and current load.

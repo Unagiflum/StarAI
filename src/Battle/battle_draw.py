@@ -4,6 +4,7 @@ import math
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 
 from src.UI import ui
 from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
@@ -189,6 +190,7 @@ class BattleDrawOptions:
     # captains; without it a plate shows the ship flying alone.
     fleets: Mapping[int, object] | None = None
     buttons: BattleButtons | None = None
+    fight_start_frame: int = 0
 
 
 def create_play_battle_layout(arena_rect):
@@ -1039,6 +1041,39 @@ def draw_hud_badge(screen, hud_rect, player_id, badge):
     screen.blit(rendered, rendered_rect)
 
 
+def _timer_text(seconds):
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}".rjust(9)
+
+
+@lru_cache(maxsize=2)
+def _battle_timers(fight_seconds, match_seconds, available_width):
+    """Keep the label edges and digit columns fixed between clock updates."""
+    match = _timer_text(match_seconds)
+    fight = _timer_text(fight_seconds).rjust(len(match))
+    # At small sizes a final 4 extends a pixel beyond its monospaced cell.
+    fit_text = "Match: " + "4" * len(match)
+    size = 15
+    font = ui.monospace_font(size, bold=True)
+    while size > 1 and font.size(fit_text)[0] > available_width:
+        size -= 1
+        font = ui.monospace_font(size, bold=True)
+
+    width, height = font.size(fit_text)
+    digits_x = font.size("Match: ")[0]
+    block = pygame.Surface((width, 2 * height), pygame.SRCALPHA)
+    for y, label, value, color in (
+        (0, "Fight:", fight, (100, 225, 255)),
+        (height, "Match:", match, (255, 208, 100)),
+    ):
+        title = font.render(label, True, color)
+        digits = font.render(value, True, color)
+        block.blit(title, (-title.get_bounding_rect().left, y))
+        block.blit(digits, (digits_x, y))
+    return block
+
+
 def _draw_pause_overlay(screen):
     ui.draw_pause_plate(screen)
 
@@ -1182,14 +1217,24 @@ class BattleDrawController:
                 fleets=options.fleets,
             )
 
+        arena_left = layout.arena_rect.left
         if screen is not window:
             dest = screen.get_rect().fit(window.get_rect())
+            arena_left = dest.left + round(arena_left * dest.width / screen.width)
             window.blit(pygame.transform.smoothscale(screen, dest.size), dest)
             screen = window
 
         if options.draw_instructions:
             buttons = options.buttons or BattleButtons(screen.get_width())
             buttons.draw(screen, options.is_paused)
+            pause = buttons.rects[pygame.K_F1]
+            right = arena_left - pause.left
+            timers = _battle_timers(
+                (frame_id - options.fight_start_frame) // const.FPS,
+                frame_id // const.FPS,
+                right - pause.right - 2,
+            )
+            screen.blit(timers, timers.get_rect(midright=(right, pause.centery)))
             draw_training_cue(screen)
 
         if options.is_paused:
@@ -1242,6 +1287,7 @@ def draw_battle(
     hud_badges=None,
     fleets=None,
     buttons=None,
+    fight_start_frame=0,
 ):
     screen.fill(ui.BLACK)
     BattleDrawController().draw(
@@ -1261,6 +1307,7 @@ def draw_battle(
             hud_badges=hud_badges,
             fleets=fleets,
             buttons=buttons,
+            fight_start_frame=fight_start_frame,
         ),
     )
 

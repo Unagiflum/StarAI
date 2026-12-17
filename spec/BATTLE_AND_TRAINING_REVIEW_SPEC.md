@@ -4,6 +4,22 @@ The user approved implementing the findings of the December 12 review in
 tested commits. This plan supplements the PPO and Harm specs. Record each
 completed step and verification here. Leave packaging to its own schedule.
 
+## Fight and match timers, 2026-12-17
+
+The fight screen now shows Fight in cyan above Match in gold, beside
+Pause at the right edge of the left sidebar. The labels share a left
+edge and the digits line up in fixed columns. Both use `HH:MM:SS` with
+a blank third hour position until 100 hours.
+
+Both clocks count simulation ticks, including ship entry and the victory
+sequence. Fight resets when the next pairing starts. Match runs across
+all pairings in the battle. Pauses, ship selection and countdowns add
+no time. The same rules apply to campaign encounters.
+
+Checked the layout at 1536×960 and 800×500. The match UI tests cover
+hour rollover, alignment, ship selection and pausing. All 2,377 source
+tests passed.
+
 ## Ship spawns at the gravity boundary, 2026-12-14
 
 With two Chmmr and seed `533074`, player 2 started at (4432, 3076),

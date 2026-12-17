@@ -1169,6 +1169,7 @@ def run(
     accumulated_key_changes = []
     campaign_held = set()
     fixed_step = FixedStepScheduler(const.FPS)
+    fight_start_frame = 0
 
     while running:
         elapsed_seconds = clock.tick()
@@ -1305,6 +1306,7 @@ def run(
                             ai_manager=ai_manager,
                         )
                     simulation.select_next_round(selected)
+                    fight_start_frame = simulation.frame_id
                     campaign_held.clear()
                     ai_manager.bind_round(simulation)
                     reset_ai_player_inputs(simulation, ai_manager)
@@ -1336,6 +1338,7 @@ def run(
                 camera_targets=simulation.camera_targets(),
                 entry_state=simulation.entry,
                 frame_id=simulation.frame_id,
+                fight_start_frame=fight_start_frame,
                 original_ships=(simulation.player1, simulation.player2),
                 is_paused=is_paused,
                 interp_t=interp_t,

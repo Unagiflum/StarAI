@@ -29,6 +29,8 @@ from src.Battle.battle_draw import (
     VIEWPORT_COLUMN_WIDTH,
     VIEWPORT_MARGIN,
     VIEWPORT_SIZE,
+    _battle_timers,
+    _timer_text,
     create_play_battle_layout,
     draw_battle,
     draw_battle_arena,
@@ -87,6 +89,62 @@ class BattleButtonTests(unittest.TestCase):
         for event in click(exit_rect):
             event.button = 3
             self.assertIsNone(buttons.handle_event(event))
+
+
+class BattleTimerTests(unittest.TestCase):
+    def test_hour_padding_and_rollovers(self):
+        self.assertEqual(_timer_text(0), " 00:00:00")
+        self.assertEqual(_timer_text(3599), " 00:59:59")
+        self.assertEqual(_timer_text(3600), " 01:00:00")
+        self.assertEqual(_timer_text(100 * 3600), "100:00:00")
+
+    def test_labels_and_digits_stay_aligned_at_both_sizes(self):
+        for width in (1536, 800):
+            pause = ui.top_corner_rect(width)
+            room = round(width * const.SCREEN_LEFT / const.SCREEN_WIDTH) - pause.left - pause.right - 2
+            block = _battle_timers(4, 100 * 3600 + 4, room)
+            self.assertLessEqual(block.width, room)
+            self.assertLessEqual(block.height, pause.height)
+            self.assertEqual(block.size, _battle_timers(3, 3, room).size)
+            height = block.height // 2
+            rows = [block.subsurface(0, y, block.width, height) for y in (0, height)]
+            self.assertEqual([row.get_bounding_rect().left for row in rows], [0, 0])
+            # The final eight characters are identical except for their colors.
+            x = block.width // 2
+            digits = [row.subsurface(x, 0, block.width - x, height) for row in rows]
+            alpha = [pygame.image.tobytes(d, "RGBA")[3::4] for d in digits]
+            self.assertTrue(any(alpha[0]))
+            self.assertEqual(*alpha)
+            self.assertNotEqual(*(pygame.image.tobytes(d, "RGB") for d in digits))
+
+    def test_only_fight_resets_at_ship_selection_and_both_freeze_on_pause(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        sim = mock.Mock(world=[], key_states={}, frame_id=0)
+        pilot = mock.Mock()
+        pilot.is_ai_player.return_value = False
+        pause, exit_rect = battle_buttons.button_rects(screen.width).values()
+
+        def step(**kwargs):
+            sim.frame_id += 1
+            return {"needs_selection": sim.frame_id == 2}
+
+        sim.step.side_effect = step
+        with (
+            mock.patch.object(battle, "BattleSimulation", return_value=sim),
+            mock.patch.object(battle, "PresentationClock") as clock,
+            mock.patch.object(battle, "draw_battle") as draw,
+            mock.patch.object(battle, "confirm_end_match", return_value=True),
+            mock.patch("src.Menus.pick_ship.run"),
+            mock.patch("src.Menus.pick_ship.show_battle_countdown"),
+            mock.patch("pygame.event.get", side_effect=([], [], [], click(pause), click(exit_rect))),
+        ):
+            clock.return_value.tick.side_effect = (0,) + (1 / const.FPS,) * 4
+            battle.run(screen, mock.Mock(), mock.Mock(), ai_manager=pilot)
+
+        self.assertEqual([
+            (call.kwargs["frame_id"], call.kwargs["fight_start_frame"])
+            for call in draw.call_args_list
+        ], [(1, 0), (2, 2), (3, 2), (3, 2)])
 
 
 class ResumeCountdownTests(unittest.TestCase):
