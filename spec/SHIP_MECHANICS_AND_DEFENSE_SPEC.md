@@ -75,6 +75,28 @@ confusion and other steering tie choices. Keep art, mask contacts,
 rounding and simultaneous control handling. These changes target
 systematic bias. They do not require frame-identical reflected battles.
 
+### Combat reference after the corrections
+
+On `8c5136ec` (game prefix `cf1ea96435c2c432`), ran
+`.venv\Scripts\python.exe -B -m work.ppo.reflection_benchmark --workers 22`
+with one thread each for OpenBLAS, MKL and OpenMP. Each pilot flew
+200 deployments against Coded (25 ships × four strengths × seeds
+78900–78901, 50 s cap, standard starts and delay). Harm 4 dealt per
+deployment and paired 95% intervals follow. These measure pilot
+differences under the corrected rules. They cannot isolate the effect of
+the placement changes or predict the benefit of training on reflections.
+
+| Ship | Coded | Released | Released minus Coded |
+|---|---:|---:|---:|
+| Yehat | 2.088 | 2.477 | +0.389 [0.191, 0.587] |
+| VUX | 0.465 | 1.202 | +0.737 [0.527, 0.947] |
+| Pkunk | 1.345 | 2.527 | +1.182 [0.975, 1.389] |
+| Chmmr | 2.289 | 2.755 | +0.466 [0.260, 0.672] |
+
+The four installed release slots were read only. The local record under
+`work/measurements/ppo/reflection/benchmark` includes weight identities,
+every deployment, per-cell intervals and empty losses.
+
 ## Mechanics verification for stages 1–9
 
 For each correction, first capture the current behavior in a focused
