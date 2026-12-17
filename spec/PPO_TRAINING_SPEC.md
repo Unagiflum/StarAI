@@ -1619,6 +1619,32 @@ for ordinary PPO and zero for enforced reflection. A pilot can turn
 equally often in each direction and still make different decisions
 in mirrored situations.
 
+#### Yehat clock comparison
+
+2026-12-17. Follow up the four-ship screen on Yehat, which showed the
+largest apparent gain from enforcing symmetry. Use the same paired
+copy, initial critic, 100 fights of 20 s per iteration, training seed
+stream and opponent draws. Replay from the start to preserve the
+optimizer history and train both arms through iteration 40. Alternate
+the order each iteration on the same workers and GPU. Record each
+arm's elapsed time from submitting its fights through learner updates,
+GPU synchronization and export of the new policy. Exclude the shared
+setup, other arm's work, logging and evaluation.
+
+After training, score every distinct policy on the same 200 fresh
+deployments against Coded, with seeds 78913 and 78914, to separate
+these results from the starts used to select the ship. Keep the 50 s
+cap, all 25 opponents and four strength cells. During critic warmup
+the policy is unchanged and retains its initial score.
+
+At each time budget, compare the last policy each arm finished by
+that time. Stop the equal-time comparison when the faster arm finishes
+40 iterations. Report the two iteration 40 scores separately. For the
+average over the shared time, weight each policy's harm by the time it
+was available until the next update or the cutoff. Average within each
+deployment start before computing paired 95% intervals across starts.
+This keeps repeated evaluations of a start together.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.

@@ -111,9 +111,9 @@ def starting_copy(pool, ship, device, runtime):
     return learner.fit_copy(*data, device=device, seed=seed, mirror=True)[0]
 
 
-def check(pool, directory, ship, arm, step, path, policy, sample):
+def check(pool, directory, ship, arm, step, path, policy, sample, *, seeds=SEEDS):
     diag = trials.diagnostics(policy, sample)
-    matches = rollout.training_matches(ship, SHIP_TYPE_CATALOG_ORDER, SEEDS)
+    matches = rollout.training_matches(ship, SHIP_TYPE_CATALOG_ORDER, seeds)
     tasks = [(rollout.EvaluationJob(m, str(path), frame_limit=arena.DEFAULT_FRAMES), arm)
              for m in matches]
     start = time.monotonic()
