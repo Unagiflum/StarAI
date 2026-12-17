@@ -85,6 +85,8 @@ HEADING_COLOR = (255, 255, 0)
 HEADER_BAND = (0, 0, 0, 170)
 SORT_BUTTON_COLORS = ((35, 43, 65), (61, 76, 110))
 SORT_BORDER = (96, 112, 145)
+SCHEDULE_BORDER = (166, 158, 86)
+SCHEDULE_ICON_DIM = (171, 175, 155)
 PAUSE_COLORS = ((255, 210, 30), (255, 235, 92))
 ROW_BANDS = ((40, 40, 60, 150), (25, 25, 40, 150))
 DRAGGED_BAND = (90, 90, 140, 200)
@@ -419,6 +421,25 @@ def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
     return f"{ship}: ", f"{difference:+.2f} ±{half:.2f}", clear, after
 
 
+@lru_cache(maxsize=2)
+def _schedule_icon(ink):
+    """Draw at 8× so the clock and arrow keep smooth edges at 26 × 14."""
+    icon = pygame.Surface((26 * 8, 14 * 8), pygame.SRCALPHA)
+    icon.fill((*ink, 0))
+    # The rim and both hands share the same pivot at 10:10.
+    center = (56, 56)
+    pygame.draw.circle(icon, ink, center, 56, 12)
+    for tip in ((33, 43), (83, 40)):
+        pygame.draw.line(icon, ink, center, tip, 11)
+        pygame.draw.circle(icon, ink, tip, 6)
+    pygame.draw.circle(icon, ink, center, 7)
+
+    # The last nine pixels hold the arrow. Straddle its axis with the tip.
+    pygame.draw.rect(icon, ink, (165, 12, 14, 48))
+    pygame.draw.polygon(icon, ink, ((136, 56), (207, 56), (172, 99), (171, 99)))
+    return pygame.transform.smoothscale(icon, (26, 14))
+
+
 class TrainingScreen:
     def __init__(self, screen, menu_sound_manager=None, session=None):
         self.screen = screen
@@ -633,9 +654,9 @@ class TrainingScreen:
         return self._box(self._row_rect(-1))
 
     def _clock_rect(self):
-        row = self._row_rect(-1)
-        width = min(self.columns["ship"] - row.left - 4, 2 * (row.height - 4))
-        return pygame.Rect(self.columns["ship"] - width - 4, row.top + 2, width, row.height - 4)
+        ship = self._sort_button_rect("ship")
+        left = self._check_all_rect().left
+        return pygame.Rect(left, ship.top, ship.left - 4 - left, ship.height)
 
     def _exploiter_check_rect(self):
         return self._box(self._exploiter_rect())
@@ -1116,9 +1137,12 @@ class TrainingScreen:
                 return
         if not editable:
             if self._clock_rect().collidepoint(event.pos):
+                scheduled = self._schedule_order()
+                if self.order == scheduled:
+                    return
                 if self.sounds:
                     self.sounds.play_sound(ui.SUCCESS_SOUND)
-                self.order = self._schedule_order()
+                self.order = scheduled
             return
         if self.history_buttons and self._clear_all_histories_rect().collidepoint(event.pos):
             self._ask_clear_all_histories()
@@ -1639,26 +1663,18 @@ class TrainingScreen:
         pygame.draw.polygon(marker, (0, 0, 0, 0), [(0, 1), (0, side - 1), (side - 2, side - 1)])
         return marker
 
-    def _heading_button(self, rect, mouse, active=False):
-        hovered = rect.collidepoint(mouse)
+    def _heading_button(self, rect, mouse, *, disabled=False):
+        hovered = not disabled and rect.collidepoint(mouse)
         pygame.draw.rect(self.screen, SORT_BUTTON_COLORS[hovered], rect, border_radius=2)
-        border = HEADING_COLOR if active else (ui.WHITE if hovered else SORT_BORDER)
+        border = SCHEDULE_BORDER if disabled else (ui.WHITE if hovered else SORT_BORDER)
         pygame.draw.rect(self.screen, border, rect, 1, border_radius=2)
 
     def _draw_clock(self, mouse):
         rect = self._clock_rect()
-        self._heading_button(rect, mouse, self.order == self._schedule_order())
-        radius = max(3, (rect.height - 6) // 2)
-        x, y = rect.centerx - radius // 2 - 2, rect.centery
-        ink = HEADING_COLOR
-        pygame.draw.circle(self.screen, ink, (x, y), radius, 1)
-        pygame.draw.lines(self.screen, ink, False, [(x, y - radius + 2), (x, y), (x + radius // 2, y + 1)])
-        x += 2 * radius + 1
-        wing = max(2, radius // 2)
-        pygame.draw.line(self.screen, ink, (x, y - radius), (x, y + radius))
-        pygame.draw.lines(self.screen, ink, False, [
-            (x - wing, y + radius - wing), (x, y + radius), (x + wing, y + radius - wing),
-        ])
+        disabled = self.order == self._schedule_order()
+        self._heading_button(rect, mouse, disabled=disabled)
+        icon = _schedule_icon(SCHEDULE_ICON_DIM if disabled else HEADING_COLOR)
+        self.screen.blit(icon, icon.get_rect(center=rect.center))
 
     def _draw_sort_button(self, column, values, mouse):
         rect = self._sort_button_rect(column)

@@ -619,11 +619,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     Start takes the ticked ships from top to bottom and shows schedule order.
   - During a run, including a pause, only the listing can be sorted. On
     entry show scheduled ships in run order followed by unticked ships
-    alphabetically. Replace the heading checkbox with a clock button and
-    downward arrow. It restores that order on every click and highlights
-    when the list matches. Resume keeps the current view. On completion
+    alphabetically. Resume keeps the current view. On completion
     restore run order so a temporary sort cannot set the next run's order.
     Clear Schedule returns to alphabetical order.
+  - During a running or paused schedule, replace the heading checkbox
+    with a button that restores the listing to schedule order. Align its
+    left edge with the checkboxes and keep a four-pixel gap before Ship.
+    Centre a 14-pixel clock with hands at 10:10 and a shorter downward
+    arrow together. Anti-alias both. When all rows already match, including
+    the alphabetical unticked rows, keep a subtle highlighted border and
+    dim the icon. Disable hover feedback, clicks and click sounds until
+    the order changes so the button only offers an action when needed.
   - Give Ship, Damage, vs. Coded, Net vs. Pool, Pace, Time and Remaining
     distinct dark bordered heading buttons with yellow text. Sort the
     two halves of Damage | vs. Coded independently. Use the pilot's P90

@@ -208,6 +208,37 @@ class TrainingScreenTests(unittest.TestCase):
         for column in ("dealt", "difference", "time"):
             self.assertEqual(screen._sorting(keys[column]), 0)
 
+    def test_schedule_button_is_disabled_only_when_the_whole_list_matches(self):
+        save_schedule(Schedule(ships=("Vux",)).start_run({}))
+        sounds = mock.Mock()
+        screen = train_pilots.TrainingScreen(self.surface, menu_sound_manager=sounds)
+        clock = screen._clock_rect()
+        ship = screen._sort_button_rect("ship")
+        self.assertEqual(clock.left, screen._check_rect(0).left)
+        self.assertEqual(clock.right + 4, ship.left)
+        self.assertEqual((clock.top, clock.bottom), (ship.top, ship.bottom))
+
+        def draw(mouse):
+            screen._draw_clock(mouse)
+            return pygame.image.tobytes(self.surface.subsurface(clock), "RGB")
+
+        original = list(screen.order)
+        disabled = draw((-1, -1))
+        self.assertEqual(draw(clock.center), disabled)
+        self.click(screen, clock.center)
+        sounds.play_sound.assert_not_called()
+
+        # With just one scheduled ship, only the unticked rows move.
+        self.click(screen, ship.center)
+        self.assertEqual(screen.order, ["Vux", *reversed(original[1:])])
+        self.assertNotEqual(draw((-1, -1)), draw(clock.center))
+        sounds.reset_mock()
+        self.click(screen, clock.center)
+        self.assertEqual(screen.order, original)
+        self.assertEqual(draw(clock.center), disabled)
+        self.click(screen, clock.center)
+        sounds.play_sound.assert_called_once_with(train_pilots.ui.SUCCESS_SOUND)
+
     def test_clock_and_reentry_restore_run_order_and_sorting_preserves_numbers(self):
         ships = ("Vux", "Yehat", "Arilou")
         save_schedule(Schedule(ships=ships).start_run({}))
