@@ -128,7 +128,9 @@ class SlylandroA1(Ability):
             % self.DIRECTION_COUNT
         ) - half_turn
 
-        if abs(difference) > 1:
+        if difference == -half_turn:
+            turn = 3 * self.rng.choice((-1, 1))
+        elif abs(difference) > 1:
             turn = min(3, abs(difference))
             turn *= 1 if difference > 0 else -1
         else:

@@ -68,7 +68,8 @@ _CENTERS = {
 @lru_cache(None)
 def mounts(name, form, action=1):
     weapon = weapon_spec(name, action, form)
-    center = _CENTERS[name]
+    # The Y-wing uses a 96-unit sprite, the X-form a 104-unit sprite.
+    center = 48 if weapon.ability_name == "MmrnmrhmYWingA1" else _CENTERS[name]
     locations = ABILITY_DEFINITIONS[weapon.ability_name].gun_locations
     return tuple((center - y, x - center, weapon.gun_directions[i % len(weapon.gun_directions)])
                  for i, (x, y) in enumerate(locations))

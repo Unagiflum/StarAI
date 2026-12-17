@@ -67,6 +67,19 @@ class AndrosynthTests(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(*bubble.velocity), 32.0)
         self.ship.rng.randrange.assert_called_once_with(const.SHIP_DIRECTIONS // 2)
 
+    def test_bubble_has_no_preferred_side_on_axis(self):
+        target = self.ship.opponent = create_ship("Earthling", 2, resources=self.resources)
+        for dy, steps in ((-100, 3), (100, 4)):
+            for side in (-1, 1):
+                bubble = create_ability("AndrosynthA1", self.ship)
+                target.position = [bubble.position[0], bubble.position[1] + dy]
+                bubble.rng = mock.Mock()
+                bubble.rng.choice.return_value = side
+                bubble.rng.randrange.return_value = 3
+                bubble.update_heading()
+                self.assertEqual(bubble.rotation, side * steps * const.TURN_ANGLE % 360)
+                bubble.rng.choice.assert_called_once_with((-1, 1))
+
     def test_bubble_chooses_a_random_facing_without_a_visible_target(self):
         self.ship.rng = mock.Mock()
         self.ship.rng.randrange.return_value = 11

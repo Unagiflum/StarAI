@@ -17,7 +17,7 @@ from src.Objects.Ships.Mycon.A1.MyconA1 import MyconA1
 from src.Objects.Ships.Pkunk.A1.PkunkA1 import PkunkA1
 from src.Objects.Ships.Spathi.A2.SpathiA2 import SpathiA2
 from src.Objects.Ships.ability import Ability
-from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
+from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
 from src.Objects.Ships import launch_geometry
 from src.Objects.Ships.launch_geometry import (
     direction_vector,
@@ -25,9 +25,11 @@ from src.Objects.Ships.launch_geometry import (
     launch_mask,
     mask_projection_bounds,
 )
-from src.Objects.Ships.registry import create_ship
-from src.resources import AssetManager
+from src.Objects.Ships.registry import create_ability, create_ship
+from src.resources import AssetManager, HeadlessAssetManager
 from src.toroidal import wrapped_delta
+from src.training.baseline.ship_specs import FORM_XFORM, FORM_YWING
+from src.training.original.geometry import mounts
 
 
 class LaunchGeometryTests(unittest.TestCase):
@@ -39,6 +41,30 @@ class LaunchGeometryTests(unittest.TestCase):
     def tearDown(self):
         Ability.sound_enabled = self.sound_enabled
         launch_geometry._cached_mask_projection_bounds.cache_clear()
+
+    def test_fleet_emitters_reflect_across_the_nose(self):
+        resources = HeadlessAssetManager()
+        for name in SHIP_DEFINITIONS:
+            ship = create_ship(name, 1, resources=resources)
+            for key, definition in ABILITY_DEFINITIONS.items():
+                if definition.ship_name != name or not definition.gun_locations:
+                    continue
+                with self.subTest(ability=key):
+                    parent = ship
+                    if key == "KzerZaA2Laser":
+                        parent = create_ability("KzerZaA2", ship)
+                    if name == "Mmrnmrhm":
+                        ship._activate_form(ship.YWING if "YWing" in key else ship.XFORM)
+                    points = []
+                    for i, location in enumerate(definition.gun_locations):
+                        angle = definition.gun_directions[i] if definition.gun_directions else 0
+                        pos = gun_world_position(parent, location, rotation=0, position=(1, 1))
+                        right, down = wrapped_delta((1, 1), pos)
+                        points.append((-down, right, angle))
+                    self.assertCountEqual(points, [(f, -r, -a % 360) for f, r, a in points])
+                    if name == "Mmrnmrhm":
+                        form = FORM_YWING if ship.form == ship.YWING else FORM_XFORM
+                        self.assertEqual(mounts(name, form), tuple(points))
 
     def test_mask_projection_bounds_reuses_mask_and_normalized_direction(self):
         mask = pygame.mask.Mask((8, 8), fill=True)

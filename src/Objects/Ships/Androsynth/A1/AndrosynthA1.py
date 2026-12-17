@@ -44,20 +44,14 @@ class AndrosynthA1(Ability):
 
             # TrackShip turns one facing toward the target before the bubble
             # chooses a random facing on that side of the target vector.
-            tracked_facing = current_facing
             half_circle = const.SHIP_DIRECTIONS // 2
-            if delta_facing == half_circle:
-                tracked_facing += -1 if self.rng.randrange(2) == 0 else 1
-            elif 0 < delta_facing < half_circle:
-                tracked_facing += 1
-            elif delta_facing > half_circle:
-                tracked_facing -= 1
-
-            random_offset = self.rng.randrange(half_circle)
-            if delta_facing <= half_circle:
-                facing = tracked_facing + random_offset
+            if delta_facing in (0, half_circle):
+                # Neither side is closer. Use the same side for both steps.
+                side = self.rng.choice((-1, 1))
             else:
-                facing = tracked_facing - random_offset
+                side = 1 if delta_facing < half_circle else -1
+            steps = (1 if delta_facing else 0) + self.rng.randrange(half_circle)
+            facing = current_facing + side * steps
 
         self.rotation = (facing % const.SHIP_DIRECTIONS) * const.TURN_ANGLE
         self._set_velocity(self.rotation)

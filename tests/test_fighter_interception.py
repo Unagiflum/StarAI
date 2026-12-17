@@ -160,7 +160,8 @@ class InterceptionTests(unittest.TestCase):
                             self.assertAlmostEqual(a, b, places=4)
 
     def test_crossing_requires_reachable_turn_before_firing(self):
-        for name, across, fire, kill in (("Yehat", -30, 1, 3), ("Utwig", -110, 2, 3)):
+        # Keep the crossing five units inside the Yehat's left barrel.
+        for name, across, fire, kill in (("Yehat", -29, 1, 3), ("Utwig", -110, 2, 3)):
             sim, me, _, unit, _ = approach(name, across=across)
             ctx, *_ = forecast(sim, me)
             self.assertIsNone(guns.choose(ctx, False))

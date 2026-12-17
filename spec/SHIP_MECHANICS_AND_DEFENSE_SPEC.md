@@ -21,7 +21,8 @@ rules they will fly under.
   [Coded pilots](CODED_PILOTS_SPEC.md) that kept battle rules fixed.
   The audit found unintended differences that also affect range, pursuit
   and defensive timing. Preserve unrelated StarAI behavior, including
-  gun placement, heading resolution and [deployed unit rules](BATTLE_AND_TRAINING_REVIEW_SPEC.md#deployed-units-2026-12-13).
+  gun placement (except for the [reflection audit](#reflection-audit)),
+  heading resolution and [deployed unit rules](BATTLE_AND_TRAINING_REVIEW_SPEC.md#deployed-units-2026-12-13).
   Use the local reference under `uqm_src/sc2/src/uqm/ships/`. Reference
   paths below are relative to that directory.
 - Keep [PPO D15](PPO_TRAINING_SPEC.md#d15-shields-and-units-heading-home)
@@ -35,6 +36,44 @@ rules they will fly under.
   tactics separately before adopting them. Retain the existing gravity
   assist decisions. Preserve the action space, scoring, saved pilots and
   training state. This plan schedules no training, promotion or packaging.
+
+## Reflection audit
+
+2026-12-17. Before training on reflected examples, remove fixed lateral
+errors. This revises the earlier placement freeze, including the X-form
+launch pair in stage 4. Keep longitudinal offsets, firing angles, range,
+shot order and the integer catalog. Put a lone forward or rear gun on
+the centerline. For a pair, round half its separation to the nearest
+integer, outward on a tie. The reference Pkunk and VUX weapons start
+on axis. Yehat and Utwig use equal opposing transverse offsets.
+
+Checked all 25 ships against actual heading-zero assets. The changed
+lateral offsets in world units are as follows.
+
+| Mounts | New offsets |
+|---|---|
+| Androsynth, Ilwrath, Kzer-Za, Mycon, Shofixti primary, both Thraddash weapons, VUX limpet | 0 |
+| Kzer-Za fighters | ±34 |
+| Mmrnmhrm X-form and Y-wing | ±49 and ±12 |
+| Pkunk | 0, ±54 |
+| Utwig | ±18, ±46, ±63 |
+| Yehat | ±34 |
+
+Original's Y-wing forecast now uses its own 48-unit half-width.
+VUX primary and the fighter's own laser were already centered. No
+mount changes for Arilou, Chenjesu, Chmmr, Druuge, Earthling, Kohr-Ah,
+Melnorme, Orz, Slylandro, Spathi, Supox, Syreen, Umgah or Zoq-Fot-Pik.
+The interception test's crossing follows the Yehat's left gun one unit
+inward to retain its five-unit separation. Earlier stage results describe
+the old layout.
+
+An Androsynth bubble aligned with or facing away from the target draws
+the side of its random offset, using that side for the initial turn too.
+Lightning draws the side of a three-step turn for an exact half-turn.
+Use the existing seeded battle RNG. Keep randomized formation, orbit,
+confusion and other steering tie choices. Keep art, mask contacts,
+rounding and simultaneous control handling. These changes target
+systematic bias. They do not require frame-identical reflected battles.
 
 ## Mechanics verification for stages 1–9
 

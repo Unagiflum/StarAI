@@ -229,6 +229,14 @@ class SlylandroTests(unittest.TestCase):
         self.assertEqual(bolt._next_direction(0, point), 1)
         bolt.rng.choice.assert_called_once_with((-1, 1))
 
+    def test_lightning_can_bend_either_way_to_a_target_directly_behind(self):
+        bolt = self.ship.plan_action1().spawned_objects[0]
+        self.target.position = [500.0, 700.0]
+        bolt.rng = mock.Mock()
+        bolt.rng.choice.side_effect = (-1, 1)
+        self.assertEqual(bolt._next_direction(0, [500., 500.]), 13)
+        self.assertEqual(bolt._next_direction(0, [500., 500.]), 3)
+
     def test_probe_always_moves_at_max_thrust_and_thrust_reverses_once(self):
         self.assertEqual(self.ship.velocity, [0.0, -60.0])
 
