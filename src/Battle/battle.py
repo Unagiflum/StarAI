@@ -1146,7 +1146,7 @@ def run(
     ai_manager.bind_round(simulation)
     reset_ai_player_inputs(simulation, ai_manager)
     star_field = DisplayStarField(resources=simulation.resources)
-    buttons = BattleButtons(screen.get_width())
+    buttons = BattleButtons(screen.get_width(), split_shortcuts=encounter is not None)
 
     def request_exit():
         if encounter is not None:

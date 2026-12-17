@@ -5,12 +5,13 @@ import pygame
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import MOUNTS, MOUNT_NAMES, PRICES
-from .frame import GOLD, ICE, INK, MINT, WHITE
+from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, MINT, PANEL, WHITE, menu_size
+from .starmap import FIELD
 from .starbase import SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
 
-MENU_ICONS = {"Fuel": 21, "Modules": 22, "Exit": 24}
+MENU_ICONS = {"Fuel": 21, "Modules": 22, "Back": 24}
 PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
 GROUPS = ("Thruster", "Turning jet", "Module", "Lander")
@@ -90,22 +91,14 @@ class Workshop:
             self.mode = "slots"
         elif action == "Fuel":
             self.mode = "fuel"
-        elif action == "Exit":
+        elif action == "Back":
             return "exit"
         else:
             self.transact(action)
 
     def draw(self, game, background):
-        view, s = game.view, self.state
-        view.mouse = view.local(pygame.mouse.get_pos())
-        view.buttons.clear()
-        view.canvas.fill(INK)
-        view.canvas.fill((12, 29, 50), (1026, 0, 318, 1008))
-        view.text(self.title, (153, 39), 36, GOLD, 278)
-        view.text(f"{s.flagship_name}    Crew {s.crew} / {s.equipment.crew_capacity}    "
-                  f"Fuel {s.fuel / 100:.2f} / {s.equipment.fuel_capacity / 100:.2f}",
-                  (657, 40), 29, WHITE, 684)
-        view.text(f"{s.resource_units} RU", (1185, 40), 37, GOLD, 280)
+        view = game.view
+        view.begin(self.state, title=self.title, place="Starbase")
         self.targets.clear()
         self.diagram(view, background)
         for slot, rect in self.targets:
@@ -113,21 +106,27 @@ class Workshop:
                 pygame.draw.rect(view.canvas, GOLD, rect, 3)
             elif rect.collidepoint(view.mouse):
                 pygame.draw.rect(view.canvas, ICE, rect, 2)
+        view.canvas.fill(INK, PANEL)
         if self.mode == "menu":
-            options = self.menu
-            view.stamp("graphics.playmenu", MENU_ICONS[options[self.focus]], (1180, 202), 219)
-            for i, name in enumerate(options):
-                view.button(name, name, 369 + 54 * i, i == self.focus)
+            view.menu_title("Outfit")
+            view.stamp("graphics.playmenu", MENU_ICONS[self.menu[self.focus]], (PANEL.centerx, 755), 170)
+            for i, name in enumerate(self.menu):
+                view.button(name, name, PANEL.bottom - (len(self.menu) - i) * 44, i == self.focus)
         else:
-            self.controls(view)
-            view.button("Back", "Back", 700)
-        message = self.note or self.summary()
-        if message:
-            view.text(message, (672, 943), 34, GOLD, 1300)
+            size = self.controls(view)
+            view.button("Back", "Back", PANEL.bottom - 44, size=size)
+        if self.note:
+            bar = pygame.Rect(FIELD.x, FIELD.top, FIELD.w, 47)
+            view.canvas.fill(INK, bar)
+            view.text(self.note, bar.center, 35, GOLD, bar.w - 12)
         view.present()
 
-    def summary(self):
-        return ""
+    def actions(self, view, entries, selected=None):
+        size = menu_size([label for _, label in entries] + ["Back"])
+        top = PANEL.bottom - 44 * (len(entries) + 1)
+        for i, (key, label) in enumerate(entries):
+            view.button(key, label, top + 44 * i, selected == i, size=size)
+        return size
 
     def hit(self, point, view):
         for slot, rect in self.targets:
@@ -154,7 +153,7 @@ class Workshop:
                     continue
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     hit = self.hit(game.view.local(event.pos), game.view)
-                elif event.type == pygame.MOUSEWHEEL and self.mode in ("menu", "slots", "trade"):
+                elif event.type == pygame.MOUSEWHEEL and event.y:
                     command = UP if event.y > 0 else DOWN
                 elif event.type == pygame.KEYDOWN:
                     command = game.keys.get(event.key, (None, None))[1]
@@ -180,7 +179,7 @@ class Workshop:
                 repeat_at = now + 80
 
     def plate(self, view, image, area, targets):
-        dest = image.get_rect().fit(area).move(0, 65)
+        dest = image.get_rect().fit(area)
         view.canvas.blit(pygame.transform.smoothscale(image, dest.size), dest)
         for slot, rect in targets:
             self.targets.append((slot, pygame.Rect(
@@ -189,9 +188,9 @@ class Workshop:
 
 
 class Outfit(Workshop):
-    title = "Outfit starship"
+    title = "Outfit Starship"
     editor = "Modules"
-    menu = ("Fuel", "Modules", "Exit")
+    menu = ("Fuel", "Modules", "Back")
     slot = (2, 0)
 
     def move(self, command):
@@ -238,6 +237,8 @@ class Outfit(Workshop):
             delta = 1 if buying else -1
             if group == 3:
                 s.landers += delta
+                # Landers fill from the left. Follow the bay that changed.
+                self.slot = group, s.landers - 1 if buying else s.landers
             else:
                 slots = (s.equipment.drives, s.equipment.jets)[group]
                 if buying:
@@ -249,27 +250,41 @@ class Outfit(Workshop):
         self.mode = "slots"
 
     def controls(self, view):
+        x = PANEL.centerx
         if self.mode == "fuel":
-            view.stamp("graphics.playmenu", 21, (1180, 198), 211)
-            view.text("20 RU per unit", (1180, 346), 28, MINT)
-            for i, (key, label) in enumerate((("Buy", "Buy 1"), ("Sell", "Sell 1"),
-                                               ("Buy bar", "Buy up to 10"), ("Sell bar", "Sell up to 10"))):
-                view.button(key, label, 403 + i * 55)
-            return
+            view.menu_title("Fuel")
+            view.stamp("graphics.playmenu", 21, (x, MENU_TOP + 36), 70)
+            view.text("20 RU per unit", (x, MENU_TOP + 91), 32, MINT)
+            return self.actions(view, (("Buy", "Buy 1"), ("Sell", "Sell 1"),
+                                       ("Buy bar", "Buy up to 10"), ("Sell bar", "Sell up to 10")))
         group, i = self.slot
         title = MOUNT_NAMES.get(i) if group == 2 else None
-        view.text(title or f"{GROUPS[group]} {i+1}", (1180, 102), 29, MINT)
+        view.menu_title(title or f"{GROUPS[group]} {i+1}")
         options = self.options() if self.mode == "trade" else ()
         part = options[self.focus] if options else self.installed()
-        if part:
-            view.stamp("graphics.modulesmenu", PARTS[part], (1180, 241), 205)
-        else:
-            view.text("Empty", (1180, 241), 31, ICE)
         if self.mode == "slots":
-            view.button(*self.slot_button(), 425, True)
-            return
-        for j, option in enumerate(options):
-            view.button(option, f"{option}   {PRICES[option]} RU", 372 + j * 53, j == self.focus)
+            view.text(part or "Empty", (x, MENU_TOP + 24), 34, MINT if part else ICE)
+            if part or group != 2:
+                view.stamp("graphics.modulesmenu", PARTS[part or GROUPS[group]], (x, MENU_TOP + 142), 180)
+            return self.actions(view, (self.slot_button(),), 0)
+        room = PANEL.bottom - 44 * (len(options) + 1) - MENU_TOP
+        view.stamp("graphics.modulesmenu", PARTS[part], (x, MENU_TOP + room // 2), room - 6)
+        return self.actions(view, [(p, f"{p}   {PRICES[p]:,} RU") for p in options], self.focus)
+
+    def stats(self, view):
+        # Display units follow DrawFlagshipStats in sis.c.
+        e = self.state.equipment
+        readings = (("Maximum velocity", str((10 + 2 * len(e.drives)) * 4)),
+                    ("Turning rate", str(18 - e.turn_wait)),
+                    ("Combat energy", f"{24 / (1 + e.energy_wait):.1f}"),
+                    ("Maximum fuel", f"{e.fuel_capacity / 100:.2f}"))
+        for row, ((slot, mount), (name, value)) in enumerate(zip(MOUNT_NAMES.items(), readings)):
+            y = FIELD.bottom - 136 + 36 * row
+            part = "Gun" if e.modules[slot] == "Ion bolt gun" else "None"
+            view.text(mount, (FIELD.x + 152, y), 36, ICE, 142, align="right")
+            view.text(part, (FIELD.x + 175, y), 36, WHITE, 156, align="left")
+            view.text(name, (FIELD.right - 182, y), 36, CYAN, 411, align="right")
+            view.text(value, (FIELD.right - 20, y), 36, WHITE, 152, align="right")
 
     def diagram(self, view, background):
         picture = background.copy()
@@ -286,28 +301,31 @@ class Outfit(Workshop):
                 index = PARTS[part]
                 picture.blit(view.art.image(key, index), (left, top))
                 piece = view.art.image(key, index + 25)
-                picture.blit(piece, piece.get_rect(center=side.center))
+                picture.blit(piece, (left, side.centery - piece.get_bounding_rect().centery))
         for group, slots in enumerate((e.drives, e.jets)):
             for i in range(SLOTS[group]):
-                left = ((232, 321)[group] + i * 46 if large else (108, 149)[group] + i * 21)
-                y = (272, 270)[group] if large else 127
+                left = ((232, 366)[group] + i * 46 if large else (108, 172)[group] + i * 21)
+                y = (272, 255)[group] if large else (127, 120)[group]
                 piece = view.art.image(key, group + 1)
                 if i in slots:
                     picture.blit(piece, (left, y))
                 # The HD sprites span both views. Choose distinct rows for
                 # thrusters and jets even where their bounding boxes overlap.
                 cx = left + piece.width // 2
-                for cy in ((287, 426, 769) if group == 0 else (467, 733)):
-                    rect = pygame.Rect(0, 0, step - 2, 30 if large else 14)
-                    rect.center = cx, cy if large else round(cy * 0.47)
+                rows = ((287, 426, 769), (257, 452, 744)) if large else ((135, 198, 362), (121, 212, 349))
+                for cy in rows[group]:
+                    rect = pygame.Rect(0, 0, step - 2, 24 if large else 12)
+                    rect.center = cx, cy
                     targets.append(((group, i), rect))
-        for i in range(10):
+        for i in range(SLOTS[3]):
             rect = pygame.Rect(210 + i * 60, 332, 52, 60) if large else pygame.Rect(97 + i * 28, 156, 25, 28)
             targets.append(((3, i), rect))
             if i < self.state.landers:
                 piece = view.art.image(key, 0)
                 picture.blit(piece, piece.get_rect(center=rect.center))
-        self.plate(view, picture, (10, 75, 1006, 704), targets)
+        self.plate(view, picture, (FIELD.x, FIELD.y + 17, FIELD.w, FIELD.h - 176), targets)
+        view.text(f"Flagship {self.state.flagship_name}", (FIELD.centerx, FIELD.top + 26), 45, ICE, FIELD.w - 30)
+        self.stats(view)
 
 
 class Shipyard(Workshop):
@@ -319,10 +337,6 @@ class Shipyard(Workshop):
         super().__init__(state)
         # Campaign saves keep an ordered roster. Allow gaps while in the yard.
         self.bays = list(range(len(state.escorts)))
-
-    def summary(self):
-        return (f"{self.state.flagship_name}     {len(self.bays)} / 12 escorts     "
-                f"Hire crew for {crew_cost(self.state, 1)} RU each")
 
     @property
     def index(self):
@@ -379,42 +393,55 @@ class Shipyard(Workshop):
         s = self.state
         ship = s.escorts[index - 1] if index else None
         name = ship["ship"] if ship else "Earthling"
+        x = PANEL.centerx
         if index == 0:
-            view.flagship_status(s, (1180, 293), width=180)
+            view.menu_title(s.flagship_name)
+            view.stamp("ship.flagship.icons", 0, (x, MENU_TOP + 78), 136)
+            label = f"Crew   {s.crew} / {s.equipment.crew_capacity}"
         else:
-            title = "Fwiffo's Eluder" if name == "Spathi" else "Earthling Cruiser"
-            view.text(title, (1180, 157), 31, MINT, 280)
-            view.stamp("ship." + name.lower() + ".icons", 1, (1180, 292), 182)
+            view.menu_title("Fwiffo's Eluder" if name == "Spathi" else "Earthling Cruiser")
+            view.stamp("ship." + name.lower() + ".icons", 1, (x, MENU_TOP + 78), 135)
             label = f"Crew   {ship['crew']} / {ESCORT_CAPACITY[name]}" if ship else "Empty bay"
-            view.text(label, (1180, 433), 30, WHITE)
+        view.text(label, (x, MENU_TOP + 173), 34, MINT, PANEL.w - 12)
         if self.mode == "crew":
-            view.button("Buy", f"Hire   {crew_cost(s, 1)} RU", 516)
             dismiss = "Scrap ship..." if index and ship["crew"] == 1 else f"Dismiss   +{crew_cost(s, -1)} RU"
-            view.button("Sell", dismiss, 570)
-            return
+            return self.actions(view, (("Buy", f"Hire   {crew_cost(s, 1)} RU"), ("Sell", dismiss)))
         if self.mode == "trade":
-            view.button("Scrap", f"Scrap  +{SHIP_COST[name]:,} RU", 543, True)
-            return
-        view.button(*self.slot_button(), 543, True)
+            return self.actions(view, (("Scrap", f"Scrap  +{SHIP_COST[name]:,} RU"),), 0)
+        return self.actions(view, (self.slot_button(),), 0)
 
     def diagram(self, view, background):
         large = view.art.content.scale == 4
         blueprint = view.art.image("graphics.blueprints", 22).copy()
         e = self.state.equipment
+        pods = []
         for i, part in enumerate(e.modules):
-            if part:
-                piece = view.art.image("graphics.blueprints", PARTS[part] - 1)
-                center = (139 + 47 * i, 91) if large else (67 + 22 * i, 43)
-                blueprint.blit(piece, piece.get_rect(center=center))
+            # The empty sections connect the bow and stern of the blueprint.
+            piece = view.art.image("graphics.blueprints", PARTS[part] - 1 if part else 21)
+            center = (144 + 47 * i, 91) if large else (68 + 22 * i, 43)
+            blueprint.blit(piece, piece.get_rect(center=center))
+            if part == "Crew pod":
+                pods.append(center)
         for j, group in enumerate((e.drives, e.jets)):
             for i in group:
                 piece = view.art.image("graphics.blueprints", j)
-                x = (223 + i * 46 if j == 0 else 318 + i * 46)
-                y = 211 if j == 0 else 193
-                blueprint.blit(piece, (x, y) if large else (round(x * .47), round(y * .47)))
-        blueprint.fill((50, 100, 0, 0), special_flags=pygame.BLEND_RGB_ADD)
-        self.plate(view, blueprint, (12, 74, 1000, 208), [((2, self.slot[1]), blueprint.get_rect())])
+                if large:
+                    pos = (232 + i * 46, 211) if j == 0 else (374 + i * 46, 193)
+                else:
+                    pos = (106 + i * 21, 99) if j == 0 else (174 + i * 21, 91)
+                blueprint.blit(piece, pos)
+        blueprint.fill((37, 77, 0), special_flags=pygame.BLEND_RGB_ADD)
+        pitch = 8 if large else 4
+        for i in range(min(self.state.crew, len(pods) * 50)):
+            x, y = pods[i // 50]
+            dot = pygame.Rect(0, 0, pitch // 2, pitch // 2)
+            dot.center = x + (i % 5 - 2) * pitch, y + (6 - i % 50 // 5) * pitch
+            blueprint.fill((42, 252, 87), dot)
         picture = background.copy()
+        deck = pygame.Rect(FIELD.x, 0, FIELD.w, round(FIELD.w * picture.height / picture.width))
+        deck.bottom = FIELD.bottom
+        self.plate(view, blueprint, (FIELD.x + 8, FIELD.y, FIELD.w - 16, deck.y - FIELD.y),
+                   [((2, self.slot[1]), blueprint.get_rect())])
         if large:
             left, right, step, top, gap, width, height = 4, 579, 168, 54, 338, 156, 168
         else:
@@ -427,14 +454,19 @@ class Shipyard(Workshop):
             targets.append(((row, col), bay))
             if i in self.bays:
                 ship = self.state.escorts[self.bays.index(i)]
-                picture.fill((8, 18, 30), bay)
+                picture.fill("black", bay)
+                pygame.draw.rect(picture, (99, 100, 110), bay, 3 if large else 2)
                 icon = view.art.image("ship." + ship["ship"].lower() + ".icons", 1)
                 area = bay.inflate(-6, -6)
                 area.h -= height // 5
                 rect = icon.get_rect().fit(area)
                 picture.blit(pygame.transform.smoothscale(icon, rect.size), rect)
-        self.plate(view, picture, (12, 291, 1000, 487), targets)
+        self.plate(view, picture, deck, targets)
         for i, bay in enumerate(self.bays):
             rect = self.targets[1 + bay][1]
             ship = self.state.escorts[i]
-            view.text(f"{ship['crew']} / {ESCORT_CAPACITY[ship['ship']]}", (rect.centerx, rect.bottom - 14), 24, MINT)
+            crew, capacity = ship["crew"], ESCORT_CAPACITY[ship["ship"]]
+            count = str(crew) if crew == capacity else f"{crew}/{capacity}"
+            scrap = self.mode == "trade" and self.index == i + 1
+            view.text("SCRAP" if scrap else count, (rect.centerx, rect.bottom - 19), 39,
+                      (255, 82, 72) if scrap else (73, 249, 96), rect.width - 10)

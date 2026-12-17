@@ -45,6 +45,27 @@ class CampaignControlsTests(unittest.TestCase):
                 self.assertTrue(screen.get_rect().contains(rect))
                 self.assertLess(rect.right, frame.left)
 
+    def test_campaign_corner_shortcuts_have_a_separate_colour_at_the_right(self):
+        def render(text, smooth, color):
+            image = pygame.Surface((len(text) * 5, 8))
+            image.fill(color)
+            return image
+
+        with patch.object(battle_buttons.ui, "uqm_font") as font:
+            font.return_value.size.return_value = (45, 8)
+            font.return_value.render.side_effect = render
+            for paused in (False, True):
+                font.return_value.render.reset_mock()
+                self.controls.buttons.draw(self.screen, paused)
+                calls = font.return_value.render.call_args_list
+                self.assertEqual([call.args[0] for call in calls],
+                                 ["Resume" if paused else "Pause", "F1", "Exit", "F10"])
+                for i, rect in enumerate((self.pause, self.exit)):
+                    action, shortcut = (call.args[2] for call in calls[i*2:i*2+2])
+                    self.assertNotEqual(action, shortcut)
+                    self.assertEqual(self.screen.get_at((rect.left + 4, rect.centery))[:3], action)
+                    self.assertEqual(self.screen.get_at((rect.right - 5, rect.centery))[:3], shortcut)
+
     def test_cinematic_pause_and_exit_use_keys_without_corner_overlays(self):
         cinematic = controls.CampaignControls(self.screen, cinematic=True)
         self.screen.fill("black")

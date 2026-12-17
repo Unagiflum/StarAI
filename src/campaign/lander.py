@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import hypot
 from random import Random
 
-from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SEEDS, SHIELDED, WIDTH, WORLDS, deposits, vector
+from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, LUNAR_TRACTORS, SEEDS, SHIELDED, WIDTH, WORLDS, deposits, vector
 
 
 FPS = 35
@@ -37,12 +37,17 @@ def delta(start, end):
     return dx, end[1] - start[1]
 
 
-def tractors(name):
+def tractors(name, destroyed=0):
     if name != "Moon":
-        return []
+        return {}
     rng = Random(SEEDS[name])
-    return [(rng.randrange(8, WIDTH - 8), rng.randrange(8, HEIGHT - 8), rng.randrange(16))
-            for _ in range(10)]
+    # Keep each original node's identity and starting position across visits.
+    nodes = {}
+    for i in range(LUNAR_TRACTORS):
+        point = rng.randrange(8, WIDTH - 8), rng.randrange(8, HEIGHT - 8), rng.randrange(16)
+        if not destroyed & (1 << i):
+            nodes[i] = point
+    return nodes
 
 
 @dataclass
@@ -92,7 +97,7 @@ class Sortie:
         # RANDOM_MISS in InitPlanetSide uses the magnified (4x) coordinates.
         self.point = ((site[0] + self.rng.randrange(-64, 64) / 4) % WIDTH,
                       max(0, min(HEIGHT - .25, site[1] + self.rng.randrange(-64, 64) / 4)))
-        self.tractors = tractors(self.name)
+        self.tractors = tractors(self.name, state.destroyed_tractors)
         self.hazards = []
         thermal = bisect_right((50, 100, 150, 250, 350, 550, 800), world.temperature)
         self.chances = {
@@ -208,10 +213,19 @@ class Sortie:
                 self.shots.remove(bolt)
                 continue
             bolt.advance()
-            if any(hypot(*delta(bolt.point, tractor)) <= 2 for tractor in self.tractors):
-                self.impact = bolt.point, 4
-                self.sounds.append(6)
-                self.shots.remove(bolt)
+            tractor = next((i for i, point in self.tractors.items() if hypot(*delta(bolt.point, point)) <= 2), None)
+            if tractor is not None:
+                del self.tractors[tractor]
+                self.state.destroyed_tractors |= 1 << tractor
+            else:
+                mineral = next((i for i, node in remaining(self.state, self.name)
+                                if hypot(*delta(bolt.point, node.point)) <= 1.5), None)
+                if mineral is None:
+                    continue
+                self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << mineral)
+            self.impact = bolt.point, 4
+            self.sounds.append(6)
+            self.shots.remove(bolt)
 
     def tick(self, turn=0, thrust=False, fire=False):
         if self.done:
@@ -229,7 +243,7 @@ class Sortie:
             dx, dy = vector(self.heading * 4)
             self.point = ((self.point[0] + dx * .4) % WIDTH,
                           min(HEIGHT - .25, max(0, self.point[1] + dy * .4)))
-        for i, (x, y, angle) in enumerate(self.tractors):
+        for i, (x, y, angle) in self.tractors.items():
             if not 1 < y < HEIGHT - 1 or self.rng.randrange(80) == 0:
                 angle = self.rng.randrange(16)
             dx, dy = vector(angle * 4)

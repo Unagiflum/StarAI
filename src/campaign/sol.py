@@ -12,16 +12,19 @@ MOONS = {
     "Jupiter": ("Io", "Europa", "Ganymede", "Callisto"),
     "Saturn": ("Titan",),
     "Neptune": ("Triton",),
+    "Pluto": ("Charon",),
 }
 GIANTS = PLANETS[4:8]
 # plandata.h world IDs select one of the five orbit themes in lander.c.
 WORLD_TYPES = {
-    "Mercury": 6, "Venus": 38, "Earth": 42, "Mars": 23, "Jupiter": 55,
-    "Saturn": 53, "Uranus": 51, "Neptune": 49, "Pluto": 22, "Moon": 27,
+    "Mercury": 6, "Venus": 38, "Earth": 42, "Mars": 23, "Jupiter": 56,
+    "Saturn": 54, "Uranus": 52, "Neptune": 50, "Pluto": 22, "Moon": 27,
     "Io": 7, "Europa": 12, "Ganymede": 9, "Callisto": 22, "Titan": 11, "Triton": 46,
+    "Charon": 27,
 }
 SHIELDED = "Earth"
 BASE = (WIDTH * 3 // 4, HEIGHT // 4)
+LUNAR_TRACTORS = 10
 WORTH = (1, 2, 3, 4, 5, 6, 8, 25)
 CATEGORIES = ("Common", "Corrosive", "Base metals", "Noble", "Rare earth", "Precious", "Radioactives", "Exotic")
 
@@ -64,6 +67,8 @@ WORLDS = {
     "Callisto": World(5.2, 35, 38, -167, 0, 1, 4008, 0, 0),
     "Titan": World(9.52, 34, 40, -178, 2, 1, 3816, 0, 160),
     "Triton": World(29.99, 95, 27, -216, 1, 0, 4300, 0, 10),
+    # MegaMod 0.8.2 Extended, GenerateSol_generateOrbital.
+    "Charon": World(39.37, 1, 9, -220, 0, 0, 1533, 0, 0),
 }
 
 
@@ -156,13 +161,23 @@ def deposits(name):
     # Temperature and atmosphere use another two, except for airless types
     # and LIGHT atmospheres below COLD_THRESHOLD (one temperature draw).
     extra = 0 if name == "Triton" else 1 if name in (
-        "Io", "Europa", "Ganymede", "Callisto", "Pluto") else 2
+        "Io", "Europa", "Ganymede", "Callisto", "Pluto", "Charon") else 2
     for _ in range(15 + extra):
         next(rng)
     nodes = []
-    for element, category, abundance in ELEMENTS.get(name, ()):
-        quantity, quality = CLASSES[abundance]
-        for _ in range((next(rng) & 255) % (quantity + 1)):
+    # MegaMod's CustomMineralDeposits fills the first unused roll on
+    # the Selenic world with five light deposits of Charon Dust.
+    elements = ELEMENTS.get(name, ())
+    dust = name == "Charon"
+    if dust:
+        elements = ELEMENTS["Moon"] + (("", 0, None),)
+    for element, category, abundance in elements:
+        quantity, quality = CLASSES[abundance] if abundance is not None else (0, 0)
+        count = (next(rng) & 255) % (quantity + 1)
+        if dust and not count:
+            element, category, quality, count = "Charon Dust", 7, 0, 5
+            dust = False
+        for _ in range(count):
             fine = (next(rng) & 65535) % 100 + quality * 50
             n = next(rng)
             point = 8 + (n & 255) % (WIDTH - 16), 8 + ((n >> 8) & 255) % (HEIGHT - 16)

@@ -1,5 +1,6 @@
 """Hayes and the first Earth shipyard and outfit inventory."""
 
+from functools import partial
 from random import choice
 
 import pygame
@@ -9,13 +10,12 @@ from .content import ContentError
 from .equipment import MOUNTS, PRICES
 from .media import campaign_music
 from .panel import choose, game_menu
-from .frame import GOLD, MENU_TOP, MINT, PANEL
 from .sol import WORTH
-from .starmap import FIELD
 from .state import ESCORT_CAPACITY
 
 
 SHIP_COST = {"Earthling": 1100, "Spathi": 1800}
+SERVICES = ("Starbase Commander", "Outfit Starship", "Shipyard", "Depart Starbase", "Game")
 FUNCTIONS = (("modules",), ("fuel",), ("ships", "crew"), ("ru", "minerals", "life"))
 
 
@@ -153,8 +153,7 @@ def service(game, name, function):
         return function(game, game.view.art.image("graphics." + name))
 
 
-def base_menu(game, background):
-    state = game.state
+def base_menu(game, background, *, first=0):
     path = game.content.lookup("graphics.starbase", "GFXRES")
     try:
         offsets = [(-int(r.split()[3]), -int(r.split()[4])) for r in game.content.text(path).splitlines()
@@ -163,9 +162,8 @@ def base_menu(game, background):
         raise ContentError("Invalid HD starbase animation.") from exc
     frame = background.copy()
     view = game.view
-    # Place the four actions on the plates built into the HD background.
-    rects = [pygame.Rect(142, 508 + i * 70, 286, 50) for i in range(4)]
-    rects.insert(3, pygame.Rect(PANEL.x, MENU_TOP, PANEL.w, 44))
+    # Cover the four blank plates baked into the 4:3 station animation.
+    rects = [pygame.Rect(14, 522 + i * 79, 566, 71) for i in range(len(SERVICES))]
     start = view.controls.ticks()
     previous = 0
 
@@ -176,19 +174,12 @@ def base_menu(game, background):
             i = 1 + previous % (len(offsets) - 1)
             frame.blit(view.art.image("graphics.starbase", i), offsets[i])
             previous += 1
-        view.begin(state)
-        view.canvas.set_clip(FIELD)
-        view.canvas.blit(pygame.transform.smoothscale(frame, (1180, 885)), FIELD.topleft)
-        view.canvas.set_clip(None)
-        view.text("Earth Starbase", (FIELD.centerx, 953), 44, GOLD)
-        view.menu_title("Starbase")
-        view.text(f"Landers {state.landers}", (PANEL.centerx, 742), 36, MINT, 242)
+        view.canvas.blit(pygame.transform.smoothscale(frame, view.canvas.size), (0, 0))
 
-    focus = 0
+    focus = first
     while True:
-        focus = choose(game, "Earth Starbase", ["Talk to Hayes", "Outfit starship", "Shipyard",
-                                                "Game", "Depart starbase"], first=focus, layout=(rects, rotate))
-        if focus != 3:
+        focus = choose(game, "Earth Starbase", SERVICES, first=focus, layout=(rects, rotate), plates=True)
+        if focus != SERVICES.index("Game"):
             return focus
         opened = view.controls.ticks()
         game_menu(game)
@@ -197,8 +188,9 @@ def base_menu(game, background):
 
 def visit(game):
     state = game.state
+    selected = 0
     while True:
-        selected = 0 if state.stage == "ready" else service(game, "starbase", base_menu)
+        selected = 0 if state.stage == "ready" else service(game, "starbase", partial(base_menu, first=selected))
         if selected == 0:
             with contact(game, "starbase") as say:
                 talk(state, say)

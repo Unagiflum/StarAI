@@ -14,6 +14,7 @@ from .controls import campaign_keys
 from .frame import escort_rect
 from .media import campaign_music
 from .panel import choose, game_menu
+from .report import SurfaceReport
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
 from .sol_view import MAP, SCAN_TICKS, SURFACE, SolView, button_at
 from .starmap import CHART_KEYS, Chart, STEPS
@@ -49,7 +50,7 @@ class Adventure:
         self.site = WIDTH / 2, HEIGHT / 2
         self.sortie = None
         self.transit = None
-        self.report = ""
+        self.report = None
         self.effects = {}
         self.message = ""
         self.resume()
@@ -357,17 +358,28 @@ class Adventure:
         else:
             self.open_inventory(self.menu)
 
+    def effect(self, bank, index):
+        key = bank, index
+        if key not in self.effects:
+            path = self.content.lookup(bank, "SNDRES")
+            files = [s.strip() for s in self.content.text(path).splitlines() if s.strip()]
+            if index >= len(files):
+                raise ContentError(f"Missing sound in {bank}.")
+            data = self.content.read(str(PurePosixPath(path).parent / files[index]))
+            self.effects[key] = pygame.mixer.Sound(file=BytesIO(data))
+        return self.effects[key]
+
+    def report_sound(self):
+        if self.audio and self.audio.enabled and pygame.mixer.get_init():
+            tone = self.effect("sounds.menu", 0)
+            tone.stop()
+            tone.set_volume(.12)
+            tone.play()
+
     def play_effects(self, trip):
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
             for index in trip.sounds:
-                if index not in self.effects:
-                    path = self.content.lookup("sounds.lander", "SNDRES")
-                    files = [s.strip() for s in self.content.text(path).splitlines() if s.strip()]
-                    if index >= len(files):
-                        raise ContentError("Missing lander sound.")
-                    data = self.content.read(str(PurePosixPath(path).parent / files[index]))
-                    self.effects[index] = pygame.mixer.Sound(file=BytesIO(data))
-                self.effects[index].play()
+                self.effect("sounds.lander", index).play()
         trip.sounds.clear()
 
     def finish_sortie(self):
@@ -376,9 +388,10 @@ class Adventure:
         if self.sortie.report:
             key = "text.fwiffo" if self.sortie.name == "Pluto" else "text.moonbase"
             path = self.content.lookup(key, "STRTAB")
-            self.report = self.content.text(path).partition("\n")[2].strip()
-            if not self.report:
+            text = self.content.text(path).partition("\n")[2].strip()
+            if not text:
                 raise ContentError("Missing surface report.")
+            self.report = SurfaceReport(text)
         self.message = self.sortie.notice
         if self.sortie.crew:
             self.transit = "graphics.landerreturn", self.sortie
@@ -419,8 +432,11 @@ class Adventure:
         point = self.view.local(event.pos) if click else None
         action = button_at(self.view.buttons, point) if click else None
         if self.report:
-            if click or select or back or key == pygame.K_SPACE:
-                self.report = ""
+            if click or (key is not None and not getattr(event, "repeat", False)):
+                if self.report.complete:
+                    self.report = None
+                else:
+                    self.report.reveal()
             return
         if self.sortie:
             if back or action == "takeoff":
@@ -624,6 +640,8 @@ class Adventure:
                 self.animate_transit(clock)
                 if self.state.stage == "fwiffo":
                     return "continue"
+            if self.report and self.report.update(self.view.controls.ticks()):
+                self.report_sound()
             self.view.draw(self)
             draw_training_cue(self.screen)
             pygame.display.flip()

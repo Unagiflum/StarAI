@@ -253,6 +253,7 @@ class CheckpointTests(unittest.TestCase):
             patch.object(campaign.ui, "load_background", return_value=None),
             patch.object(campaign.ui, "uqm_font") as font,
             patch.object(campaign, "campaign_label"),
+            patch.object(campaign, "menu_size", return_value=21),
             patch.object(campaign.menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS),
             patch.object(campaign, "draw_training_cue"),
             patch.object(pygame.display, "flip"),
@@ -271,13 +272,33 @@ class CheckpointTests(unittest.TestCase):
 
 
 class CommanderTests(unittest.TestCase):
+    def test_padded_ilwrath_punctuation_does_not_resize_letters(self):
+        tx = object.__new__(commander.Transmission)
+        tx.dialogue = Mock()
+        capital = pygame.Surface((20, 44), pygame.SRCALPHA)
+        capital.fill("white", (2, 1, 14, 32))
+        comma = pygame.Surface((8, 60), pygame.SRCALPHA)
+        comma.fill("white", (0, 44, 6, 11))
+        tx.glyphs = {"test/00048.png": capital, "test/0002c.png": comma}
+        plain = tx.label("H", "test", 200, 35)
+        marked = tx.label("H,", "test", 200, 35)
+        self.assertEqual(plain.get_bounding_rect(), marked.subsurface(plain.get_rect()).get_bounding_rect())
+
+    def test_caption_sizing_for_fwiffo_and_hayes(self):
+        tx = self.transmission([])
+        tx.label = Mock(return_value=pygame.Surface((4, 4)))
+        for speaker, height in (("spathi", 44), ("commander", 35), ("ilwrath", 35)):
+            tx.portrait.speaker = speaker
+            tx.subtitle("A line.")
+            self.assertEqual(tx.label.call_args.args[-1], height)
+
     def test_dialogue_keeps_bottom_row_of_hd_letters_inside_each_line(self):
         tx = object.__new__(commander.Transmission)
         tx.dialogue = Mock()
         for height in (17, 33):
             glyph = pygame.Surface((10, height), pygame.SRCALPHA)
             glyph.fill("white", (0, height - 1, 10, 1))
-            tx.glyphs = {f"test/{ord(ch):05x}.png": glyph for ch in "gQ "}
+            tx.glyphs = {f"test/{ord(ch):05x}.png": glyph for ch in "HgQ "}
             line = tx.label("gQ", "test", 100, height + 2)
             self.assertEqual(line.get_bounding_rect(), pygame.Rect(0, height, 21, 1))
             for size in (29, 31, 35):
@@ -289,6 +310,7 @@ class CommanderTests(unittest.TestCase):
                     self.assertLess(row.get_bounding_rect().bottom, row.height)
 
     def transmission(self, events):
+        self.enterContext(patch("src.campaign.frame.font_for")).return_value.size.return_value = (40, 20)
         self.enterContext(patch.object(commander, "Portrait"))
         dialogue = self.enterContext(patch.object(commander, "Dialogue")).return_value
         dialogue.speech.return_value = (["One", "Two", "Three"], [100, 200], b"voice")
@@ -374,10 +396,11 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.exchange("THREE", ("a", "b"), False), "b")
         self.assertFalse(tx.skip_to_choices)
         self.assertEqual(tx.portrait.draw.call_count, 2)
-        text = [c.args[0] for c in tx.view.text.call_args_list]
-        self.assertIn("Previous ←", text)
-        self.assertIn("Next →", text)
-        self.assertIn("Skip [spc]", text)
+        calls = {c.args[0]: c for c in tx.view.text.call_args_list}
+        for name, key in (("Previous", "←"), ("Next", "→"), ("Skip", "[spc]")):
+            self.assertEqual(calls[name].kwargs["align"], "left")
+            self.assertEqual(calls[key].kwargs["align"], "right")
+            self.assertNotEqual(calls[name].args[3], calls[key].args[3])
 
     def test_reply_bullets_follow_first_line_and_controls_match_scope(self):
         tx = self.transmission([])
@@ -390,6 +413,8 @@ class CommanderTests(unittest.TestCase):
             for key, rect, image, _ in answers:
                 y = rect.centery - image.height // 2 + image.height // 6
                 color = commander.WHITE if key == 0 else commander.CYAN
+                for point in (rect.topleft, rect.center, (rect.right - 1, rect.bottom - 1)):
+                    self.assertEqual(tx.view.canvas.get_at(point)[:3], commander.BLUE)
                 self.assertEqual(tx.view.canvas.get_at((rect.x + 22, y))[:3], color)
                 self.assertNotEqual(tx.view.canvas.get_at((rect.x + 22, rect.centery))[:3], color)
         tx.draw(tx.start, Mock(), subtitle, [])
@@ -423,6 +448,17 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.input(0, True, ("yes",)), "skip")
         self.assertEqual(tx.input(1, False, ("yes",)), 0)
         tx.summary.assert_not_called()
+
+    def test_replay_cannot_reopen_an_answered_question(self):
+        codes = (pygame.K_SPACE, pygame.K_DOWN, pygame.K_RETURN,
+                 pygame.K_SPACE, pygame.K_LEFT, pygame.K_SPACE, pygame.K_RETURN)
+        tx = self.transmission([[pygame.event.Event(pygame.KEYDOWN, key=k)] for k in codes])
+        self.assertEqual(tx.exchange("PAST", ("accept", "decline"), False), "decline")
+        tx.dialogue.speech.reset_mock()
+        tx.dialogue.response.reset_mock()
+        self.assertEqual(tx.exchange("CURRENT", ("first", "second"), False), "first")
+        self.assertEqual([c.args[0] for c in tx.dialogue.speech.call_args_list], ["CURRENT", "CURRENT"])
+        self.assertEqual([c.args[0] for c in tx.dialogue.response.call_args_list], ["first", "second"])
 
     def test_escape_cannot_leave_playback_or_bypass_a_reply(self):
         keys = (pygame.K_ESCAPE, pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_SPACE, pygame.K_DOWN, pygame.K_RETURN)

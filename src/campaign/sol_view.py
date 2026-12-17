@@ -4,7 +4,6 @@ from dataclasses import replace
 from datetime import date
 from math import cos, sin, tau
 from random import Random
-from textwrap import wrap
 
 import pygame
 
@@ -13,8 +12,8 @@ from . import hyperspace, lander
 from .galaxy_view import GalaxyView
 from .navigation import FPS, destination_grid, position, radius_of
 from .planet_art import rotation_index
-from .frame import (BLUE, CYAN, DATE, GOLD, GREY, ICE, INK, LILAC, MENU_TOP, MINT, MOTION, PANEL,
-                    STATUS, WHITE, CampaignFrame, button_face, escort_rect, font_for, inset, outlined)
+from .frame import (BLUE, CYAN, GOLD, GREY, ICE, INK, LILAC, MENU_TOP, MINT, MOTION, PANEL, READOUT,
+                    STATUS, WHITE, CampaignFrame, button_face, escort_rect, font_for, inset, menu_size, outlined)
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
 from .state import ESCORT_CAPACITY
 from .starmap import FIELD
@@ -57,7 +56,7 @@ def diameter(name, system):
         return 146
     if name in GIANTS:
         return 50
-    if name in ("Mercury", "Pluto"):
+    if name in ("Mercury", "Pluto", "Charon"):
         return 26
     return 36
 
@@ -138,26 +137,31 @@ class SolView(CampaignFrame):
             local = s.location != hyperspace.SPACE
             departing = local and s.travel.course is not None
             row = 40 if departing else 44
-            if game.flight_focus is None or local:
-                status = "Navigating" if game.flight_focus is None else "Choose Target"
-                self.text(status, MOTION.move(STATUS.topleft).center, 30, MINT, MOTION.w - 6)
+            status, color = "Choose Target", MINT
+            if game.flight_focus is None:
+                status = "Autopilot" if s.travel.course or f.target else "Navigating"
+                rate = FPS if local else hyperspace.FPS
+                level = .65 + .35 * cos(2 * tau * game.frame / rate)
+                color = tuple(round(channel * level) for channel in MINT)
+            self.text(status, MOTION.move(STATUS.topleft).center, 36, color, MOTION.w - 6)
+            options = game.navigation_options
+            size = menu_size(("Resume autopilot",)) if "resume" in options else 39
             if local:
-                y = self.flight(game)
+                y, size = self.flight(game, size)
                 if game.flight_focus is None:
-                    self.text("Press [down] for autopilot", (PANEL.centerx, PANEL.bottom - 20), 29, WHITE, PANEL.w)
+                    self.text("↓ for Autopilot", (PANEL.centerx, PANEL.bottom - 20), 35, WHITE, PANEL.w)
             else:
                 self.galaxy.space(game)
                 y = MENU_TOP
-            options = game.navigation_options
             if "resume" in options:
-                self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume", row)
+                self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume", row, size=size)
                 y += row
-            self.command_button("brake", "Brake" if local else "Stop", y, game.flight_focus == "brake", row)
+            self.command_button("brake", "Brake" if local else "Stop", y, game.flight_focus == "brake", row, size=size)
             y += row
             if "leave" in options:
-                self.command_button("leave", "Leave", y, game.flight_focus == "leave", row)
+                self.command_button("leave", "Leave", y, game.flight_focus == "leave", row, size=size)
                 y += row
-            self.command_button("menu", "Back", y, game.flight_focus == "menu", row)
+            self.command_button("menu", "Back", y, game.flight_focus == "menu", row, size=size)
             if not local and not s.fuel:
                 message = "Out of fuel. Rescue encounters are not available yet."
             elif departing:
@@ -187,7 +191,7 @@ class SolView(CampaignFrame):
             self.orbits = key, pygame.transform.smoothscale(paths, FIELD.size)
         self.canvas.blit(self.orbits[1], FIELD, special_flags=pygame.BLEND_RGB_ADD)
 
-    def destinations(self, flight, selected, *, departing=False):
+    def destinations(self, flight, selected, *, departing=False, maximum=39):
         actions, columns = destination_grid(flight)
         width = PANEL.w // columns
         rows = (len(actions) + columns - 1) // columns
@@ -196,25 +200,27 @@ class SolView(CampaignFrame):
         if departing:
             # Reserve two readings and either the flight hint or Resume.
             height = min(height, (120 if flight.system not in BY_NAME else 160) // rows)
+        size = menu_size(flight.destinations, width, min(height, maximum))
         self.canvas.fill("black", (PANEL.x, MENU_TOP, PANEL.w, rows * height))
         for i, name in enumerate(actions):
             rect = pygame.Rect(PANEL.x + i % columns * width, MENU_TOP + i // columns * height, width, height)
-            self.button(name, "" if name == "cancel" else name, 0, name == selected, rect, destination=True)
+            self.button(name, "" if name == "cancel" else name, 0, name == selected, rect,
+                        destination=True, size=size)
             if name == "cancel":
                 x, y = rect.center
                 pygame.draw.aacircle(self.canvas, (184, 62, 70), rect.center, 13)
                 for dy in (-6, 6):
                     pygame.draw.line(self.canvas, (255, 240, 237), (x - 6, y - dy), (x + 6, y + dy), 4)
-        return MENU_TOP + rows * height
+        return MENU_TOP + rows * height, size
 
-    def flight(self, game):
+    def flight(self, game, maximum=39):
         f = game.state.flight
         selected = game.flight_focus or ("brake" if f.braking else f.target)
         if game.flight_focus:
             preview = f.target if selected == "resume" else selected
             f = replace(f, zoom=1, target=preview if preview in f.destinations else None)
         self.draw_system(game, f, navigating=True)
-        return self.destinations(f, selected, departing=game.state.travel.course is not None)
+        return self.destinations(f, selected, departing=game.state.travel.course is not None, maximum=maximum)
 
     def commands(self, game):
         state = game.state
@@ -242,7 +248,7 @@ class SolView(CampaignFrame):
 
     def inventory(self, game):
         state = game.state
-        strip = DATE.move(STATUS.topleft)
+        strip = MOTION.move(STATUS.topleft)
         if game.page == "Roster":
             if not state.escorts:
                 return
@@ -262,7 +268,7 @@ class SolView(CampaignFrame):
             self.text(count, strip.center, 36, GOLD if game.transferring else MINT)
             return
 
-        body = pygame.Rect(strip.x, STATUS.y + 80, strip.w, strip.y - STATUS.y - 88)
+        body = pygame.Rect(strip.x, STATUS.y + 80, strip.w, READOUT.y - 88)
         inset(self.canvas, body, BLUE)
         x, y = body.x, body.y
         self.text(game.page.upper(), (body.centerx, y + 20), 40, CYAN)
@@ -308,6 +314,7 @@ class SolView(CampaignFrame):
         ship = FIELD.x + round(sx), top + round(sy)
         frame = planet_frame(game.state)
         hits = []
+        course_end = None
         for name in f.destinations:
             x, y = f.project(*position(name, f.system))
             center = (round(FIELD.x + x), round(top + y))
@@ -325,7 +332,7 @@ class SolView(CampaignFrame):
                 direction = pygame.Vector2(center) - ship
                 if direction.length() > radius:
                     direction.scale_to_length(radius)
-                    pygame.draw.aaline(self.canvas, MINT, ship, center - direction)
+                    course_end = center - direction
             hit = pygame.Rect(0, 0, max(26, size + 8), max(26, size + 8))
             hit.center = center
             if not hit.colliderect(FIELD):
@@ -342,6 +349,8 @@ class SolView(CampaignFrame):
                 body = TYPES[kind] if foreign else name
                 globe = self.art.globe(body, size, frame)
                 self.canvas.blit(globe, globe.get_rect(center=center))
+        if course_end is not None:
+            pygame.draw.aaline(self.canvas, MINT, ship, course_end)
         highlight = None
         if navigating:
             hovered = button_at(self.buttons, self.mouse)
@@ -416,7 +425,8 @@ class SolView(CampaignFrame):
                 if contact(lander.ENERGY, point, 3, 17):
                     pygame.draw.aacircle(self.canvas, WHITE, map_point(point), 12, 2)
         if name == "Moon" and mask & lander.BIOLOGICAL:
-            for x, y, _ in (trip.tractors if trip else lander.tractors(name)):
+            vehicles = trip.tractors if trip else lander.tractors(name, state.destroyed_tractors)
+            for x, y, _ in vehicles.values():
                 contact(lander.BIOLOGICAL, (x, y), 7, 15)
         if game.choosing or trip:
             x, y = map_point(trip.point if trip else game.site)
@@ -458,19 +468,20 @@ class SolView(CampaignFrame):
             ("Tectonics", "None" if name in GIANTS else f"Class {w.tectonics + 1}"),
             ("Mass", f"{mass / 100:.2f} e.s."),
             ("Radius", f"{w.radius / 100:.2f} e.s."),
-            ("Gravity", f"{w.gravity / 100:.2f} g"),
+            ("Gravity", f"{max(1, w.gravity) / 100:.2f} g"),
             ("Day", f"{w.rotation * 10 // 24 / 100:.2f} days"),
             ("Tilt", f"{abs(w.tilt)}°"),
         ]
-        for i, (title, value) in enumerate(rows):
+        readings = [(font_for(title + ":", 38).render(title + ":", True, ICE),
+                     font_for(value, 38).render(value, True, LILAC)) for title, value in rows]
+        scale = min(1, 299 / max(title.width + value.width for title, value in readings))
+        for i, (title, value) in enumerate(readings):
             x = 43 if i < 5 else 713
             y = GLOBE[1] + (i % 5 - 2) * 47
-            title = font_for(title + ":", 38).render(title + ":", True, ICE)
+            if scale < 1:
+                title = pygame.transform.smoothscale_by(title, scale)
+                value = pygame.transform.smoothscale_by(value, scale)
             self.canvas.blit(title, title.get_rect(midleft=(x, y)))
-            value = font_for(value, 38).render(value, True, LILAC)
-            width = 299 - title.width
-            if value.width > width:
-                value = pygame.transform.smoothscale_by(value, width / value.width)
             self.canvas.blit(value, value.get_rect(midleft=(x + title.width + 10, y)))
 
     def survey(self, game):
@@ -491,8 +502,10 @@ class SolView(CampaignFrame):
                 x, y = PANEL.x + 29 + 124 * (i // 4), 903 + 25 * (i % 4)
                 self.stamp("graphics.miscdata", 11 + 5 * i, (x, y), 22)
                 self.text(f"x{worth}", (x + 57, y), 32, MINT)
-        for i, key in enumerate(game.actions()):
-            self.command_button(key, key, MENU_TOP + i * 38, game.focus == i, 38)
+        actions = game.actions()
+        size = menu_size(actions, maximum=38)
+        for i, key in enumerate(actions):
+            self.command_button(key, key, MENU_TOP + i * 38, game.focus == i, 38, size=size)
 
     def lander_panel(self, game, launch_frame=None, *, trip=None, moving=False):
         trip = trip or game.sortie
@@ -546,7 +559,7 @@ class SolView(CampaignFrame):
             self.stamp("graphics.moonbase", game.frame // 5 % 10, surface_point(trip.point, BASE), 171)
         if trip.name == "Pluto" and not game.state.pluto_found:
             self.stamp("graphics.fwiffo", game.frame // 5 % 4, surface_point(trip.point, lander.FWIFFO), 130)
-        for x, y, _ in trip.tractors:
+        for x, y, _ in trip.tractors.values():
             self.stamp("graphics.life.24", game.frame // 4 % 4, surface_point(trip.point, (x, y)), 70)
         for hazard in trip.hazards:
             frames = {"lavaspot": 24, "lightning": 10, "quake": 23}[hazard.kind]
@@ -582,12 +595,6 @@ class SolView(CampaignFrame):
 
     def report(self, report, orbit):
         self.menu_title("Report")
-        self.canvas.fill((7, 27, 33), FIELD.inflate(-32, -32))
-        lines = [row for line in report.splitlines() for row in (wrap(line.strip(), 74) or [""])]
-        spacing = min(42, 858 // len(lines))
-        for i, line in enumerate(lines):
-            if line:
-                y = FIELD.centery + (i - (len(lines) - 1) / 2) * spacing
-                self.text(line, (FIELD.centerx, y), min(35, spacing), MINT, 922)
+        report.draw(self)
         self.stamp("graphics.fwiffo" if orbit == "Pluto" else "graphics.moonbase", 0, (PANEL.centerx, 820), 210)
         self.command_button("continue", "Continue", MENU_TOP, True)

@@ -6,7 +6,7 @@ from src import const
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError, open_content
 from src.campaign.controls import CampaignExit, campaign_keys, request_exit
-from src.campaign.frame import BURGUNDY, label as campaign_label
+from src.campaign.frame import BACK, BACK_HOVER, BURGUNDY, label as campaign_label, menu_size
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
 from src.campaign.panel import LoadCampaign, browse_saves
@@ -36,24 +36,27 @@ class CampaignMenu:
             ui_button.Button(
                 margin, int(height * (0.34 + i * 0.078)),
                 width - 2 * margin, int(height * 0.061), "" if scroll else label, None,
-                BURGUNDY if label == "Delete" else ui.MAIN_BUTTON_COLOR,
-                (138, 35, 61) if label == "Delete" else ui.MAIN_BUTTON_COLOR_HI,
+                BACK if label == "Back" else BURGUNDY if label == "Delete" else ui.MAIN_BUTTON_COLOR,
+                BACK_HOVER if label == "Back" else (138, 35, 61) if label == "Delete" else ui.MAIN_BUTTON_COLOR_HI,
             )
             for i, label in enumerate(labels)
         ]
         focus = menu_keys.MenuFocus(
             {i: b.rect for i, b in enumerate(buttons)}, first, steppers=steppers, key_map=campaign_keys()
         )
+        if scroll:
+            rows = [label.replace("\n", "    ") for label in labels]
+            size = menu_size(rows, buttons[0].rect.w - 4, int(height * .042))
         while True:
             if self.background:
                 self.screen.blit(self.background, (0, 0))
             else:
                 self.screen.fill(ui.BG_COLOR)
             ui.draw_title(self.screen, title, y_pos=int(height * 0.18), font=self.title)
-            for button, text in zip(buttons, labels):
+            for i, button in enumerate(buttons):
                 button.draw(self.screen, self.label)
                 if scroll:
-                    campaign_label(self.screen, text.replace("\n", "    "), button.rect.center, int(height * .042),
+                    campaign_label(self.screen, rows[i], button.rect.center, size,
                                    ui.WHITE, button.rect.w - 20)
                 pygame.draw.rect(self.screen, (116, 182, 255), button.rect, 2, border_radius=5)
             focus.draw(self.screen)

@@ -271,6 +271,11 @@ travel speed and turning from the installed drives and jets. A local
 course uses the same steering, inertia and thrust limits as manual flight
 and must stay in the current system until contact or manual override.
 
+Include the nine planets and eight natural moons of MegaMod 0.8.2
+Extended Sol. Enter Pluto's local view before choosing Pluto or Charon.
+Use the Selenic artwork and Charon's survey data and mineral deposits.
+Keep Fwiffo's energy contact on Pluto alone.
+
 Keep discoveries in the save. Show the selected scan channel on the map,
 or all three for Auto scan. Use UQM's red mineral, white energy and green
 biological sweeps.
@@ -288,7 +293,8 @@ Review the relevant user-supplied screenshots in
 `C:\Users\Murtaza\Desktop\` before implementing the views. They show
 UQM 0.8.2 MegaMod. Use them for composition, proportions and style.
 Keep the [HD BETA installation](#local-hd-installation) as the asset
-source and the checkout's UQM code as the gameplay reference.
+source and the checkout's UQM code as the gameplay reference. For
+Charon use [MegaMod 0.8.2's Sol data](https://github.com/JHGuitarFreak/UQM-MegaMod/blob/0.8.2/src/uqm/planets/generate/gensol.c).
 Use `UQM Battle picker.png`, `UQM Cargo.png` and `UQM Roster.png`
 for deployment and inventory. `UQM Outfitting.png` and `UQM Shipyard.png`
 also show the shared ship grid and escort placement.
@@ -312,18 +318,27 @@ also show the shared ship grid and escort placement.
   numeric totals in Cargo and centre the visible date lettering in its
   frame. Keep the blue grid dark and sparse. Outline the ship silhouettes
   in black at 1.5 screen pixels.
-  Reserve a separate row under the date with fixed areas for RU and
-  Navigating. Show Navigating whenever flight time advances, including
-  at rest and while turning. In a system, show “Press [down] for autopilot”
-  at bottom right while navigating. Replace Navigating with Choose Target
-  during local destination selection and hide the hint.
+  Share one row between the green date and grey RU balance. Fit six
+  digits plus RU. Use the whole row below for flight status. Fade
+  Navigating or Autopilot at about two cycles per second while flight
+  time advances, including at rest and while turning. Use Autopilot
+  for an active local or interstellar course. Show a steady Choose Target
+  during destination selection. In a system, show “↓ for Autopilot”
+  at bottom right only while flight time advances.
   Give lower-right menus equal-sized, raised bevel titles at
   least as prominent as the options. Stack actions directly underneath,
   followed by readings and any unused space.
 - **Readability and interaction.** Retain UQM's palette and visual
   hierarchy. Brighten dark blue text and adjust any other hard-to-read
-  colours, including selected and unselected states. Give clickable text
-  a visible button border. Adjacent buttons can share edges to preserve
+  colours, including selected and unselected states. Keep font sizes
+  consistent within a menu or dialogue. Wrap first where practical. If
+  one entry needs to shrink, shrink the whole group together, including
+  every visible autopilot choice. Keep each speaker's caption scale
+  constant across lines and recordings. Separate titles from menu items.
+  Give Back a distinct colour throughout Campaign. On buttons with a
+  shortcut, left-align the action and right-align the key in a different
+  colour. Give buttons a visible border except for dialogue replies.
+  Adjacent buttons can share edges to preserve
   UQM's compact menus. Keep keyboard focus visible. Design changes are
   welcome when they serve a clear purpose and fit the other screens.
 - **Remove control hints throughout the campaign.** Repeated instructions
@@ -356,7 +371,8 @@ also show the shared ship grid and escort placement.
   Navigation for an active course, a selection preview or a hovered body.
   Manual flight and braking have no persistent target. Fit the ring
   around the full target, including the starbase, and
-  end the course line at its edge. When selection pauses a local or
+  end the course line at its edge. Draw course lines over planets,
+  moons and stars. When selection pauses a local or
   interstellar course, offer Resume autopilot in systems and HyperSpace.
   Preserve the current course and motion until a choice is made.
   For interstellar routes choose the fastest system exit by flight time,
@@ -369,7 +385,8 @@ also show the shared ship grid and escort placement.
   plots the pending course. Navigate still starts travel.
   Retain the development notices for unavailable surveys beyond Sol
   and missing fuel rescues. Remove each when its feature becomes available.
-  Tint Brake and Stop burgundy. Back pauses flight and opens Commands.
+  Give Brake the same colour as Leave. Keep Stop burgundy.
+  Back pauses flight and opens Commands.
   Commands contains Star Map, Devices, Cargo, Roster, Navigate and
   Game, with Scan first in orbit. Navigate resumes flight. Omit the
   redundant Back row at this level. Use one Cargo page, also available
@@ -392,7 +409,15 @@ also show the shared ship grid and escort placement.
   Leave the session intact if loading fails.
   Back restores the calling menu and selection. Exit Campaign uses the
   F10 confirmation.
-- **Earth Starbase.** Show the cost or refund on the action button.
+- **Earth Starbase.** Follow `UQM Starbase.png` and group Starbase
+  Commander, Outfit Starship, Shipyard, Depart Starbase and Game in
+  that order on the station view.
+  Follow `UQM Outfit.png` and `UQM Shipyard.png` for the two workshops.
+  Retain the shared ship panel, location bars and lower-right controls.
+  Use the two flagship views and live mount and performance readings
+  in Outfit. Show a crew blueprint above two rows of six bays in Shipyard.
+  Provide matching keyboard and mouse access to the diagrams and actions.
+  Show the cost or refund on the action button.
   Build a Cruiser, sell equipment or install a thruster, turning jet
   or lander in one action. Clicking a bay or slot selects it without
   spending or refunding RU. Keep the picker for empty module slots
@@ -400,8 +425,8 @@ also show the shared ship grid and escort placement.
   Open Shipyard directly on the fleet. Back leaves the crew editor or
   returns from the fleet to Starbase. Keep Game in flight and on the
   main Starbase screen. Omit it from both workshops. Remove redundant
-  RU, routine transaction messages, the extra Done button and the
-  outfitting summary.
+  RU, routine transaction messages, the extra Done button and any
+  separate outfitting summary.
   Preserve warnings, prices and the pilot fallback explanation in Settings.
   Opening Outfit must preserve every hundredth of fuel. Show both decimal
   places for balances, capacity and landing costs. Travel estimates use
@@ -428,6 +453,11 @@ also show the shared ship grid and escort placement.
   Omit site coordinates, duplicate pickup text, the surface cargo list,
   return narration and the routine cargo and crew return summary.
   Restore Dispatch on cancel and successful return.
+  One stun bolt removes a lunar construction vehicle or a mineral deposit
+  without adding cargo. Preserve the loss on scans, revisits and reloads.
+  Keep story contacts intact. Present the original crew reports across
+  the flight viewport with the lander font and a progressive scan.
+  The first advance during the scan reveals the rest of the text.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
   Cargo, A1 or a click jettisons the entire selected mineral category
@@ -437,6 +467,9 @@ also show the shared ship grid and escort placement.
   capacities and keep at least one crew member on the escort.
 - **`UQM Convo.png`.** Use the portrait and captions above the playback
   strip, the blue response area below and the lower-right speech display.
+  Keep replies borderless on a uniform blue background. Highlight only
+  the selected reply and its bullet in white. Increase Fwiffo's captions
+  to 1.25× their previous size and retain Hayes's size.
   Align bullets with each reply's first line and the playback buttons
   with the width of the speech display. Ignore the image corruption
   across the portrait in this capture.
@@ -474,7 +507,8 @@ also show the shared ship grid and escort placement.
   Label the buttons Previous ←, Next → and Skip [spc].
   At responses, open the transcript only by clicking History. Preserve
   reply selection and replay, including after skipping speech.
-  Seeking and replay must never select a reply or repeat quest effects.
+  Seeking and replay must never select a reply, reopen a committed
+  choice or repeat quest effects.
   Require a reply at every choice. Esc cannot abandon a conversation.
   Exiting the campaign or application during dialogue leaves manual
   saves untouched. Load a manual save and replay to the conversation
@@ -1694,3 +1728,45 @@ directly (see `planets/generate/genilw.c`, `gensly.c` and the corresponding
 scripts under `comm/`). UQM also goes straight to dialogue with Fwiffo
 on Pluto and the Ilwrath at Earth Starbase. The requested save opportunity
 extends UQM's rule to future scripted contacts that can lead to combat.
+
+### 2026-12-16. Campaign display, Sol and Starbase playtest
+
+The shared date and RU row leaves a full line for the flight state.
+Navigating and Autopilot fade twice per second while time passes.
+The navigation grid and actions share a font size. Course lines draw
+above the bodies they cross. Campaign shortcuts use a separate colour
+on the right, and Back has its own colour.
+
+Ilwrath punctuation had been changing the scale of entire captions.
+The speaker's font now sets the scale. Fwiffo's captions grew by 25%
+and Hayes kept his previous size. Replies use white selection on
+uninterrupted blue. Verified that Replay stays within the speech since
+the last committed reply.
+
+Compared Sol with the checkout's `gensol.c` and MegaMod 0.8.2 Extended.
+Charon was the only missing natural moon. Corrected the four giant
+world IDs used for orbit music. Pluto now has its own system view.
+The installed packs lack a dedicated Charon map, so the HD Selenic
+portrait supplies its terrain with the far hemisphere mirrored. The
+survey, lander and five Charon Dust deposits use the same map.
+
+Lunar vehicles and minerals disappear after one hit. Campaign save
+version 7 records destroyed vehicles and reads versions 1–6. Existing
+Pluto orbit and encounter saves resume inside the new system view.
+The lunar and Pluto reports use the HD lander font and a timed green
+readout across the viewport.
+
+Earth Starbase groups all five actions on the station scene. Outfit
+shows the two selectable hull views and live performance readings.
+Shipyard shows the crew blueprint and twelve bays. The workshops use
+the installed HD art with mouse and keyboard selection and priced
+actions in the right panel.
+
+**Verification.** 304 focused source tests passed with an isolated
+profile and dummy SDL drivers. Rendered all 17 Sol worlds, both crew
+reports, the station and both workshops at 800×500 and 1536×960.
+Checked the six-digit RU balance, caption widths, report playback and
+the centres of the equipment and bay targets with both HD packs.
+Checked the 2,344 generated planet destinations across the 501 other
+systems and rendered all 59 planet types in both packs. Systems beyond
+Sol still use default orbits without moon views or surveys.

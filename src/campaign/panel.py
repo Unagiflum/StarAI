@@ -6,14 +6,14 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE
+from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, menu_size
 from .naming import edit_name
 from .starmap import FIELD
 from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
                     save_date, save_game, save_summary, slot_path)
 
 
-def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None):
+def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None, plates=False):
     view = game.view
     screen = game.screen
     clock = pygame.time.Clock()
@@ -25,6 +25,7 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         top = 441 - step * len(labels) // 2
         rects = [pygame.Rect(662, top + i * step, 636, step - 5) for i in range(len(labels))]
         background = pygame.transform.smoothscale(view.sky, view.canvas.size)
+    size = menu_size(labels, min(rect.w for rect in rects), 49 if plates else 39)
     while True:
         view.canvas.fill(INK)
         if layout:
@@ -38,7 +39,10 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         for i, line in enumerate(details):
             view.text(line, (330, 550 + i * 42), 29, MINT if i == 0 else WHITE, 595)
         for i, (rect, label) in enumerate(zip(rects, labels)):
-            view.button(i, label, 0, i == focus, rect)
+            if plates:
+                view.plate_button(i, label, rect, i == focus, size)
+            else:
+                view.button(i, label, 0, i == focus, rect, size=size)
         view.present()
         draw_training_cue(screen)
         pygame.display.flip()

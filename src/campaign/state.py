@@ -9,7 +9,7 @@ from src.persistence import atomic_write_json, read_json
 from .equipment import Equipment
 from .hyperspace import DAY_TICKS, Travel
 from .navigation import Flight, position
-from .sol import CATEGORIES, WORLDS, deposits
+from .sol import CATEGORIES, LUNAR_TRACTORS, WORLDS, deposits
 
 
 OPTIONS = {
@@ -18,7 +18,7 @@ OPTIONS = {
     "Enemy pilot": ("Original", "Coded", "Default", "User-Trained"),
     "Ship selection": ("Manual", "Automatic"),
 }
-VERSION = 6
+VERSION = 7
 CAPTAIN = "Zelnick"
 FLAGSHIP = "Vindicator"
 NAME_LIMIT = 15  # SIS_NAME_SIZE includes the terminating byte.
@@ -55,6 +55,7 @@ class Campaign:
     visited: list[str] = field(default_factory=list)
     scans: dict[str, int] = field(default_factory=dict)
     retrieved: dict[str, int] = field(default_factory=dict)
+    destroyed_tractors: int = 0
     cargo: list[int] = field(default_factory=lambda: [0] * len(CATEGORIES))
     sorties: int = 0
     radioactives_provided: bool = False
@@ -193,7 +194,7 @@ def delete_game(path: Path):
 def load_game(path: Path) -> Campaign:
     try:
         record = read_json(path)
-        if type(record["version"]) is not int or record["version"] not in (1, 2, 3, 4, 5, VERSION):
+        if type(record["version"]) is not int or record["version"] not in range(1, VERSION + 1):
             raise SaveError("This campaign save version is unsupported.")
         data = record["campaign"]
         if not isinstance(data, dict):
@@ -205,6 +206,8 @@ def load_game(path: Path) -> Campaign:
                                "crew", "fuel", "landers", "resource_units", "escorts", "starbase_visited"}:
                 raise ValueError
             data = {**asdict(new_game({})), **data}
+        if record["version"] < 7:
+            data["destroyed_tractors"] = 0
         if record["version"] < 6:
             data.update(captain_name=CAPTAIN, flagship_name=FLAGSHIP)
         for name in (data["captain_name"], data["flagship_name"]):
@@ -238,6 +241,12 @@ def load_game(path: Path) -> Campaign:
             if flight.orbit or flight.departed:
                 flight.x, flight.y = position(flight.orbit or flight.departed, flight.system)
             flight.update_zoom()
+        if record["version"] < 7 and flight.system == "Sol" and flight.orbit == "Pluto":
+            # Older orbit and Fwiffo checkpoints predate Pluto's moon view.
+            flight.system = "Pluto"
+            flight.selected = flight.departed = "Pluto"
+            flight.x, flight.y = position("Pluto", "Pluto")
+            flight.zoom = 1
         if not isinstance(data["equipment"], dict) or data["equipment"].keys() != {f.name for f in fields(Equipment)}:
             raise ValueError
         data["equipment"] = Equipment(**data["equipment"])
@@ -259,6 +268,8 @@ def load_game(path: Path) -> Campaign:
         if not isinstance(state.visited, list) or any(n not in WORLDS for n in state.visited):
             raise ValueError
         if not isinstance(state.scans, dict) or not isinstance(state.retrieved, dict):
+            raise ValueError
+        if type(state.destroyed_tractors) is not int or not 0 <= state.destroyed_tractors < 1 << LUNAR_TRACTORS:
             raise ValueError
         for name, mask in state.scans.items():
             if name not in WORLDS or type(mask) is not int or not 0 <= mask <= 7:

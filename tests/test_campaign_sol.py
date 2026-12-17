@@ -15,8 +15,10 @@ from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.controls import CampaignExit
 from src.campaign.planet_art import Art, rotation_index
+from src.campaign.report import SurfaceReport
 from src.campaign.sol_view import MAP, SCAN_TICKS, SURFACE, SolView, map_point, planet_frame
 from src.campaign.stars import STARS
+from src.campaign.systems import TYPES
 from src.persistence import atomic_write_json, read_json
 
 
@@ -291,6 +293,15 @@ class FlightTests(Isolated):
         self.assertEqual(self.game.fuel, 1000)
 
     def test_all_sol_orbits_can_be_reached_and_left(self):
+        self.assertEqual(sol.PLANETS, ("Mercury", "Venus", "Earth", "Mars", "Jupiter",
+                                       "Saturn", "Uranus", "Neptune", "Pluto"))
+        self.assertEqual(sol.MOONS, {"Earth": ("Starbase", "Moon"),
+                                    "Jupiter": ("Io", "Europa", "Ganymede", "Callisto"),
+                                    "Saturn": ("Titan",), "Neptune": ("Triton",), "Pluto": ("Charon",)})
+        self.assertEqual(set(sol.WORLDS), set(sol.ANGLES) - {"Starbase"})
+        self.assertEqual(set(sol.WORLDS), set(sol.WORLD_TYPES))
+        self.assertEqual([TYPES[sol.WORLD_TYPES[name]] for name in sol.GIANTS],
+                         ["redgas", "orangegas", "greengas", "bluegas"])
         for name in sol.PLANETS:
             f = navigation.Flight(target=name)
             for _ in range(600):
@@ -324,6 +335,21 @@ class FlightTests(Isolated):
 
 
 class FrameTests(Isolated):
+    def test_six_digit_balance_and_date_are_on_adjacent_panels(self):
+        self.game.resource_units = 987654
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        view.formation = Mock(return_value=pygame.Surface(frame.FORMATION.size))
+        view.fit_stamp = Mock()
+        with patch.object(frame, "label") as label:
+            status = view.build_status(self.game)
+        rows = {c.args[1]: c.args for c in label.call_args_list}
+        self.assertEqual(rows["987654 RU"][2], frame.FUNDS.center)
+        self.assertEqual(rows["FEB 17 2155"][2], frame.DATE.center)
+        self.assertEqual(rows["987654 RU"][3], rows["FEB 17 2155"][3])
+        green, grey = (status.get_at(rect.center) for rect in (frame.DATE, frame.FUNDS))
+        self.assertGreater(green.g, green.r)
+        self.assertLess(max(grey[:3]) - min(grey[:3]), 10)
+
     def test_storage_bays_show_installed_capacity_and_partial_load(self):
         panel = pygame.Surface(frame.STATUS.size)
         frame.storage_bays(panel, 1500, 501)
@@ -363,6 +389,9 @@ class FrameTests(Isolated):
             self.assertTrue(any(c.args[1] == "0 RU" and c.args[2] == frame.FUNDS.center
                                 for c in label.call_args_list))
             self.assertGreater(frame.MOTION.top, frame.DATE.bottom)
+            self.assertEqual(frame.DATE.y, frame.FUNDS.y)
+            self.assertEqual(frame.DATE.right, frame.FUNDS.x)
+            self.assertEqual(frame.MOTION.width, frame.SHIP_GRID.width)
             self.assertFalse(frame.MOTION.colliderect(frame.FUNDS))
             for x in (0, 2, frame.STATUS.width - 2):
                 border = view.status.get_at((x, frame.DATE.centery))
@@ -462,6 +491,8 @@ class FlightMenuTests(Isolated):
         self.assertEqual((g.page, g.item, s.cargo[:3]), ("Cargo", 2, [24, 0, 0]))
         self.assertEqual([c.args[0] for c in g.sounds.play_sound.call_args_list], ["success", "success"])
         self.assertTrue(all(frame.STATUS.contains(g.view.buttons[i]) for i in range(8)))
+        self.assertTrue(any(c.args[1] == frame.MOTION.move(frame.STATUS.topleft).center
+                            for c in g.view.text.call_args_list))
         g.view.draw_system.assert_called_once()
         self.assertEqual(g.view.canvas.get_at(frame.FIELD.center), pygame.Color("black"))
         self.assertEqual(self.reload().cargo[:3], [24, 0, 0])
@@ -514,7 +545,7 @@ class FlightMenuTests(Isolated):
             labels = [c.args[0] for c in g.view.text.call_args_list]
             self.assertNotIn("Paused", labels)
             self.assertIn("Navigation", labels)
-            return ("Navigating" in labels, "Choose Target" in labels, "Press [down] for autopilot" in labels)
+            return ("Navigating" in labels, "Choose Target" in labels, "↓ for Autopilot" in labels)
         for location, ship in (("Sol", self.game.flight), (hyperspace.SPACE, self.game.travel)):
             self.game.location = location
             local = location == "Sol"
@@ -522,9 +553,44 @@ class FlightMenuTests(Isolated):
             ship.vx = 1
             self.assertEqual(status(), (True, False, local))
             self.press(pygame.K_DOWN)
-            self.assertEqual(status(), (False, local, False))
+            self.assertEqual(status(), (False, True, False))
             self.press(pygame.K_ESCAPE)
             self.assertEqual(status(), (True, False, local))
+
+    def test_active_course_fades_twice_a_second_and_selection_stays_steady(self):
+        g = self.session
+        def indicator(tick):
+            g.view.text.reset_mock()
+            g.frame = tick
+            g.view.draw(g)
+            return next((c.args[0], c.args[3]) for c in g.view.text.call_args_list
+                        if c.args[1] == frame.MOTION.move(frame.STATUS.topleft).center)
+        for location, rate in (("Sol", navigation.FPS), (hyperspace.SPACE, hyperspace.FPS)):
+            self.game.location = location
+            g.flight_focus = None
+            self.game.flight.target = "Earth" if location == "Sol" else None
+            self.game.travel.course = None if location == "Sol" else [1806, 1507]
+            self.assertEqual(indicator(0), ("Autopilot", frame.MINT))
+            self.assertEqual(indicator(rate // 2), indicator(0))
+            self.assertLess(sum(indicator(rate // 4)[1]), sum(frame.MINT))
+            self.assertNotEqual(indicator(1), indicator(0))
+            g.focus_navigation()
+            self.assertEqual(indicator(rate // 4), ("Choose Target", frame.MINT))
+
+    def test_autopilot_uses_one_size_for_destinations_and_actions(self):
+        g, f = self.session, self.game.flight
+        f.arrive("Jupiter")
+        f.target = "Io"
+        g.focus_navigation()
+        frame.font_for.return_value.size.side_effect = lambda text: (175 if text == "Ganymede" else 60, 24)
+        g.view.draw(g)
+        labels = set(f.destinations) | {"Brake", "Leave", "Back", "Resume autopilot"}
+        sizes = {c.args[0]: c.args[2] for c in g.view.text.call_args_list if c.args[0] in labels}
+        self.assertEqual(set(sizes), labels)
+        self.assertEqual(len(set(sizes.values())), 1)
+        self.assertLess(sizes["Ganymede"], 39)
+        self.assertEqual(g.view.canvas.get_at(g.view.buttons["brake"].center),
+                         g.view.canvas.get_at(g.view.buttons["leave"].center))
 
     def test_destination_grid_and_keyboard_order_in_every_system(self):
         g = self.session
@@ -585,6 +651,24 @@ class FlightMenuTests(Isolated):
             ring.assert_not_called()
             self.assertEqual(f.target, "Starbase")
 
+    def test_course_remains_visible_across_an_intervening_planet(self):
+        g, f = self.session, self.game.flight
+        f.arrive("Earth")
+        f.target = "Starbase"
+        # Put the flagship directly opposite Starbase, across Earth's centre.
+        x, y = navigation.position(f.target, f.system)
+        f.x, f.y = 1000 - round(x), 700 - round(y)
+        view = g.view
+        del view.draw_system
+        view.orbit_paths = Mock()
+        view.art.globe = Mock(return_value=pygame.Surface((50, 50)))
+        view.ship = [pygame.Surface((1, 1))]
+        view.draw(g)
+        # The antialiased line can blend a little with the black globe.
+        pixel = view.canvas.get_at(frame.FIELD.center)
+        for actual, expected in zip(pixel, frame.MINT):
+            self.assertAlmostEqual(actual, expected, delta=2)
+
     def test_cancel_and_manual_flight_have_no_persistent_ring_or_action_one_course(self):
         g, f = self.session, self.game.flight
         view = g.view
@@ -625,7 +709,7 @@ class FlightMenuTests(Isolated):
                     self.assertTrue(frame.PANEL.collidepoint(readings[label]))
                     self.assertGreater(readings[label][1], view.buttons["menu"].bottom)
                 if focus is None:
-                    self.assertGreater(readings["Press [down] for autopilot"][1],
+                    self.assertGreater(readings["↓ for Autopilot"][1],
                                        readings["Fuel required   0.8"][1] + 20)
 
     def test_larger_numbered_grids_leave_room_for_the_heading_and_controls(self):
@@ -700,7 +784,8 @@ class FlightMenuTests(Isolated):
         view = g.view
         view.draw(g)
         self.assertEqual(view.buttons["Mercury"].top, frame.MENU_TOP)
-        self.assertEqual(view.canvas.get_at(view.buttons["brake"].center)[:3], frame.BURGUNDY)
+        self.assertEqual(view.canvas.get_at(view.buttons["brake"].center)[:3], frame.BLUE)
+        self.assertEqual(view.canvas.get_at(view.buttons["menu"].center)[:3], frame.BACK)
         self.assertEqual(view.buttons["menu"].top, view.buttons["brake"].bottom)
         self.assertIn("Back", [c.args[0] for c in view.text.call_args_list])
         self.click("menu")
@@ -1071,6 +1156,38 @@ class SurveyTests(Isolated):
 
 
 class LanderTests(Isolated):
+    def test_report_reveals_by_letter_with_punctuation_delays_and_skip(self):
+        report = SurfaceReport("AB, C.\n\nD")
+        self.assertTrue(report.update(500))
+        self.assertEqual(report.visible, 1)
+        self.assertFalse(report.update(549))
+        self.assertTrue(report.update(600))
+        self.assertEqual(report.visible, 3)
+        self.assertFalse(report.update(800))
+        self.assertTrue(report.update(1000))
+        self.assertFalse(report.complete)
+        report.reveal()
+        self.assertTrue(report.complete)
+        self.assertFalse(report.update(1001))
+        self.assertEqual(report.letters[-1], (0, 2, "D"))
+
+    def test_destroyed_deposit_stays_off_map_and_out_of_hold(self):
+        s = self.game
+        s.flight.arrive("Mercury")
+        target = sol.deposits("Mercury")[0]
+        trip = lander.Sortie(s, target.point)
+        trip.point = target.point[0] - 6, target.point[1]
+        trip.heading = 4
+        for _ in range(4):
+            trip.update_shots(True, False)
+        self.assertFalse(trip.shots)
+        self.assertTrue(trip.impact)
+        trip.point = target.point
+        trip.collect()
+        trip.takeoff()
+        self.assertEqual(sum(s.cargo), 0)
+        self.assertNotIn(0, dict(lander.remaining(self.reload(), "Mercury")))
+
     def test_fuel_site_and_landing_guards(self):
         s = self.game
         for name in (*sol.GIANTS, "Earth"):
@@ -1279,12 +1396,17 @@ class OpeningTests(Isolated):
         trip = lander.Sortie(self.game, (100, 35))
         trip.point = (100, 35)
         trip.heading = 4
-        trip.tractors = [(106, 35, 4)]
+        trip.tractors = {4: (106, 35, 4)}
         for _ in range(6):
             trip.tick(fire=True)
         self.assertFalse(trip.shots)
         self.assertEqual(trip.sounds, [5, 6])
         self.assertEqual(sum(trip.cargo), 0)
+        self.assertFalse(trip.tractors)
+        trip.takeoff()
+        revisit = lander.Sortie(self.reload(), (100, 35))
+        self.assertEqual(len(revisit.tractors), 9)
+        self.assertNotIn(4, revisit.tractors)
 
     def test_lander_launch_shots_and_return(self):
         self.game.flight.arrive("Earth")
@@ -1295,7 +1417,7 @@ class OpeningTests(Isolated):
         trip = game.sortie
         trip.heading = 4
         trip.point = (sol.WIDTH - 1, 35)
-        trip.tractors = []
+        trip.tractors.clear()
         sounds = []
         def effects(sortie):
             if 10 in sortie.sounds or 11 in sortie.sounds:
@@ -1398,7 +1520,9 @@ class OpeningTests(Isolated):
         talk(s, "we_will_transfer_now", *commander.IDENTITY, "we_will_take_care_of_base")
         fly("Moon")
         land(sol.BASE)
-        self.assertEqual(game.report, "Surface report")
+        self.assertEqual(game.report.text, "Surface report")
+        key(pygame.K_RETURN)
+        self.assertTrue(game.report.complete)
         key(pygame.K_RETURN)
         key(pygame.K_BACKSPACE)
         fly("Starbase")

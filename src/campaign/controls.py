@@ -38,7 +38,7 @@ class CampaignControls:
 
     def __init__(self, screen, *, cinematic=False):
         self.screen = screen
-        self.buttons = None if cinematic else BattleButtons(screen.get_width())
+        self.buttons = None if cinematic else BattleButtons(screen.get_width(), split_shortcuts=True)
         self.paused_ms = 0
 
     def ticks(self):

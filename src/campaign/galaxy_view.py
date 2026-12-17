@@ -9,7 +9,7 @@ from src.resources import directional_sprite
 from .hyperspace import coordinates, distance, estimate, label, logical
 from .planet_art import rotation_index
 from .starmap import CHART, FIELD, SHORTCUTS
-from .frame import BLUE, GOLD, ICE, MENU_TOP, MINT, PANEL, font_for
+from .frame import BLUE, GOLD, ICE, MENU_TOP, MINT, PANEL, font_for, menu_size
 from .stars import BY_POINT, COLORS, STARS
 
 
@@ -137,15 +137,17 @@ class GalaxyView:
         if chart.search is not None:
             v.command_button("search", "Done", MENU_TOP, True, 40)
             return
-        for i, (action, text) in enumerate((("zoom out", "Zoom -"), ("zoom in", "Zoom +"))):
-            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, MENU_TOP, 126, 39))
+        zoom = (("zoom out", "Zoom", "-"), ("zoom in", "Zoom", "+"))
+        size = menu_size(("Zoom +", "Zoom -"), PANEL.w // 2 - 4)
+        for i, (action, text, shortcut) in enumerate(zoom):
+            v.button(action, text, 0, chart.action == action, pygame.Rect(PANEL.x + i * 126, MENU_TOP, 126, 39),
+                     size=size, shortcut=shortcut)
         names = {"search": "Find star", "clear": "Clear", "fly": "Navigate", "back": "Back"}
         for i, action in enumerate(chart.actions[3:]):
             key, shortcut = SHORTCUTS[action]
-            text = names[action]
-            if key not in game.keys or key == pygame.K_ESCAPE:
-                text += f"  [{shortcut}]"
-            v.command_button(action, text, MENU_TOP + (i + 1) * 39, chart.action == action, 39)
+            hint = f"[{shortcut}]" if key not in game.keys or key == pygame.K_ESCAPE else None
+            v.command_button(action, names[action], MENU_TOP + (i + 1) * 39, chart.action == action, 39,
+                             size=size, shortcut=hint)
 
     def prepare_space(self):
         art = self.view.art
@@ -180,10 +182,6 @@ class GalaxyView:
             else:
                 pygame.draw.circle(canvas, (72 + 38*z, 14*z, 13*z), pos, 1 + (z == 4))
 
-        if travel.course:
-            tx, ty = logical(travel.course)
-            pygame.draw.aaline(canvas, (252, 153, 79), FIELD.center,
-                               (FIELD.centerx + tx - travel.x, FIELD.centery + ty - travel.y))
         nearby = []
         ux, uy = travel.point
         for star in STARS:
@@ -202,6 +200,10 @@ class GalaxyView:
                 hit = pygame.Rect(0, 0, 140, 140)
                 hit.center = pos
                 v.buttons["star " + star.name] = hit.clip(FIELD)
+        if travel.course:
+            tx, ty = logical(travel.course)
+            pygame.draw.aaline(canvas, (252, 153, 79), FIELD.center,
+                               (FIELD.centerx + tx - travel.x, FIELD.centery + ty - travel.y))
         hull = self.hulls[travel.heading]
         canvas.blit(hull, hull.get_rect(center=FIELD.center))
         canvas.set_clip(None)

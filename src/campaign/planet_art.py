@@ -52,7 +52,7 @@ def sphere(name, size, width, height):
 
 
 def planet_texture(image, width, height):
-    """Recover a longitude map from a single HD planet portrait outside Sol.
+    """Recover a longitude map from a single HD planet portrait.
 
     Sample the lit interior of the disc, avoiding its baked-in limb. The
     unseen hemisphere continues the same terrain in reverse at the seam.
@@ -102,6 +102,12 @@ class Art:
         return self.images[path]
 
     def texture(self, name):
+        if name == "Charon":
+            # HD BETA has a Selenic world portrait but no separate Charon
+            # map. Use one longitude map for flight, scans and the lander.
+            if name not in self.images:
+                self.images[name] = planet_texture(self.image("planet.selenic.large"), 968, 300)
+            return self.images[name]
         key = "luna" if name == "Moon" else name.lower()
         return self.image(f"graphics.{key}mask")
 

@@ -47,6 +47,63 @@ class Isolated(unittest.TestCase):
 
 
 class SolEncounterTests(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("src.campaign.frame.font_for")).return_value.size.return_value = (112, 24)
+
+    def test_starbase_actions_are_grouped_and_game_returns_to_the_station(self):
+        game = Mock()
+        game.view.controls.ticks.return_value = 0
+        game.content.text.return_value = "starbase.png 0 0 0 0"
+        with (patch.object(starbase, "choose", side_effect=[4, 3]) as choose,
+              patch.object(starbase, "game_menu") as game_menu):
+            self.assertEqual(starbase.base_menu(game, pygame.Surface((100, 100))), 3)
+        game_menu.assert_called_once_with(game)
+        self.assertEqual(choose.call_args.args[2],
+                         ("Starbase Commander", "Outfit Starship", "Shipyard", "Depart Starbase", "Game"))
+        self.assertEqual(choose.call_args.kwargs["first"], 4)
+        rects, _ = choose.call_args.kwargs["layout"]
+        self.assertEqual(len(rects), 5)
+        for a, b in zip(rects, rects[1:]):
+            self.assertEqual((a.left, a.width), (b.left, b.width))
+            self.assertLessEqual(a.bottom, b.top)
+
+    def test_pluto_moon_survey_and_dust_do_not_trigger_fwiffo(self):
+        s = self.state
+        s.flight.arrive("Pluto")
+        self.assertIsNone(s.flight.orbit)
+        self.assertEqual(s.flight.destinations, ("Charon", "Pluto"))
+        s.flight.arrive("Charon")
+        deposit = [(i, d) for i, d in lander.remaining(s, "Charon") if d.element == "Charon Dust"]
+        self.assertEqual(len(deposit), 5)
+        index, node = deposit[0]
+        trip = lander.Sortie(s, node.point)
+        trip.point = node.point
+        trip.collect()
+        trip.point = lander.FWIFFO
+        trip.collect()
+        trip.takeoff()
+        s = self.reload()
+        self.assertEqual(s.cargo[7], node.amount)
+        self.assertNotIn(index, dict(lander.remaining(s, "Charon")))
+        self.assertFalse(s.pluto_found or s.stage or trip.report)
+        s.flight.orbit = None
+        self.assertTrue(self.contact_pluto().report)
+
+    def test_legacy_pluto_orbit_resumes_in_pluto_system(self):
+        path = state.save_game(self.state)
+        record = read_json(path)
+        record["version"] = 6
+        old = record["campaign"]
+        del old["destroyed_tractors"]
+        old["flight"].update(orbit="Pluto", selected="Pluto", departed="Pluto")
+        old.update(scans={"Pluto": 7}, stage="fwiffo", pluto_found=True)
+        atomic_write_json(path, record)
+        s = self.state = state.load_game(path)
+        self.assertEqual((s.flight.system, s.flight.orbit, s.flight.selected), ("Pluto", "Pluto", "Pluto"))
+        self.assertEqual((s.stage, s.scans, s.destroyed_tractors), ("fwiffo", {"Pluto": 7}, 0))
+        self.reload()
+
     def test_resume_version_two_at_warning_and_cancel(self):
         path = state.save_game(self.state)
         data = read_json(path)["campaign"]
@@ -66,6 +123,8 @@ class SolEncounterTests(Isolated):
             say.assert_called_with(reply)
 
     def contact_pluto(self):
+        if self.state.flight.system == "Sol":
+            self.state.flight.arrive("Pluto")
         self.state.flight.arrive("Pluto")
         trip = lander.Sortie(self.state, lander.FWIFFO)
         trip.point = lander.FWIFFO
@@ -83,6 +142,7 @@ class SolEncounterTests(Isolated):
     def test_pluto_report_and_transmission(self):
         s = self.state
         s.flight.arrive("Pluto")
+        s.flight.arrive("Pluto")
         content = Mock()
         content.text.return_value = "#(SPAPLUTO 1)\nMayday"
         with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
@@ -93,11 +153,13 @@ class SolEncounterTests(Isolated):
         game.orbit_action("Launch")
         game.sortie.point = lander.FWIFFO
         game.tick()
-        self.assertEqual(game.report, "Mayday")
+        self.assertEqual(game.report.text, "Mayday")
         content.lookup.assert_called_with("text.fwiffo", "STRTAB")
         enter = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
         game.handle(enter)
-        self.assertEqual(game.report, "")
+        self.assertTrue(game.report.complete)
+        game.handle(enter)
+        self.assertIsNone(game.report)
         self.assertEqual(game.handle(enter), "continue")
         self.assertEqual(game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)), "game")
         game.tick()
@@ -284,6 +346,18 @@ class SolEncounterTests(Isolated):
         yard.handle("back")
         self.assertEqual(yard.handle("back"), "exit")
         self.assertNotIn("Game", Outfit.menu)
+
+    def test_lander_trades_follow_the_bay_that_changed(self):
+        s = self.state
+        s.resource_units = 500
+        outfit = Outfit(s)
+        outfit.handle(None, (3, 9))
+        self.assertEqual((s.resource_units, s.landers), (500, 1))
+        outfit.handle(None, "Lander")
+        self.assertEqual((outfit.slot, outfit.installed(), s.landers), ((3, 1), "Lander", 2))
+        outfit.handle(None, (3, 0))
+        outfit.handle(None, "Sell")
+        self.assertEqual((outfit.slot, outfit.installed(), s.landers), ((3, 1), "", 1))
 
     def test_outfit_keeps_hundredths_through_entry_and_trades(self):
         s = self.state

@@ -28,10 +28,13 @@ STATUS = pygame.Rect(1082, 8, 252, 592)
 PANEL = pygame.Rect(1082, 610, 252, 382)
 MENU_TOP = PANEL.top + 48
 BURGUNDY = (99, 21, 49)
+BACK = (82, 31, 111)
+BACK_HOVER = (115, 49, 148)
 SHIP_GRID = pygame.Rect(4, 4, STATUS.w - 8, 508)
-DATE = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 32)
-FUNDS = pygame.Rect(SHIP_GRID.x, DATE.bottom + 8, 105, 28)
-MOTION = pygame.Rect(FUNDS.right, FUNDS.y, SHIP_GRID.right - FUNDS.right, FUNDS.h)
+READOUT = pygame.Rect(SHIP_GRID.x, SHIP_GRID.bottom + 8, SHIP_GRID.w, 32)
+DATE = pygame.Rect(READOUT.x, READOUT.y, 134, READOUT.h)
+FUNDS = pygame.Rect(DATE.right, DATE.y, READOUT.right - DATE.right, DATE.h)
+MOTION = pygame.Rect(READOUT.x, READOUT.bottom + 8, READOUT.w, 28)
 MODULES = {"Crew pod": 6, "Storage bay": 7, "Fuel tank": 8, "Dynamo": 10, "Ion bolt gun": 12}
 
 
@@ -70,8 +73,22 @@ def inset(surface, rect, color):
 
 
 def font_for(text, size):
+    if text in ("←", "→", "↓"):
+        return ui.monospace_font(size, bold=True)
     font = ui.uqm_font(size, TINY_FONT)
     return font if all(ch in font.font.glyphs for ch in text) else ui.key_name_font(size)
+
+
+def menu_size(labels, width=PANEL.w, maximum=39):
+    """Use the largest common size that fits every action in this group."""
+    rows = [label.splitlines() for label in labels]
+    if any(len(row) > 1 for row in rows):
+        maximum = min(maximum, 32)
+    available = width - 16
+    widest = max((font_for(line, maximum).size(line)[0] for row in rows for line in row), default=0)
+    if widest <= available:
+        return maximum
+    return max(1, maximum * available // widest)
 
 
 def outlined(image, radius):
@@ -81,30 +98,34 @@ def outlined(image, radius):
     return border
 
 
-def label(surface, text, center, size, color, limit, *, center_ink=False):
+def label(surface, text, center, size, color, limit, *, center_ink=False, align="center"):
     if not text:
         return
-    # Keep the bitmap lettering on playback buttons. Only the arrow
-    # needs the fallback font.
-    if text.endswith((" ←", " →")):
-        caption = font_for(text[:-1], size).render(text[:-1], True, color)
-        arrow = ui.monospace_font(size, bold=True).render(text[-1], True, color)
-        image = pygame.Surface((caption.width + arrow.width, caption.height), pygame.SRCALPHA)
-        image.blit(caption, (0, 0))
-        image.blit(arrow, (caption.width, image.height // 2 - arrow.get_bounding_rect().centery))
+    if text.startswith("↓ "):
+        caption = font_for(text[1:], size).render(text[1:], True, color)
+        arrow = font_for("↓", size).render("↓", True, color)
+        image = pygame.Surface((caption.width + arrow.width, arrow.height), pygame.SRCALPHA)
+        image.blit(arrow, (0, image.height // 2 - arrow.get_bounding_rect().centery))
+        image.blit(caption, (arrow.width, image.height // 2 - caption.get_bounding_rect().centery))
     else:
         image = font_for(text, size).render(text, True, color)
     if image.width > limit:
         image = pygame.transform.smoothscale_by(image, limit / image.width)
     rect = image.get_rect(center=center)
+    if align == "left":
+        rect.left = center[0]
+    elif align == "right":
+        rect.right = center[0]
     if center_ink:
         rect.y = center[1] - image.get_bounding_rect().centery
     surface.blit(image, rect)
 
 
-def button_face(surface, rect, selected, hover, *, destination=False, warning=False):
+def button_face(surface, rect, selected, hover, *, destination=False, warning=False, back=False):
     fill = (65, 76, 220) if selected else (25, 55, 185) if hover else BLUE
-    if destination:
+    if back:
+        fill = (144, 68, 176) if selected else BACK_HOVER if hover else BACK
+    elif destination:
         fill = (13, 112, 108) if selected else (9, 89, 96) if hover else (3, 57, 69)
     elif warning:
         fill = (169, 49, 76) if selected else (138, 35, 61) if hover else BURGUNDY
@@ -134,8 +155,8 @@ class CampaignFrame:
         self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
         self.controls.buttons.draw(self.screen, False)
 
-    def text(self, text, center, size=34, color=WHITE, limit=980):
-        label(self.canvas, text, center, size, color, limit)
+    def text(self, text, center, size=34, color=WHITE, limit=980, *, align="center"):
+        label(self.canvas, text, center, size, color, limit, align=align)
 
     def edit_text(self, text, center, size, limit, cursor, blink_start, color=WHITE):
         """A selected value keeps its caret at the end until the first edit."""
@@ -157,30 +178,44 @@ class CampaignFrame:
     def stamp(self, key, i, center, size, *, outline=0):
         self.fit_stamp(self.canvas, key, i, center, size, outline=outline)
 
-    def button(self, key, text, y, selected=False, rect=None, *, destination=False):
+    def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39, shortcut=None):
         if rect is None:
-            rect = pygame.Rect(1046, y, 268, 43)
+            rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
-        warning = key == "brake" or text == "Delete"
+        warning = text in ("Stop", "Delete")
         button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse),
-                    destination=destination, warning=warning)
+                    destination=destination, warning=warning, back=text == "Back")
         color = WHITE if selected or warning else CYAN
-        if "\n" in text:
+        size = min(size, rect.h)
+        if shortcut:
+            key_width = font_for(shortcut, size).size(shortcut)[0]
+            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - key_width - 24, align="left")
+            self.text(shortcut, (rect.right - 9, rect.centery), size, GOLD, key_width, align="right")
+        elif "\n" in text:
             name, detail = text.split("\n", 1)
-            self.text(name, (rect.centerx, rect.centery - 12), 32, color, rect.w - 14)
-            self.text(detail, (rect.centerx, rect.centery + 12), 28, MINT, rect.w - 14)
+            self.text(name, (rect.centerx, rect.centery - 12), size, color, rect.w - 14)
+            self.text(detail, (rect.centerx, rect.centery + 12), size, MINT, rect.w - 14)
         else:
-            self.text(text, rect.center, min(39, rect.h), color, rect.w - 14)
+            self.text(text, rect.center, size, color, rect.w - 14)
 
     def menu_title(self, text):
         plate = pygame.Rect(PANEL.x, PANEL.top, PANEL.w, MENU_TOP - PANEL.top)
         ui.draw_embossed(self.canvas, plate, (24, 38, 75), 5)
         self.text(text, plate.center, 44, GOLD, plate.w - 16)
 
-    def command_button(self, key, text, y, selected=False, height=44):
-        self.button(key, text, y, selected, pygame.Rect(PANEL.x, y, PANEL.w, height))
+    def plate_button(self, key, text, rect, selected, size):
+        self.buttons[key] = rect
+        hover = rect.collidepoint(self.mouse)
+        ui.draw_embossed(self.canvas, rect, (132, 133, 137) if selected else (163, 164, 168), 9)
+        if hover:
+            pygame.draw.rect(self.canvas, WHITE, rect, 3)
+        self.text(text, rect.center, size, (255, 255, 119) if selected else (9, 10, 16), rect.w - 24)
 
-    def begin(self, state):
+    def command_button(self, key, text, y, selected=False, height=44, *, size=39, shortcut=None):
+        self.button(key, text, y, selected, pygame.Rect(PANEL.x, y, PANEL.w, height),
+                    size=size, shortcut=shortcut)
+
+    def begin(self, state, *, title=None, place=None):
         self.mouse = self.local(pygame.mouse.get_pos())
         self.buttons.clear()
         self.canvas.fill(GREY)
@@ -189,10 +224,11 @@ class CampaignFrame:
         pygame.draw.line(self.canvas, (157, 157, 160), (1064, 0), (1064, 1007), 4)
         pygame.draw.line(self.canvas, (36, 36, 39), (1066, 605), (1343, 605), 4)
         flight = state.flight
-        place = flight.system if flight.system not in BY_NAME else flight.orbit or ""
-        if state.location == SPACE:
-            place = coordinates(state.travel.point)
-        for rect, title in ((pygame.Rect(FIELD.x, 2, 716, 34), state.location),
+        if place is None:
+            place = flight.system if flight.system not in BY_NAME else flight.orbit or ""
+            if state.location == SPACE:
+                place = coordinates(state.travel.point)
+        for rect, title in ((pygame.Rect(FIELD.x, 2, 716, 34), title or state.location),
                             (pygame.Rect(FIELD.right - 240, 2, 240, 34), place)):
             inset(self.canvas, rect, BLUE)
             self.text(title, rect.center, 41, LILAC, rect.w - 8)
@@ -268,10 +304,10 @@ class CampaignFrame:
         # black behind the lights inside the grid's vertical borders.
         panel = pygame.Surface(STATUS.size)
         inset(panel, SHIP_GRID, "black")
-        inset(panel, DATE, (0, 51, 13))
-        inset(panel, FUNDS.union(MOTION), INK)
-        panel.fill((36, 32, 70), FUNDS)
-        label(panel, f"{state.resource_units} RU", FUNDS.center, 30, GOLD, FUNDS.w - 8)
+        inset(panel, READOUT, (0, 51, 13))
+        inset(panel, MOTION, INK)
+        panel.fill((61, 63, 67), FUNDS)
+        label(panel, f"{state.resource_units} RU", FUNDS.center, 28, GOLD, FUNDS.w - 8, center_ink=True)
         grid = self.formation(state.equipment, [e["ship"] for e in state.escorts], self.frame.h / self.canvas.height)
         panel.blit(grid, FORMATION)
         panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))
@@ -286,7 +322,7 @@ class CampaignFrame:
                 (f"FUEL  {state.fuel / 100:.2f}", 146, (255, 97, 80), 38),
                 ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35)):
             label(panel, text, (126, y), size, color, 232)
-        label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 36, (113, 255, 126), 232, center_ink=True)
+        label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 28, (113, 255, 126), DATE.w - 6, center_ink=True)
         return panel
 
     def fit_stamp(self, surface, key, index, center, size, *, outline=0):

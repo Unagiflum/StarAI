@@ -11,7 +11,7 @@ from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
 from .controls import campaign_keys
-from .frame import BLUE, CYAN, GOLD, MENU_TOP, PANEL, WHITE, CampaignFrame, button_face, inset
+from .frame import BLUE, CYAN, GOLD, MENU_TOP, PANEL, WHITE, CampaignFrame, inset
 from .media import campaign_music, load_png, outline_mask, text_mask, tinted
 from .speech import Recording
 from .starmap import FIELD
@@ -222,8 +222,12 @@ class Transmission:
         self.keys = campaign_keys()
 
     def label(self, text, font, width, height, *, left=False):
-        # Wrap long replies instead of shrinking them onto a single line.
-        # Custom names can contain characters outside the supplied font.
+        # HD glyphs are bottom aligned. Some Ilwrath punctuation has 16
+        # extra rows above the letters. Measure against the same capital
+        # for every caption so a comma cannot resize a whole line.
+        reference = text_mask(self.dialogue.content, font, "H", self.glyphs).height
+        scale = height / reference
+
         def mask(line):
             try:
                 # Some HD descenders use the very last source pixel. Split
@@ -233,31 +237,38 @@ class Transmission:
                 # BETA's 4x player font also omits the vertical bar.
                 if line.isascii() and "|" not in line:
                     raise
-                return ui.monospace_font(height).render(line, True, WHITE)
+                return ui.monospace_font(round(reference * .8)).render(line, True, WHITE)
 
         rows = []
         current = ""
         for word in text.split():
-            trial = (current + " " + word).strip()
-            image = mask(trial)
-            if current and image.width * height > width * image.height:
+            if current:
+                trial = current + " " + word
+                if mask(trial).width * scale <= width:
+                    current = trial
+                    continue
                 rows.append(mask(current))
-                current = word
-            else:
-                current = trial
+            current = word
+            # A single unbroken name can still exceed the available width.
+            while len(current) > 1 and mask(current).width * scale > width:
+                end = len(current) - 1
+                while end > 1 and mask(current[:end]).width * scale > width:
+                    end -= 1
+                rows.append(mask(current[:end]))
+                current = current[end:]
         rows.append(mask(current))
         leading = height + 4
-        rendered = [pygame.transform.smoothscale_by(row, min(height / row.height, width / row.width))
-                    for row in rows]
+        rendered = [pygame.transform.smoothscale_by(row, scale) for row in rows]
         block = pygame.Surface((max(row.width for row in rendered), len(rows) * leading), pygame.SRCALPHA)
         for i, row in enumerate(rendered):
             x = 0 if left else (block.width - row.width) // 2
-            block.blit(row, (x, i * leading))
+            block.blit(row, (x, i * leading + height - row.height))
         return block
 
     def subtitle(self, line):
         hayes = self.portrait.speaker == "commander"
-        caption = self.label(line, self.font, 600 if hayes else 940, 35)
+        height = round(35 * 1.25) if self.portrait.speaker == "spathi" else 35
+        caption = self.label(line, self.font, 600 if hayes else 940, height)
         rect = caption.get_rect(centerx=708 if hayes else FIELD.centerx, top=PORTRAIT.y + 39)
         if self.portrait.speaker == "ilwrath":
             rect.bottom = PORTRAIT.bottom - 20
@@ -295,19 +306,18 @@ class Transmission:
         v.canvas.blit(*subtitle)
         v.canvas.fill(BLUE, RESPONSES)
         if playing:
-            controls = (("prev", "Previous ←"), ("next", "Next →"), ("skip", "Skip [spc]"))
+            controls = (("prev", "Previous", "←"), ("next", "Next", "→"), ("skip", "Skip", "[spc]"))
         else:
-            controls = (("replay", "Replay"), ("history", "History"))
+            controls = (("replay", "Replay", None), ("history", "History", None))
             for i, (key, rect, answer, first_line_y) in enumerate(answers):
                 active = i == self.selection
                 v.buttons[key] = rect
-                button_face(v.canvas, rect, active, rect.collidepoint(v.mouse))
                 color = WHITE if active else CYAN
                 pygame.draw.circle(v.canvas, color, (rect.x + 22, first_line_y), 5)
                 v.canvas.blit(tinted(answer, color), answer.get_rect(midleft=(rect.x + 43, rect.centery)))
         v.menu_title("Playback")
-        for i, (key, text) in enumerate(controls):
-            v.command_button(key, text, MENU_TOP + 39 * i, height=39)
+        for i, (key, text, shortcut) in enumerate(controls):
+            v.command_button(key, text, MENU_TOP + 39 * i, height=39, shortcut=shortcut)
         self.present()
 
     def hit(self, event):
@@ -317,9 +327,10 @@ class Transmission:
     def summary(self):
         pages = [[]]
         y = FIELD.top + 20
+        height = round(29 * 1.25) if self.portrait.speaker == "spathi" else 29
         for key in self.group:
             for line in self.dialogue.speech(key)[0]:
-                row = self.label(line, self.font, FIELD.w - 48, 29, left=True)
+                row = self.label(line, self.font, FIELD.w - 48, height, left=True)
                 if y + row.height >= FIELD.bottom:
                     pages.append([])
                     y = FIELD.top + 20
