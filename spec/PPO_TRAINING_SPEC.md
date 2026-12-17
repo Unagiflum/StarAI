@@ -1645,6 +1645,71 @@ was available until the next update or the cutoff. Average within each
 deployment start before computing paired 95% intervals across starts.
 This keeps repeated evaluations of a start together.
 
+#### Yehat clock results
+
+Ran `.venv\Scripts\python.exe -B -u -m work.ppo.reflection_clock --workers 22`
+using the previous RTX 3090 setup. The runner and the analysis in
+`work.ppo.reflection_clock_report` are in `47e9457f`. The latter takes
+the run directory as its argument. Local data, including both final
+learner states, are in
+`work/measurements/ppo/reflection/clock/fd6116bcf8564293/Yehat`.
+Both arms reproduced the original weights and training statistics
+through iteration 10. Both final states reloaded with weights matching
+the iteration 40 exports. All 163 targeted source tests passed.
+
+| Training measure | Ordinary PPO | Enforced symmetry |
+|---|---:|---:|
+| Fights | 4,000 | 4,000 |
+| Decisions recorded | 1,831,319 | 1,834,646 |
+| Collection | 150.47 s | 212.60 s |
+| Learner updates | 22.08 s | 35.58 s |
+| Elapsed through iteration 10 | 43.44 s | 61.35 s |
+| Elapsed through iteration 20 | 86.82 s | 124.40 s |
+| Elapsed through iteration 30 | 129.91 s | 186.54 s |
+| Elapsed through iteration 40 | 172.82 s | 248.44 s |
+
+Enforcement took 75.62 s longer (+43.8%). Collection accounted for
+62.13 s of the difference. At 172.82 s the enforced arm had completed
+27 iterations. Iteration 28 finished at 174.02 s.
+
+Scoring 38 distinct policies per arm produced 15,200 deployment
+results. Training and scoring together took about 22 min 25 s. Each
+score below is mean harm dealt per deployment. Differences subtract
+ordinary PPO from enforced symmetry before rounding.
+
+| Seconds | Ordinary iteration | Ordinary harm | Enforced iteration | Enforced harm | Difference and paired 95% interval |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 0.659 | 0 | 0.702 | +0.043 [−0.059, +0.145] |
+| 30 | 6 | 0.727 | 4 | 0.769 | +0.042 [−0.076, +0.160] |
+| 60 | 13 | 0.991 | 9 | 0.926 | −0.065 [−0.186, +0.056] |
+| 90 | 20 | 1.000 | 14 | 1.046 | +0.046 [−0.073, +0.165] |
+| 120 | 27 | 1.096 | 19 | 1.115 | +0.018 [−0.096, +0.133] |
+| 150 | 34 | 1.276 | 24 | 1.297 | +0.021 [−0.119, +0.162] |
+| 172.82 | 40 | 1.394 | 27 | 1.192 | −0.202 [−0.348, −0.056] |
+
+Over the entire shared budget, time-weighted mean harm was 0.989
+for ordinary PPO and 0.999 with enforcement. The difference was
++0.010 [−0.029, +0.049]. Ordinary PPO pulled ahead late. During the
+last 30 s of that budget the means were 1.317 and 1.230, respectively.
+The gain per minute from each arm's starting score to the common
+cutoff was 0.255 and 0.170, a difference of −0.085 [−0.153, −0.018].
+The enforced pilot started 0.043 ahead on these fresh deployments.
+On the original screen starts it began 0.058 behind.
+
+At equal iteration counts, enforced symmetry led at 10 (0.946 vs
+0.741), 20 (1.162 vs 1.000) and 30 (1.256 vs 1.181). At 40 it
+scored 1.283 against 1.394, a difference of −0.111 [−0.270, +0.048].
+Scores fluctuated between updates, including a drop from 1.473 to
+1.283 on the final enforced update. The enforced arm had zero steering
+disagreement at every check. Ordinary PPO ended at 8.00% disagreement
+and a 0.83 percentage point rightward bias on the paired probe.
+
+These intervals describe the same 200 starts for one ship and training
+stream. They do not account for other training runs or simultaneous
+comparisons across checkpoints. Retain ordinary PPO for now. Local
+`comparison.html` toggles between equal time and equal iteration.
+`matched.csv` and `iterations.csv` contain the corresponding scores.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
