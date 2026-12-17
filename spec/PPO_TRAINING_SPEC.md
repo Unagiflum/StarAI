@@ -669,10 +669,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the same Pace Limit, Off and Quiet Cost controls, and OK and Cancel.
   With the box unchecked the controls show the current defaults and are
   disabled. OK saves the ship's rule or removes it when unchecked. Cancel
-  and Escape discard edits. Outline overridden names in green. Hovering
+  and Escape discard edits. Outline overridden names in green and mark the
+  top right corner with a solid green triangle so overrides are easy to
+  spot, including Off and overrides equal to the fleet defaults. Hovering
   shows the effective rule even while a running or paused schedule locks
   edits. Keep overrides by ship name across sorting, unchecking and Clear
   Schedule. Existing schedules inherit their saved defaults.
+- **Quiet Cost precision (implemented 2026-12-17).** On both sliders,
+  advance one displayed hundredth of damage per wheel notch and snap
+  dragging to the same 68 positions, from 0.00 through 0.67. The previous
+  0.05 harm step skipped displayed values. Keep the exact training costs
+  for the default, maximum and existing saved settings (D11).
 - The training log is a file, `pilot_training.log` beside the schedule. The
   screen shows its latest line above the controls; clicking that line opens
   the file. (The log box showed only the last few lines, so it went.)

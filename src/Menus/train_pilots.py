@@ -562,6 +562,8 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
+        # Keep the pacing override triangle clear of the longest ship name.
+        chars["ship"] += 1
         # Leave room for the clear-history X beside the heading and counts.
         chars["iterations"] += 2
         # Leave a triangle on either side of the paired heading, keeping
@@ -1807,6 +1809,9 @@ class TrainingScreen:
                 self.screen.blit(layer, button)
             if ship in plan.pace_overrides:
                 pygame.draw.rect(self.screen, ui.BRIGHT_GREEN, button, 1, border_radius=5)
+                x, y = button.right - 3, button.top + 2
+                side = _advance(self.table_font, "0")
+                pygame.draw.polygon(self.screen, ui.BRIGHT_GREEN, [(x - side, y), (x, y), (x, y + side)])
             if hovered:
                 tooltip = (plan.pace_for(ship).describe(), button, 420)
             name_color = color

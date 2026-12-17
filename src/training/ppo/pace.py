@@ -26,11 +26,10 @@ from src.training.ppo.display import damage
 # limit as long as the fight never costs anything: the screen warns of it.
 LIMIT_SECONDS_RANGE = (5, 30)
 DEFAULT_LIMIT_SECONDS = 15
-# The quiet cost in harm per 10 s past the limit, and its steps. The default
+# The quiet cost in harm per 10 s past the limit. The default
 # was sized so the baselines would pay little (``work/ppo/quiet_cost.py``,
 # 2026-12-05): over 15 s in 18% of training fights, 0.046 a fight on average.
 COST_RANGE = (0.0, 1.0)
-COST_STEP = 0.05
 DEFAULT_COST_PER_10_SECONDS = 0.25
 
 

@@ -2,8 +2,8 @@
 
 import pygame
 
-from src.training.ppo.display import damage
-from src.training.ppo.pace import COST_RANGE, COST_STEP, LIMIT_SECONDS_RANGE, PaceRule
+from src.training.ppo.display import HARM_PER_DAMAGE, damage
+from src.training.ppo.pace import COST_RANGE, DEFAULT_COST_PER_10_SECONDS, LIMIT_SECONDS_RANGE, PaceRule
 from src.UI import ui, ui_button, ui_slider
 from src.UI.confirm_dialog import PANEL_BORDER_COLOR, PANEL_COLOR, SCRIM_ALPHA
 
@@ -13,6 +13,19 @@ OVERRIDE_LABEL = "Override Default Pacing Settings"
 PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 
 
+def _cost_values(current):
+    """One stop per displayed hundredth, with values in training harm."""
+
+    maximum = COST_RANGE[1]
+    values = [round(i * HARM_PER_DAMAGE / 100, 4) for i in range(round(damage(maximum) * 100) + 1)]
+    # Keep the exact default (0.25), ceiling (1.0) and saved cost even
+    # when their two-decimal labels round to a different amount of harm.
+    for cost in (DEFAULT_COST_PER_10_SECONDS, maximum, current):
+        displayed = round(damage(cost), 2)
+        values[round(displayed * 100)] = cost
+    return tuple(values)
+
+
 def slider_specs(pace):
     """Attribute, slider arguments, formatting and widest value."""
 
@@ -20,12 +33,13 @@ def slider_specs(pace):
         ("pace_slider", (*LIMIT_SECONDS_RANGE, pace.limit_seconds, "Pace Limit"),
          dict(is_int=True, value_suffix=" s"), LIMIT_SECONDS_RANGE[1]),
         ("cost_slider", (*COST_RANGE, pace.cost_per_10_seconds, "Quiet Cost"),
-         dict(step=COST_STEP, decimal_places=2, value_suffix=" / 10 s", display_value=damage), COST_RANGE[1]),
+         dict(values=_cost_values(pace.cost_per_10_seconds), decimal_places=2,
+              value_suffix=" / 10 s", display_value=damage), COST_RANGE[1]),
     )
 
 
 def slider_rule(limit, cost, off):
-    return PaceRule(limit_seconds=int(limit.value), on=not off, cost_per_10_seconds=round(float(cost.value), 2))
+    return PaceRule(limit_seconds=int(limit.value), on=not off, cost_per_10_seconds=round(float(cost.value), 4))
 
 
 def off_rects(slider, font):
@@ -103,6 +117,7 @@ class PaceDialog:
     def _show(self, rule):
         self.pace_off = not rule.on
         self.pace_slider.value = rule.limit_seconds
+        self.cost_slider.values = _cost_values(rule.cost_per_10_seconds)
         self.cost_slider.value = rule.cost_per_10_seconds
         for slider in (self.pace_slider, self.cost_slider):
             slider.handle_x = slider.value_to_position(slider.value)

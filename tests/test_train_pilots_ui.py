@@ -757,6 +757,49 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, screen.pace_off_rect.center)
         self.assertEqual(screen._plan().pace, PaceRule(limit_seconds=12, cost_per_10_seconds=0.3))
 
+    def test_quiet_cost_wheel_and_drag_reach_every_hundredth_on_both_sliders(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        ship = screen.order[0]
+        for per_ship in (False, True):
+            if per_ship:
+                self.click(screen, screen._ship_button_rect(0).center)
+                self.click(screen, screen.dialog.override_rect.center)
+            slider = (screen.dialog if per_ship else screen).cost_slider
+            line = slider.line_rect
+            for i in range(68):
+                x = line.left + round(i * (line.width - 1) / 67)
+                self.drag(screen, slider.get_handle_rect().center, (x, line.centery))
+                self.assertEqual(slider.format_value(), f"{i / 100:.2f} / 10 s")
+            self.assertEqual(slider.value, 1.0)
+            for button, stops in ((5, range(66, -1, -1)), (4, range(1, 18))):
+                for i in stops:
+                    screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=button, pos=line.center))
+                    self.assertEqual(slider.format_value(), f"{i / 100:.2f} / 10 s")
+            self.assertEqual(slider.value, 0.25)
+            self.drag(screen, slider.get_handle_rect().center, (line.left + round((line.width - 1) / 67), line.centery))
+            if per_ship:
+                self.click(screen, screen.dialog.confirm_button.rect.center)
+        plan = load_schedule()
+        self.assertEqual(plan.pace.cost_per_10_seconds, 0.015)
+        self.assertEqual(plan.pace_overrides[ship].cost_per_10_seconds, 0.015)
+
+    def test_saved_quiet_costs_keep_their_exact_harm_when_switching_override(self):
+        from src.training.ppo.pace import PaceRule
+
+        default = PaceRule(cost_per_10_seconds=0.05)
+        override = PaceRule(cost_per_10_seconds=0.0467)
+        save_schedule(Schedule(pace=default, pace_overrides={"Vux": override}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.click(screen, screen._ship_button_rect(screen.order.index("Vux")).center)
+        dialog = screen.dialog
+        self.click(screen, dialog.override_rect.center)
+        self.assertEqual(dialog._rule(), default)
+        self.click(screen, dialog.override_rect.center)
+        self.click(screen, dialog.confirm_button.rect.center)
+        plan = load_schedule()
+        self.assertEqual(plan.pace, default)
+        self.assertEqual(plan.pace_for("Vux"), override)
+
     def test_the_fight_length_is_set_on_the_screen_and_fixed_by_a_run(self):
         save_schedule(Schedule(ships=("Vux",)))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -828,6 +871,30 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, screen.dialog.confirm_button.rect.center)
         self.assertEqual(load_schedule().pace_overrides, {})
         self.assertEqual(screen._plan().pace_for(ship), screen._pace_rule())
+
+    def test_override_triangle_marks_unchecked_and_locked_ships_and_clears_on_revert(self):
+        from src.training.ppo.pace import PaceRule
+
+        ship = "Androsynth"
+        save_schedule(Schedule(pace_overrides={ship: PaceRule()}))
+        screen = train_pilots.TrainingScreen(self.surface)
+
+        def marked():
+            screen.draw()
+            button = screen._ship_button_rect(screen.order.index(ship))
+            # Inside the triangle, clear of the one-pixel outline.
+            return self.surface.get_at((button.right - 5, button.top + 4))[:3] == train_pilots.ui.BRIGHT_GREEN
+
+        self.assertFalse(screen.included[ship])
+        self.assertTrue(marked())
+        self.click(screen, screen._ship_button_rect(screen.order.index(ship)).center)
+        self.click(screen, screen.dialog.override_rect.center)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertFalse(marked())
+        save_schedule(Schedule(ships=(ship,), pace_overrides={ship: PaceRule(on=False)}).start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.assertTrue(screen.locked)
+        self.assertTrue(marked())
 
     def test_ship_pacing_off_cancel_and_locked_schedule(self):
         screen = train_pilots.TrainingScreen(self.surface)
