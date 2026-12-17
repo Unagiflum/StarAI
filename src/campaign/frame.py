@@ -178,7 +178,8 @@ class CampaignFrame:
     def stamp(self, key, i, center, size, *, outline=0):
         self.fit_stamp(self.canvas, key, i, center, size, outline=outline)
 
-    def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39, shortcut=None):
+    def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39,
+               shortcut=None, price=None):
         if rect is None:
             rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
@@ -187,10 +188,11 @@ class CampaignFrame:
                     destination=destination, warning=warning, back=text == "Back")
         color = WHITE if selected or warning else CYAN
         size = min(size, rect.h)
-        if shortcut:
-            key_width = font_for(shortcut, size).size(shortcut)[0]
-            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - key_width - 24, align="left")
-            self.text(shortcut, (rect.right - 9, rect.centery), size, GOLD, key_width, align="right")
+        detail = price or shortcut
+        if detail:
+            width = font_for(detail, size).size(detail)[0]
+            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24, align="left")
+            self.text(detail, (rect.right - 9, rect.centery), size, MINT if price else GOLD, width, align="right")
         elif "\n" in text:
             name, detail = text.split("\n", 1)
             self.text(name, (rect.centerx, rect.centery - 12), size, color, rect.w - 14)

@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 
 STORAGE_BAY_CAPACITY = 500
+FUEL_RESERVE = 1000
+FUEL_TANK_CAPACITY = 5000
 PRICES = {"Crew pod": 2000, "Storage bay": 750, "Fuel tank": 500, "Dynamo": 2000, "Ion bolt gun": 2000}
 # Relative headings in StarAI's 64 directions. Each occupied mount costs
 # two energy in addition to the one unit charged for the entire volley.
@@ -41,7 +43,7 @@ class Equipment:
 
     @property
     def fuel_capacity(self):
-        return 1000 + 5000 * self.modules.count("Fuel tank")
+        return FUEL_RESERVE + FUEL_TANK_CAPACITY * self.modules.count("Fuel tank")
 
     @property
     def arcs(self):

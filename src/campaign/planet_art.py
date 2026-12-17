@@ -126,16 +126,19 @@ class Art:
         self.geometry = {}
         self.globes = {}
 
-    def image(self, key, index=0):
+    def frame_info(self, key, index):
         if key not in self.frames:
             path = self.content.lookup(key, "GFXRES")
             parent = PurePosixPath(path).parent
             self.frames[key] = [(str(parent / fields[0]), fields[3:5])
                                 for row in self.content.text(path).splitlines() if (fields := row.split())]
         try:
-            path, _ = self.frames[key][index]
+            return self.frames[key][index]
         except IndexError as exc:
             raise ContentError(f"Missing frame {index} in {key}") from exc
+
+    def image(self, key, index=0):
+        path, _ = self.frame_info(key, index)
         if path not in self.images:
             self.images[path] = load_png(self.content, path).convert_alpha()
         return self.images[path]

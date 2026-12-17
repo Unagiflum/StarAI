@@ -421,14 +421,34 @@ also show the shared ship grid and escort placement.
   Use the two flagship views and live mount and performance readings
   in Outfit. Show a crew blueprint above two rows of six bays in Shipyard.
   Provide matching keyboard and mouse access to the diagrams and actions.
-  Show the cost or refund on the action button.
-  Build a Cruiser, sell equipment or install a thruster, turning jet
-  or lander in one action. Clicking a bay or slot selects it without
-  spending or refunding RU. Keep the picker for empty module slots
-  and require explicit confirmation to scrap an escort.
+  Use UQM's two presses for purchases so the player can inspect the
+  picture and price before spending RU, even with only one choice.
+  On an empty lander, thruster, turning jet, module or escort slot,
+  A1 opens a large lower-right preview. A second A1 installs the
+  displayed item or builds the escort. A2 cancels to the same slot.
+  Keep the preview open if the player cannot afford the purchase.
+  On occupied equipment, show the refund and sell with one A1,
+  subject to capacity checks. Require explicit confirmation to scrap
+  an escort. Show the cost or refund on the action at the bottom of
+  the picture. Clicking the diagram can open a preview or crew editor
+  without spending or refunding RU. Click the priced action to trade.
+  In Outfit, start with Fuel, Modules and Exit. In Modules, highlight
+  the selected location in both views where applicable. Up and Down
+  switch groups. Left and Right wrap across slots. During a preview
+  use the arrows or wheel to cycle through compatible choices. Offer
+  a temporary priced list for multiple choices, five entries per page.
+  Choosing a row returns to the picture without buying. Back closes
+  one level at a time.
+  Selecting Fuel or clicking its reading highlights the fuel gauge.
+  Show the fuel level in the installed tanks. Up and Down change one
+  unit. Right and Page Up buy up to ten units. Left and Page Down
+  sell up to ten. A2 returns to Outfit.
   Open Shipyard directly on the fleet. Back leaves the crew editor or
-  returns from the fleet to Starbase. Keep Game in flight and on the
-  main Starbase screen. Omit it from both workshops. Remove redundant
+  returns from the fleet to Starbase. Highlight the active crew count
+  while editing. Building a ship opens its crew editor. Animate the
+  hangar power lines and slide the bay doors on building or scrapping
+  a ship without delaying input. Keep Game in flight and on the main
+  Starbase screen. Omit it from both workshops. Remove redundant
   RU, routine transaction messages, the extra Done button and any
   separate outfitting summary.
   Preserve warnings, prices and the pilot fallback explanation in Settings.
@@ -1828,3 +1848,24 @@ in source. Rendered Saturn in navigation and survey, compared Gamma
 Piscium VIII at three longitudes, and checked the automatic transition,
 lunar explosion, transparent quakes, Venus landing and lander loss.
 Verified both priority sounds on a saturated dummy SDL mixer.
+
+### 2026-12-17. Outfit and Shipyard purchase previews
+
+Replaced immediate single-item purchases with UQM's preview and
+confirmation sequence at the player's request. The first A1 on an
+empty slot shows the HD artwork and price. The second commits. A2
+returns to the same slot. Diagram clicks open the same previews.
+Equipment sales still take one A1 and scrapping still needs confirmation.
+
+Outfit now has a temporary five-row price list, larger equipment
+pictures, separate click targets for adjacent slots and fuel bars
+that fill from the bow after the reserve. Fuel and crew editing
+highlight the active readings. Shipyard uses the HD door sprites
+and the eight-colour power-line cycle from `hangar.ct`.
+
+**Verification.** 379 campaign, menu, fleet and UI source tests passed.
+Scripted key, wheel and mouse events at 800×500 and 1536×960 covered
+repeat suppression, preview cancellation, installation, sale, fuel,
+construction, crew changes and scrapping. Inspected both HD packs,
+checked the slot and button hit areas and compared frames during
+door opening and closing. Used dummy SDL and temporary profiles.
