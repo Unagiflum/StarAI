@@ -20,6 +20,12 @@ Checked the layout at 1536×960 and 800×500. The match UI tests cover
 hour rollover, alignment, ship selection and pausing. All 2,377 source
 tests passed.
 
+Both timers now use the training indicator's 2 px black text outline
+for contrast. Render both rows at 4× resolution and downsample them
+together. Cache the result with premultiplied alpha so updating the
+clocks skips the per-pixel conversion. Verified the outline, scaling,
+alignment and cache reuse at 1536×960 and 800×500.
+
 ## Ship spawns at the gravity boundary, 2026-12-14
 
 With two Chmmr and seed `533074`, player 2 started at (4432, 3076),

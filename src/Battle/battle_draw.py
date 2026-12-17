@@ -9,7 +9,7 @@ from functools import lru_cache
 from src.UI import ui
 from src.UI.player_type import CONTROLLER_LETTERS, draw_controller_icon
 from src.UI.battle_buttons import BattleButtons
-from src.UI.training_cue import draw_training_cue
+from src.UI.training_cue import OUTLINE_WIDTH, SUPERSAMPLE, draw_training_cue, outlined_overlay
 from src.Battle.status_bar import (
     draw_player_status,
     draw_boarded_marine_icons,
@@ -1052,26 +1052,30 @@ def _battle_timers(fight_seconds, match_seconds, available_width):
     """Keep the label edges and digit columns fixed between clock updates."""
     match = _timer_text(match_seconds)
     fight = _timer_text(fight_seconds).rjust(len(match))
-    # At small sizes a final 4 extends a pixel beyond its monospaced cell.
+    # Measure at render resolution so font hinting can't clip the outline.
     fit_text = "Match: " + "4" * len(match)
-    size = 15
-    font = ui.monospace_font(size, bold=True)
-    while size > 1 and font.size(fit_text)[0] > available_width:
-        size -= 1
-        font = ui.monospace_font(size, bold=True)
+    scale = SUPERSAMPLE
+    pad = OUTLINE_WIDTH * scale
+    for size in range(15, 0, -1):
+        font = ui.monospace_font(size * scale, bold=True)
+        width = math.ceil(font.size(fit_text)[0] / scale) + 2 * OUTLINE_WIDTH
+        if width <= available_width:
+            break
 
-    width, height = font.size(fit_text)
-    digits_x = font.size("Match: ")[0]
-    block = pygame.Surface((width, 2 * height), pygame.SRCALPHA)
+    # Leave one extra pixel above each row for the rounded outline.
+    height = math.ceil(font.get_height() / scale) + 1
+    digits_x = pad + font.size("Match: ")[0]
+    block = pygame.Surface((width * scale, 2 * height * scale), pygame.SRCALPHA)
     for y, label, value, color in (
-        (0, "Fight:", fight, (100, 225, 255)),
-        (height, "Match:", match, (255, 208, 100)),
+        (scale, "Fight:", fight, (100, 225, 255)),
+        ((height + 1) * scale, "Match:", match, (255, 208, 100)),
     ):
-        title = font.render(label, True, color)
-        digits = font.render(value, True, color)
-        block.blit(title, (-title.get_bounding_rect().left, y))
-        block.blit(digits, (digits_x, y))
-    return block
+        title = font.render(label, True, color).premul_alpha()
+        digits = font.render(value, True, color).premul_alpha()
+        label_x = pad - title.get_bounding_rect().left
+        block.blit(title, (label_x, y), special_flags=pygame.BLEND_PREMULTIPLIED)
+        block.blit(digits, (digits_x, y), special_flags=pygame.BLEND_PREMULTIPLIED)
+    return outlined_overlay(block, (width, 2 * height))
 
 
 def _draw_pause_overlay(screen):
@@ -1234,7 +1238,10 @@ class BattleDrawController:
                 frame_id // const.FPS,
                 right - pause.right - 2,
             )
-            screen.blit(timers, timers.get_rect(midright=(right, pause.centery)))
+            screen.blit(
+                timers, timers.get_rect(midright=(right, pause.centery)),
+                special_flags=pygame.BLEND_PREMULTIPLIED,
+            )
             draw_training_cue(screen)
 
         if options.is_paused:

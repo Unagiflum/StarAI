@@ -61,14 +61,19 @@ def _outline(silhouette, width, color):
     return outline.to_surface(setcolor=color, unsetcolor=(0, 0, 0, 0))
 
 
-def _outlined_cue(layer, size, sprite_mask):
+def outlined_overlay(layer, size, sprite_mask=None):
+    """Outline a supersampled corner overlay and keep premultiplied alpha."""
     outlined = _outline(pygame.mask.from_surface(layer), OUTLINE_WIDTH, "black")
     if sprite_mask is not None:
         # Keep a black rim against the hull and a pale edge against dark scenes.
         outlined.blit(_outline(sprite_mask, OUTLINE_WIDTH, SPRITE_OUTER_COLOR), (0, 0))
         outlined.blit(_outline(sprite_mask, 1, "black"), (0, 0))
     outlined.blit(layer, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
-    image = pygame.transform.smoothscale(outlined, size)
+    return pygame.transform.smoothscale(outlined, size)
+
+
+def _outlined_cue(layer, size, sprite_mask):
+    image = outlined_overlay(layer, size, sprite_mask)
     # Filter premultiplied colors to avoid dark fringes. Restore straight
     # alpha once per cached image for normal screen blits.
     for y in range(image.height):

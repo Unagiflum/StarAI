@@ -109,13 +109,31 @@ class BattleTimerTests(unittest.TestCase):
             height = block.height // 2
             rows = [block.subsurface(0, y, block.width, height) for y in (0, height)]
             self.assertEqual([row.get_bounding_rect().left for row in rows], [0, 0])
-            # The final eight characters are identical except for their colors.
-            x = block.width // 2
+            # Skip the black outline extending from the hundreds digit.
+            x = block.width // 2 + 2
             digits = [row.subsurface(x, 0, block.width - x, height) for row in rows]
             alpha = [pygame.image.tobytes(d, "RGBA")[3::4] for d in digits]
             self.assertTrue(any(alpha[0]))
             self.assertEqual(*alpha)
             self.assertNotEqual(*(pygame.image.tobytes(d, "RGB") for d in digits))
+
+    def test_timers_downsample_outlined_text_once_per_clock_update(self):
+        for room in (158, 81):
+            _battle_timers.cache_clear()
+            with mock.patch.object(
+                pygame.transform, "smoothscale", wraps=pygame.transform.smoothscale
+            ) as scale:
+                block = _battle_timers(12, 34, room)
+                self.assertIs(_battle_timers(12, 34, room), block)
+            scale.assert_called_once()
+            source, size = scale.call_args.args
+            self.assertEqual(size, block.size)
+            self.assertEqual(source.size, (4 * block.width, 4 * block.height))
+            for top in (0, block.height // 2):
+                row = block.subsurface(0, top, block.width, block.height // 2)
+                pixels = [row.get_at((x, y)) for y in range(row.height) for x in range(row.width)]
+                self.assertIn(pygame.Color("black"), pixels)
+                self.assertTrue(any(0 < pixel.a < 255 for pixel in pixels))
 
     def test_only_fight_resets_at_ship_selection_and_both_freeze_on_pause(self):
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
