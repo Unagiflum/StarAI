@@ -9,6 +9,11 @@ from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, LUNAR_TRACTORS, SEEDS, SHIELD
 
 
 FPS = 35
+ZOOM = 16  # four logical surface pixels per map unit, drawn on the 4x canvas
+FLASH = ((255, 230, 0), (255, 173, 0), (255, 115, 0), (255, 57, 0), (222, 0, 0), (255, 255, 255))
+EXPLOSION = 30
+DEATH_WAIT = EXPLOSION + FPS * 2
+ROVER_BLAST = 20
 MINERAL, ENERGY, BIOLOGICAL = 1, 2, 4
 ALL = MINERAL | ENERGY | BIOLOGICAL
 FWIFFO = (20, HEIGHT - 8)
@@ -71,10 +76,21 @@ class Hazard:
     direct: bool = False
     age: int = 0
     heading: int = 0
+    lightning_frame: int = 0
+
+    @property
+    def frame(self):
+        if self.kind == "quake":
+            return self.age // 3
+        if self.kind == "lavaspot":
+            # The HD strip has 24 positions to the original's 13. Keep
+            # the original 12 damage ticks and spread on update five.
+            return round(self.age * 23 / 12)
+        return self.lightning_frame
 
 
 class Sortie:
-    def __init__(self, state, site):
+    def __init__(self, state, site, *, overlap):
         error = landing_error(state)
         if error:
             raise ValueError(error)
@@ -94,6 +110,10 @@ class Sortie:
         self.fire_pressed = False
         self.shots = []
         self.impact = None
+        self.blasts = []
+        self.overlap = overlap
+        self.damage = 0
+        self.death = None
         # RANDOM_MISS in InitPlanetSide uses the magnified (4x) coordinates.
         self.point = ((site[0] + self.rng.randrange(-64, 64) / 4) % WIDTH,
                       max(0, min(HEIGHT - .25, site[1] + self.rng.randrange(-64, 64) / 4)))
@@ -114,9 +134,11 @@ class Sortie:
         if self.done:
             return
         self.done = True
+        self.shots.clear()
+        self.impact = None
         if not self.crew:
             self.state.landers -= 1
-            self.sounds.append(12)
+            self.damage = len(FLASH)
             self.notice = "Lander and cargo lost."
             return
         self.state.crew += self.crew
@@ -149,26 +171,36 @@ class Sortie:
                 break
             self.cargo[node.category] += amount
             self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << i)
-            self.feedback = (f"+{amount} {node.element}", 0, True)
+            self.feedback = (f"+{amount} {node.element}", 0)
             self.sounds.append(8)
 
-    def hazards_tick(self):
+    def hazards_tick(self, *, transit=False):
+        # BuildObjectList uses three independent bytes of one random word.
+        # UQM's 242 x 147 surface uses four magnified pixels per map unit.
         rng = self.rng
-        for kind, chance in self.chances.items():
-            if rng.randrange(256) >= chance:
+        self.hazards = [h for h in self.hazards if h.age < h.duration]
+        rolls = rng.getrandbits(24)
+        for kind, shift in (("lavaspot", 16), ("quake", 8), ("lightning", 0)):
+            if ((rolls >> shift) & 255) >= self.chances[kind]:
                 continue
-            point = ((self.point[0] + rng.uniform(-22, 22)) % WIDTH,
-                     (self.point[1] + rng.uniform(-10, 10)) % HEIGHT)
             if kind == "lightning":
-                hazard = Hazard(kind, point, rng.randrange(11, 21), rng.randrange(4) == 0)
+                direct = rng.randrange(100) < 25
+                value = rng.getrandbits(32)
+                point = ((self.point[0] + ((value & 255) % 230 - 115) / 4) % WIDTH,
+                         (self.point[1] + (((value >> 8) & 255) % 135 - 67) / 4) % HEIGHT)
+                hazard = Hazard(kind, point, 11 + (value >> 16) % 10, direct)
                 self.sounds.append(2)
             else:
-                hazard = Hazard(kind, point, 68 if kind == "quake" else 23, heading=rng.randrange(16))
+                value = rng.getrandbits(32)
+                point = ((self.point[0] + ((value & 65535) % 181 - 90) / 4) % WIDTH,
+                         (self.point[1] + ((value >> 16) % 110 - 55) / 4) % HEIGHT)
+                hazard = Hazard(kind, point, 68 if kind == "quake" else 12)
                 if kind == "lavaspot":
+                    hazard.heading = rng.randrange(16)
                     self.sounds.append(3)
             self.hazards.append(hazard)
         lightning_hit = False
-        spreading = []
+        # Newly spread spots also receive their first animation update.
         for hazard in self.hazards:
             hazard.age += 1
             if hazard.kind == "quake" and hazard.age == 39:
@@ -176,24 +208,33 @@ class Sortie:
             if hazard.kind == "lavaspot" and hazard.age == 5 and rng.randrange(100) < 90:
                 dx, dy = vector(hazard.heading * 4)
                 point = ((hazard.point[0] + dx) % WIDTH, min(HEIGHT - .25, max(0, hazard.point[1] + dy)))
-                spreading.append(Hazard("lavaspot", point, 23,
-                                        heading=(hazard.heading + rng.randrange(-1, 2)) % 16))
-            if hazard.direct:
-                hazard.point = self.point
-                if lightning_hit or rng.randrange(100) >= 10:
-                    continue
-                lightning_hit = True
-            elif (hazard.kind == "lightning" or hypot(*delta(self.point, hazard.point)) > 2.6
-                  or rng.randrange(100) >= 25):
+                heading = (hazard.heading + rng.randrange(-1, 2)) % 16
+                self.hazards.append(Hazard("lavaspot", point, 12, heading=heading))
+            if hazard.kind == "lightning":
+                if hazard.direct:
+                    hazard.point = self.point
+                    lightning_hit |= rng.randrange(100) < 10
+                hazard.lightning_frame = rng.randrange(10)
+        if transit:
+            return
+        for hazard in self.hazards:
+            if hazard.kind == "lightning":
                 continue
-            self.crew -= 1
-            self.feedback = ("Crew lost", 0, False)
-            self.sounds.append(4)
+            offset = delta(self.point, hazard.point)
+            if self.overlap(self.heading, offset, hazard.kind, hazard.frame) and rng.randrange(100) < 25:
+                self.injure()
             if not self.crew:
-                self.takeoff()
                 return
-        self.hazards = [h for h in self.hazards if h.age < h.duration]
-        self.hazards.extend(spreading)
+        # KILL_CREW is a single flag even during overlapping direct strikes.
+        if lightning_hit:
+            self.injure()
+
+    def injure(self):
+        self.crew -= 1
+        self.damage = len(FLASH)
+        self.sounds.append(4)
+        if not self.crew:
+            self.takeoff()
 
     def update_shots(self, fire, thrust):
         # LanderFire gives a bolt six magnified map pixels per frame,
@@ -215,7 +256,9 @@ class Sortie:
             bolt.advance()
             tractor = next((i for i, point in self.tractors.items() if hypot(*delta(bolt.point, point)) <= 2), None)
             if tractor is not None:
-                del self.tractors[tractor]
+                point = self.tractors.pop(tractor)
+                self.blasts.append((point[:2], 0))
+                self.sounds.append(12)
                 self.state.destroyed_tractors |= 1 << tractor
             else:
                 mineral = next((i for i, node in remaining(self.state, self.name)
@@ -223,16 +266,31 @@ class Sortie:
                 if mineral is None:
                     continue
                 self.state.retrieved[self.name] = self.state.retrieved.get(self.name, 0) | (1 << mineral)
-            self.impact = bolt.point, 4
+                self.impact = bolt.point, 4
             self.sounds.append(6)
             self.shots.remove(bolt)
 
+    def advance_effects(self):
+        self.blasts = [(point, age + 1) for point, age in self.blasts if age + 1 < ROVER_BLAST]
+        if self.damage:
+            self.damage -= 1
+
     def tick(self, turn=0, thrust=False, fire=False):
+        self.advance_effects()
+        if not self.crew:
+            self.hazards_tick(transit=True)
+            if not self.damage:
+                if self.death is None:
+                    self.death = 0
+                    self.sounds.append(12)
+                else:
+                    self.death += 1
+            return
         if self.done:
             return
         if self.feedback:
-            text, age, pickup = self.feedback
-            self.feedback = (text, age + 1, pickup) if age < FPS else None
+            text, age = self.feedback
+            self.feedback = (text, age + 1) if age < FPS else None
         if self.turn_wait:
             self.turn_wait -= 1
         elif turn:

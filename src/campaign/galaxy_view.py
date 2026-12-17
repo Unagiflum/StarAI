@@ -7,6 +7,7 @@ import pygame
 
 from src.resources import directional_sprite
 from .hyperspace import coordinates, distance, estimate, label, logical
+from .motion import heading_sprite
 from .planet_art import rotation_index
 from .starmap import CHART, FIELD, SHORTCUTS
 from .frame import BLUE, GOLD, ICE, MENU_TOP, MINT, PANEL, font_for, menu_size
@@ -204,7 +205,7 @@ class GalaxyView:
             tx, ty = logical(travel.course)
             pygame.draw.aaline(canvas, (252, 153, 79), FIELD.center,
                                (FIELD.centerx + tx - travel.x, FIELD.centery + ty - travel.y))
-        hull = self.hulls[travel.heading]
+        hull = heading_sprite(self.hulls, travel.heading)
         canvas.blit(hull, hull.get_rect(center=FIELD.center))
         canvas.set_clip(None)
         if menu:

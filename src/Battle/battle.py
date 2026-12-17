@@ -29,7 +29,7 @@ from src.audio import (
     use_audio_service,
 )
 from src.resources import use_asset_manager
-from src.frame_timing import PresentationClock
+from src.frame_timing import FixedStepScheduler, PresentationClock
 from src.training.event_ledger import damage_source_owner
 from src.UI.battle_buttons import BattleButtons
 from src.UI.match_dialog import confirm_end_match
@@ -220,32 +220,6 @@ class _TrainingRebirth:
     def __init__(self, hide_frame):
         self.hide_frame = int(hide_frame)
         self.ready_frame = None
-
-
-class FixedStepScheduler:
-    """Accumulate wall time for a fixed-rate simulation."""
-
-    def __init__(self, fps, max_catch_up_steps=5, start_ready=True):
-        self.step_seconds = 1.0 / fps
-        self.max_catch_up_steps = max_catch_up_steps
-        self.accumulator = self.step_seconds if start_ready else 0.0
-
-    def advance(self, elapsed_seconds):
-        max_accumulator = self.step_seconds * self.max_catch_up_steps
-        self.accumulator = min(
-            self.accumulator + max(0.0, elapsed_seconds),
-            max_accumulator,
-        )
-        steps = min(
-            int((self.accumulator + 1e-12) / self.step_seconds),
-            self.max_catch_up_steps,
-        )
-        self.accumulator -= steps * self.step_seconds
-        interpolation = min(1.0, max(0.0, self.accumulator / self.step_seconds))
-        return steps, interpolation
-
-    def reset(self, *, start_ready=False):
-        self.accumulator = self.step_seconds if start_ready else 0.0
 
 
 class BattleSimulation:

@@ -40,8 +40,9 @@ user to request them before implementing them.
 - Ask the user before adding quest messages or pauses. Keep original
   dialogue and reports. Offer [Game before a potential fight](#saving-before-an-encounter).
   If dialogue leads to combat, flow directly into battle and its
-  aftermath, stopping for manual ship selection and the original
-  “Two weeks later” transition.
+  aftermath, stopping for manual ship selection. Fade Hayes to black,
+  show “Two weeks later” briefly and fade him back in automatically.
+  There is no player decision during this transition.
 - Review any bugs found in the original UQM game and discuss them with the
   user before fixing them in StarAI. This requirement applies only to bugs
   present in the original game.
@@ -320,8 +321,9 @@ also show the shared ship grid and escort placement.
   numeric totals in Cargo and centre the visible date lettering in its
   frame. Keep the blue grid dark and sparse. Outline the ship silhouettes
   in black at 1.5 screen pixels.
-  Share one row between the green date and grey RU balance. Fit six
-  digits plus RU. Use the whole row below for flight status. Fade
+  Share one row between the green date and right-aligned RU balance
+  on grey. Fit six digits plus RU. Use the whole row below for flight
+  status. Fade
   Navigating or Autopilot at about two cycles per second while flight
   time advances, including at rest and while turning. Use Autopilot
   for an active local or interstellar course. Show a steady Choose Target
@@ -457,6 +459,11 @@ also show the shared ship grid and escort placement.
   Restore Dispatch on cancel and successful return.
   One stun bolt removes a lunar construction vehicle or a mineral deposit
   without adding cargo. Preserve the loss on scans, revisits and reloads.
+  Use MegaMod's explosion and sound for destroyed lunar vehicles.
+  Follow the checkout's UQM hazard generation, timing and crew damage,
+  testing ground contact against animated sprite pixels. Play the injury
+  sound and flash the lander for casualties without floating loss text.
+  Show the destruction sequence when the last crew member dies.
   Keep story contacts intact. Present the original crew reports across
   the flight viewport with the lander font and a progressive scan.
   The first advance during the scan reveals the rest of the text.
@@ -465,8 +472,9 @@ also show the shared ship grid and escort placement.
   Cargo, A1 or a click jettisons the entire selected mineral category
   with sound. In Roster, navigate and highlight escorts on the ship
   grid. Select an escort to transfer crew. Up or wheel up adds crew
-  from the flagship, Down or wheel down returns crew. Respect both
-  capacities and keep at least one crew member on the escort.
+  from the flagship, Down or wheel down returns crew. Held Up and Down
+  repeat transfers at Shipyard's rate. Respect both capacities and
+  keep at least one crew member on the escort.
 - **`UQM Convo.png`.** Use the portrait and captions above the playback
   strip, the blue response area below and the lower-right speech display.
   Keep replies borderless on a uniform blue background. Highlight only
@@ -485,6 +493,16 @@ also show the shared ship grid and escort placement.
   any suspected original UQM bug before changing its behaviour.
   Interpolate planetary rotation every flight tick. Freeze it with the
   campaign clock, including during orbital surveys.
+- **Rings.** Project Saturn's banded rings in its equatorial plane,
+  with foreshortening, shadows and correct foreground and background
+  occlusion. Show them across navigation and survey. Keep the other
+  Sol giants visually unringed. Outside Sol, retain rings on red gas
+  giants and vary them across a repeatable selection of other giants
+  independent of colour. Preserve orbits and contact distances.
+- **Exploration timing.** Render at the configured video frame rate and
+  interpolate between simulation updates. Keep local flight at 30 Hz,
+  HyperSpace at 24 Hz and surface play at 35 Hz. Rendering must not
+  change time, movement, hazard rolls or combat physics.
 
 #### New Game and playback
 
@@ -1772,3 +1790,41 @@ the centres of the equipment and bay targets with both HD packs.
 Checked the 2,344 generated planet destinations across the 501 other
 systems and rendered all 59 planet types in both packs. Systems beyond
 Sol still use default orbits without moon views or surveys.
+
+### 2026-12-17. Campaign timing, hazards and ringed giants
+
+Exploration now shares battle's fixed-step scheduler. Local navigation,
+HyperSpace and the lander retain 30, 24 and 35 updates per second.
+The configured video rate controls presentation, with interpolation of
+positions, turns and planetary rotation. Rendering leaves the saved
+clock, fuel and random streams untouched. Held roster transfers use
+Shipyard's 400 ms delay and 80 ms repeat interval. Right-aligned the
+shared RU balance. The automatic Hayes transition replaces the earlier
+Continue stop at the player's request. Existing checkpoints after the
+14-day advance proceed to the first greeting without advancing again.
+
+Compared against `lander.c`. Matched the hazard placement ranges, lava
+spread, strike timing and injury rolls. The HD lava animation spans the
+checkout's 12 active ticks. Contact uses the current HD frame, heading
+and hotspots, including the transparent end of each quake. Hazards
+continue during transit without injuring crew. Added the six-frame
+damage flash, injury sound priority and final explosion. Lunar vehicles
+use [MegaMod 0.8.2's destruction effect](https://github.com/JHGuitarFreak/UQM-MegaMod/blob/0.8.2/src/uqm/planets/lander.c#L787-L903)
+with the installed HD explosion frames and sounds.
+
+Saturn's rings use its 27° tilt and a chosen 20° viewing elevation.
+The C through A rings span 1.24 to 2.27 equatorial radii, following
+[NASA's ring data](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html).
+Outside Sol, a separate seed retains all 62 ringed red giants and
+selects another 78 of the remaining 470 giants. Width, colour, bands
+and orientation vary by world. Seven HD cloud portraits required
+correction for their original viewing angles. Gamma Piscium VIII's
+purple portrait already had a 15° slope. Sampling along the cloud
+bands before projection keeps the clouds and rings on the same axis.
+The unseen hemispheres still use mirrored artwork.
+
+**Verification.** Checked all five video settings and both HD packs
+in source. Rendered Saturn in navigation and survey, compared Gamma
+Piscium VIII at three longitudes, and checked the automatic transition,
+lunar explosion, transparent quakes, Venus landing and lander loss.
+Verified both priority sounds on a saturated dummy SDL mixer.

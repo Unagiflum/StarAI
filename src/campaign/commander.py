@@ -11,7 +11,7 @@ from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from .content import ContentError
 from .controls import campaign_keys
-from .frame import BLUE, CYAN, GOLD, MENU_TOP, PANEL, WHITE, CampaignFrame, inset
+from .frame import BLUE, CYAN, GOLD, GREY, MENU_TOP, PANEL, WHITE, CampaignFrame, inset
 from .media import campaign_music, load_png, outline_mask, text_mask, tinted
 from .speech import Recording
 from .starmap import FIELD
@@ -296,6 +296,39 @@ class Transmission:
         pygame.display.flip()
         self.clock.tick(30)
 
+    def time_passage(self, *, arriving):
+        # starbase.c fades for two seconds on each side of the time jump.
+        # Draw an idle portrait so the new greeting only starts at full light.
+        v = self.view
+        if arriving:
+            v.begin(self.state)
+        else:
+            # Preserve the date on the last conversation frame until black.
+            v.canvas.fill(GREY, PANEL)
+        self.portrait.draw(v.canvas, v.controls.ticks() - self.start, False)
+        self.portrait.slider(v.canvas, 0 if arriving else 1, False, ())
+        v.canvas.fill(BLUE, RESPONSES)
+        portrait = v.canvas.copy()
+        start = v.controls.ticks()
+        hold = 1600 if arriving else 0
+        while True:
+            elapsed = v.controls.ticks() - start
+            v.canvas.fill("black")
+            if elapsed < hold:
+                v.text("Two weeks later", v.canvas.get_rect().center, 52, GOLD)
+                level = min(1, elapsed / 250, (hold - elapsed) / 250)
+                v.canvas.fill((round(255 * level),) * 3, special_flags=pygame.BLEND_RGB_MULT)
+            else:
+                level = min(1, (elapsed - hold) / 2000)
+                portrait.set_alpha(round(255 * (level if arriving else 1 - level)))
+                v.canvas.blit(portrait, (0, 0))
+            self.present()
+            for event in v.controls.events(self.sounds):
+                if event.type == pygame.QUIT:
+                    quit_game(self.screen, self.sounds)
+            if elapsed >= hold + 2000:
+                return
+
     def draw(self, now, recording, subtitle, answers):
         v = self.view
         v.begin(self.state)
@@ -508,7 +541,11 @@ def contact(game, speaker):
     with campaign_music(game.audio, game.content.read(track), .12) as music:
         if music:
             music.play(loops=-1)
+        if speaker == "starbase" and game.state.stage == "ready":
+            transmission.time_passage(arriving=True)
         yield lambda phrase, choices=(): transmission.exchange(phrase, tuple(choices), bool(music))
+        if speaker == "commander" and game.state.stage == "ready":
+            transmission.time_passage(arriving=False)
 
 
 def drone_warning(content, screen, sounds, audio, state):

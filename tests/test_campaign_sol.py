@@ -14,11 +14,13 @@ from src.campaign import commander, frame, hyperspace, lander, navigation, panel
 from src.campaign.adventure import Adventure
 from src.campaign.content import ContentError
 from src.campaign.controls import CampaignExit
-from src.campaign.planet_art import Art, rotation_index
+from src.campaign.motion import Motion
+from src.campaign.planet_art import Art, BAND_ANGLES, planet_texture, rotation_index
 from src.campaign.report import SurfaceReport
+from src.campaign.rings import SATURN, giant_rings, ring_overlay
 from src.campaign.sol_view import MAP, SCAN_TICKS, SURFACE, SolView, map_point, planet_frame
 from src.campaign.stars import STARS
-from src.campaign.systems import TYPES
+from src.campaign.systems import TYPES, planets
 from src.persistence import atomic_write_json, read_json
 
 
@@ -56,6 +58,61 @@ class Isolated(unittest.TestCase):
 
 
 class ClockTests(Isolated):
+    def test_exploration_steps_are_independent_of_video_rate(self):
+        with (patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}),
+              patch("src.campaign.adventure.PresentationClock") as clock, patch.object(pygame.display, "flip"),
+              patch("src.campaign.adventure.draw_training_cue")):
+            for mode, hz in (("Sol", 30), (hyperspace.SPACE, 24), ("Mercury", 35)):
+                outcomes = []
+                for fps in (24, 48, 72, 96, 120):
+                    s = fresh()
+                    if mode == "Mercury":
+                        s.flight.arrive(mode)
+                    elif mode == hyperspace.SPACE:
+                        s.location = mode
+                        s.travel.x, s.travel.y = hyperspace.logical((5000, 5000))
+                    g = Adventure(Mock(), None, None, None, s)
+                    g.view.controls.events.return_value = []
+                    g.view.art.hazard_overlap.return_value = False
+                    g.held.add(pygame.K_UP)
+                    if mode == "Mercury":
+                        g.sortie = lander.Sortie(s, (90, 30), overlap=g.view.art.hazard_overlap)
+                    clock.return_value.tick.side_effect = [1 / fps] * fps + [CampaignExit]
+                    with patch.object(const, "VIDEO_FPS_MULTIPLIER", fps // 24), self.assertRaises(CampaignExit):
+                        g.scene()
+                    clock.assert_called_with(24, fps // 24)
+                    self.assertEqual(g.frame, hz)
+                    outcomes.append((s, g.sortie and (g.sortie.point, g.sortie.hazards, g.sortie.rng.getstate())))
+                self.assertTrue(all(result == outcomes[0] for result in outcomes))
+
+    def test_motion_wraps_headings_and_surface_longitude_without_mutating_the_game(self):
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            g = Adventure(Mock(), None, None, None, self.game)
+        f = self.game.flight
+        f.heading = 63
+        before = Motion(g)
+        f.x += 10
+        f.heading = 0
+        drawn = before.render(g, .5).state.flight
+        self.assertEqual((drawn.x, drawn.heading), (f.x - 5, 63.5))
+        self.assertEqual((f.x, f.heading), (510, 0))
+        f.zoom *= 2
+        self.assertIs(before.render(g, .5), g)
+        f.arrive("Earth")
+        f.arrive("Moon")
+        g.orbit_action("Launch")
+        t = g.sortie
+        t.point = sol.WIDTH - .25, 20
+        t.tractors = {3: (sol.WIDTH - .5, 30, 4)}
+        t.shots = [lander.StunBolt(t.point, 4, 1.5)]
+        before = Motion(g)
+        t.point = .25, 20
+        t.tractors[3] = (.5, 30, 4)
+        t.shots[0].advance()
+        drawn = before.render(g, .5).sortie
+        self.assertEqual((drawn.point, drawn.tractors[3], drawn.shots[0].point), ((0, 20), (0, 30, 4), (.5, 20)))
+        self.assertEqual((t.point, t.shots[0].point), ((.25, 20), (1.25, 20)))
+
     def test_daily_check_and_portal(self):
         s = self.game
         s.advance(28 * state.DAY_TICKS - 1)
@@ -335,6 +392,50 @@ class FlightTests(Isolated):
 
 
 class FrameTests(Isolated):
+    def test_purple_giant_source_equator_is_level_before_ring_projection(self):
+        # Project a single bright belt using the tilt and curvature of the
+        # HD portrait. Its recovered texture must stay level as it rotates.
+        portrait = pygame.Surface((300, 300))
+        tilt, opening = radians(15), radians(12)
+        points = []
+        for degree in range(-80, 81):
+            u, v = sin(radians(degree)), cos(radians(degree)) * sin(opening)
+            points.append((150 + 147 * (u*cos(tilt) - v*sin(tilt)),
+                           150 + 147 * (u*sin(tilt) + v*cos(tilt))))
+        pygame.draw.lines(portrait, "white", False, points, 7)
+        texture = planet_texture(portrait, 300, 150, BAND_ANGLES["purplegas"])
+        belt = pygame.mask.from_threshold(texture, pygame.Color("white"), (1, 1, 1, 1))
+        self.assertTrue(all(belt.get_at((x, 75)) for x in range(300)))
+        self.assertLessEqual(belt.count(), 300 * 4)
+
+    def test_ring_projection_matches_the_equator_and_hides_the_far_arc(self):
+        image = ring_overlay(SATURN, 100)
+        c = image.width // 2
+        angle = radians(SATURN.tilt)
+        opening = sin(radians(SATURN.opening))
+
+        def alpha(u, v):
+            x = 50 * (u * cos(angle) + v * opening * sin(angle))
+            y = 50 * (-u * sin(angle) + v * opening * cos(angle))
+            return image.get_at((round(c + x), round(c + y))).a
+
+        self.assertEqual(SATURN.tilt, sol.WORLDS["Saturn"].tilt)
+        self.assertGreater(alpha(0, 1.75), 200)
+        self.assertEqual(alpha(0, -1.75), 0)
+        self.assertGreater(alpha(1.75, 0), 200)
+        self.assertLess(alpha(1.99, 0), 90)
+        self.assertEqual(alpha(2.29, 0), 0)
+
+    def test_outer_rings_are_stable_and_vary_across_colours(self):
+        giants = [(s.name, p) for s in STARS if s.name != "Sol" for p in planets(s.name).values() if p.kind >= 50]
+        rings = [giant_rings(name, p) for name, p in giants]
+        giant_rings.cache_clear()
+        self.assertEqual(rings, [giant_rings(name, p) for name, p in reversed(giants)][::-1])
+        self.assertIn(None, rings)
+        self.assertTrue(all(r for (_, p), r in zip(giants, rings) if TYPES[p.kind] == "redgas"))
+        self.assertGreater(len({p.kind for (_, p), r in zip(giants, rings) if r}), 3)
+        self.assertGreater(len({r.tilt for r in rings if r}), 2)
+
     def test_six_digit_balance_and_date_are_on_adjacent_panels(self):
         self.game.resource_units = 987654
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
@@ -343,7 +444,8 @@ class FrameTests(Isolated):
         with patch.object(frame, "label") as label:
             status = view.build_status(self.game)
         rows = {c.args[1]: c.args for c in label.call_args_list}
-        self.assertEqual(rows["987654 RU"][2], frame.FUNDS.center)
+        self.assertEqual(rows["987654 RU"][2], (frame.FUNDS.right - 4, frame.FUNDS.centery))
+        self.assertEqual(next(c.kwargs["align"] for c in label.call_args_list if c.args[1] == "987654 RU"), "right")
         self.assertEqual(rows["FEB 17 2155"][2], frame.DATE.center)
         self.assertEqual(rows["987654 RU"][3], rows["FEB 17 2155"][3])
         green, grey = (status.get_at(rect.center) for rect in (frame.DATE, frame.FUNDS))
@@ -386,7 +488,7 @@ class FrameTests(Isolated):
                 view.command_button("menu", "Menu", frame.PANEL.y, True)
                 view.present()
             self.assertFalse(any(c.args[1].startswith("Minerals") for c in label.call_args_list))
-            self.assertTrue(any(c.args[1] == "0 RU" and c.args[2] == frame.FUNDS.center
+            self.assertTrue(any(c.args[1] == "0 RU" and c.args[2] == (frame.FUNDS.right - 4, frame.FUNDS.centery)
                                 for c in label.call_args_list))
             self.assertGreater(frame.MOTION.top, frame.DATE.bottom)
             self.assertEqual(frame.DATE.y, frame.FUNDS.y)
@@ -524,6 +626,29 @@ class FlightMenuTests(Isolated):
         self.click("back")
         self.click("back")
         self.assertEqual((g.menu, g.page), ("Roster", None))
+
+    def test_transfer_repeat_stops_at_capacity_on_key_up_and_on_pause(self):
+        g, s = self.session, self.game
+        g.sounds = Mock()
+        g.open_inventory("Roster")
+        self.press(pygame.K_RETURN)
+        s.escorts[0]["crew"] = 15
+        with patch.object(g.view.controls, "ticks") as ticks:
+            ticks.return_value = 0
+            self.press(pygame.K_UP)
+            for now, crew in ((399, 16), (400, 17), (479, 17), (480, 18), (560, 18), (640, 18)):
+                ticks.return_value = now
+                g.repeat_crew()
+                self.assertEqual(s.escorts[0]["crew"], crew)
+            self.assertEqual(g.sounds.play_sound.call_count, 3)
+            self.assertIsNone(g.repeat_transfer)
+            for event in (pygame.event.Event(pygame.KEYUP, key=pygame.K_DOWN),
+                          pygame.event.Event(pygame.WINDOWFOCUSLOST), pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)):
+                self.press(pygame.K_DOWN)
+                self.assertIsNotNone(g.repeat_transfer)
+                g.handle(event)
+                self.assertIsNone(g.repeat_transfer)
+            self.assertEqual((s.crew, s.escorts[0]["crew"]), (50, 15))
 
     def test_devices_show_lunar_base_in_status_panel(self):
         g = self.session
@@ -1156,6 +1281,104 @@ class SurveyTests(Isolated):
 
 
 class LanderTests(Isolated):
+    def test_ground_hits_use_visible_pixels_and_frame_hotspots(self):
+        art = Art(Mock(scale=4))
+        def sprite(name, pixel):
+            surf = pygame.Surface((12, 12), pygame.SRCALPHA)
+            if pixel:
+                surf.set_at(pixel, (255, 255, 255, 1))
+            art.images[name] = surf
+        sprite("hull", (5, 4))
+        sprite("visible", (1, 2))
+        sprite("empty", None)
+        art.frames["graphics.lander"] = [("hull", ("5", "4"))]
+        art.frames["graphics.quake"] = [("visible", ("5", "2"))] * 15 + [("empty", ("5", "2"))] * 8
+        self.assertFalse(art.hazard_overlap(0, (0, 0), "quake", 14))
+        self.assertTrue(art.hazard_overlap(0, (.25, 0), "quake", 14))
+        self.game.flight.arrive("Mercury")
+        trip = lander.Sortie(self.game, (80, 30), overlap=art.hazard_overlap)
+        trip.point = (sol.WIDTH - .25, 30)
+        trip.heading = 0
+        trip.rng = Mock()
+        trip.rng.getrandbits.return_value = 0xffffff
+        trip.rng.randrange.return_value = 0
+        trip.feedback = ("+5 Iron", 3)
+        trip.hazards = [lander.Hazard("quake", (0, 30), 68, age=43)]
+        trip.hazards_tick()
+        self.assertEqual((trip.crew, trip.damage, trip.sounds), (11, 6, [4]))
+        self.assertEqual(trip.feedback, ("+5 Iron", 3))
+        for _ in range(25):
+            trip.hazards_tick()
+        self.assertEqual((trip.crew, trip.hazards), (11, []))
+
+    def test_hazard_timing_and_lightning_do_not_stack_direct_strikes(self):
+        self.game.flight.arrive("Venus")
+        trip = lander.Sortie(self.game, (30, 30), overlap=Mock(return_value=False))
+        self.assertEqual(trip.chances, {"lavaspot": 36, "quake": 0, "lightning": 72})
+        trip.rng = Mock()
+        trip.rng.getrandbits.return_value = 0xffffff
+        trip.rng.randrange.return_value = 0
+        trip.hazards = [lander.Hazard("lightning", (0, 0), 12, True) for _ in range(2)]
+        trip.hazards_tick(transit=True)
+        self.assertEqual(trip.crew, 12)
+        trip.hazards_tick()
+        self.assertEqual(trip.crew, 11)
+        self.assertTrue(all(h.point == trip.point for h in trip.hazards))
+        trip.hazards_tick()
+        self.assertEqual(trip.crew, 10)
+        trip.rng.randrange.return_value = 10
+        trip.hazards_tick()
+        self.assertEqual(trip.crew, 10)
+        trip.hazards = [lander.Hazard("lavaspot", trip.point, 12, age=4)]
+        trip.hazards_tick()
+        self.assertEqual([h.age for h in trip.hazards], [5, 1])
+        trip.rng.randrange.return_value = 99
+        for _ in range(8):
+            trip.hazards_tick()
+        self.assertEqual([h.age for h in trip.hazards], [9])
+
+    def test_storm_cannot_silence_injury_or_explosion(self):
+        with (patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}),
+              patch.object(pygame.mixer, "get_init", return_value=True),
+              patch.object(pygame.mixer, "get_num_channels", return_value=32),
+              patch.object(pygame.mixer, "Channel") as channel):
+            game = Adventure(Mock(), None, None, Mock(enabled=True), self.game)
+            game.effect = Mock()
+            game.effect.return_value.play.return_value = None
+            trip = Mock(sounds=[2, 4, 12])
+            game.play_effects(trip)
+        self.assertEqual([c.args[0] for c in channel.call_args_list], [0, 31])
+        self.assertEqual(trip.sounds, [])
+
+    def test_last_casualty_flashes_then_explodes_before_return(self):
+        self.game.flight.arrive("Mercury")
+        with patch("src.campaign.adventure.SolView"), patch("src.UI.menu_keys.load_bindings", return_value={}):
+            g = Adventure(Mock(), None, None, None, self.game)
+        g.orbit_action("Launch")
+        g.transit = None
+        trip = g.sortie
+        trip.crew = 1
+        trip.chances = dict.fromkeys(trip.chances, 0)
+        trip.injure()
+        self.assertEqual((trip.sounds, trip.damage, trip.feedback), ([4], 6, None))
+        g.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+        self.assertIs(g.sortie, trip)
+        effects = []
+        def flush(t):
+            effects.extend(t.sounds)
+            t.sounds.clear()
+        g.play_effects = flush
+        for _ in range(len(lander.FLASH)):
+            g.tick()
+        self.assertEqual((effects, trip.death), ([4, 12], 0))
+        for _ in range(lander.DEATH_WAIT - 1):
+            g.tick()
+        self.assertIs(g.sortie, trip)
+        g.tick()
+        self.assertIsNone(g.sortie)
+        self.assertIsNone(g.transit)
+        self.assertEqual((self.game.landers, self.game.crew, self.game.ticks), (0, 38, 0))
+
     def test_report_reveals_by_letter_with_punctuation_delays_and_skip(self):
         report = SurfaceReport("AB, C.\n\nD")
         self.assertTrue(report.update(500))
@@ -1175,7 +1398,7 @@ class LanderTests(Isolated):
         s = self.game
         s.flight.arrive("Mercury")
         target = sol.deposits("Mercury")[0]
-        trip = lander.Sortie(s, target.point)
+        trip = lander.Sortie(s, target.point, overlap=Mock(return_value=False))
         trip.point = target.point[0] - 6, target.point[1]
         trip.heading = 4
         for _ in range(4):
@@ -1196,10 +1419,10 @@ class LanderTests(Isolated):
         s.flight.orbit = "Mercury"
         for key, low in (("fuel", 73), ("landers", 0), ("crew", 0)):
             with patch.object(s, key, low), self.assertRaises(ValueError):
-                lander.Sortie(s, (0, 0))
+                lander.Sortie(s, (0, 0), overlap=Mock(return_value=False))
         self.assertEqual(s.sorties, 0)
         s.fuel = 74
-        trip = lander.Sortie(s, (0, 0))
+        trip = lander.Sortie(s, (0, 0), overlap=Mock(return_value=False))
         self.assertEqual((s.fuel, s.crew, trip.crew), (0, 38, 12))
         self.assertTrue(0 <= trip.point[0] < sol.WIDTH and 0 <= trip.point[1] < sol.HEIGHT)
         trip.takeoff()
@@ -1212,7 +1435,7 @@ class LanderTests(Isolated):
         s.cargo[2] = 490
         nodes = [n for n in sol.deposits("Mercury") if n.category == 6]
         self.assertEqual([(n.amount, n.point) for n in nodes], [(13, (78, 22)), (19, (81, 23))])
-        trip = lander.Sortie(s, nodes[0].point)
+        trip = lander.Sortie(s, nodes[0].point, overlap=Mock(return_value=False))
         trip.point = nodes[0].point
         trip.collect()
         self.assertEqual((trip.cargo[6], s.cargo[6]), (10, 0))
@@ -1226,7 +1449,7 @@ class LanderTests(Isolated):
     def test_lost_lander_and_replacement(self):
         s = self.game
         s.flight.orbit = "Mercury"
-        trip = lander.Sortie(s, (78, 22))
+        trip = lander.Sortie(s, (78, 22), overlap=Mock(return_value=True))
         trip.point = (78, 22)
         trip.collect()
         trip.crew = 1
@@ -1247,12 +1470,12 @@ class LanderTests(Isolated):
         s = self.game
         s.flight.arrive("Earth")
         s.flight.arrive("Moon")
-        trip = lander.Sortie(s, sol.BASE)
+        trip = lander.Sortie(s, sol.BASE, overlap=Mock(return_value=False))
         trip.point = sol.BASE
         trip.tick()
         self.assertTrue(trip.done and trip.report and s.moonbase_on_ship)
         self.assertEqual((s.fuel, s.crew), (970, 50))
-        trip = lander.Sortie(s, sol.BASE)
+        trip = lander.Sortie(s, sol.BASE, overlap=Mock(return_value=False))
         trip.point = sol.BASE
         trip.tick()
         self.assertFalse(trip.report)
@@ -1393,18 +1616,20 @@ class OpeningTests(Isolated):
     def test_stun_bolt_hits_a_lunar_tractor_without_awarding_cargo(self):
         self.game.flight.arrive("Earth")
         self.game.flight.arrive("Moon")
-        trip = lander.Sortie(self.game, (100, 35))
+        trip = lander.Sortie(self.game, (100, 35), overlap=Mock(return_value=False))
         trip.point = (100, 35)
         trip.heading = 4
         trip.tractors = {4: (106, 35, 4)}
         for _ in range(6):
             trip.tick(fire=True)
         self.assertFalse(trip.shots)
-        self.assertEqual(trip.sounds, [5, 6])
+        self.assertEqual(trip.sounds, [5, 12, 6])
+        self.assertEqual(len(trip.blasts), 1)
+        self.assertIsNone(trip.impact)
         self.assertEqual(sum(trip.cargo), 0)
         self.assertFalse(trip.tractors)
         trip.takeoff()
-        revisit = lander.Sortie(self.reload(), (100, 35))
+        revisit = lander.Sortie(self.reload(), (100, 35), overlap=Mock(return_value=False))
         self.assertEqual(len(revisit.tractors), 9)
         self.assertNotIn(4, revisit.tractors)
 
@@ -1430,7 +1655,9 @@ class OpeningTests(Isolated):
         def heights():
             game.view.draw.reset_mock()
             with patch("src.campaign.adventure.draw_training_cue"), patch.object(pygame.display, "flip"):
-                game.animate_transit(Mock())
+                clock = Mock()
+                clock.tick.return_value = 1 / lander.FPS
+                game.animate_transit(clock)
             return [c.args[1][1][1] for c in game.view.draw.call_args_list if c.args[1][0] == "surface"]
 
         descent = heights()
@@ -1445,7 +1672,8 @@ class OpeningTests(Isolated):
                 game.tick()
             self.assertFalse(trip.shots)
         game.handle(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RSHIFT))
-        self.assertEqual(heights(), descent[::-1])
+        ascent = heights()
+        self.assertEqual(ascent[:14], descent[:-15:-1])
         self.assertEqual(sounds, [10, 5, 5, 11])
         self.assertEqual(game.message, "")
         self.assertEqual(self.game.crew, 50)

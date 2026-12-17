@@ -77,7 +77,7 @@ class SolEncounterTests(Isolated):
         deposit = [(i, d) for i, d in lander.remaining(s, "Charon") if d.element == "Charon Dust"]
         self.assertEqual(len(deposit), 5)
         index, node = deposit[0]
-        trip = lander.Sortie(s, node.point)
+        trip = lander.Sortie(s, node.point, overlap=Mock(return_value=False))
         trip.point = node.point
         trip.collect()
         trip.point = lander.FWIFFO
@@ -126,7 +126,7 @@ class SolEncounterTests(Isolated):
         if self.state.flight.system == "Sol":
             self.state.flight.arrive("Pluto")
         self.state.flight.arrive("Pluto")
-        trip = lander.Sortie(self.state, lander.FWIFFO)
+        trip = lander.Sortie(self.state, lander.FWIFFO, overlap=Mock(return_value=False))
         trip.point = lander.FWIFFO
         trip.tick()
         return trip
@@ -244,6 +244,36 @@ class SolEncounterTests(Isolated):
         ]
         lines, boundaries, _ = commander.Dialogue(content).speech("STARBASE_IS_READY_A")
         self.assertEqual((lines, boundaries), (["On Vindicator, Captain.", "To Vindicator and beyond."], [400]))
+
+    def test_ready_transition_fades_automatically_and_only_at_the_time_jump(self):
+        game = Mock(state=self.state, audio=None)
+        with patch.object(commander, "Transmission") as transmission:
+            fade = transmission.return_value.time_passage
+            self.state.stage = "alliance"
+            with commander.contact(game, "commander"):
+                self.state.stage = "ready"
+            fade.assert_called_once_with(arriving=False)
+            fade.reset_mock()
+            with commander.contact(game, "starbase"):
+                fade.assert_called_once_with(arriving=True)
+                self.state.stage = "docked"
+            fade.reset_mock()
+            with commander.contact(game, "starbase"):
+                fade.assert_not_called()
+
+        talk = commander.Transmission.__new__(commander.Transmission)
+        talk.view = view = Mock(canvas=pygame.Surface((1344, 1008)))
+        talk.state = self.state
+        talk.start = 0
+        talk.sounds = None
+        talk.portrait = Mock()
+        talk.present = Mock()
+        view.controls.events.return_value = []
+        view.controls.ticks.side_effect = [0, 0, 800, 1600, 2600, 3600]
+        talk.time_passage(arriving=True)
+        self.assertEqual(view.text.call_args.args[0], "Two weeks later")
+        view.command_button.assert_not_called()
+        self.assertEqual(talk.present.call_count, 4)
 
     def test_build_cruiser_recrew_and_outfit(self):
         s = self.state
@@ -609,10 +639,14 @@ class BattleTests(Isolated):
         def victory():
             self.assertEqual(self.state.stage, "defend")
             self.state.stage = "alliance"
-        with patch.object(commander, "contact") as contact, patch.object(combat.Encounter, "run", side_effect=victory):
+        with (patch.object(commander, "contact") as contact, patch.object(combat.Encounter, "run", side_effect=victory),
+              patch.object(starbase, "contact") as greeting, patch.object(starbase, "service", return_value=3)):
             contact.return_value.__enter__.return_value = answers
+            greeting.return_value.__enter__.return_value = dialogue("goodbye_commander")
             game.advance_encounters()
-        self.assertEqual(self.state.stage, "ready")
+        self.assertEqual(self.state.stage, "")
+        greeting.assert_called_once_with(game, "starbase")
+        self.assertEqual(self.state.resource_units, 2500)
         self.assertEqual([c.args[1] for c in contact.call_args_list], ["ilwrath", "commander"])
         game.view.draw.assert_not_called()
 

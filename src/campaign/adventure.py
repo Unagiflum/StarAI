@@ -6,6 +6,8 @@ from pathlib import PurePosixPath
 
 import pygame
 
+from src import const
+from src.frame_timing import FixedStepScheduler, PresentationClock
 from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from . import commander, encounters, hyperspace, lander, navigation
@@ -13,10 +15,11 @@ from .content import ContentError
 from .controls import campaign_keys
 from .frame import escort_rect
 from .media import campaign_music
+from .motion import Motion
 from .panel import choose, game_menu
 from .report import SurfaceReport
 from .sol import GIANTS, HEIGHT, SHIELDED, WIDTH, WORLD_TYPES
-from .sol_view import MAP, SCAN_TICKS, SURFACE, SolView, button_at
+from .sol_view import MAP, SCAN_TICKS, SolView, button_at
 from .starmap import CHART_KEYS, Chart, STEPS
 from .stars import BY_NAME
 from .state import ESCORT_CAPACITY
@@ -41,6 +44,7 @@ class Adventure:
         self.menu = self.page = None
         self.item = 0
         self.transferring = False
+        self.repeat_transfer = None
         self.chart = None
         self.active_scan = None
         self.scan_started = None
@@ -124,7 +128,7 @@ class Adventure:
             self.choose_site()
         elif action == "Launch":
             self.scan_started = None
-            self.sortie = lander.Sortie(self.state, self.site)
+            self.sortie = lander.Sortie(self.state, self.site, overlap=self.view.art.hazard_overlap)
             self.transit = "graphics.landerlaunch", self.sortie
             self.choosing = False
             self.held.clear()
@@ -274,11 +278,12 @@ class Adventure:
 
     def open_inventory(self, name):
         self.held.clear()
+        self.repeat_transfer = None
         self.page = name
         self.item = 0
         self.transferring = False
 
-    def inventory_input(self, action, command, wheel):
+    def inventory_input(self, action, command, wheel, *, repeating=False):
         state = self.state
         select = command == menu_keys.SELECT
         if action == "back" or command == menu_keys.BACK:
@@ -331,8 +336,21 @@ class Adventure:
             success = False
         else:
             return
-        if self.sounds:
+        if self.sounds and (success or not repeating):
             self.sounds.play_sound(ui.SUCCESS_SOUND if success else ui.FAILURE_SOUND)
+        return success
+
+    def repeat_crew(self):
+        if not self.repeat_transfer:
+            return
+        key, command, escort, due = self.repeat_transfer
+        if self.page != "Roster" or not self.transferring or self.item != escort:
+            self.repeat_transfer = None
+            return
+        now = self.view.controls.ticks()
+        if now >= due:
+            moved = self.inventory_input(None, command, 0, repeating=True)
+            self.repeat_transfer = (key, command, escort, now + 80) if moved else None
 
     def menu_input(self, action, step, select, back):
         f = self.state.flight
@@ -379,7 +397,12 @@ class Adventure:
     def play_effects(self, trip):
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
             for index in trip.sounds:
-                self.effect("sounds.lander", index).play()
+                effect = self.effect("sounds.lander", index)
+                if effect.play() is None and index in (4, 12):
+                    # A storm can fill the mixer. Use separate fallback
+                    # channels so these cues cannot interrupt each other.
+                    slot = 0 if index == 4 else pygame.mixer.get_num_channels() - 1
+                    pygame.mixer.Channel(slot).play(effect)
         trip.sounds.clear()
 
     def finish_sortie(self):
@@ -406,6 +429,8 @@ class Adventure:
             quit_game(self.screen, self.sounds)
             return
         if event.type in (pygame.WINDOWFOCUSLOST, pygame.KEYUP):
+            if event.type == pygame.WINDOWFOCUSLOST or self.repeat_transfer and event.key == self.repeat_transfer[0]:
+                self.repeat_transfer = None
             if event.type == pygame.KEYUP:
                 self.held.discard(event.key)
             else:
@@ -439,6 +464,8 @@ class Adventure:
                     self.report.reveal()
             return
         if self.sortie:
+            if not self.sortie.crew:
+                return
             if back or action == "takeoff":
                 self.finish_sortie()
             elif select:
@@ -459,6 +486,7 @@ class Adventure:
         step = -1 if wheel > 0 or command in (menu_keys.UP, menu_keys.LEFT) else 1
         if action == "game" or (key == pygame.K_PAUSE and not command) or (back and self.state.stage):
             self.held.clear()
+            self.repeat_transfer = None
             return "game"
         if self.page == "Star Map":
             return self.chart_input(event, key, command, action, select, back, wheel)
@@ -467,7 +495,13 @@ class Adventure:
             if cargo_key and self.page == "Cargo":
                 self.page = None
                 return
-            return self.inventory_input(action, command, wheel)
+            if getattr(event, "repeat", False) and self.page == "Roster":
+                return
+            self.repeat_transfer = None
+            moved = self.inventory_input(action, command, wheel)
+            if moved and self.page == "Roster" and key is not None:
+                self.repeat_transfer = key, command, self.item, self.view.controls.ticks() + 400
+            return
         if self.menu:
             return self.menu_input(action, step if wheel or command in menu_keys.DIRECTIONS else 0, select, back)
         # Browsing never changes the active course or the saved destination.
@@ -566,11 +600,11 @@ class Adventure:
         s, f = self.state, self.state.flight
         if self.sortie:
             self.sortie.tick(turn, thrust, menu_keys.SELECT in pressed)
-            if self.sortie.done:
+            if self.sortie.done and (self.sortie.crew or self.sortie.death == lander.DEATH_WAIT):
                 self.finish_sortie()
             else:
                 self.play_effects(self.sortie)
-                if self.sortie.notice:
+                if self.sortie.crew and self.sortie.notice:
                     self.message = self.sortie.notice
         elif self.choosing:
             self.move_site(pressed)
@@ -606,51 +640,85 @@ class Adventure:
     def animate_transit(self, clock):
         (key, trip), self.transit = self.transit, None
         landing = key == "graphics.landerlaunch"
-        # Accelerate away from the ground, reversing the sequence on
-        # descent. Keep all movement and hazard timers still in transit.
-        steps = 21
-        height = SURFACE.h // 2 + 32
-        offsets = [round(height * i * (i + 1) / (steps * (steps + 1))) for i in range(steps + 1)]
+        # LandingTakeoffSequence crosses the surface in 13 accelerating
+        # steps. Hazards develop during IdlePlanetSide but cannot hurt crew.
+        steps = 13
+        idle = lander.FPS if landing else lander.FPS // 2
         trip.sounds.append(10 if landing else 11)
         self.play_effects(trip)
         for sequence in ((key, "surface") if landing else ("surface", key)):
-            if sequence == "surface":
-                frames = ((trip, y) for y in (reversed(offsets) if landing else offsets))
-            else:
-                frames = range(28 if landing else 20)
-            for frame in frames:
+            surface = sequence == "surface"
+            length = steps + idle if surface else 28 if landing else 20
+            progress = 0
+            advanced = 0
+            while True:
+                if surface:
+                    while advanced < int(progress):
+                        trip.advance_effects()
+                        trip.hazards_tick(transit=True)
+                        advanced += 1
+                    self.play_effects(trip)
+                    step = min(steps, length - progress if landing else progress)
+                    frame = trip, round(2 * step * (step + 1))
+                else:
+                    frame = int(progress)
                 self.view.draw(self, (sequence, frame))
                 draw_training_cue(self.screen)
                 pygame.display.flip()
-                clock.tick(lander.FPS if sequence == "surface" else 22)
+                elapsed = clock.tick()
                 skip = False
                 for event in self.view.controls.events(self.sounds):
                     if event.type == pygame.QUIT:
                         quit_game(self.screen, self.sounds)
+                    if event.type == pygame.WINDOWFOCUSLOST:
+                        clock.reset()
                     if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                         skip = True
-                if skip:
+                if skip or progress >= length:
+                    if surface and skip:
+                        # Skipping the visuals must not reroll the landing.
+                        for _ in range(advanced, length):
+                            trip.advance_effects()
+                            trip.hazards_tick(transit=True)
+                        trip.sounds.clear()
+                    break
+                progress += elapsed * (lander.FPS if surface else 22)
+                if surface:
+                    progress = min(length, progress)
+                elif progress >= length:
                     break
 
     def scene(self):
-        clock = pygame.time.Clock()
+        clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
         orbit, location = self.state.flight.orbit, self.state.location
+        rate = hyperspace.FPS if location == hyperspace.SPACE else navigation.FPS
+        scheduler = FixedStepScheduler(lander.FPS if self.sortie else rate, start_ready=False)
+        motion = None
+        alpha = 0
         while orbit == self.state.flight.orbit and location == self.state.location:
             if self.transit and not self.report:
                 self.animate_transit(clock)
                 if self.state.stage == "fwiffo":
                     return "continue"
+                clock.reset()
+                scheduler = FixedStepScheduler(lander.FPS if self.sortie else rate, start_ready=False)
+                motion = None
             if self.report and self.report.update(self.view.controls.ticks()):
                 self.report_sound()
-            self.view.draw(self)
+            self.view.draw(motion.render(self, alpha) if motion else self)
             draw_training_cue(self.screen)
             pygame.display.flip()
-            rate = hyperspace.FPS if location == hyperspace.SPACE else navigation.FPS
-            clock.tick(lander.FPS if self.sortie else rate)
+            elapsed = clock.tick()
             for event in self.view.controls.events(self.sounds):
                 result = self.handle(event)
+                if event.type == pygame.WINDOWFOCUSLOST:
+                    # The pause dialog consumes its own time and input.
+                    clock.reset()
                 if result == "game":
                     game_menu(self)
+                    clock.reset()
+                    elapsed = 0
+                    motion = None
                     break
                 if result:
                     return result
@@ -660,9 +728,24 @@ class Adventure:
                 continue
             if orbit != self.state.flight.orbit:
                 return
-            result = self.tick()
-            if result:
-                return result
+            self.repeat_crew()
+            moving = (self.sortie or not orbit) and not (
+                self.menu or self.page or self.flight_focus is not None or self.state.stage)
+            if not moving:
+                motion = None
+            steps, alpha = scheduler.advance(elapsed)
+            for _ in range(steps):
+                motion = Motion(self) if moving else None
+                result = self.tick()
+                if result:
+                    return result
+                if self.transit or orbit != self.state.flight.orbit or location != self.state.location:
+                    break
+                if motion and motion.trip and not self.sortie:
+                    # Loss returns directly to the orbital survey.
+                    motion = None
+                    scheduler = FixedStepScheduler(rate, start_ready=False)
+                    break
 
     def proceed(self):
         s = self.state
@@ -685,14 +768,10 @@ class Adventure:
             return True
         self.resume()
 
-    def advance_encounters(self, *, confirmed=False):
-        # Loaded checkpoints can start anywhere in the chain. Only wait
-        # for input at the time jump or after an error.
+    def advance_encounters(self):
+        # Loaded checkpoints can start anywhere, including after the jump.
         while self.state.stage:
             stage = self.state.stage
-            if stage == "ready" and not confirmed:
-                break
-            confirmed = False
             try:
                 if self.proceed():
                     return True
@@ -717,7 +796,7 @@ class Adventure:
                         music.play(loops=-1)
                     result = self.scene()
                 if result == "continue":
-                    if self.advance_encounters(confirmed=True):
+                    if self.advance_encounters():
                         return
                 elif result in ("drone", "hayes"):
                     encounter = commander.drone_warning if result == "drone" else commander.speak_to_commander

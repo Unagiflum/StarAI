@@ -307,7 +307,8 @@ class CampaignFrame:
         inset(panel, READOUT, (0, 51, 13))
         inset(panel, MOTION, INK)
         panel.fill((61, 63, 67), FUNDS)
-        label(panel, f"{state.resource_units} RU", FUNDS.center, 28, GOLD, FUNDS.w - 8, center_ink=True)
+        label(panel, f"{state.resource_units} RU", (FUNDS.right - 4, FUNDS.centery),
+              28, GOLD, FUNDS.w - 8, center_ink=True, align="right")
         grid = self.formation(state.equipment, [e["ship"] for e in state.escorts], self.frame.h / self.canvas.height)
         panel.blit(grid, FORMATION)
         panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))

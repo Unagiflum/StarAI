@@ -10,8 +10,11 @@ import pygame
 from src.resources import directional_sprite
 from . import hyperspace, lander
 from .galaxy_view import GalaxyView
+from .lander import ZOOM
+from .motion import heading_sprite
 from .navigation import FPS, destination_grid, position, radius_of
 from .planet_art import rotation_index
+from .rings import SATURN, giant_rings
 from .frame import (BLUE, CYAN, GOLD, GREY, ICE, INK, LILAC, MENU_TOP, MINT, MOTION, PANEL, READOUT,
                     STATUS, WHITE, CampaignFrame, button_face, escort_rect, font_for, inset, menu_size, outlined)
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
@@ -25,7 +28,6 @@ MAP = pygame.Rect(48, 692, 968, 300)
 SURFACE = pygame.Rect(48, 56, 968, 550)
 GLOBE = FIELD.centerx, 348
 DIM = (44, 74, 99)
-ZOOM = 16
 SCAN_TICKS = round(FPS * 1.75)
 SCAN_COLORS = {lander.MINERAL: (255, 75, 65), lander.ENERGY: (255, 255, 255),
                lander.BIOLOGICAL: (52, 255, 80)}
@@ -119,8 +121,6 @@ class SolView(CampaignFrame):
             message = ""
         elif s.stage:
             self.menu_title("Encounter")
-            if s.stage == "ready":
-                self.text("Two weeks later", FIELD.center, 46, GOLD)
             self.command_button("continue", "Continue", MENU_TOP, True)
             self.command_button("game", "Game", MENU_TOP + 44)
         elif game.menu or game.page:
@@ -319,8 +319,11 @@ class SolView(CampaignFrame):
             x, y = f.project(*position(name, f.system))
             center = (round(FIELD.x + x), round(top + y))
             size = diameter(name, f.system)
+            rings = SATURN if name == "Saturn" else None
             if foreign:
-                kind = planets(f.system)[name].kind
+                planet = planets(f.system)[name]
+                kind = planet.kind
+                rings = giant_rings(f.system, planet) if kind >= 50 else None
                 size = 26 if kind < 29 else 36 if kind < 50 else 50
             if star:
                 size = round(size * (.34, .5, .75, 1)[level])
@@ -342,12 +345,8 @@ class SolView(CampaignFrame):
             if name == "Starbase":
                 self.stamp("graphics.orbitbackground", 16, center, size)
             else:
-                if name == "Saturn":
-                    ring = pygame.Rect(0, 0, size * 1.7, size * .5)
-                    ring.center = center
-                    pygame.draw.ellipse(self.canvas, (185, 166, 124), ring, max(2, size // 16))
                 body = TYPES[kind] if foreign else name
-                globe = self.art.globe(body, size, frame)
+                globe = self.art.globe(body, size, frame, rings)
                 self.canvas.blit(globe, globe.get_rect(center=center))
         if course_end is not None:
             pygame.draw.aaline(self.canvas, MINT, ship, course_end)
@@ -368,7 +367,7 @@ class SolView(CampaignFrame):
                 self.text(name, (min(FIELD.right - 65, max(FIELD.left + 65, hit.centerx)), label_y), 25, GOLD)
         if f.probe:
             self.stamp("ship.drone.meleeicons", 0, (FIELD.x + f.probe[0], top + f.probe[1]), 36)
-        hull = self.ship[f.heading]
+        hull = heading_sprite(self.ship, f.heading)
         self.canvas.blit(hull, hull.get_rect(center=ship))
         self.canvas.set_clip(None)
 
@@ -444,7 +443,9 @@ class SolView(CampaignFrame):
 
     def draw_globe(self, game):
         name = game.state.flight.orbit
-        globe = self.art.globe(name, 324, planet_frame(game.state))
+        # Fit the projected A ring between the two reading columns.
+        rings = SATURN if name == "Saturn" else None
+        globe = self.art.globe(name, 160 if rings else 324, planet_frame(game.state), rings)
         self.canvas.blit(globe, globe.get_rect(center=GLOBE))
         if name == SHIELDED:
             pygame.draw.aacircle(self.canvas, (225, 35, 48), GLOBE, 165, 4)
@@ -537,7 +538,7 @@ class SolView(CampaignFrame):
             self.text(f"Crew   {crew}     Hold   {capacity}", (PANEL.centerx, 942), 29, MINT, 252)
             return
         self.text(f"Crew   {crew}     Hold   {load} / {capacity}", (PANEL.centerx, 907), 33, MINT, 250)
-        if launch_frame is None and not moving:
+        if launch_frame is None and not moving and crew:
             self.command_button("takeoff", "Return to orbit", 943)
 
     def surface(self, game, trip=None, altitude=None):
@@ -560,34 +561,45 @@ class SolView(CampaignFrame):
         if trip.name == "Pluto" and not game.state.pluto_found:
             self.stamp("graphics.fwiffo", game.frame // 5 % 4, surface_point(trip.point, lander.FWIFFO), 130)
         for x, y, _ in trip.tractors.values():
-            self.stamp("graphics.life.24", game.frame // 4 % 4, surface_point(trip.point, (x, y)), 70)
+            self.stamp("graphics.life.24", game.frame // 4 % 13, surface_point(trip.point, (x, y)), 70)
         for hazard in trip.hazards:
-            frames = {"lavaspot": 24, "lightning": 10, "quake": 23}[hazard.kind]
-            self.stamp("graphics." + hazard.kind, hazard.age * frames // hazard.duration,
-                       surface_point(trip.point, hazard.point), 120 if hazard.kind == "lightning" else 76)
+            image, (hx, hy), _ = self.art.surface_frame(hazard.kind, hazard.frame)
+            px, py = SURFACE.center if hazard.direct else surface_point(trip.point, hazard.point)
+            self.canvas.blit(image, (px - hx, py - hy))
         for bolt in trip.shots:
             self.stamp("graphics.lander", 16 + bolt.heading, surface_point(trip.point, bolt.point), 21)
         if trip.impact:
             point, ticks = trip.impact
             pygame.draw.aacircle(self.canvas, WHITE, surface_point(trip.point, point), 19 - 3 * ticks, ticks)
+        for point, age in trip.blasts:
+            self.stamp("graphics.lander", 46 + age * 9 // lander.ROVER_BLAST, surface_point(trip.point, point), 150)
         x, y = SURFACE.center
+        heading = round(trip.heading)
+        hull, (hx, hy), _ = self.art.surface_frame("lander", heading % 16)
+        if heading != trip.heading:
+            angle = (heading - trip.heading) * 360 / 16
+            pivot = pygame.Vector2(hx, hy) - hull.get_rect().center
+            hull = pygame.transform.rotozoom(hull, angle, 1)
+            hx, hy = pivot.rotate(-angle) + hull.get_rect().center
         if altitude is not None:
             # LandingTakeoffSequence draws the silhouette offset diagonally.
-            shadow = pygame.transform.smoothscale(self.art.image("graphics.lander", trip.heading), (58, 58))
+            shadow = hull.copy()
             shadow.fill("black", special_flags=pygame.BLEND_RGB_MULT)
             shadow.set_alpha(192)
             y -= altitude
-            self.canvas.blit(shadow, shadow.get_rect(center=(x - altitude, y)))
-        self.stamp("graphics.lander", trip.heading, (x, y), 58)
-        if trip.feedback and altitude is None:
-            label, age, pickup = trip.feedback
-            x, y = SURFACE.center
-            if pickup:
-                image = outlined(font_for(label, 45).render(label, True, (255, 255, 255)), 3)
-                self.canvas.blit(image, image.get_rect(center=(x, y - 51 - age)))
-            else:
-                self.text(label, (x + 2, y - 49 - age), 30, INK)
-                self.text(label, (x, y - 51 - age), 30, (255, 111, 86))
+            self.canvas.blit(shadow, (x - hx - altitude, y - hy))
+        if trip.damage:
+            hull = hull.copy()
+            hull.fill("white", special_flags=pygame.BLEND_RGB_MAX)
+            hull.fill(lander.FLASH[-trip.damage], special_flags=pygame.BLEND_RGB_MULT)
+        if trip.death is None or trip.death < 6:
+            self.canvas.blit(hull, (x - hx, y - hy))
+        if trip.death is not None and trip.death < lander.EXPLOSION:
+            self.stamp("graphics.lander", 46 + min(8, trip.death // 3), SURFACE.center, 150)
+        if trip.feedback and altitude is None and trip.crew:
+            label, age = trip.feedback
+            image = outlined(font_for(label, 45).render(label, True, (255, 255, 255)), 3)
+            self.canvas.blit(image, image.get_rect(center=(x, y - 51 - age)))
         self.canvas.set_clip(None)
         pygame.draw.rect(self.canvas, DIM, SURFACE, 2)
         self.map(game, trip)
