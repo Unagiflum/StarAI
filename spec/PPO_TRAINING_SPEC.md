@@ -1507,6 +1507,44 @@ to each branch. System load varied during the screen, including
 concurrent source tests. Do not infer a speedup from these times.
 The final source suite passed 2,407 tests.
 
+#### Enforced reflection screen
+
+2026-12-17. Compare ordinary PPO and enforced reflection in
+`work.ppo.enforced_reflection`. This offline screen leaves the training
+screen, pilot files in play and PPO defaults unchanged. Start each
+pair from the same first-round weights from the paired batch check
+above and the same initial critic. Record the effect of switching on
+reflection before the first update separately from subsequent learning.
+
+In the experimental arm, evaluate each standardized row and its
+reflection together. Undo the left/right action permutation on the
+second set of logits and average the logits before sampling, greedy
+selection or softmax. Apply this to rollout workers, both sides of the
+PPO ratio, entropy, KL stopping, the frozen copy and evaluation. Average
+the two critic predictions for advantages, bootstrap and the value
+loss. Use the same symmetric normalization as the paired copy. Each
+sample has one actual action, reward, advantage and ratio. A full PPO
+minibatch of 8,192 decisions therefore evaluates 16,384 network inputs
+in the enforced arm. Leave the earlier disagreement penalty off.
+The saved experimental arrays are raw weights. The enforced arm needs
+the matching inference code even after training.
+
+Use Yehat, VUX, Pkunk and Chmmr. Fly each arm independently with
+identical starts and opponent draws from the earlier empty-pool
+protocol. Run ten iterations of 100 fights at 20 s per arm and ship,
+including the usual three critic-only iterations. Alternate which arm
+goes first. Check at 0, 5 and 10 completed iterations on the same 200
+greedy deployments against Coded per ship, capped at 50 s. Reserve
+seeds 78910 and 78911 across the 25 opponents and four strength cells.
+Probe steering on seed 78912 using every fourth Coded decision as
+above. Exact ties can still affect greedy action selection.
+
+Measure paired harm dealt per deployment, the change from each arm's
+own start and that change per minute of fight collection and updates.
+Exclude checks, probes, model export and copy preparation from training
+time. Keep the same single training seed stream per arm. Stop after the
+iteration 10 checks.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
