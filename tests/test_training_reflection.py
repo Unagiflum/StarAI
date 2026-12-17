@@ -1,5 +1,6 @@
 """Physical reflection, copy augmentation and the learner's normalization."""
 
+from copy import deepcopy
 import unittest
 
 import numpy as np
@@ -8,8 +9,10 @@ from src import const
 from src.training import torch_backend
 from src.training.contracts import ACTION_INDEX_TABLE, OBSERVATION_INPUT_SIZE, OMITTED_ATTACK_INDEX
 from src.training.observation import encode_observation
-from src.training.ppo import learner, reflection
+from src.training.ppo import learner, reflection, rollout
+from tests.test_pilot_network import random_pilot
 from tests.test_training_observation import _obj, _ship
+from work.ppo import reflection_trials as trials
 
 
 def scene(side):
@@ -30,6 +33,40 @@ def scene(side):
                   velocity=[-side * 30., 12.], current_damage=3, size=(10, 10))
              for i in range(1, 10)]
     return np.array(encode_observation(me, enemy, frame_id=10, game_objects=[me, enemy, *shots]))
+
+
+class TrialTests(unittest.TestCase):
+    def test_starts_are_balanced_distinct_and_held_out(self):
+        seeds = set(trials.SEEDS) | set(trials.COPY_SEEDS) | {78902}
+        for i in range(trials.ITERATIONS):
+            roster = trials.draw("Yehat", i)
+            self.assertEqual(roster, trials.draw("Yehat", i))
+            self.assertEqual(len(roster), 100)
+            self.assertEqual(len({(m.opponent, m.ship_condition, m.opponent_condition)
+                                  for m, _ in roster}), 100)
+            seed, = {m.seed for m, _ in roster}
+            self.assertNotIn(seed, seeds)
+            seeds.add(seed)
+
+    def test_diagnostics_distinguish_a_fixed_right_turn_from_consistent_steering(self):
+        class Pilot:
+            def __init__(self, fixed):
+                self.fixed = fixed
+
+            def logits(self, observations):
+                scores = np.zeros((len(observations), len(ACTION_INDEX_TABLE)))
+                scores[:, 4] = 1 if self.fixed else observations[:, odd]
+                scores[:, 2] = -scores[:, 4]
+                return scores
+
+        odd = np.flatnonzero(reflection.SIGNS == -1)[0]
+        observations = np.ones((4, OBSERVATION_INPUT_SIZE), np.float32)
+        labels = np.full(4, 4)
+        for fixed in (False, True):
+            stats = trials.diagnostics(Pilot(fixed), (observations, labels))
+            self.assertEqual(stats["agreement"], 1.)
+            self.assertEqual(stats["steering"], float(fixed))
+            self.assertEqual(stats["bias"], float(fixed))
 
 
 class ReflectionTests(unittest.TestCase):
@@ -78,3 +115,56 @@ class ReflectionTests(unittest.TestCase):
         np.testing.assert_array_equal(policy.standardize(x[::2]),
                                       transform.observations(torch.tensor(policy.standardize(data[::2]))))
         np.testing.assert_array_equal(raw, data)
+
+
+@unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
+class PenaltyTests(unittest.TestCase):
+    def test_policy_distance_compares_reflected_actions_and_has_two_gradients(self):
+        torch = torch_backend.require_torch()
+        transform = reflection.Reflection(torch, "cpu")
+        logits = torch.arange(24, dtype=torch.float32).reshape(1, 24)
+        left = logits.clone().requires_grad_()
+        right = logits.clone().requires_grad_()
+        p, q = left.log_softmax(1), right.log_softmax(1)
+        self.assertEqual(transform.policy_distance(p, q[:, transform.actions]).item(), 0.)
+        distance = transform.policy_distance(p, q)
+        self.assertGreater(distance.item(), 0.)
+        distance.backward()
+        self.assertGreater(left.grad.abs().sum().item(), 0.)
+        self.assertGreater(right.grad.abs().sum().item(), 0.)
+
+    def test_symmetry_uses_only_real_ppo_samples_and_resumes_exactly(self):
+        torch = torch_backend.require_torch()
+        policy = random_pilot()
+        policy.mean.fill(0.)
+        policy.scale.fill(1.)
+        data = np.random.default_rng(13).normal(size=(24, OBSERVATION_INPUT_SIZE)).astype(np.float16)
+        fight = rollout.Fight(data, np.arange(24), np.ones(24, np.float32),
+                              np.zeros(24, np.float32), final_observation=data[0])
+        model = learner.PPOLearner(policy, device="cpu", seed=7)
+        warm = model.update([fight], 0, symmetry=.05)
+        self.assertFalse(warm.policy_updated)
+        self.assertEqual(warm.samples, 24)
+        self.assertEqual(warm.reward, 24)
+        initial = deepcopy(model.state_dict())
+        i = learner.WARMUP_ITERATIONS
+        stats = model.update([fight], i, symmetry=.05)
+        self.assertTrue(stats.policy_updated)
+        self.assertEqual((stats.samples, stats.lives, stats.fights), (24, 1, 1))
+        resumed = learner.PPOLearner(policy, device="cpu")
+        resumed.load_state_dict(deepcopy(initial))
+        self.assertEqual(resumed.update([fight], i, symmetry=.05), stats)
+        torch.testing.assert_close(model.state_dict(), resumed.state_dict(), atol=0, rtol=0)
+
+        control = learner.PPOLearner(policy, device="cpu")
+        control.load_state_dict(initial)
+        control.update([fight], i)
+        for branch in ("policy", "critic"):
+            self.assertTrue(any(not torch.equal(a, b) for a, b in zip(
+                getattr(model, branch).parameters(), getattr(control, branch).parameters()
+            )))
+
+    def test_legacy_normalization_stays_usable_without_penalty(self):
+        model = learner.PPOLearner(random_pilot(), device="cpu")
+        with self.assertRaisesRegex(ValueError, "symmetric input normalization"):
+            model.update([], 0, symmetry=.05)

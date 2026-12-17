@@ -1363,6 +1363,39 @@ Keep inference, schema 15, action schema 1, pilot files and state v4.
 Existing copies keep their own rescaling when resumed. Training a new
 copy is the point at which augmentation starts.
 
+#### PPO reflection experiment
+
+Keep the production PPO weight at zero during evaluation. For the
+offline trial, add a soft penalty on disagreement between the policy
+on each training row and its reflection, after undoing the action
+permutation. Use the average of the two KL divergences, with gradients
+through both predictions. Add squared value disagreement to the critic
+loss, including warmup. Weight each addition by 0.05. Require symmetric
+rescaling to apply the signed permutation to clipped observations.
+Keep the original samples for rewards, advantages, bootstrap, probability
+ratios, KL stopping, teacher, entropy and all counters. No reflected
+trajectory is assumed to have been sampled by the policy.
+
+Use `work.ppo.reflection_trials` for a short learning screen on Yehat,
+VUX, Pkunk and Chmmr. Compare unaugmented training, mirrored copying
+alone, and the mirrored copy with the PPO penalty. Use one seed per
+round and per iteration, all 25 opponents and all four strength cells.
+Keep 50 s copy flights, round one on seed 0 and a second round on seed
+10 with the usual 80% student share. These are a reduced sample of D5.
+Use six 20 s PPO iterations (three critic-only), the first training seed
+of each iteration and the ordinary empty-pool draw. Share battles only
+while policies, opponents and starts match. This screen changes no
+production fight counts, schedules or opponent draws.
+
+Check copies and final policies at 50 s on the same 200 reserved starts
+per ship as the [combat reference](SHIP_MECHANICS_AND_DEFENSE_SPEC.md#combat-reference-after-the-corrections).
+Use paired harm dealt as the primary result. Check steering disagreement
+and net right minus left frequency on both orientations of the same
+unseen Coded frames (seed 78902, every fourth decision in 20 s fights).
+Record timings by stage. There are only two training checkpoints for
+comparison and one training seed stream per arm. This cannot establish
+time to a fixed skill or final release strength.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.

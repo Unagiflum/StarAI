@@ -344,12 +344,17 @@ class PPOLearner:
         generator=None,
         gamma: float = GAMMA,
         own_loss: float = 1.0,
+        symmetry: float = 0.0,
     ) -> UpdateStats:
         """Update on ``fights``, the fights of ``iteration``. Before
         ``WARMUP_ITERATIONS`` only the critic learns."""
         torch = self.torch
         functional = torch.nn.functional
         device = self.device
+        if symmetry:
+            transform = reflection.Reflection(torch, device)
+            if not transform.compatible(torch, self.policy):
+                raise ValueError("PPO reflection needs a copy with symmetric input normalization")
         if generator is None:
             generator = torch.Generator(device=device).manual_seed(stream_seed("minibatches", self.seed, iteration))
         fights = [fight for fight in fights if len(fight)]
@@ -387,7 +392,12 @@ class PPOLearner:
             kls = []
             for rows in order.split(MINIBATCH):
                 standardized = inputs[rows].float()
-                critic_loss = functional.mse_loss(self.critic(standardized).squeeze(1), returns[rows])
+                predicted = self.critic(standardized).squeeze(1)
+                critic_loss = functional.mse_loss(predicted, returns[rows])
+                if symmetry:
+                    reflected = transform.observations(standardized)
+                    opposite = self.critic(reflected).squeeze(1)
+                    critic_loss += symmetry * functional.mse_loss(predicted, opposite)
                 self.critic_optimizer.zero_grad()
                 critic_loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.critic.parameters(), CRITIC_GRADIENT_CLIP)
@@ -410,6 +420,10 @@ class PPOLearner:
                 distance = (teacher_log.exp() * (teacher_log - log_prob_all)).sum(1).mean()
                 policy_entropy = -(log_prob_all.exp() * log_prob_all).sum(1).mean()
                 loss = -gain + stray * distance - ENTROPY_WEIGHT * policy_entropy
+                if symmetry:
+                    # Only the real sample supplies a PPO ratio and advantage.
+                    other_log = functional.log_softmax(self.policy.logits_from_standardized(reflected), 1)
+                    loss += symmetry * transform.policy_distance(log_prob_all, other_log)
                 self.policy_optimizer.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), POLICY_GRADIENT_CLIP)

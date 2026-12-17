@@ -54,3 +54,13 @@ class Reflection:
     def copy_batch(self, rows, labels, flip):
         return (self.observations(rows).where(flip[:, None], rows),
                 self.actions[labels].where(flip, labels))
+
+    def compatible(self, torch, policy):
+        return (policy.input_mean.shape == self.signs.shape
+                and torch.equal(policy.input_mean, policy.input_mean[self.columns] * self.signs)
+                and torch.equal(policy.input_scale, policy.input_scale[self.columns]))
+
+    def policy_distance(self, log_p, reflected_log_p):
+        """Mean of the two KL directions after restoring the action order."""
+        log_q = reflected_log_p.index_select(1, self.actions)
+        return 0.5 * ((log_p.exp() - log_q.exp()) * (log_p - log_q)).sum(1).mean()
