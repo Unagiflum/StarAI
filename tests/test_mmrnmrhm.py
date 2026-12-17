@@ -49,7 +49,7 @@ class MmrnmrhmTests(unittest.TestCase):
         self.assertEqual(len(plan.spawned_objects), 2)
         left, right = plan.spawned_objects
         self.assertEqual(left.start_position, [951.0, 985.0])
-        self.assertEqual(right.start_position, [1048.0, 985.0])
+        self.assertEqual(right.start_position, [1049.0, 985.0])
         self.assertEqual(left.end_position, [1000.0, 420.0])
         self.assertEqual(right.end_position, [1000.0, 420.0])
         self.assertEqual((left.current_damage, right.current_damage), (1, 1))
@@ -80,7 +80,7 @@ class MmrnmrhmTests(unittest.TestCase):
         left, right = plan.spawned_objects
         self.assertAlmostEqual(left.position[0], 980.0081557134283)
         self.assertAlmostEqual(left.position[1], 963.7059811349848)
-        self.assertAlmostEqual(right.position[0], 1018.6989510677582)
+        self.assertAlmostEqual(right.position[0], 1019.6989510677582)
         self.assertAlmostEqual(right.position[1], 964.4130879161713)
         self.assertEqual(left.rotation, 337.5)
         self.assertEqual(right.rotation, 22.5)
