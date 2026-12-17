@@ -1710,6 +1710,25 @@ comparisons across checkpoints. Retain ordinary PPO for now. Local
 `comparison.html` toggles between equal time and equal iteration.
 `matched.csv` and `iterations.csv` contain the corresponding scores.
 
+#### Yehat continuation to iteration 100
+
+2026-12-17. Extend the same clock comparison by 60 iterations per
+arm. Keep the original 40-iteration run intact. Restore the policy,
+frozen copy, critic, optimizers and seed for each arm. Resume the
+iteration number used for opponent draws, fight seeds, minibatches
+and the penalty for straying from the copy. Carry forward the separate
+elapsed times, including all 40 earlier iterations. Exclude the time
+to restore the learners and prepare workers.
+
+Run `work.ppo.reflection_clock --workers 22 --steps 100 --resume-from`
+with the 40-iteration directory above. The output goes to the sibling
+`Yehat_100` directory. Reuse the existing policy exports and evaluation
+panels. Check every new policy on the same 200 deployments. Use
+`work.ppo.reflection_clock_report` on the extended directory for the
+same comparisons through the first arm's finish and separately at
+iteration 100. Retain the time-weighted average and the final 30 s
+check to show how sensitive the outcome is to the last update.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
