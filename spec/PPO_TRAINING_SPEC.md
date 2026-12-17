@@ -327,7 +327,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   at 47 and a Vux at 200, with 10 per turn and a run of 300, train to 350 and
   500. The first round only brings ships to a multiple of the turn (the Yehat
   trains 3 iterations, the Vux waits); after it, every round gives each ship
-  one turn, top to bottom. So ships scheduled together advance at the same
+  one turn in schedule order. So ships scheduled together advance at the same
   rate, have the same iterations left, and finish in the same round; one that
   was ahead stays ahead. A ship far behind is brought up to speed in a run of
   its own. (Before, the ship with the fewest iterations always went next, so a
@@ -365,7 +365,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   playable pilot is chosen on the pilot's fights alone, so a stale file could
   only skew the reported difference and pace, never the choice.
 - While a run is under way, running or paused, its ships and settings are
-  fixed: the sliders, the ticks (the exploiters' too), the order and the
+  fixed: the sliders, the ticks (the exploiters' too), the run order and the
   delete buttons are locked, and hovering over them says so. Clear Schedule
   (confirmed) ends the run: it unticks every ship and sets the run's times to
   zero, but keeps every pilot and its iterations. Delete All also clears it.
@@ -585,13 +585,35 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   does it for every ship, removes the whole pool and clears the schedule.
   The confirmation field shows a blinking caret as soon as it opens.
   Pilots installed by hand, without training state, stay.
-- The rows are the turn order: ticked ships train top to bottom, numbered
-  " 1." to "25.", right-aligned; unticked ships keep the number's room, so
-  every name starts in the same place (decided 2026-12-07). A ship is
-  dragged by the handle left of its tick box. Clicking the Ship header sorts
-  by name, ticked ships first, and clicking again reverses. The box above the
-  ticks ticks every ship, or none (not the exploiters). The order can't
-  change during a run.
+- **Sorting the training table (implemented 2026-12-17).** Keep the run
+  order separate from the listing so players can compare ships during
+  training without changing any turns. Always number ticked ships by run
+  order, right-aligned from " 1." to "25.". Unticked ships leave that space
+  blank so names line up.
+  - Without a running or paused run, open alphabetically, keeping saved
+    ticks in place among the other ships. Ticking or unticking never moves
+    a row. The heading checkbox selects all ships or none, excluding the
+    exploiter. Drag by the handle left of the tick box or sort by a heading.
+    Start takes the ticked ships from top to bottom and shows schedule order.
+  - During a run, including a pause, only the listing can be sorted. On
+    entry show scheduled ships in run order followed by unticked ships
+    alphabetically. Replace the heading checkbox with a clock button and
+    downward arrow. It restores that order on every click and highlights
+    when the list matches. Resume keeps the current view. On completion
+    restore run order so a temporary sort cannot set the next run's order.
+    Clear Schedule returns to alphabetical order.
+  - Give Ship, Damage, vs. Coded, Net vs. Pool, Pace, Time and Remaining
+    distinct dark bordered heading buttons with yellow text. Sort the
+    two halves of Damage | vs. Coded independently. Use the pilot's P90
+    for Pace. Sort ticked ships first, then unticked ships, each group
+    alphabetically or lowest first. Reverse when already ascending. Keep
+    ties at displayed precision stable and blanks last within each group
+    in either direction. Exploiter and Total stay below the ships.
+  - Show an up or down triangle for the current ascending or descending
+    order, both when neither direction is clear. Determine direction across
+    the whole list while ticks are mixed, and within each group once sorted.
+    Updated values can change the triangles without moving rows. Keep
+    the Ship tooltip brief and explain the run numbers there.
 - The rows' bands touch, with no gaps, and text is centred on them by its
   capitals: the font's line leaves room below for descenders, so centring
   the line put the letters high.
@@ -613,8 +635,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
   iterations in a run, up to 1,000, or Endless at its top); then Clear
   Schedule, Delete All, Start and Back. Clear Schedule, whose words are
-  long, is wider than the other buttons.
-  Like the run's other settings, they are fixed while a run is under way.
+  long, is wider than the other buttons. Keep the run button the same size
+  throughout. Show green Start when a ship is ticked, disabled Start when
+  none are ticked, yellow Pause with dark text while running, disabled
+  Pausing... during the pause request and green Resume while paused.
 - **Per-ship pacing (implemented 2026-12-17).** A fast ship can prolong a
   fight by staying out of reach. A slower ship may spend as long trying to
   catch its opponent. Keep the strip's pacing controls as fleet defaults so
@@ -703,7 +727,7 @@ How these are built (`src/training/ppo/league.py`):
   round in which the run reaches 30 iterations, then after each round that
   reaches 150 more (180, 330, ...), but never after the run's last round,
   whose exploiters the main pilots would never meet. In a phase every ticked
-  ship's exploiter, top to bottom, trains its whole 30; one cut short by a
+  ship's exploiter trains its whole 30 in schedule order. One cut short by a
   pause continues first, and one unfinished when a run is cleared continues in
   the next run's first phase. A 200-iteration run has phases at 30 and 180:
   two exploiters per ship, about 23% of the time, the first early enough for

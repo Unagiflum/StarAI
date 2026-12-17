@@ -1,7 +1,7 @@
 """The training screen (spec D7): schedule runs of pilot training.
 
 Start begins a run: each checked ship gets the run's iterations more, in
-turns of a few iterations, top to bottom; exploiters train in phases
+turns of a few iterations, in numbered order; exploiters train in phases
 between rounds (spec D8). Training runs in its own process and uses the
 whole CPU; Pause stops it in about a second and frees the CPU, dropping the
 step under way (its time isn't counted), which is flown again on resuming.
@@ -82,10 +82,9 @@ TITLE = "Train AI Pilots"
 PROGRESS_REFRESH_SECONDS = 5.0
 HEADING_COLOR = (255, 255, 0)
 HEADER_BAND = (0, 0, 0, 170)
-# The Ship heading is a button that sorts the turn order, coloured like the
-# screen's other buttons; its arrows say how the order is sorted.
-SORT_BUTTON_COLORS = (ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI)
-SORT_ARROW_GAP = 0.6  # in the table font's digit widths
+SORT_BUTTON_COLORS = ((35, 43, 65), (61, 76, 110))
+SORT_BORDER = (96, 112, 145)
+PAUSE_COLORS = ((255, 210, 30), (255, 235, 92))
 ROW_BANDS = ((40, 40, 60, 150), (25, 25, 40, 150))
 DRAGGED_BAND = (90, 90, 140, 200)
 EXPLOITER_BAND = (70, 35, 80, 185)
@@ -126,6 +125,7 @@ HEADERS = (
     ("time", "Time"), ("remaining", "Remaining"),
 )
 RIGHT_ALIGNED = ("time", "remaining")
+SORTABLE = ("ship", "dealt", "difference", "panel", "pace", "time", "remaining")
 # The table is in a monospaced font, so numbers keep their places as they
 # change. These are the widest entries each column makes room for (the
 # headings and ship names besides); the font is the largest that fits them
@@ -152,7 +152,7 @@ COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
 # Headings that need explaining; the rest speak for themselves.
 HEADER_TOOLTIPS = {
-    "ship": "Checked ships train top to bottom. Sort by name or drag to reorder. X deletes a pilot.",
+    "ship": "Number indicates run order. Drag to reorder.",
     "run": "Iterations completed / planned this run. The total includes exploiters.",
     "iterations": "Lifetime iterations / target at the end of this run.",
     "dealt": (
@@ -180,8 +180,7 @@ QUIET_COST_TOOLTIP = (
 TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
 RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
 
-# While a run is under way the turn order can't be sorted, dragged or deleted from.
-SHIP_LOCKED_TOOLTIP = "Checked ships train top to bottom. Pause and clear the schedule to change the order."
+SHIP_LOCKED_TOOLTIP = "Number indicates run order. Clear Schedule to change the order."
 EXPLOITER_TOOLTIP = (
     "{length} iterations against current pilots before joining the pool. "
     "First phase at {first} iterations per ship, then every {every}. "
@@ -227,15 +226,13 @@ def _background():
     return ui.load_background(const.MENU_BG_PATH, const.SCREEN_WIDTH, const.SCREEN_HEIGHT)
 
 
-def sorted_by_name(order, included, *, reverse=False):
-    """``order`` with checked ships first, then the rest, each by name."""
+def sorted_ships(order, values, *, reverse=False):
+    """Sort one group stably, with blanks last in either direction."""
 
-    def by_name(ships):
-        return sorted(ships, key=str.lower, reverse=reverse)
-
-    return by_name([ship for ship in order if included[ship]]) + by_name(
-        [ship for ship in order if not included[ship]]
-    )
+    known = [ship for ship in order if ship in values]
+    known.sort(key=values.__getitem__, reverse=reverse)
+    known.extend(ship for ship in order if ship not in values)
+    return known
 
 
 def moved(order, ship, index):
@@ -433,10 +430,8 @@ class TrainingScreen:
         self.small = pygame.font.SysFont(None, int(0.022 * height))
         self.title_font_size = int(0.055 * height)
         self.schedule = load_schedule()
-        chosen = list(self.schedule.ships)
-        # Scheduled ships first, in their order, then the rest.
-        self.order = chosen + [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in chosen]
-        self.included = {ship: ship in chosen for ship in SHIP_TYPE_CATALOG_ORDER}
+        self.included = {ship: ship in self.schedule.ships for ship in SHIP_TYPE_CATALOG_ORDER}
+        self.order = self._schedule_order() if self.locked else sorted(self.included, key=str.lower)
         self.exploiters = self.schedule.exploiters
         self.endless = self.schedule.endless
         self.pace_off = not self.schedule.pace.on
@@ -565,6 +560,10 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
+        # Leave a triangle on either side of the paired heading, keeping
+        # the separator centred over the data. Remaining needs one too.
+        chars["dealt"] = max(chars["dealt"], len(HARM_HEADING) + 3)
+        chars["remaining"] = max(chars["remaining"], len("Remaining") + 2)
         needed = len(WIDEST_FOUND.format(ship=longest)) - chars["pace"] - 2 * COLUMN_GAP
         chars["dealt"] = chars["panel"] = max(chars["dealt"], chars["panel"], math.ceil(needed / 2))
         return chars
@@ -623,6 +622,11 @@ class TrainingScreen:
 
     def _check_all_rect(self):
         return self._box(self._row_rect(-1))
+
+    def _clock_rect(self):
+        row = self._row_rect(-1)
+        width = min(self.columns["ship"] - row.left - 4, 2 * (row.height - 4))
+        return pygame.Rect(self.columns["ship"] - width - 4, row.top + 2, width, row.height - 4)
 
     def _exploiter_check_rect(self):
         return self._box(self._exploiter_rect())
@@ -693,7 +697,13 @@ class TrainingScreen:
 
         return self.running or self.schedule.in_run
 
+    def _schedule_order(self):
+        scheduled = self.schedule.ships
+        return [*scheduled, *sorted(self.included.keys() - set(scheduled), key=str.lower)]
+
     def _scheduled_ships(self):
+        if self.locked:
+            return list(self.schedule.ships)
         return [ship for ship in self.order if self.included[ship]]
 
     def _plan(self):
@@ -792,6 +802,7 @@ class TrainingScreen:
         if not plan.in_run:
             self._refresh_progress(force=True)
             self.schedule = plan.start_run(self._iterations())
+            self.order = self._schedule_order()
             save_schedule(self.schedule)
         self.session.start(schedule_path(), const.DEFAULT_PILOTS_PATH, const.MODELS_PATH)
         self._log("Training started.")
@@ -818,6 +829,9 @@ class TrainingScreen:
             # It has stopped: the schedule holds where it got to.
             self.session.failed = False
             self.schedule = load_schedule()
+            if self.schedule.finished:
+                # A temporary results sort mustn't set the next run's order.
+                self.order = self._schedule_order()
             self._refresh_progress(force=True)
 
     # ----- deleting and clearing -----------------------------------------
@@ -833,6 +847,7 @@ class TrainingScreen:
     def _clear(self):
         self.schedule = self._plan_settings().cleared()
         self.included = {ship: False for ship in self.included}
+        self.order = self._schedule_order()
         save_schedule(self.schedule)
         self._log("Schedule cleared.")
 
@@ -894,7 +909,16 @@ class TrainingScreen:
             self._scheduled_ships() or self.schedule.starts
         )
         self.delete_all_button.enabled = not self.running and any(self.trained.values())
-        self.start_button.enabled = not self.pausing
+        button = self.start_button
+        button.enabled = not self.pausing and (self.locked or any(self.included.values()))
+        if self.running:
+            button.text = "Pausing..." if self.pausing else "Pause"
+            button.bg_color, button.hover_color = PAUSE_COLORS
+            button.text_color = ui.BLACK
+        else:
+            button.text = "Resume" if self.schedule.in_run else "Start"
+            button.bg_color, button.hover_color = ui.OK_GREEN, ui.OK_GREEN_HI
+            button.text_color = ui.WHITE
 
     def _pace_past_fight(self) -> bool:
         """Whether the enabled pace limit leaves no time for a quiet cost."""
@@ -1004,17 +1028,22 @@ class TrainingScreen:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
             self._open_chart(*charted)
             return
+        for column in SORTABLE:
+            if self._sort_button_rect(column).collidepoint(event.pos):
+                if self.sounds:
+                    self.sounds.play_sound(ui.SUCCESS_SOUND)
+                self._sort_by(column)
+                return
         if not editable:
+            if self._clock_rect().collidepoint(event.pos):
+                if self.sounds:
+                    self.sounds.play_sound(ui.SUCCESS_SOUND)
+                self.order = self._schedule_order()
             return
         if self.pace_off_rect.collidepoint(event.pos):
             if self.sounds:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.pace_off = not self.pace_off
-            return
-        if self._sort_button_rect().collidepoint(event.pos):
-            if self.sounds:
-                self.sounds.play_sound(ui.SUCCESS_SOUND)
-            self._sort_by_name()
             return
         if self._check_all_rect().inflate(8, 4).collidepoint(event.pos):
             everything = all(self.included.values())
@@ -1107,13 +1136,28 @@ class TrainingScreen:
         pygame.draw.rect(fill, CHART_CELL_BORDERS[lit], fill.get_rect(), 1, border_radius=5)
         self.screen.blit(fill, rect.topleft)
 
-    def _sort_by_name(self):
-        """Sort the turn order by name; sorting a sorted order reverses it."""
+    def _sort_by(self, column):
+        """Only clicks move rows. A score or clock tick can change the arrows."""
 
-        order = sorted_by_name(self.order, self.included)
-        if order == self.order:
-            order = sorted_by_name(self.order, self.included, reverse=True)
-        self.order = order
+        _, keys = self._table_data(self._plan())
+        values = keys[column]
+        reverse = self._sorting(values) > 0
+        ordered = sorted_ships(self.order, values, reverse=reverse)
+        self.order = sorted(ordered, key=self.included.__getitem__, reverse=True)
+
+    def _sorting(self, values):
+        """Show both triangles for mixed order or indistinguishable directions."""
+
+        if len(set(values.values())) < 2:
+            return 0
+        # With ticks interleaved, the screen still shows one continuous
+        # list. Once grouped, each section has its own ordering.
+        count = sum(self.included.values())
+        checked, unchecked = self.order[:count], self.order[count:]
+        groups = (checked, unchecked) if all(self.included[s] for s in checked) else (self.order,)
+        ascending = all(group == sorted_ships(group, values) for group in groups)
+        descending = all(group == sorted_ships(group, values, reverse=True) for group in groups)
+        return int(ascending) - int(descending)
 
     def _open_log(self):
         path = log_path(schedule_path())
@@ -1194,46 +1238,36 @@ class TrainingScreen:
         font = self.table_font
         width = _advance(font, text)
         row = self._row_rect(-1)
-        if column == "ship":
-            left = self._sort_label_left()
+        if column in ("ship", "pace", "time", "remaining"):
+            arrow, gap = self._sort_arrow_size()
+            left = self._sort_button_rect(column).centerx - (width + arrow + gap) // 2
         elif column in CHARTED:
             left = (self.columns[column] + self.right_edges[column] - width) // 2
-        elif column in RIGHT_ALIGNED:
-            left = self.right_edges[column] - width
         else:
             left = self.columns[column]
         return pygame.Rect(left, self._text_top(font, row), width, font.get_height())
 
-    def _sort_button_rect(self):
-        """The Ship heading's button: the column's width, inside the
-        heading row."""
+    def _sort_button_rect(self, column):
+        """Two buttons share the Damage heading, divided at the printed bar."""
 
-        row = self._row_rect(-1)
-        left = self.columns["ship"]
-        return pygame.Rect(left, row.y + 2, self.right_edges["ship"] - left, row.height - 4)
+        if column == "ship":
+            row = self._row_rect(-1)
+            left = self.columns[column]
+            return pygame.Rect(left, row.y + 2, self.right_edges[column] - left, row.height - 4)
+        if column not in ("dealt", "difference"):
+            return self._result_rect(-1, column)
+        rect = self._result_rect(-1, "dealt")
+        bar = self._header_rect("dealt").left + _advance(self.table_font, HARM_HEADING.split("|")[0])
+        if column == "dealt":
+            rect.width = bar - rect.left
+        else:
+            left = bar + _advance(self.table_font, "|")
+            rect = pygame.Rect(left, rect.top, rect.right - left, rect.height)
+        return rect
 
     def _sort_arrow_size(self) -> tuple[int, int]:
-        """The sort arrows' width, and the gap before them."""
-
         cap = self.table_font.metrics("H")[0][3]
-        return max(5, round(cap * 0.8)), max(2, round(SORT_ARROW_GAP * _advance(self.table_font, "0")))
-
-    def _sort_label_left(self) -> int:
-        """Where the Ship heading's word starts: with its arrows, centred
-        in the button; it stays there when the button is a plain heading."""
-
-        width, gap = self._sort_arrow_size()
-        group = _advance(self.table_font, dict(HEADERS)["ship"]) + gap + width
-        return self._sort_button_rect().centerx - group // 2
-
-    def _sorting(self) -> int:
-        """How the turn order is sorted by name: 1 A to Z, -1 Z to A, 0 not."""
-
-        if self.order == sorted_by_name(self.order, self.included):
-            return 1
-        if self.order == sorted_by_name(self.order, self.included, reverse=True):
-            return -1
-        return 0
+        return max(4, round(cap * 0.7)), max(2, round(cap * 0.3))
 
     def _pace_label(self, progress):
         """The pilot's pace P90 and the baseline's, padded so every row's
@@ -1507,31 +1541,45 @@ class TrainingScreen:
         rect.width -= prefix
         return rect
 
-    def _draw_sort_button(self, mouse, editable):
-        """The Ship heading's button and its arrows: up when sorted A to Z,
-        down when Z to A, both when in an order of the user's own. While the
-        order is fixed it is a plain heading, its word where it was."""
+    def _heading_button(self, rect, mouse, active=False):
+        hovered = rect.collidepoint(mouse)
+        pygame.draw.rect(self.screen, SORT_BUTTON_COLORS[hovered], rect, border_radius=2)
+        border = HEADING_COLOR if active else (ui.WHITE if hovered else SORT_BORDER)
+        pygame.draw.rect(self.screen, border, rect, 1, border_radius=2)
 
-        if not editable:
-            return
-        rect = self._sort_button_rect()
-        color = SORT_BUTTON_COLORS[1] if rect.collidepoint(mouse) else SORT_BUTTON_COLORS[0]
-        fill = pygame.Surface(rect.size, pygame.SRCALPHA)
-        pygame.draw.rect(fill, color, fill.get_rect(), border_radius=5)
-        self.screen.blit(fill, rect.topleft)
+    def _draw_clock(self, mouse):
+        rect = self._clock_rect()
+        self._heading_button(rect, mouse, self.order == self._schedule_order())
+        radius = max(3, (rect.height - 6) // 2)
+        x, y = rect.centerx - radius // 2 - 2, rect.centery
+        ink = HEADING_COLOR
+        pygame.draw.circle(self.screen, ink, (x, y), radius, 1)
+        pygame.draw.lines(self.screen, ink, False, [(x, y - radius + 2), (x, y), (x + radius // 2, y + 1)])
+        x += 2 * radius + 1
+        wing = max(2, radius // 2)
+        pygame.draw.line(self.screen, ink, (x, y - radius), (x, y + radius))
+        pygame.draw.lines(self.screen, ink, False, [
+            (x - wing, y + radius - wing), (x, y + radius), (x + wing, y + radius - wing),
+        ])
+
+    def _draw_sort_button(self, column, values, mouse):
+        rect = self._sort_button_rect(column)
+        self._heading_button(rect, mouse)
         width, gap = self._sort_arrow_size()
-        left = self._sort_label_left() + _advance(self.table_font, dict(HEADERS)["ship"]) + gap
-        middle = self._row_rect(-1).centery
-        cap = self.table_font.metrics("H")[0][3]
-        sorting = self._sorting()
+        label = self._header_rect("dealt" if column == "difference" else column)
+        left = label.left - gap - width if column == "dealt" else label.right + gap
+        middle = rect.centery
+        cap = min(rect.height - 5, self.table_font.metrics("H")[0][3])
+        sorting = self._sorting(values)
         if sorting:
             half = max(2, round(cap * 0.35))
             tips = ((middle - half, middle + half),) if sorting > 0 else ((middle + half, middle - half),)
         else:
-            half = max(2, round(cap * 0.22))
+            half = max(1, round(cap * 0.2))
             tips = ((middle - 1 - 2 * half, middle - 1), (middle + 1 + 2 * half, middle + 1))
+        ink = HEADING_COLOR if sorting else (199, 204, 170)
         for tip, base in tips:
-            pygame.draw.polygon(self.screen, HEADING_COLOR, ((left, base), (left + width, base), (left + width / 2, tip)))
+            pygame.draw.polygon(self.screen, ink, ((left, base), (left + width, base), (left + width / 2, tip)))
 
     def _draw_handle(self, rect, hovered):
         color = ui.WHITE if hovered else ui.GREY
@@ -1554,22 +1602,42 @@ class TrainingScreen:
         shade.fill(color)
         self.screen.blit(shade, row.topleft)
 
-    def _table_numbers(self, plan, found, totals):
-        """Measure the same values we draw, including any unsaved iteration."""
+    def _table_data(self, plan):
+        """Use the same readings and precision for sorting and drawing."""
 
+        found = self._estimates(plan)
         rows = {}
-        difference_scale = MIN_DIFFERENCE_SCALE
-        columns = {key: [] for key in (*COUNT_COLUMNS, *CHARTED, *RIGHT_ALIGNED)}
+        keys = {column: {} for column in SORTABLE}
         for ship in self.order:
+            keys["ship"][ship] = ship.lower()
             values = {"run": self._run_label(ship), "iterations": self._iterations_label(ship)}
             spent = self.ship_time(ship)
             if spent is not None:
                 values["time"] = format_clock(spent)
+                keys["time"][ship] = max(0, int(spent))
             if ship in plan.ships:
                 left = self.ship_remaining(ship, found[ship]) if ship in found else 0.0
                 values["remaining"] = format_clock(left) if left > 0 else "-"
-            scores = list(_scores(self.progress[ship]))
-            rows[ship] = values, scores
+                if left > 0:
+                    keys["remaining"][ship] = int(left)
+            progress = self.progress[ship]
+            scores = list(_scores(progress))
+            for column, value, _, difference in scores:
+                keys[column][ship] = round(value, 2)
+                if difference is not None:
+                    keys["difference"][ship] = difference
+            pace = self._pace_label(progress)
+            if pace is not None:
+                keys["pace"][ship] = round(float(progress.pace_p90), 1)
+            rows[ship] = values, scores, pace
+        return rows, keys
+
+    def _table_numbers(self, rows, totals):
+        """Measure the same values we draw, including any unsaved iteration."""
+
+        difference_scale = MIN_DIFFERENCE_SCALE
+        columns = {key: [] for key in (*COUNT_COLUMNS, *CHARTED, *RIGHT_ALIGNED)}
+        for values, scores, _pace in rows.values():
             for key, text in values.items():
                 columns[key].append(text)
             for key, _value, text, difference in scores:
@@ -1581,7 +1649,7 @@ class TrainingScreen:
             columns[key].append(text)
         for key, entries in columns.items():
             self._fit_numbers(key, entries)
-        return rows, difference_scale
+        return difference_scale
 
     def draw(self):
         if self.background:
@@ -1593,19 +1661,23 @@ class TrainingScreen:
         editable = not self.locked
         self._update_enabled()
         plan = self._plan()
-        found = self._estimates(plan)
+        numbers, keys = self._table_data(plan)
         totals = self._totals()
-        numbers, difference_scale = self._table_numbers(plan, found, totals)
+        difference_scale = self._table_numbers(numbers, totals)
         self._shade(self._row_rect(-1), HEADER_BAND)
-        self._draw_sort_button(mouse, editable)
+        for column in SORTABLE:
+            self._draw_sort_button(column, keys[column], mouse)
         for column, text in HEADERS:
             self._blit(self.table_font, text, self._header_rect(column).x, self._row_rect(-1), HEADING_COLOR)
         self._draw_step_bar()
-        ticked = sum(self.included.values())
-        all_checked = True if ticked == len(self.included) else (False if not ticked else None)
-        draw_box(self.screen, self._check_all_rect(), all_checked, editable)
+        if editable:
+            ticked = sum(self.included.values())
+            all_checked = True if ticked == len(self.included) else (False if not ticked else None)
+            draw_box(self.screen, self._check_all_rect(), all_checked, True)
+        else:
+            self._draw_clock(mouse)
         tooltip = None
-        turn = 0
+        turns = {ship: turn for turn, ship in enumerate(plan.ships, 1)}
         for index, ship in enumerate(self.order):
             row = self._row_rect(index)
             self._shade(row, DRAGGED_BAND if ship == self.dragging else ROW_BANDS[index % 2])
@@ -1616,11 +1688,9 @@ class TrainingScreen:
                     delete = self._delete_rect(index)
                     self._draw_delete(delete, delete.collidepoint(mouse))
             draw_box(self.screen, self._check_rect(index), bool(self.included[ship]), editable)
-            if self.included[ship]:
-                turn += 1
-            ticked = ship in plan.ships
+            ticked = ship in turns
             color = ui.WHITE if ticked else INACTIVE_COLOR
-            number = f"{turn:>{TURN_DIGITS}}." if self.included[ship] else ""
+            number = f"{turns[ship]:>{TURN_DIGITS}}." if ticked else ""
             button = self._ship_button_rect(index)
             hovered = button.collidepoint(mouse)
             if editable:
@@ -1638,7 +1708,7 @@ class TrainingScreen:
             self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, name_color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
-            values, scores = numbers[ship]
+            values, scores, pace = numbers[ship]
             for column, text in values.items():
                 if text is not None:
                     self._text(text, column, row, color)
@@ -1657,7 +1727,6 @@ class TrainingScreen:
                     self._text(text, column, row, ink)
             if progress.dealt_mean is not None and self._result_rect(index, "dealt").collidepoint(mouse):
                 tooltip = (dealt_details(progress), self._result_rect(index, "dealt"), 420)
-            pace = self._pace_label(progress)
             if pace is not None:
                 pilot, baseline, fleeing = pace
                 self._pieces(((pilot, self._valence(fleeing, color, ticked)), (baseline, color)), "pace", "pace", row)
@@ -1680,10 +1749,6 @@ class TrainingScreen:
             slider.draw(self.screen, self.font)
         pilot_pacing.draw_off(self.screen, self.font, self.pace_off_box, self.pace_off, editable,
                               self.pace_off_rect.collidepoint(mouse))
-        if self.running:
-            self.start_button.text = "Pausing..." if self.pausing else "Pause"
-        else:
-            self.start_button.text = "Start"
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.draw(self.screen, self.font, mouse)
         if tooltip is not None:
@@ -1694,10 +1759,13 @@ class TrainingScreen:
             text, anchor, width = strip_tooltip
             ui.draw_tooltip(self.screen, self.small, text, mouse, anchor, max_width=width, above=True)
         for column, text in HEADER_TOOLTIPS.items():
-            anchor = self._header_rect(column)
-            if column == "ship" and editable:
-                anchor = self._sort_button_rect()
-            elif column == "ship":
+            if column == "dealt":
+                anchor = self._result_rect(-1, "dealt")
+            elif column in SORTABLE:
+                anchor = self._sort_button_rect(column)
+            else:
+                anchor = self._header_rect(column)
+            if column == "ship" and not editable:
                 text = SHIP_LOCKED_TOOLTIP
             elif column == "panel":
                 text = self.panel_tooltip()

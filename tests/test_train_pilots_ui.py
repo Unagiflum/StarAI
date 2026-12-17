@@ -82,12 +82,13 @@ class TrainingScreenTests(unittest.TestCase):
     def test_ticking_and_ordering_ships_is_saved_on_leaving(self):
         save_schedule(Schedule(ships=("Vux",), turn_iterations=5))
         screen = train_pilots.TrainingScreen(self.surface)
-        self.assertEqual(screen.order[0], "Vux")
-        self.assertEqual(len(screen.order), len(SHIP_TYPE_CATALOG_ORDER))
+        alphabetical = sorted(SHIP_TYPE_CATALOG_ORDER, key=str.lower)
+        self.assertEqual(screen.order, alphabetical)
         screen.draw()
 
         yehat = screen.order.index("Yehat")
         self.click(screen, screen._check_rect(yehat).center)
+        self.assertEqual(screen.order, alphabetical)
         # Dragged by its handle to the top.
         self.drag(screen, screen._handle_rect(yehat).center, screen._row_rect(0).center)
         self.assertIsNone(screen.dragging)
@@ -97,8 +98,11 @@ class TrainingScreenTests(unittest.TestCase):
         saved = load_schedule()
         self.assertGreater(yehat, 1)
         self.assertEqual(saved.ships, ("Yehat", "Vux"))
-        self.assertEqual(screen.order[:2], ["Yehat", "Vux"])
+        self.assertEqual(screen.order[0], "Yehat")
         self.assertEqual(saved.turn_iterations, 5)
+        again = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(again.order, alphabetical)
+        self.assertEqual(again._plan().ships, ("Vux", "Yehat"))
 
     def test_a_drag_moves_a_ship_to_the_row_under_the_mouse_and_not_while_training(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -131,6 +135,10 @@ class TrainingScreenTests(unittest.TestCase):
         unticked = [ship for ship in SHIP_TYPE_CATALOG_ORDER if ship not in ("Vux", "Arilou", "Yehat")]
         header = screen._header_rect("ship").center
 
+        # Entering without a run shows A-Z with ticks mixed in. A click
+        # reverses that visible order and brings checked ships to the top.
+        self.click(screen, header)
+        self.assertEqual(screen.order, ["Yehat", "Vux", "Arilou", *sorted(unticked, key=str.lower, reverse=True)])
         self.click(screen, header)
         self.assertEqual(screen.order, ["Arilou", "Vux", "Yehat", *sorted(unticked, key=str.lower)])
         self.assertLess(screen.order.index("Melnorme"), screen.order.index("Mmrnmrhm"))
@@ -138,14 +146,136 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, header)
         self.assertEqual(screen.order, ["Yehat", "Vux", "Arilou", *sorted(unticked, key=str.lower, reverse=True)])
 
-        # Not while training runs, like the arrows.
-        screen.session.process = FakeProcess()
-        self.click(screen, header)
-        self.assertEqual(screen.order[0], "Yehat")
-        screen.session.process = None
-
         screen._back()
         self.assertEqual(load_schedule().ships, ("Yehat", "Vux", "Arilou"))
+
+    def test_numeric_headers_sort_each_group_by_the_displayed_measure(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        ships = ("Vux", "Arilou", "Yehat")
+        run = Schedule(ships=ships).start_run({})
+        save_schedule(replace(run, seconds=dict(zip(ships, (100, 200, 20)))))
+        screen = train_pilots.TrainingScreen(self.surface)
+        for ship, mean, gain, pool, pace, seconds in (
+            ("Vux", 3, -1, 0, 2, 200),
+            ("Arilou", 1, 1, 2, 3, 100),
+            ("Yehat", 2, 0, -2, 1, 300),
+            ("Spathi", 0, 2, 1, 4, 200),
+            ("Orz", 4, None, 3, 5, 300),
+        ):
+            screen.progress[ship] = ShipProgress(
+                ship, "ppo", 10, dealt_mean=mean, dealt_difference=gain, panel={"pool_newer": pool},
+                pace_p90=pace, baseline_pace_p90=10 - pace, seconds=seconds,
+            )
+        for column, expected in (
+            ("dealt", ["Arilou", "Yehat", "Vux"]),
+            ("difference", ["Vux", "Yehat", "Arilou"]),
+            ("panel", ["Yehat", "Vux", "Arilou"]),
+            ("pace", ["Yehat", "Vux", "Arilou"]),
+            ("time", ["Yehat", "Vux", "Arilou"]),
+            ("remaining", ["Arilou", "Vux", "Yehat"]),
+        ):
+            with self.subTest(column=column):
+                self.click(screen, screen._clock_rect().center)
+                button = screen._sort_button_rect(column)
+                self.click(screen, button.center)
+                self.assertEqual(screen.order[:3], expected)
+                _, keys = screen._table_data(screen._plan())
+                self.assertEqual(screen._sorting(keys[column]), 1)
+                if column == "dealt":
+                    self.assertEqual(screen.order[3:5], ["Spathi", "Orz"])
+                self.click(screen, button.center)
+                self.assertEqual(screen.order[:3], expected[::-1])
+                self.assertEqual(screen._sorting(keys[column]), -1)
+                if column == "dealt":
+                    self.assertEqual(screen.order[3:5], ["Orz", "Spathi"])
+                self.assertEqual(screen._plan().ships, ships)
+
+    def test_sort_uses_visible_precision_and_keeps_blanks_last_as_results_change(self):
+        save_schedule(Schedule(ships=("Vux", "Yehat", "Orz", "Arilou")).start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        for ship, value in (("Vux", 1.504), ("Yehat", 1.501), ("Arilou", 0.0)):
+            screen.progress[ship] = replace(screen.progress[ship], dealt_mean=value)
+        button = screen._sort_button_rect("dealt")
+        self.click(screen, button.center)
+        self.assertEqual(screen.order[:4], ["Arilou", "Vux", "Yehat", "Orz"])
+        self.click(screen, button.center)
+        self.assertEqual(screen.order[:4], ["Vux", "Yehat", "Arilou", "Orz"])
+        screen.progress["Yehat"] = replace(screen.progress["Yehat"], dealt_mean=4.0)
+        screen.draw()
+        self.assertEqual(screen.order[:4], ["Vux", "Yehat", "Arilou", "Orz"])
+        _, keys = screen._table_data(screen._plan())
+        for column in ("dealt", "difference", "time"):
+            self.assertEqual(screen._sorting(keys[column]), 0)
+
+    def test_clock_and_reentry_restore_run_order_and_sorting_preserves_numbers(self):
+        ships = ("Vux", "Yehat", "Arilou")
+        save_schedule(Schedule(ships=ships).start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.session.process = FakeProcess()
+        original = list(screen.order)
+        self.assertEqual(original[:3], list(ships))
+        self.assertEqual(original[3:], sorted(original[3:], key=str.lower))
+        self.assertTrue(screen._clock_rect().contains(screen._check_all_rect()))
+        for _ in range(2):
+            self.click(screen, screen._sort_button_rect("ship").center)
+            with mock.patch.object(screen, "_text", wraps=screen._text) as draw:
+                screen.draw()
+            labels = [call.args[0] for call in draw.call_args_list if call.args[1] == "ship"]
+            self.assertEqual(labels[:3], [" 3. Arilou", " 1. Vux", " 2. Yehat"])
+            self.assertEqual(labels[-2:], ["Exploiter", "Total"])
+            self.assertEqual(screen._plan().ships, ships)
+            self.assertEqual(train_pilots.TrainingScreen(self.surface).order, original)
+            for _ in range(2):
+                self.click(screen, screen._clock_rect().center)
+                self.assertEqual(screen.order, original)
+        screen.session.process = None
+        self.click(screen, screen._sort_button_rect("ship").center)
+        screen._back()
+        self.assertEqual(load_schedule().ships, ships)
+        self.assertEqual(train_pilots.TrainingScreen(self.surface).order, original)
+        screen._clear()
+        self.assertEqual(screen.order, sorted(SHIP_TYPE_CATALOG_ORDER, key=str.lower))
+
+    def test_run_control_reuses_one_button_from_selection_through_completion(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        button = screen.start_button
+        rect = button.rect.copy()
+
+        def check(text, enabled=True):
+            screen.draw()
+            self.assertEqual((button.text, button.enabled, button.rect), (text, enabled, rect))
+            if enabled:
+                expected = train_pilots.PAUSE_COLORS[0] if text == "Pause" else train_pilots.ui.OK_GREEN
+                self.assertEqual(button.bg_color, expected)
+
+        check("Start", False)
+        original = list(screen.order)
+        for ship in ("Yehat", "Vux", "Vux", "Arilou"):
+            self.click(screen, screen._check_rect(original.index(ship)).center)
+            self.assertEqual(screen.order, original)
+        check("Start")
+        with mock.patch.object(service, "TrainingProcess", return_value=FakeProcess()):
+            self.click(screen, rect.center)
+        self.assertEqual(screen.order[:2], ["Arilou", "Yehat"])
+        self.assertEqual(screen._plan().ships, ("Arilou", "Yehat"))
+        check("Pause")
+        self.click(screen, screen._sort_button_rect("ship").center)
+        self.click(screen, rect.center)
+        check("Pausing...", False)
+        screen.session.process.alive = False
+        screen._poll()
+        check("Resume")
+        with mock.patch.object(service, "TrainingProcess", return_value=FakeProcess()):
+            self.click(screen, rect.center)
+        check("Pause")
+        self.assertEqual(screen.order[:2], ["Yehat", "Arilou"])
+        self.assertEqual(screen._plan().ships, ("Arilou", "Yehat"))
+        save_schedule(replace(load_schedule(), finished=True))
+        screen.session.process.alive = False
+        screen._poll()
+        check("Start")
+        self.assertEqual(screen._plan().ships, ("Arilou", "Yehat"))
 
     def test_the_status_line_fits_the_latest_log_line_to_its_width(self):
         font = pygame.font.SysFont(None, 20)
@@ -734,7 +864,7 @@ class TrainingScreenTests(unittest.TestCase):
         default = PaceRule(on=False, limit_seconds=20)
         save_schedule(Schedule(ships=("Ilwrath", "Slylandro"), pace=default, fight_seconds=20))
         screen = train_pilots.TrainingScreen(self.surface)
-        self.click(screen, screen._ship_button_rect(1).center)
+        self.click(screen, screen._ship_button_rect(screen.order.index("Slylandro")).center)
         dialog = screen.dialog
         self.click(screen, dialog.override_rect.center)
         self.assertTrue(dialog.pace_off)
@@ -742,7 +872,7 @@ class TrainingScreenTests(unittest.TestCase):
         screen.draw()
         self.assertEqual(dialog.pace_slider.label_color, train_pilots.ui.RED)
         self.click(screen, dialog.confirm_button.rect.center)
-        screen._sort_by_name()
+        self.click(screen, screen._sort_button_rect("ship").center)
         self.assertEqual(screen._plan().pace_for("Slylandro"), replace(default, on=True))
         self.assertEqual(screen._plan().pace_for("Ilwrath"), default)
 
@@ -1208,10 +1338,10 @@ class TrainingScreenTests(unittest.TestCase):
         ):
             self.assertEqual(screen._draw_exploiter_row(plan, point, True)[0], expected)
 
-    def test_the_ship_heading_is_a_sort_button_whose_word_stays_put_when_the_order_is_fixed(self):
+    def test_the_ship_heading_sorts_before_and_during_a_run(self):
         save_schedule(Schedule(ships=("Vux", "Arilou")))
         screen = train_pilots.TrainingScreen(self.surface)
-        button, word = screen._sort_button_rect(), screen._header_rect("ship")
+        button, word = screen._sort_button_rect("ship"), screen._header_rect("ship")
         self.assertEqual(button.left, screen.columns["ship"])
         self.assertLess(button.right, screen.columns["state"])
         self.assertTrue(screen._row_rect(-1).contains(button))
@@ -1221,21 +1351,27 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertGreater(word.left, button.left)
 
         # Anywhere on the button sorts, A to Z, then Z to A.
-        self.assertEqual(screen._sorting(), 0)
+        names = {ship: ship.lower() for ship in screen.order}
+        self.assertEqual(screen._sorting(names), 1)
+        self.drag(screen, screen._handle_rect(0).center, screen._row_rect(4).center)
+        self.assertEqual(screen._sorting(names), 0)
         with mock.patch("pygame.mouse.get_pos", return_value=(button.left + 2, button.centery)):
             screen.draw()
         self.click(screen, (button.left + 2, button.centery))
-        self.assertEqual((screen._sorting(), screen.order[:2]), (1, ["Arilou", "Vux"]))
+        self.assertEqual((screen._sorting(names), screen.order[:2]), (1, ["Arilou", "Vux"]))
         self.click(screen, (button.right - 2, button.centery))
-        self.assertEqual((screen._sorting(), screen.order[:2]), (-1, ["Vux", "Arilou"]))
+        self.assertEqual((screen._sorting(names), screen.order[:2]), (-1, ["Vux", "Arilou"]))
         screen.draw()
 
-        # While a run is under way it is a plain heading, its word where it was.
+        # The same button now only changes the listing.
         save_schedule(Schedule(ships=("Vux", "Arilou")).start_run({"Vux": 0, "Arilou": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
         screen.draw()
         self.assertEqual(screen._header_rect("ship"), word)
         self.click(screen, (button.left + 2, button.centery))
+        self.assertEqual(screen.order[:2], ["Arilou", "Vux"])
+        self.assertEqual(screen._plan().ships, ("Vux", "Arilou"))
+        self.click(screen, screen._clock_rect().center)
         self.assertEqual(screen.order[:2], ["Vux", "Arilou"])
 
     def test_short_fights_match_checks_and_warn_only_if_the_pace_limit_never_applies(self):
