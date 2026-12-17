@@ -1,4 +1,4 @@
-"""Deleting trained pilots from the training screen (spec D7).
+"""Clearing history and deleting trained pilots from the training screen (spec D7).
 
 A ship's trained pilot is its files in the user's models (the pilot, its
 metadata, its training state and the previous save the game falls back to)
@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 
+from src.persistence import atomic_write_json, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.model_registry import model_basename, model_paths, pilot_training_state_path
 from src.training.ppo.league import OpponentPool
@@ -32,7 +33,6 @@ def check_schedule(schedule) -> None:
 
 def check_training_files(schedule, user_dir: Path) -> None:
     """Check the schedule and readable metadata without importing Torch in the game."""
-    from src.persistence import read_json
 
     check_schedule(schedule)
     OpponentPool.beside(user_dir).check_compatible()
@@ -65,6 +65,38 @@ def is_trained(user_dir: Path, ship: str) -> bool:
     return pilot_training_state_path(model_path).exists() or OpponentPool.beside(user_dir).ship_directory(ship).exists()
 
 
+def clear_history(user_dir: Path, ship: str) -> None:
+    """Start a fresh chart without rewriting either the pilot or its PPO state."""
+
+    from src.training.harm import HARM_VERSION
+    from src.training.ppo.schedule import progress_from_metadata, recorded_limit
+
+    model, path = model_paths(user_dir, ship)
+    if not pilot_training_state_path(model).exists():
+        raise ValueError(f"{ship} has no training state.")
+    metadata = read_json(path)
+    progress = progress_from_metadata(ship, metadata)
+    if (not progress.copied or not isinstance(metadata.get("training"), dict)
+            or not isinstance(metadata.get("progress"), dict)):
+        raise ValueError(f"{ship} has no saved training progress.")
+    training = metadata["training"]
+    start = {
+        "iteration": progress.history_start + progress.iteration,
+        "seconds": metadata["progress"].get("seconds", 0.0),
+    }
+    # Freeze the champion's point so it survives a later promotion.
+    if progress.playable_mean is not None and progress.playable_iteration is not None:
+        point = next((p for p in progress.dealt_history if p[0] == progress.playable_iteration), ())
+        start["champion"] = {
+            "harm": HARM_VERSION, "frame_limit": recorded_limit(training["playable"]),
+            "dealt_mean": progress.playable_mean, "dealt_mean_half_width": point[2] if len(point) > 2 else None,
+        }
+    training.update(
+        history_start=start, history={"checks": [], "panels": []}, latest_evaluation=None, latest_panel=None,
+    )
+    atomic_write_json(path, metadata)
+
+
 def delete_pilot(user_dir: Path, ship: str) -> None:
     """Delete ``ship``'s trained pilot, its training and its pool folder."""
 
@@ -88,7 +120,7 @@ def delete_all_pilots(user_dir: Path) -> None:
 def latest_exploiter_check(user_dir: Path) -> tuple[str, dict] | None:
     """The newest finished exploiter's check and its ship, if any."""
 
-    from src.persistence import EXPECTED_READ_ERRORS, read_json
+    from src.persistence import EXPECTED_READ_ERRORS
     from src.training.ppo.league import EXPLOITER_CHECKS_FILE
 
     newest = None

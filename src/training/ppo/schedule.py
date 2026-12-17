@@ -634,12 +634,14 @@ class ShipProgress:
     older_panels: int = 0
     # The iteration of the pilot the game flies, if a check chose one.
     playable_iteration: int | None = None
-    # Time spent on the ship in all its training, and on its copy: for the
+    # Time since the last history reset, and time on the copy: for the
     # estimates. The screen shows the run's time from the schedule.
     seconds: float = 0.0
     copy_seconds: float = 0.0
     # When the pilot was last saved (the end of its last step), as time.time().
     saved_at: float | None = None
+    # Add this to the schedule's count for the learner's lifetime iteration.
+    history_start: int = 0
 
     @property
     def copied(self) -> bool:
@@ -659,7 +661,6 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     """A ship's progress from its pilot's metadata (no PyTorch needed)."""
 
     from src.training.model_registry import model_paths
-    from src.training.pilot_network import is_pilot_architecture
 
     _model, metadata_path = model_paths(Path(user_dir), ship)
     if not metadata_path.exists():
@@ -669,10 +670,18 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         saved_at = metadata_path.stat().st_mtime
     except EXPECTED_READ_ERRORS:
         return ShipProgress(ship)
+    return progress_from_metadata(ship, metadata, saved_at)
+
+
+def progress_from_metadata(ship: str, metadata, saved_at: float | None = None) -> ShipProgress:
+    from src.training.pilot_network import is_pilot_architecture
+
     if not isinstance(metadata, Mapping) or not is_pilot_architecture(metadata.get("architecture")):
         return ShipProgress(ship)
     progress = metadata.get("progress", {}) if isinstance(metadata.get("progress"), Mapping) else {}
     training = metadata.get("training", {}) if isinstance(metadata.get("training"), Mapping) else {}
+    start = training.get("history_start") or {}
+    offset = int(start.get("iteration", 0))
     latest = training.get("latest_evaluation") if isinstance(training.get("latest_evaluation"), Mapping) else {}
     if training.get("harm") != HARM_VERSION or latest.get("harm", HARM_VERSION) != HARM_VERSION:
         # Scored under another harm: blank until the ship's next check.
@@ -684,14 +693,20 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     limit = recorded_limit(latest or panel or playable)
     if recorded_limit(panel) != limit:
         panel = {}
+    elif offset and panel:
+        panel = dict(panel, iteration=int(panel["iteration"]) - offset)
     if recorded_limit(playable) != limit:
         playable = {}
     pace = latest.get("pace") if isinstance(latest.get("pace"), Mapping) else {}
     history = training.get("history") if isinstance(training.get("history"), Mapping) else {}
-    checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"), limit)
-    panels, older_panels = _history(history.get("panels"), ("pool_newer",), limit)
+    checks, older_checks = _history(history.get("checks"), ("dealt_difference", "dealt_half_width"), limit, offset)
+    panels, older_panels = _history(history.get("panels"), ("pool_newer",), limit, offset)
     checked = _optional_iteration(latest.get("iteration"))
     selected = _optional_iteration(playable.get("iteration"))
+    if checked is not None:
+        checked -= offset
+    if selected is not None:
+        selected = max(0, selected - offset)
     mean = _dealt_mean(latest.get("pilot"))
     if mean is None:
         mean = _finite(latest.get("dealt_mean"))
@@ -705,17 +720,25 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
     difference = _finite(playable.get("dealt_difference"))
     if selected_mean is None and coded is not None and difference is not None:
         selected_mean = coded + difference
-    absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"), limit)
+    absolute, _ = _history(history.get("checks"), ("dealt_mean", "dealt_mean_half_width"), limit, offset)
     # Older metadata has no absolute margins. Show known means without
     # bars until the trainer saves the intervals from its per-fight rows.
     points = {row[0]: row for row in absolute}
+    champion = start.get("champion") or {}
+    if champion.get("harm") == HARM_VERSION and recorded_limit(champion) == limit:
+        initial = champion["dealt_mean"]
+        margin = champion.get("dealt_mean_half_width")
+        points[0] = (0, initial) if margin is None else (0, initial, margin)
+        if selected == 0 and selected_mean is None:
+            selected_mean = initial
     for at, score in ((checked, mean), (selected, selected_mean)):
         if at is not None and score is not None:
             points.setdefault(at, (at, score))
     return ShipProgress(
         ship=ship,
         stage=str(progress.get("stage", "ppo")),
-        iteration=int(progress.get("completed_batches", 0) or 0),
+        iteration=max(0, int(progress.get("completed_batches", 0) or 0) - offset),
+        history_start=offset,
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),
         dealt_difference=gain,
@@ -736,8 +759,8 @@ def read_progress(ship: str, user_dir: Path) -> ShipProgress:
         older_checks=older_checks,
         older_panels=older_panels,
         playable_iteration=selected,
-        seconds=_seconds(progress.get("seconds")),
-        copy_seconds=_seconds(progress.get("copy_seconds")),
+        seconds=max(0.0, _seconds(progress.get("seconds")) - _seconds(start.get("seconds"))),
+        copy_seconds=0.0 if start else _seconds(progress.get("copy_seconds")),
         saved_at=saved_at,
     )
 
@@ -754,7 +777,7 @@ def _dealt_mean(summary) -> float | None:
     return _finite(summary.get("dealt")) if isinstance(summary, Mapping) else None
 
 
-def _history(entries, keys, limit) -> tuple[tuple, int]:
+def _history(entries, keys, limit, offset) -> tuple[tuple, int]:
     """The entries of a pilot's result history (``trainer.result_history``)
     scored under the current harm and limit, as (iteration, *``keys``) in iteration
     order, and how many were scored under another. Entries that can't be
@@ -768,7 +791,7 @@ def _history(entries, keys, limit) -> tuple[tuple, int]:
             older += 1
             continue
         try:
-            row = (int(entry["iteration"]), *(float(entry[key]) for key in keys))
+            row = (int(entry["iteration"]) - offset, *(float(entry[key]) for key in keys))
         except (KeyError, TypeError, ValueError):
             continue
         if not all(math.isfinite(value) for value in row[1:]):

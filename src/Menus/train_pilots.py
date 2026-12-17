@@ -67,6 +67,7 @@ from src.training.ppo.schedule import (
     log_path,
     read_progress,
     save_schedule,
+    schedule_lock,
     schedule_path,
     update_schedule,
     whole_turns,
@@ -154,7 +155,7 @@ SMALLEST_TABLE_FONT = 6
 HEADER_TOOLTIPS = {
     "ship": "Number indicates run order. Drag to reorder.",
     "run": "Iterations completed / planned this run. The total includes exploiters.",
-    "iterations": "Lifetime iterations / target at the end of this run.",
+    "iterations": "Lifetime iterations or iterations since Clear History / target at the end of this run.",
     "dealt": (
         "Mean damage dealt per deployment | trainee minus coded.\n"
         "Selection uses the highest mean on identical starts.\n"
@@ -443,6 +444,7 @@ class TrainingScreen:
         self.run_wheeled_at = None
         self.progress = {}
         self.trained = {}
+        self.history_buttons = {}
         self.exploiter_check = None
         self.progress_read_at = 0.0
         if not self.session.log_lines:
@@ -586,6 +588,8 @@ class TrainingScreen:
             size -= 1
         self.table_size = size
         self.table_font = ui.monospace_font(size, bold=True)
+        self.history_font = ui.monospace_font(max(9, round(size * 0.85)))
+        self.history_width = _advance(self.history_font, "(x)") + 4
         advance = _advance(self.table_font, "0")
         gap = (right - left - sum(chars.values()) * advance) / (len(names) - 1)
         self.columns, self.right_edges = {}, {}
@@ -862,11 +866,55 @@ class TrainingScreen:
             fight_seconds=fight_seconds(self.fight_slider.value),
         )
 
+    def _can_clear_history(self, ship):
+        progress = self.progress[ship]
+        return self.trained.get(ship) and progress.copied and (
+            progress.iteration > 0 or progress.checked_iteration is not None
+            or bool(progress.panel) or progress.seconds > 0
+        )
+
+    def _ask_clear_history(self, ship):
+        progress = self.progress[ship]
+        count = progress.iteration
+        message = f"Clear {ship}'s training history? Reset the iteration count ({count}), statistics and graphs. "
+        message += "The trained pilot stays."
+        if progress.playable_mean is not None:
+            message += " Its selected score starts the new graph at iteration 0."
+        self.dialog = ConfirmDialog(
+            self.screen.get_rect(), message,
+            "Clear History", lambda: self._clear_history(ship), self.font,
+        )
+
+    def _clear_history(self, ship):
+        if self.locked or not self._can_clear_history(ship):
+            return
+        cleared = False
+        try:
+            with schedule_lock():
+                schedule = load_schedule()
+                if schedule.in_run:
+                    self._log("Cannot clear history during a running or paused schedule.")
+                    return
+                pilot_files.clear_history(const.MODELS_PATH, ship)
+                cleared = True
+                if ship in schedule.seconds:
+                    self.schedule = schedule.without(ship)
+                    save_schedule(self.schedule)
+        except (OSError, ValueError) as error:
+            if cleared:
+                self._log(f"Cleared {ship}'s history but couldn't reset its last run time. {error}")
+            else:
+                self._log(f"Cannot clear {ship}'s history. {error}")
+        else:
+            self._log(f"Cleared {ship}'s training history.")
+        self._refresh_progress(force=True)
+
     def _ask_delete(self, ship):
-        iterations = self.progress[ship].iteration
+        progress = self.progress[ship]
+        iterations = progress.history_start + progress.iteration
         self.dialog = ConfirmDialog(
             self.screen.get_rect(),
-            f"Delete the {ship}'s trained pilot? {iterations} iterations of training, its snapshots "
+            f"Delete the {ship}'s trained pilot? {iterations} lifetime iterations of training, its snapshots "
             "in the opponent pool and its exploiter go. The game flies the built-in pilot again. "
             "This can't be undone.",
             "Delete", lambda: self._delete(ship), self.font,
@@ -1065,6 +1113,10 @@ class TrainingScreen:
                 return
             if self._handle_rect(index).collidepoint(event.pos):
                 self.dragging = ship
+                return
+            history = self.history_buttons.get(ship)
+            if history and history.collidepoint(event.pos) and self._can_clear_history(ship):
+                self._ask_clear_history(ship)
                 return
             if self.trained.get(ship) and self._delete_rect(index).collidepoint(event.pos):
                 self._ask_delete(ship)
@@ -1466,7 +1518,7 @@ class TrainingScreen:
         font = self._fitting(fits)
         return font, bar - (first + 1) * _advance(font, "0"), second
 
-    def _fit_numbers(self, column, entries):
+    def _fit_numbers(self, column, entries, reserve=0):
         """Fit all rows including totals. Right-align each fixed-precision
         number separately so decimal places and separators line up."""
 
@@ -1476,7 +1528,7 @@ class TrainingScreen:
         parts = {text: text.partition(separator) if separator else (text, "", "") for text in entries if text}
         first = max((len(before) for before, _, _ in parts.values()), default=0)
         second = max((len(after) for _, _, after in parts.values()), default=0)
-        room = self.right_edges[column] - self.columns[column]
+        room = self.right_edges[column] - self.columns[column] - reserve
         join = separator if second else ""
         if join == "/" and (first + second + 3) * _advance(self.table_font, "0") <= room:
             join = " / "
@@ -1590,12 +1642,21 @@ class TrainingScreen:
             pygame.draw.line(self.screen, color, (left, y), (left + width, y), 2)
 
     def _draw_delete(self, rect, hovered):
-        if hovered:
-            pygame.draw.rect(self.screen, (90, 0, 0), rect, border_radius=3)
-        inset = rect.inflate(-8, -8)
-        color = (255, 90, 90) if hovered else ui.RED
-        pygame.draw.line(self.screen, color, inset.topleft, inset.bottomright, 3)
-        pygame.draw.line(self.screen, color, inset.bottomleft, inset.topright, 3)
+        pygame.draw.rect(self.screen, (144, 20, 24) if hovered else (77, 12, 17), rect, border_radius=4)
+        pygame.draw.rect(self.screen, (255, 95, 95) if hovered else (202, 52, 58), rect, 1, border_radius=4)
+        inset = rect.inflate(-2 * (rect.width // 5), -2 * (rect.height // 5))
+        color = (255, 220, 220) if hovered else (255, 98, 98)
+        weight = max(2, rect.width // 5)
+        pygame.draw.line(self.screen, color, inset.topleft, inset.bottomright, weight)
+        pygame.draw.line(self.screen, color, inset.bottomleft, inset.topright, weight)
+
+    def _draw_clear_history(self, ship, row, text, mouse):
+        font, offset, aligned = self.number_layout["iterations"]
+        left = self.columns["iterations"] + offset + _advance(font, aligned[text])
+        rect = pygame.Rect(left, row.y, self.history_width, row.height)
+        self.history_buttons[ship] = rect
+        color = (255, 103, 103) if rect.collidepoint(mouse) else (202, 100, 100)
+        self._blit(self.history_font, "(x)", left + 4, row, color)
 
     def _shade(self, row, color):
         shade = pygame.Surface(row.size, pygame.SRCALPHA)
@@ -1647,8 +1708,9 @@ class TrainingScreen:
         columns["run"].append(self._exploiter_labels()[2])
         for key, text in totals.items():
             columns[key].append(text)
+        reserve = self.history_width if not self.locked and any(map(self._can_clear_history, rows)) else 0
         for key, entries in columns.items():
-            self._fit_numbers(key, entries)
+            self._fit_numbers(key, entries, reserve if key == "iterations" else 0)
         return difference_scale
 
     def draw(self):
@@ -1677,6 +1739,7 @@ class TrainingScreen:
         else:
             self._draw_clock(mouse)
         tooltip = None
+        self.history_buttons.clear()
         turns = {ship: turn for turn, ship in enumerate(plan.ships, 1)}
         for index, ship in enumerate(self.order):
             row = self._row_rect(index)
@@ -1687,6 +1750,8 @@ class TrainingScreen:
                 if self.trained.get(ship):
                     delete = self._delete_rect(index)
                     self._draw_delete(delete, delete.collidepoint(mouse))
+                    if delete.collidepoint(mouse):
+                        tooltip = ("Delete Pilot", delete, 420)
             draw_box(self.screen, self._check_rect(index), bool(self.included[ship]), editable)
             ticked = ship in turns
             color = ui.WHITE if ticked else INACTIVE_COLOR
@@ -1712,6 +1777,11 @@ class TrainingScreen:
             for column, text in values.items():
                 if text is not None:
                     self._text(text, column, row, color)
+            if editable and self._can_clear_history(ship):
+                self._draw_clear_history(ship, row, values["iterations"], mouse)
+                history = self.history_buttons[ship]
+                if history.collidepoint(mouse):
+                    tooltip = ("Clear History", history, 420)
             for column in CHARTED:
                 self._draw_result_button(index, ship, column, mouse)
             for column, value, text, difference in scores:

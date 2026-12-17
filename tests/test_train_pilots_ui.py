@@ -937,6 +937,81 @@ class TrainingScreenTests(unittest.TestCase):
             path.write_text("x", encoding="utf-8")
         return model
 
+    def test_clear_history_is_separate_from_deletion_and_starts_the_next_turn_at_zero(self):
+        from src.persistence import atomic_write_json
+        from src.training.harm import HARM_VERSION
+        from src.training.pilot_network import pilot_architecture_metadata
+
+        model = self.make_trained("Yehat")
+        metadata = model.with_suffix(".json")
+        atomic_write_json(metadata, {
+            "architecture": pilot_architecture_metadata(),
+            "progress": {"completed_batches": 143, "stage": "ppo", "seconds": 200},
+            "training": {
+                "harm": HARM_VERSION, "state_version": train_pilots.pilot_files.STATE_VERSION,
+                "playable": {"iteration": 120, "dealt_mean": 1.5},
+                "latest_evaluation": {"iteration": 140, "dealt_mean": 1.2},
+            },
+        })
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=50)
+        finished = schedule.start_run({}).add_seconds("Yehat", 20).add_seconds("Vux", 30)
+        save_schedule(replace(finished, finished=True))
+        screen = train_pilots.TrainingScreen(self.surface)
+        index = screen.order.index("Yehat")
+        screen.draw()
+        rect = screen.history_buttons["Yehat"]
+        self.assertLessEqual(rect.right, screen.right_edges["iterations"])
+        self.assertFalse(rect.colliderect(screen._result_rect(index, "dealt")))
+        self.assertNotIn("Vux", screen.history_buttons)
+        self.click(screen, rect.center)
+        self.assertIn("143", screen.dialog.message)
+        self.click(screen, screen.dialog.cancel_button.rect.center)
+        self.assertEqual(screen._iterations_label("Yehat"), "143/200")
+
+        screen.included["Yehat"] = False
+        screen.draw()
+        self.assertLess(screen.history_buttons["Yehat"].left, rect.left)
+        self.click(screen, screen.history_buttons["Yehat"].center)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertTrue(model.exists())
+        self.assertEqual(screen._iterations_label("Yehat"), "0")
+        self.assertEqual(load_schedule().seconds, {"Vux": 30})
+        screen.draw()
+        self.assertNotIn("Yehat", screen.history_buttons)
+        self.click(screen, screen._result_rect(index, "dealt").center)
+        self.assertEqual(screen.chart.points, ((0, 1.0),))
+        self.assertEqual((screen.chart.playable, screen.chart.iteration), (0, 0))
+        screen.draw()
+
+        reopened = train_pilots.TrainingScreen(self.surface)
+        self.assertEqual(reopened._iterations_label("Yehat"), "0/50")
+        self.assertEqual(reopened._totals()["iterations"], "0/100")
+        reopened.included["Vux"] = False
+        with mock.patch.object(service, "TrainingProcess"):
+            reopened._start_or_pause()
+        plan = load_schedule()
+        self.assertEqual(plan.starts["Yehat"], 0)
+        step, _ = plan.next_step(reopened._iterations())
+        self.assertEqual((step.ship, step.end), ("Yehat", 10))
+
+    def test_history_and_delete_are_locked_for_running_and_paused_schedules(self):
+        from src.training.ppo.schedule import ShipProgress
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.trained["Yehat"] = True
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 143)
+        screen.draw()
+        clear = screen.history_buttons["Yehat"].center
+        delete = screen._delete_rect(screen.order.index("Yehat")).center
+        screen.schedule = Schedule(ships=("Vux",)).start_run({})
+        for process in (FakeProcess(), None):
+            screen.session.process = process
+            self.click(screen, clear)
+            self.click(screen, delete)
+            self.assertIsNone(screen.dialog)
+            screen.draw()
+            self.assertFalse(screen.history_buttons)
+
     def test_the_red_x_deletes_a_pilot_after_asking(self):
         model = self.make_trained("Yehat")
         screen = train_pilots.TrainingScreen(self.surface)

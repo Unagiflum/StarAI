@@ -682,6 +682,128 @@ class UserPilotTests(unittest.TestCase):
         self.assertEqual((progress.seconds, progress.copy_seconds), (900.0, 500.0))
         self.assertEqual(progress.seconds_per_iteration, 100.0)
 
+    def test_clear_history_keeps_training_and_retains_the_old_champion_after_promotion(self):
+        from src.training.harm import HARM_VERSION
+        from src.training.ppo import pilot_files, trainer
+        from src.training.ppo.schedule import read_progress
+
+        def open_training():
+            training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+            self.addCleanup(training.close)
+            return training
+
+        directory = self.repository.user_dir
+        training = open_training()
+        pilot = random_pilot(width=8)
+        champion = {
+            "iteration": 110, "harm": HARM_VERSION, "seeds": list(trainer.EVALUATION_SEEDS),
+            "panel_key": trainer.evaluation_fingerprint("Yehat"), "outputs": [1.0, 3.0],
+            "dealt_difference": 0.5, "dealt_half_width": 0.1,
+        }
+        latest = dict(champion, iteration=140, outputs=[1.0, 2.0], dealt_difference=0.0, pace={"pilot_p90": 7})
+        panel = {"iteration": 140, "harm": HARM_VERSION, "pool_newer": 0.2}
+        training.state.update(stage=trainer.STAGE_PPO, iteration=140, seconds=900, copy_seconds=100,
+                              evaluations=[champion, latest], panels=[panel], last_snapshot=140)
+        self.assertTrue(training.consider_playable(champion, pilot))
+        training._save(pilot, note="test")
+        files = {path: path.read_bytes() for path in (training.model_path, training.state_path)}
+        pilot_files.clear_history(directory, "Yehat")
+        for path, original in files.items():
+            self.assertEqual(path.read_bytes(), original)
+        progress = read_progress("Yehat", directory)
+        self.assertEqual((progress.iteration, progress.history_start, progress.playable_iteration), (0, 140, 0))
+        margin = progress.dealt_history[0][2]
+        self.assertAlmostEqual(margin, 1.96)
+        self.assertEqual(progress.dealt_history, ((0, 2.0, margin),))
+        self.assertFalse(progress.check_history or progress.panel_history or progress.panel)
+        self.assertIsNone(progress.dealt_mean)
+        self.assertIsNone(progress.pace_p90)
+        self.assertEqual((progress.seconds, progress.copy_seconds), (0, 0))
+        self.assertIsNone(progress.seconds_per_iteration)
+
+        resumed = open_training()
+        self.assertEqual((resumed.iteration, resumed.state["last_snapshot"]), (140, 140))
+        self.assertEqual(len(resumed.state["evaluations"]), 2)
+        self.assertIsNone(resumed.panel_iteration())
+        resumed.state.update(iteration=141, seconds=905)
+        resumed._save(pilot, note="before the next check")
+        self.assertEqual(read_progress("Yehat", directory).dealt_history, progress.dealt_history)
+        self.assertIsNone(read_progress("Yehat", directory).pace_p90)
+
+        resumed = open_training()
+        better = dict(champion, iteration=150, outputs=[2.0, 4.0], dealt_difference=1.5)
+        resumed.state.update(iteration=150, seconds=950)
+        resumed.state["evaluations"].append(better)
+        self.assertTrue(resumed.panel_due(30))
+        resumed.state["panels"].append(dict(panel, iteration=150))
+        self.assertEqual((resumed.panel_iteration(), resumed.next_panel_iteration(30)), (10, 30))
+        self.assertTrue(resumed.consider_playable(better, pilot))
+        resumed._save(pilot, note="new champion")
+        progress = read_progress("Yehat", directory)
+        self.assertEqual(progress.dealt_history, ((0, 2.0, margin), (10, 3.0, margin)))
+        self.assertEqual(progress.panel_history, ((10, 0.2),))
+        self.assertEqual(progress.panel["iteration"], 10)
+        self.assertEqual((progress.checked_iteration, progress.playable_iteration), (10, 10))
+        self.assertEqual(progress.seconds_per_iteration, 5)
+        resumed.state["iteration"] = 169
+        self.assertFalse(resumed.panel_due(30))
+        resumed.state["iteration"] = 170
+        self.assertTrue(resumed.panel_due(30))
+        pilot_files.clear_history(directory, "Yehat")
+        progress = read_progress("Yehat", directory)
+        self.assertEqual(progress.dealt_history, ((0, 3.0, margin),))
+        self.assertEqual((progress.history_start, progress.seconds), (150, 0))
+
+    def test_reset_at_143_runs_one_ten_iteration_turn_even_across_a_pause(self):
+        import queue
+        import threading
+        from unittest import mock
+
+        from src.training.ppo import learner, pilot_files, service, trainer
+        from src.training.ppo.schedule import Schedule, load_schedule, read_progress, save_schedule
+
+        directory = self.repository.user_dir
+        path = directory.parent / "schedule.json"
+        pilot = random_pilot(width=8)
+        training = trainer.ShipTraining("Yehat", repository=self.repository, device="cpu", log=lambda _: None)
+        self.addCleanup(training.close)
+        training.state.update(stage=trainer.STAGE_PPO, iteration=143)
+        training._save(pilot, note="test")
+        pilot_files.clear_history(directory, "Yehat")
+        save_schedule(Schedule(ships=("Yehat",), run_iterations=10, turn_iterations=10), path)
+        updates = []
+        messages = queue.Queue()
+        stop = threading.Event()
+
+        def iterate(ship, pool, *, check):
+            ship.state["iteration"] += 1
+            updates.append((ship.iteration, check))
+            ship.on_update(ship.iteration)
+            ship._save(pilot, note="test")
+            if ship.iteration == 146:
+                stop.set()
+
+        def run():
+            service._run(path, self.repository.default_dir, directory, messages, stop, 1, lambda _: None)
+
+        with (
+            mock.patch.object(learner, "configure_training", return_value=(training.device, training.runtime)),
+            mock.patch.object(trainer, "open_pool"),
+            mock.patch.object(trainer.ShipTraining, "iterate", iterate),
+            mock.patch.object(trainer.ShipTraining, "end_turn") as end_turn,
+            mock.patch("src.training.windows_qos.request_current_process_below_normal_priority"),
+        ):
+            run()
+            self.assertEqual(read_progress("Yehat", directory).iteration, 3)
+            self.assertEqual(load_schedule(path).turn_end("Yehat"), 10)
+            stop.clear()
+            run()
+        self.assertTrue(load_schedule(path).finished)
+        self.assertEqual(read_progress("Yehat", directory).iteration, 10)
+        self.assertEqual(updates, [(i, i == 153) for i in range(144, 154)])
+        self.assertEqual([m["iteration"] for m in messages.queue if m["kind"] == "trained"], list(range(1, 11)))
+        end_turn.assert_called_once()
+
     def test_every_check_and_panel_reaches_the_training_screen_under_its_harm(self):
         from src.training.harm import HARM_VERSION
         from src.training.ppo import trainer

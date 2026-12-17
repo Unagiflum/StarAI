@@ -985,6 +985,7 @@ class ShipTraining:
         if pool is not None:
             pool.check_compatible()
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
+        self.history_start = None
         main_state_path = pilot_training_state_path(self.model_path)
         if role == ROLE_EXPLOITER:
             if pool is None:
@@ -1020,6 +1021,10 @@ class ShipTraining:
 
     def _check_user_pilot(self, replace_existing: bool) -> None:
         current = self.repository.user_pilot(self.ship)
+        if current.is_user and self.state_path.exists():
+            training = (current.metadata or {}).get("training")
+            if isinstance(training, Mapping):
+                self.history_start = training.get("history_start")
         # A model this training didn't write (an older network, or a pilot
         # installed by hand) is moved aside, never overwritten.
         if current.is_user and not self.state_path.exists():
@@ -1061,6 +1066,16 @@ class ShipTraining:
     def iteration(self) -> int:
         return int(self.state["iteration"])
 
+    def _history_iteration(self, iteration: int) -> int:
+        """Translate a lifetime iteration for the training log and panel cadence."""
+
+        return max(0, iteration - self.history_start["iteration"]) if self.history_start else iteration
+
+    def _pilot_label(self, iteration: int) -> str:
+        if self.history_start:
+            return f"iteration {self._history_iteration(iteration)}"
+        return pilot_name(iteration)
+
     def _save(self, pilot: PilotWeights, *, note: str) -> None:
         """Write the playable pilot for the game, then the state to continue
         from. ``pilot`` is the newest; the user's pilot file gets the playable pilot
@@ -1091,10 +1106,18 @@ class ShipTraining:
             "seconds": float(self.state.get("seconds", 0.0)),
             "copy_seconds": float(self.state.get("copy_seconds", 0.0)),
         }
-        latest = current_harm(self.state["evaluations"][-1]) if self.state["evaluations"] else None
+        # Keep the lifetime records for learning and selection, but only
+        # publish results since Clear History to the training screen.
+        evaluations = self.state["evaluations"]
+        panels = self.state["panels"]
+        cutoff = self.history_start["iteration"] if self.history_start else -1
+        if self.history_start:
+            evaluations = [row for row in evaluations if int(row.get("iteration") or 0) > cutoff]
+            panels = [row for row in panels if int(row.get("iteration") or 0) > cutoff]
+        latest = current_harm(evaluations[-1]) if evaluations else None
         panel = None
-        if self.state["panels"]:
-            panel = {key: value for key, value in self.state["panels"][-1].items() if key != "results"}
+        if panels:
+            panel = {key: value for key, value in panels[-1].items() if key != "results"}
         champion = self.state.get("champion")
         playable = None
         scored = False
@@ -1128,11 +1151,13 @@ class ShipTraining:
                 "latest_panel": panel,
                 "playable": playable,
                 "history": result_history(
-                    self.state["evaluations"], self.state["panels"], champion=champion if scored else None
+                    evaluations, panels, champion=champion if scored and champion["iteration"] > cutoff else None,
                 ),
             },
             progress=progress,
         )
+        if self.history_start is not None:
+            metadata["training"]["history_start"] = self.history_start
         network = pilot.to_network()
         # Keep the last good pair, which the game falls back to if this
         # write is cut short.
@@ -1197,14 +1222,14 @@ class ShipTraining:
             # A tie plays the newer pilot; rounding mustn't make it a loss.
             if difference < -TIE_TOLERANCE:
                 self.log(
-                    f"{self.ship} {pilot_name(iteration)} vs the playable "
-                    f"{pilot_name(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; "
+                    f"{self.ship} {self._pilot_label(iteration)} vs the playable "
+                    f"{self._pilot_label(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; "
                     "it stays out of play"
                 )
                 return False
             self.log(
-                f"{self.ship} {pilot_name(iteration)} vs the playable "
-                f"{pilot_name(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; it plays now"
+                f"{self.ship} {self._pilot_label(iteration)} vs the playable "
+                f"{self._pilot_label(champion['iteration'])}: {damage(difference):+.3f} ±{damage(half):.3f}; it plays now"
             )
         self.state["champion"] = {
             "iteration": iteration,
@@ -1252,7 +1277,7 @@ class ShipTraining:
             net_half_width=result.get("net_half_width"),
         )
         self.log(
-            f"{self.ship} {pilot_name(iteration)}, the playable pilot, checked again under "
+            f"{self.ship} {self._pilot_label(iteration)}, the playable pilot, checked again under "
             f"the new {'evaluation rules' if same_harm else 'scoring rules'}, damage dealt "
             f"{damage(result['dealt_difference']):+.3f} ±{damage(result['dealt_half_width']):.3f} vs baseline"
         )
@@ -1421,7 +1446,8 @@ class ShipTraining:
                   "learn_seconds": time.time() - began - flown}
         self.state["history"].append(record)
         self.log(
-            f"{self.ship} iteration {iteration + 1}: net damage per life {damage(stats.net_harm_per_life):+.3f}, "
+            f"{self.ship} iteration {self._history_iteration(self.iteration)}: "
+            f"net damage per life {damage(stats.net_harm_per_life):+.3f}, "
             f"quiet cost per fight {damage(stats.quiet_cost_per_fight):.3f}, "
             f"{stats.samples} samples, explained {stats.explained_variance:.2f}, "
             f"entropy {stats.entropy:.3f}, kl {stats.approximate_kl:.4f}, "
@@ -1433,7 +1459,7 @@ class ShipTraining:
             self._recheck_playable(pool)
             result = self.evaluate_pilot(pool, self._pilot_file(pilot, f"evaluate_{self.iteration:04d}"))
             self.state["evaluations"].append(result)
-            self._report(result, f"iteration {self.iteration}")
+            self._report(result, self._pilot_label(self.iteration))
             self.consider_playable(result, pilot)
         self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
@@ -1553,10 +1579,13 @@ class ShipTraining:
         atomic_write_json(path, checks)
 
     def panel_iteration(self) -> int | None:
-        """The iteration of the ship's last panel, or None."""
+        """The last panel since clearing history, in schedule iterations."""
 
         panels = self.state["panels"]
-        return int(panels[-1].get("iteration", 0)) if panels else None
+        if not panels:
+            return None
+        at = self._history_iteration(int(panels[-1].get("iteration", 0)))
+        return None if self.history_start and at == 0 else at
 
     def panel_due(self, every: int) -> bool:
         """Whether a panel is due: the pilot has reached a multiple of
@@ -1564,10 +1593,11 @@ class ShipTraining:
         pilot started again, below it)."""
 
         since = self.panel_iteration()
-        if since is None or self.iteration < since:
+        current = self._history_iteration(self.iteration)
+        if since is None or current < since:
             return True
         every = max(1, int(every))
-        return self.iteration // every > since // every
+        return current // every > since // every
 
     def next_panel_iteration(self, every: int) -> int:
         """The multiple of ``every`` iterations at which the next panel is due."""
@@ -1600,7 +1630,8 @@ class ShipTraining:
             self.ship, path, self.pool, include_kept=include_kept, frame_limit=self.fight_frames
         )
         since = self.panel_iteration()
-        due = self.panel_due(every) or (last and since != self.iteration)
+        current = self._history_iteration(self.iteration)
+        due = self.panel_due(every) or (last and since != current)
         if not jobs or not due:
             if jobs:
                 self.log(f"{self.ship} panel waits until iteration {self.next_panel_iteration(every)}")
@@ -1613,7 +1644,7 @@ class ShipTraining:
         summary["harm"] = HARM_VERSION
         summary["frame_limit"] = self.fight_frames
         self.state["panels"].append(summary)
-        self.log(_panel_line(self.ship, summary))
+        self.log(_panel_line(self.ship, dict(summary, iteration=current)))
         self._spent(began)
         self._save(pilot, note=f"PPO iteration {self.iteration}")
         return summary

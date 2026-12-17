@@ -364,10 +364,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the game changes, the fingerprint does and the baseline flies again. The
   playable pilot is chosen on the pilot's fights alone, so a stale file could
   only skew the reported difference and pace, never the choice.
-- While a run is under way, running or paused, its ships and settings are
-  fixed: the sliders, the ticks (the exploiters' too), the run order and the
-  delete buttons are locked, and hovering over them says so. Clear Schedule
-  (confirmed) ends the run: it unticks every ship and sets the run's times to
+- While a run is running or paused, lock the settings, ticks (including
+  exploiters) and run order. Hide the per-ship Clear History and Delete
+  Pilot buttons. Visible locked controls say so on hover. Confirming
+  Clear Schedule ends the run, unticks every ship and sets the run's times to
   zero, but keeps every pilot and its iterations. Delete All also clears it.
 - Only the run's length can change while it is under way (decided
   2026-12-09). Run Iterations then moves in whole turns, up freely, and down
@@ -545,8 +545,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     left after the step under way (an iteration or the copy): an estimate that
     runs over waits for the next save. Ships not in the run show no time; the
     ships of a run show 00:00:00 until their first turn. The run's times are
-    kept in the schedule; each pilot's own lifetime time (in its metadata)
-    only feeds the estimates.
+    kept in the schedule. Estimates use the pilot's own time and iterations
+    since its last history reset, or since training began.
 - The exploiters have a row of their own, always last and on their own
   band, with their own tick box (which replaced a Train Exploiters
   checkbox), named just "Exploiter"; its text is coloured like a ship's row.
@@ -576,8 +576,26 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   latest line (from the log file when the screen opens) sits in a box like a
   button, in the table's font, cut with "..." to fit. Clicking it opens the
   log; hovering shows the whole line and the log's path.
-- A red x at the right of a ship with training of its own deletes it, after a
-  confirmation, when no run is under way: the user's pilot, metadata, previous
+- **Clear History (implemented 2026-12-17).** When no run is running or
+  paused, a small muted red `(x)` follows the Ship Iterations count on a
+  trained ship with history to clear. It brightens on hover. Confirm once
+  to reset that ship's count, charts, scores, pace, time estimates and
+  time in the last run. Keep its ticks, settings and run order. The Damage
+  chart starts with the selected champion's score at zero, including its
+  margin when available. Keep that point after a new champion wins, subject
+  to the usual scoring and duration filters. Leave the table scores and
+  pace blank until new results arrive.
+  - Use the reset count for targets, turn alignment, panels and log messages.
+    Clearing at 143 with 10 per turn gives a first turn from 0 to 10,
+    with no seven-iteration alignment turn. Other ships keep their counts.
+  - Store the reset point in pilot metadata and trim the compact history on
+    each save. Keep the playable pilot, learner, optimizer, full training
+    records, opponent pool and exploiters intact. Lifetime iterations still
+    identify training seeds and snapshots so a new chart can start without
+    repeating earlier training.
+- A heavy red X on a dark red button at the right of a ship with training
+  of its own asks to delete it when no run is under way. Confirming deletes
+  the user's pilot, metadata, previous
   save and training state, and the ship's opponent-pool folder (its
   snapshots, exploiter and exploiter checks). User-Trained falls back to the
   Default pilot, if the ship has one, and the ship's next training starts

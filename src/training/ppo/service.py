@@ -152,10 +152,6 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
     def stopping() -> bool:
         return stop is not None and stop.is_set()
 
-    def iterations(schedule) -> dict[str, int]:
-        # Where each ship stands: nothing done until its copy is made.
-        return {ship: read_progress(ship, user_dir).iteration for ship in schedule.ships}
-
     # Validate all scheduled learners before advancing any turn or moving a
     # user pilot. A later ship may be the one with an incompatible save.
     with schedule_lock(schedule_file):
@@ -174,7 +170,8 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
                 if schedule.ships != validated_ships:
                     raise RuntimeError("The scheduled ships changed during training")
                 pilot_files.check_schedule(schedule)
-                done = iterations(schedule)
+                progress = {ship: read_progress(ship, user_dir) for ship in schedule.ships}
+                done = {ship: item.iteration for ship, item in progress.items()}
                 if not schedule.in_run:
                     schedule = schedule.start_run(done)
                 step, schedule = schedule.next_step(done)
@@ -184,13 +181,16 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
                 log(run_summary(schedule, done))
                 _post(messages, kind="finished")
                 return
+            # Align turns to the visible count, even if the history was
+            # cleared partway through a turn. Only the learner uses lifetime counts.
+            offset = progress[step.ship].history_start
             if step.kind == EXPLOITER:
-                _exploiter_turn(step.ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping)
+                _exploiter_turn(step.ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset)
             else:
-                _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping)
+                _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset)
 
 
-def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping) -> None:
+def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset=0) -> None:
     """A ship's turn to ``step.end``, ending with its panel when one is due
     (every ``panel_interval`` iterations, and always on its last turn of the
     run, as the run stands when the turn ends); a pause leaves it to finish
@@ -214,24 +214,24 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             replace_existing=True,
             pool=opponent_pool,
             status=_status(messages, ship),
-            on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration),
+            on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration - offset),
             pace=pace,
             fight_frames=schedule.fight_frames,
         )
         log(
-            f"{ship}'s turn: {training.stage}, iteration {training.iteration} to {step.end}"
+            f"{ship}'s turn: {training.stage}, iteration {training.iteration - offset} to {step.end}"
             f" ({schedule.fight_seconds} s fights, {pace.describe()})"
         )
         try:
-            training.run(pool, target_iterations=step.end, should_stop=stopping, should_abort=stopping)
-            _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
+            training.run(pool, target_iterations=offset + step.end, should_stop=stopping, should_abort=stopping)
+            _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration - offset)
             if not stopping():
                 # The run's length may have changed during the turn; an
                 # endless run has no last turn.
                 target = load_schedule(schedule_file).target(ship)
                 last = target is not None and step.end >= target
                 training.end_turn(pool, last=last, every=panel_interval(schedule.turn_iterations))
-                _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration)
+                _post(messages, kind="progress", ship=ship, stage=training.stage, iteration=training.iteration - offset)
                 ended = True
         except trainer.Paused:
             pass
@@ -247,7 +247,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
         update_schedule(counted, schedule_file)
 
 
-def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping) -> None:
+def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset=0) -> None:
     """``ship``'s exploiter, to its whole 30 iterations; a pause leaves it
     to continue next time."""
 
@@ -261,7 +261,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     try:
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
-            exploiter_run=(schedule.starts[ship], schedule.phases),
+            exploiter_run=(offset + schedule.starts[ship], schedule.phases),
             status=_status(messages, ship), pace=pace, fight_frames=schedule.fight_frames,
         )
     except trainer.MissingCopyError as error:
