@@ -638,7 +638,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     ties at displayed precision stable and blanks last within each group
     in either direction. Exploiter and Total stay below the ships.
   - Show an up or down triangle for the current ascending or descending
-    order, both when neither direction is clear. Determine direction across
+    order, both when neither direction is clear. Centre the triangle
+    within its allotted width and draw it at 8× resolution for smooth
+    edges. Mirror the reduced image vertically so both directions have
+    equal weight. Cache the single and paired sizes. Keep one clear pixel
+    between paired triangles. Determine direction across
     the whole list while ticks are mixed, and within each group once sorted.
     Updated values can change the triangles without moving rows. Keep
     the Ship tooltip brief and explain the run numbers there.

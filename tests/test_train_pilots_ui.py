@@ -208,6 +208,36 @@ class TrainingScreenTests(unittest.TestCase):
         for column in ("dealt", "difference", "time"):
             self.assertEqual(screen._sorting(keys[column]), 0)
 
+    def test_sort_triangles_are_smooth_centred_and_mirrored(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        button = screen._sort_button_rect("ship")
+        width, gap = screen._sort_arrow_size()
+        left = screen._header_rect("ship").right + gap
+        background = train_pilots.SORT_BUTTON_COLORS[0]
+
+        def indicator(direction):
+            values = {ship: i * direction for i, ship in enumerate(screen.order)}
+            screen._draw_sort_button("ship", values, (-1, -1))
+            rows = []
+            for y in range(button.top + 1, button.bottom - 1):
+                row = [self.surface.get_at((x, y))[:3] for x in range(left, left + width)]
+                self.assertEqual(row, row[::-1])
+                self.assertEqual(self.surface.get_at((left + width, y))[:3], background)
+                if any(pixel != background for pixel in row):
+                    rows.append(row)
+            # The antialiased edges have shades between the fill and background.
+            self.assertGreater(len({pixel for row in rows for pixel in row}), 2)
+            return rows
+
+        up = indicator(1)
+        self.assertEqual(indicator(-1), up[::-1])
+        self.assertGreater(up[0].count(background), up[-1].count(background))
+        pair = indicator(0)
+        self.assertEqual(pair, pair[::-1])
+        self.assertGreater(pair[0].count(background), pair[len(pair) // 2].count(background))
+        for x in range(left, left + width):
+            self.assertEqual(self.surface.get_at((x, button.centery))[:3], background)
+
     def test_schedule_button_is_disabled_only_when_the_whole_list_matches(self):
         save_schedule(Schedule(ships=("Vux",)).start_run({}))
         sounds = mock.Mock()

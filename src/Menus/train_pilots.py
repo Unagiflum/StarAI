@@ -440,6 +440,19 @@ def _schedule_icon(ink):
     return pygame.transform.smoothscale(icon, (26, 14))
 
 
+@lru_cache(maxsize=2)
+def _sort_triangles(width, height, ink):
+    """Centre each scanline at 8× resolution, then mirror the finished icon."""
+    large = pygame.Surface((width * 8, height * 8), pygame.SRCALPHA)
+    large.fill((*ink, 0))
+    middle = large.width // 2
+    for y in range(large.height):
+        half = round(middle * (y + 0.5) / large.height)
+        large.fill(ink, (middle - half, y, 2 * half, 1))
+    up = pygame.transform.smoothscale(large, (width, height))
+    return up, pygame.transform.flip(up, False, True)
+
+
 class TrainingScreen:
     def __init__(self, screen, menu_sound_manager=None, session=None):
         self.screen = screen
@@ -1687,13 +1700,13 @@ class TrainingScreen:
         sorting = self._sorting(values)
         if sorting:
             half = max(2, round(cap * 0.35))
-            tips = ((middle - half, middle + half),) if sorting > 0 else ((middle + half, middle - half),)
+            up, down = _sort_triangles(width, 2 * half + 1, HEADING_COLOR)
+            self.screen.blit(up if sorting > 0 else down, (left, middle - half))
         else:
-            half = max(1, round(cap * 0.2))
-            tips = ((middle - 1 - 2 * half, middle - 1), (middle + 1 + 2 * half, middle + 1))
-        ink = HEADING_COLOR if sorting else (199, 204, 170)
-        for tip, base in tips:
-            pygame.draw.polygon(self.screen, ink, ((left, base), (left + width, base), (left + width / 2, tip)))
+            height = 2 * max(1, round(cap * 0.2)) + 1
+            up, down = _sort_triangles(width, height, (199, 204, 170))
+            self.screen.blit(up, (left, middle - height))
+            self.screen.blit(down, (left, middle + 1))
 
     def _draw_handle(self, rect, hovered):
         color = ui.WHITE if hovered else ui.GREY
