@@ -1729,6 +1729,72 @@ same comparisons through the first arm's finish and separately at
 iteration 100. Retain the time-weighted average and the final 30 s
 check to show how sensitive the outcome is to the last update.
 
+#### Yehat clock results at 100 iterations
+
+Used the continuation in `1dc79a14` on the same RTX 3090 and 22
+workers. The original 82 policy exports, 76 panels and 80 training
+records matched exactly. The two final checkpoints reloaded with both
+optimizers and the recorded iteration 100 weights. All 165 targeted
+source tests passed, including an exact comparison of resumed and
+uninterrupted learner states on a small sample.
+
+| Training measure | Ordinary PPO | Enforced symmetry |
+|---|---:|---:|
+| Total fights | 10,000 | 10,000 |
+| Decisions recorded | 4,626,619 | 4,639,433 |
+| Collection | 372.28 s | 528.59 s |
+| Learner updates | 55.28 s | 90.60 s |
+| Elapsed through iteration 40 | 172.82 s | 248.44 s |
+| Elapsed through iteration 60 | 258.98 s | 373.02 s |
+| Elapsed through iteration 80 | 343.58 s | 496.54 s |
+| Elapsed through iteration 100 | 428.21 s | 619.84 s |
+
+Enforcement added 191.63 s (+44.8%) over 100 iterations. Collection
+accounted for 156.31 s of that difference. Iterations 41–100 added
+255.39 s for ordinary PPO and 371.40 s with enforcement.
+
+The extension took about 41 minutes including scoring. Each arm had
+98 distinct policies by iteration 100. The 39,200 deployment results
+include 24,000 new ones. Scores are mean harm dealt per deployment.
+The difference is enforced minus ordinary PPO before rounding.
+
+| Seconds | Ordinary iteration | Ordinary harm | Enforced iteration | Enforced harm | Difference and paired 95% interval |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 0.659 | 0 | 0.702 | +0.043 [−0.059, +0.145] |
+| 60 | 13 | 0.991 | 9 | 0.926 | −0.065 [−0.186, +0.056] |
+| 120 | 27 | 1.096 | 19 | 1.115 | +0.018 [−0.096, +0.133] |
+| 180 | 41 | 1.403 | 28 | 1.245 | −0.158 [−0.302, −0.014] |
+| 240 | 55 | 1.432 | 38 | 1.329 | −0.103 [−0.272, +0.066] |
+| 248.44 | 57 | 1.433 | 40 | 1.283 | −0.149 [−0.290, −0.008] |
+| 300 | 69 | 1.550 | 48 | 1.452 | −0.098 [−0.269, +0.073] |
+| 360 | 83 | 1.702 | 57 | 1.617 | −0.085 [−0.264, +0.093] |
+| 420 | 98 | 1.659 | 67 | 1.734 | +0.074 [−0.120, +0.269] |
+| 428.21 | 100 | 1.809 | 68 | 1.777 | −0.033 [−0.217, +0.152] |
+
+Ordinary PPO produced the stronger pilot on average during the
+shared 428.21 s. Time-weighted mean harm was 1.348 for ordinary PPO
+and 1.290 with enforcement, a difference of −0.058 [−0.094, −0.023].
+In the final 30 s the means were 1.721 and 1.751, a difference of
++0.030 [−0.069, +0.128]. The pilots finished close. The next enforced
+policy (iteration 69) scored 1.811 just 0.166 s after the cutoff,
+giving +0.002 [−0.160, +0.164] against ordinary iteration 100.
+The gain per minute from each initial score to the common cutoff was
+0.161 and 0.151, respectively, a difference of −0.011 [−0.040, +0.019].
+
+At 100 iterations each, the enforced pilot scored 2.048 against
+1.809 (+13.2%), a difference of +0.239 [+0.088, +0.389]. Net harm
+was 1.489 against 1.199. Ordinary PPO ended with 23.24% steering
+disagreement and a 2.95 percentage point leftward bias on 11,626
+paired probe observations. Both measures stayed zero with enforcement.
+
+The longer run shows a benefit at a fixed iteration count and no
+clear endpoint advantage at equal time. The ordinary run ended before
+619.84 s, so this experiment cannot compare the arms at that budget.
+The intervals describe the 200 matched starts for this Yehat training
+stream. Keep the production settings unchanged. The `Yehat_100`
+directory contains `comparison.html`, `matched.csv`, `iterations.csv`
+and both final learner states.
+
 ## Suggestions (not decided)
 
 S1 to S4 and S7 were settled on 2026-12-04 and are now in D6, D3, D8, D7 and D9.
