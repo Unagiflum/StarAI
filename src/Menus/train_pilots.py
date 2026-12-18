@@ -38,7 +38,7 @@ import pygame
 
 import src.const as const
 from src.frame_timing import PresentationClock
-from src.Menus import pilot_pacing
+from src.Menus import pilot_exploiters, pilot_pacing
 from src.Menus.pilot_pacing import PACE_PAST_FIGHT_WARNING, draw_box
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import harm_profile_for_name
@@ -49,9 +49,7 @@ from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
 from src.training.ppo.schedule import (
     EXPLOITER,
-    EXPLOITER_ITERATIONS,
-    EXPLOITERS_EVERY,
-    EXPLOITERS_FIRST_AT,
+    ExploiterSettings,
     FIGHT_SECONDS_RANGE,
     FIGHT_SECONDS_STEP,
     fight_seconds,
@@ -61,6 +59,7 @@ from src.training.ppo.schedule import (
     TURN_ITERATIONS_RANGE,
     Estimate,
     estimates,
+    endless_exploiter_share,
     exploiter_estimate,
     format_clock,
     load_schedule,
@@ -185,11 +184,12 @@ TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
 RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
 
 SHIP_LOCKED_TOOLTIP = "Number indicates run order. Clear Schedule to change the order."
-EXPLOITER_TOOLTIP = (
-    "{length} iterations against current pilots before joining the pool. "
-    "First phase at {first} iterations per ship, then every {every}. "
+EXPLOITER_TOOLTIP_FORMAT = (
+    "{iterations} iterations against current pilots before joining the pool. "
+    "First phase at {first} iterations per ship, then every {interval}. "
     "Waiting counts all ships' iterations until then."
-).format(first=EXPLOITERS_FIRST_AT, every=EXPLOITERS_EVERY, length=EXPLOITER_ITERATIONS)
+)
+EXPLOITER_TOOLTIP = EXPLOITER_TOOLTIP_FORMAT.format(**vars(ExploiterSettings()))
 FOUND_TOOLTIP = (
     "Latest exploiter's gain over coded in net damage per fight (± 95% margin). "
     "Best shows the opponent with the largest gain.\n"
@@ -669,6 +669,9 @@ class TrainingScreen:
     def _exploiter_check_rect(self):
         return self._box(self._exploiter_rect())
 
+    def _exploiter_button_rect(self):
+        return self._result_rect(len(SHIP_TYPE_CATALOG_ORDER), "ship")
+
     def _delete_rect(self, index):
         row = self._row_rect(index)
         size = row.height - 6
@@ -798,6 +801,10 @@ class TrainingScreen:
         else:
             overrides[ship] = rule
         self.schedule = replace(self.schedule, pace_overrides=overrides)
+        self._save_schedule()
+
+    def _apply_exploiter_settings(self, settings):
+        self.schedule = replace(self.schedule, exploiter_settings=settings)
         self._save_schedule()
 
     def _save_schedule(self):
@@ -1131,6 +1138,14 @@ class TrainingScreen:
         if self.status_rect.collidepoint(event.pos):
             self._open_log()
             return
+        if self._exploiter_button_rect().collidepoint(event.pos):
+            if self.sounds:
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
+            self.dialog = pilot_exploiters.ExploiterDialog(
+                self.screen.get_rect(), self.font, self._plan, self._exploiter_time_share,
+                self._apply_exploiter_settings if editable else None,
+            )
+            return
         charted = self._charted_at(event.pos)
         if charted is not None:
             if self.sounds:
@@ -1326,6 +1341,9 @@ class TrainingScreen:
         from the schedule in a phase that is paused."""
 
         if self._live(EXPLOITER) is not None:
+            if self.status and self.status[1] == "Checking":
+                # The final check follows the last saved iteration.
+                return self.schedule.exploiter_settings.iterations
             if self.status and self.status[1] == "Exploiter" and self.status[2]:
                 return max(0, int(self.status[2]) - 1)
             return self.schedule.exploiter_iteration
@@ -1352,6 +1370,19 @@ class TrainingScreen:
         if self._live(EXPLOITER) is None:
             return estimate.remaining
         return counted_down(estimate, time.time() - (self.exploiter_step_at or self.turn_began))
+
+    def _exploiter_time_share(self, plan) -> float:
+        """Share of the whole run, including time already spent in an active run."""
+
+        if plan.endless:
+            return endless_exploiter_share(plan, self.progress)
+        found = self._estimates(plan)
+        main = sum(self.ship_remaining(ship, estimate) for ship, estimate in found.items())
+        extra = self.exploiter_remaining(plan)
+        if plan.in_run:
+            main += sum(self.ship_time(ship) or 0.0 for ship in plan.ships)
+            extra += self.exploiter_time() or 0.0
+        return extra / (main + extra) if main + extra else 0.0
 
     # ----- labels ---------------------------------------------------------
 
@@ -1499,7 +1530,7 @@ class TrainingScreen:
         counting = plan.exploiter_paused(done) if done is not None and plan.in_run else plan
         if plan.endless:
             return counting.exploiter_iterations_trained(), None
-        total = plan.exploiter_phases() * len(plan.ships) * EXPLOITER_ITERATIONS
+        total = plan.exploiter_phases() * len(plan.ships) * plan.exploiter_settings.iterations
         return max(0, total - counting.exploiter_iterations_left()), total
 
     def _trained_iterations(self, ship):
@@ -1657,6 +1688,12 @@ class TrainingScreen:
 
     def _blit(self, font, text, left, row, color):
         self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
+
+    def _draw_name_button(self, button, hovered):
+        fill = ui.MENU_BUTTON_COLOR_HI if hovered else ui.MENU_BUTTON_COLOR
+        layer = pygame.Surface(button.size, pygame.SRCALPHA)
+        pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=SHIP_BUTTON_RADIUS)
+        self.screen.blit(layer, button)
 
     def _ship_button_rect(self, index):
         rect = self._result_rect(index, "ship")
@@ -1839,10 +1876,7 @@ class TrainingScreen:
             button = self._ship_button_rect(index)
             hovered = button.collidepoint(mouse)
             if editable:
-                fill = ui.MENU_BUTTON_COLOR_HI if hovered else ui.MENU_BUTTON_COLOR
-                layer = pygame.Surface(button.size, pygame.SRCALPHA)
-                pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=SHIP_BUTTON_RADIUS)
-                self.screen.blit(layer, button)
+                self._draw_name_button(button, hovered)
             if ship in plan.pace_overrides:
                 self.screen.blit(self.pace_marker, self.pace_marker.get_rect(topright=button.topright))
             if hovered:
@@ -1947,7 +1981,9 @@ class TrainingScreen:
         draw_box(self.screen, self._exploiter_check_rect(), bool(self.exploiters), editable)
         (name, color), (state, _color), iterations = self._exploiter_labels()
         ticked = bool(plan.exploiters)
-        self._text(name, "ship", row, color)
+        button = self._exploiter_button_rect()
+        self._draw_name_button(button, button.collidepoint(mouse))
+        self._text(name, "ship", row, ui.WHITE if button.collidepoint(mouse) else color)
         self._text(state, "state", row, color)
         if iterations is not None:
             self._text(iterations, "run", row, color)
@@ -1969,7 +2005,7 @@ class TrainingScreen:
             return FOUND_TOOLTIP, stats, 560
         described = pygame.Rect(self.columns["ship"], row.y, stats.left - self.columns["ship"], row.height)
         if described.collidepoint(mouse):
-            return EXPLOITER_TOOLTIP, described, 560
+            return EXPLOITER_TOOLTIP_FORMAT.format(**vars(plan.exploiter_settings)), described, 560
         return None
 
     def _exploiter_stats_rect(self):

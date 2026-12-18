@@ -1,7 +1,6 @@
 """PPO learning on the GPU (or CPU): the copy, the critic and the policy update.
 
-Settings are the prototype's (spec D5). They are constants, not player
-settings.
+The schedule supplies the exploiter's penalty half-life (spec D5).
 """
 
 from __future__ import annotations
@@ -42,7 +41,6 @@ WARMUP_ITERATIONS = 3
 # exploiter training gives the policy less time to specialize.
 STRAY_WEIGHT = 0.3
 STRAY_HALF_LIFE = 15
-EXPLOITER_STRAY_HALF_LIFE = 7
 STRAY_HALF_LIVES = 6
 # Copying: rescaling spreads get this floor, so constant inputs stay finite.
 SCALE_FLOOR = 1e-2

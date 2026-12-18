@@ -18,7 +18,7 @@ from src.Menus import train_pilots
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import service
 from src.training.ppo import session as training_session
-from src.training.ppo.schedule import Schedule, load_schedule, save_schedule
+from src.training.ppo.schedule import ExploiterSettings, Schedule, ShipProgress, load_schedule, save_schedule
 
 
 class FakeProcess:
@@ -448,6 +448,9 @@ class TrainingScreenTests(unittest.TestCase):
         yehat_row = screen._row_rect(screen.order.index("Yehat"))
         self.assertEqual(self.surface.get_at(exploiter_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
         self.assertNotEqual(self.surface.get_at(yehat_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
+        process.messages = [{"kind": "status", "ship": "Vux", "text": "Checking", "done": 2, "total": 8}]
+        screen._poll()
+        self.assertEqual(screen._exploiter_counts(schedule), (28, 56))
         screen.session.process = None
         self.assertEqual(screen._exploiter_labels()[0][0], "Exploiter")
 
@@ -1613,6 +1616,85 @@ class TrainingScreenTests(unittest.TestCase):
         opened.assert_called_once()
         self.assertIsNone(train_pilots.latest_log_line(Path(const.USER_DATA_ROOT) / "missing.log"))
 
+    def test_exploiter_dialog_previews_draft_and_saves_only_on_ok(self):
+        save_schedule(Schedule(ships=("Yehat",), turn_iterations=2, run_iterations=750))
+        screen = train_pilots.TrainingScreen(self.surface)
+        button = screen._exploiter_button_rect()
+        self.click(screen, button.center)
+        dialog = screen.dialog
+        self.assertTrue(screen.exploiters)
+        self.assertIn("11.6%", dialog._preview_lines()[0])
+        self.assertIn("7 phases at 20, 130, 240, 350, 460, 570, 680", dialog._preview_lines())
+        slider = dialog.sliders["iterations"]
+        with mock.patch.object(pygame.mouse, "get_pos", return_value=slider.rect.center), \
+                mock.patch.object(train_pilots.ui, "draw_tooltip") as tooltip:
+            screen.draw()
+        self.assertIn("first 3 iterations are warmup", tooltip.call_args.args[2])
+        self.drag(screen, slider.get_handle_rect().center, slider.line_rect.bottomright)
+        self.assertIn("21.9%", dialog._preview_lines()[0])
+        self.assertEqual(load_schedule().exploiter_settings.iterations, 14)
+        self.click(screen, dialog.buttons[2].rect.center)
+        self.assertIsNone(screen.dialog)
+        self.click(screen, button.center)
+        dialog = screen.dialog
+        self.assertEqual(dialog._settings(), ExploiterSettings())
+        custom = ExploiterSettings(30, 80, 12, 5)
+        for key, value in vars(custom).items():
+            dialog.sliders[key].value = value
+        self.click(screen, dialog.buttons[1].rect.center)
+        self.assertEqual(load_schedule().exploiter_settings, custom)
+        self.assertEqual(screen._exploiter_counts(screen._plan()), (0, 108))
+        self.assertIn("then every 80", screen._draw_exploiter_row(screen._plan(), button.center, True)[0])
+        self.click(screen, screen._exploiter_check_rect().center)
+        self.click(screen, button.center)
+        self.assertIn("Exploiters off", screen.dialog._preview_lines())
+        self.click(screen, screen.dialog.buttons[0].rect.center)
+        self.assertEqual(screen.dialog._settings(), ExploiterSettings())
+        self.assertEqual(load_schedule().exploiter_settings, custom)
+        self.click(screen, screen.dialog.buttons[1].rect.center)
+        self.assertFalse(load_schedule().exploiters)
+        self.assertEqual(load_schedule().exploiter_settings, ExploiterSettings())
+
+    def test_exploiter_dialog_locked_while_paused_or_running_and_uses_whole_run_time(self):
+        plan = Schedule(ships=("Vux",), run_iterations=200).start_run({})
+        plan = replace(plan.add_seconds("Vux", 900).add_exploiter_seconds(70, 14), phases=1, round=11)
+        save_schedule(plan)
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 100, seconds=1000)
+        # 900 s spent + 1000 s left for the ship, 70 + 70 for exploiters.
+        self.assertAlmostEqual(screen._exploiter_time_share(plan), 140 / 2040)
+        for process in (None, FakeProcess()):
+            screen.session.process = process
+            self.click(screen, screen._exploiter_button_rect().center)
+            dialog = screen.dialog
+            screen.draw()
+            self.assertIn("6.9% of estimated time", dialog._preview_lines()[0])
+            self.assertEqual([button.text for button in dialog.buttons], ["Close"])
+            for slider in dialog.sliders.values():
+                self.assertFalse(slider.enabled)
+                self.drag(screen, slider.get_handle_rect().center, slider.line_rect.bottomright)
+            self.assertEqual(dialog._settings(), plan.exploiter_settings)
+            with mock.patch.object(train_pilots, "save_schedule") as save:
+                screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+                save.assert_not_called()
+            self.assertIsNone(screen.dialog)
+        screen.session.process = None
+
+    def test_endless_exploiter_estimates_use_selected_ship_rates_and_one_phase_per_round(self):
+        plan = Schedule(ships=("Yehat", "Vux"), endless=True, turn_iterations=10,
+                        exploiter_settings=ExploiterSettings(13, 3, 5, 7)).start_run({})
+        save_schedule(plan.add_exploiter_seconds(50, 5))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 10, seconds=200, copy_seconds=100)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10, seconds=300)
+        self.click(screen, screen._exploiter_button_rect().center)
+        shares, counts, phases = screen.dialog._preview_lines()
+        self.assertIn("33.3% of iterations", shares)
+        self.assertIn("20.0% of estimated time", shares)
+        self.assertIn("10 main + 5 exploiter", counts)
+        self.assertIn("20, 30, 40", phases)
+        self.assertTrue(phases.endswith("..."))
+
     def test_the_exploiters_check_explains_itself_apart_from_the_row(self):
         screen = train_pilots.TrainingScreen(self.surface)
         stats = screen._exploiter_stats_rect()
@@ -1986,6 +2068,21 @@ class TrainingScreenTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_exploiter_turn_passes_saved_length_and_penalty_to_trainer(self):
+        from src.training.ppo import trainer
+
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "schedule.json"
+        settings = ExploiterSettings(iterations=9, half_life=3)
+        plan = Schedule(ships=("Yehat",), exploiter_settings=settings).start_run({})
+        save_schedule(replace(plan, phase=True), path)
+        with mock.patch.object(trainer, "ShipTraining") as start:
+            training = start.return_value
+            training.iteration = 4
+            training.done.return_value = True
+            service._exploiter_turn("Yehat", path, None, None, None, lambda _: None, None, lambda: False)
+        self.assertEqual(start.call_args.kwargs["exploiter_settings"], settings)
+        self.assertEqual(training.run.call_args.kwargs["target_iterations"], 9)
+
     def test_exploiter_identity_survives_a_failed_start_without_skipping_the_ship(self):
         from src.training.ppo import trainer
 

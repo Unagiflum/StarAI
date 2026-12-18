@@ -60,11 +60,9 @@ from src.training.ppo.display import damage
 from src.training.ppo.identity import fingerprint_files, game_fingerprint
 from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
-# An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
-# joins the opponent pool (spec D8).
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 from src.training.ppo.pilot_files import STATE_VERSION, STORAGE_VERSION
-from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY, fight_seconds, recorded_limit
+from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY, ExploiterSettings, fight_seconds, recorded_limit
 from src.training.ppo.rollout import (
     CopyJob,
     Evaluation,
@@ -970,6 +968,7 @@ class ShipTraining:
         pool: ppo_league.OpponentPool | None = None,
         role: str = ROLE_MAIN,
         exploiter_run: tuple[int, int] | None = None,
+        exploiter_settings: ExploiterSettings = ExploiterSettings(),
         status: Callable[[str, int | None, int | None], None] | None = None,
         on_update: Callable[[int], None] | None = None,
         pace: PaceRule = DEFAULT_PACE,
@@ -989,6 +988,7 @@ class ShipTraining:
         self.on_update = on_update
         self.pool = pool
         self.role = role
+        self.exploiter_settings = exploiter_settings
         if pool is not None:
             pool.check_compatible()
         self.model_path, self.metadata_path = model_paths(self.repository.user_dir, ship)
@@ -1449,7 +1449,7 @@ class ShipTraining:
         reported = 0.0
 
         def report(done):
-            self.status("Exploiter", iteration + 1, EXPLOITER_ITERATIONS, fights=(done, total))
+            self.status("Exploiter", iteration + 1, self.exploiter_settings.iterations, fights=(done, total))
 
         def each(count):
             nonlocal reported
@@ -1491,7 +1491,7 @@ class ShipTraining:
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
         )
-        half_life = (ppo_learner.EXPLOITER_STRAY_HALF_LIFE if self.role == ROLE_EXPLOITER
+        half_life = (self.exploiter_settings.half_life if self.role == ROLE_EXPLOITER
                      else ppo_learner.STRAY_HALF_LIFE)
         stats = self.learner.update(fights, iteration, stray_half_life=half_life)
         self.state["iteration"] = iteration + 1
@@ -1534,7 +1534,7 @@ class ShipTraining:
         check_every: int | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
-        step. An exploiter trains to ``target_iterations`` or ``EXPLOITER_ITERATIONS``,
+        step. An exploiter trains to ``target_iterations`` or its configured length,
         whichever is lower. A main pilot is checked at the target (the end of
         a turn) and, with ``check_every``, at its multiples on the way.
 
@@ -1552,19 +1552,19 @@ class ShipTraining:
             if not self.make_copy(pool, should_pause or should_stop) or should_stop():
                 return
         if self.role == ROLE_EXPLOITER:
-            target_iterations = min(int(target_iterations), EXPLOITER_ITERATIONS)
+            target_iterations = min(int(target_iterations), self.exploiter_settings.iterations)
         while self.iteration < int(target_iterations) and not should_stop():
             # A turn ends with a check, so the screen and the playable
             # pilot keep up with every turn (spec D7).
             following = self.iteration + 1
             check = following >= int(target_iterations) or bool(check_every and following % int(check_every) == 0)
             self.iterate(pool, check=check)
-        if self.role == ROLE_EXPLOITER and self.iteration >= EXPLOITER_ITERATIONS:
+        if self.role == ROLE_EXPLOITER and self.done():
             self.finish_exploiter(pool)
 
     def done(self, target_iterations: int = DEFAULT_TARGET_ITERATIONS) -> bool:
         if self.role == ROLE_EXPLOITER:
-            return self.iteration >= EXPLOITER_ITERATIONS
+            return self.iteration >= self.exploiter_settings.iterations
         return self.stage == STAGE_PPO and self.iteration >= int(target_iterations)
 
     # ----- the opponent pool (spec D8) ------------------------------------

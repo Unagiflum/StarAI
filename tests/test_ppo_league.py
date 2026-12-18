@@ -24,6 +24,7 @@ from src.training.ppo import identity, league, rollout
 from src.training.ppo.rollout import BASELINE, Evaluation
 from src.training.ppo.schedule import (
     DEFAULT_TURN_ITERATIONS,
+    ExploiterSettings,
     Schedule,
     load_schedule,
     read_progress,
@@ -878,6 +879,25 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertAlmostEqual(exploiter.iterate(FakeWorkers()).stray_weight, 0.15)
         self.assertAlmostEqual(main.iterate(FakeWorkers()).stray_weight, 0.3 * 0.5 ** (7 / 15))
 
+    def test_custom_exploiter_uses_its_half_life_and_finishes_at_its_own_target(self):
+        self.trained()
+        statuses = []
+        settings = ExploiterSettings(iterations=18, half_life=13)
+        exploiter = self.training(
+            role=league.EXPLOITER, exploiter_settings=settings,
+            status=lambda text, done, total, **extra: statuses.append((text, done, total)),
+        )
+        exploiter.state["iteration"] = 16
+        self.assertAlmostEqual(exploiter.iterate(FakeWorkers()).stray_weight, 0.15)
+        self.assertEqual(statuses[0], ("Exploiter", 17, 18))
+        self.assertFalse(exploiter.done())
+        resumed = self.training(role=league.EXPLOITER, exploiter_settings=settings)
+        with mock.patch.object(resumed, "finish_exploiter") as finish:
+            resumed.run(FakeWorkers(), target_iterations=30)
+        self.assertTrue(resumed.done())
+        self.assertEqual(resumed.iteration, 18)
+        finish.assert_called_once()
+
     def test_exploiter_saved_past_the_new_target_only_needs_its_check(self):
         main = self.trained()
         self.pool.add("Yehat", main.learner.pilot(), kind=league.MAIN, iteration=main.iteration)
@@ -1590,7 +1610,7 @@ class ScheduleTests(unittest.TestCase):
         """Every step of the run, as (kind, ship, end), with ``iterations``
         moved on as if each step trained fully."""
 
-        from src.training.ppo.schedule import EXPLOITER, EXPLOITER_ITERATIONS
+        from src.training.ppo.schedule import EXPLOITER
 
         steps = []
         for _ in range(limit):
@@ -1599,7 +1619,7 @@ class ScheduleTests(unittest.TestCase):
                 return steps, schedule
             steps.append((step.kind, step.ship, step.end))
             if step.kind == EXPLOITER:
-                self.assertEqual(step.end, EXPLOITER_ITERATIONS)
+                self.assertEqual(step.end, schedule.exploiter_settings.iterations)
                 schedule = schedule.exploiter_done()
             else:
                 iterations[step.ship] = step.end
@@ -1657,6 +1677,27 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual((step.ship, step.end), ("Yehat", 10))
         step, _schedule = schedule.turn_done().next_step({"Yehat": 10, "Vux": 0})
         self.assertEqual((step.ship, step.end), ("Vux", 10))
+
+    def test_custom_phases_match_actual_turns_and_resume_counts(self):
+        for interval, expected in ((16, [20, 30, 50]), (3, [20, 30, 40, 50, 60])):
+            settings = ExploiterSettings(first=13, interval=interval, iterations=8, half_life=2)
+            plan = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=70, exploiter_settings=settings)
+            self.assertEqual(plan.cleared().exploiter_settings, settings)
+            self.assertEqual(plan.iterations_before_exploiters({}), 20)
+            self.assertEqual([plan.phase_at(i) for i in range(plan.exploiter_phases())], expected)
+            steps, _ = self.steps_of(plan.start_run({}), {})
+            self.assertEqual([steps[i-1][2] for i, step in enumerate(steps) if step[0] == "exploiter"], expected)
+            paused = replace(plan.start_run({}), phase=True, phases=1, exploiter_iteration=6)
+            self.assertEqual(Schedule.from_json(paused.to_json()), paused)
+            self.assertEqual(paused.exploiter_iterations_trained(), 14)
+            self.assertEqual(paused.exploiter_iterations_left(), 8 * len(expected) - 14)
+
+    def test_saved_exploiter_settings_have_defaults_and_stay_in_range(self):
+        old = Schedule(ships=("Vux",)).start_run({}).to_json()
+        del old["exploiter_settings"]
+        self.assertEqual(Schedule.from_json(old).exploiter_settings, ExploiterSettings(20, 110, 14, 7))
+        old["exploiter_settings"] = dict(first="bad", interval=0, iterations=45, half_life=-1)
+        self.assertEqual(Schedule.from_json(old).exploiter_settings, ExploiterSettings(20, 1, 30, 1))
 
     def test_two_iteration_turns_run_seven_exploiter_phases_in_750_iterations(self):
         schedule = Schedule(ships=("Yehat",), turn_iterations=2, run_iterations=750, fight_seconds=200)

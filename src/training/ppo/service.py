@@ -261,6 +261,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
             exploiter_run=(offset + schedule.starts[ship], schedule.phases),
+            exploiter_settings=schedule.exploiter_settings,
             status=_status(messages, ship), pace=pace, fight_frames=schedule.fight_frames,
         )
     except trainer.MissingCopyError as error:
@@ -269,15 +270,16 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
         update_schedule(lambda schedule: schedule.exploiter_done(), schedule_file)
         return
     first = training.iteration
+    target = schedule.exploiter_settings.iterations
     finished = False
     try:
-        if first >= trainer.EXPLOITER_ITERATIONS:
+        if first >= target:
             log(f"{ship} exploiter: checking at iteration {first} ({pace.describe()})")
         else:
-            log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS} ({pace.describe()})")
+            log(f"{ship} exploiter: iteration {first} to {target} ({pace.describe()})")
         try:
             training.run(
-                pool, target_iterations=trainer.EXPLOITER_ITERATIONS, should_stop=stopping, should_abort=stopping
+                pool, target_iterations=target, should_stop=stopping, should_abort=stopping
             )
             finished = training.done()
         except trainer.Paused:

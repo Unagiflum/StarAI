@@ -216,7 +216,7 @@ The prototype's values:
 | Discount per frame, GAE λ | 0.998, 0.97 |
 | Learning rate | 0.0002 policy, 0.0003 critic |
 | Critic-only iterations at the start | 3 |
-| Penalty for straying from the copy | 0.3 after warmup, halving every 15 iterations for main pilots and every 7 for exploiters, off after six half-lives |
+| Penalty for straying from the copy | 0.3 after warmup, halving every 15 iterations for main pilots and every 7 by default for exploiters (D7), off after six half-lives |
 
 New copies entering PPO enforce left/right symmetry in the policy,
 frozen copy and critic. See [D21](#enforced-symmetry-in-training-and-play)
@@ -390,7 +390,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the ship's last (for its panel) as the run stands when the turn ends.
 - A run can be endless (decided 2026-12-09): the Run Iterations slider's top
   stop, one turn past 1,000, reads Endless. Its ships take turns until it is
-  paused and cleared, and exploiter phases keep coming every 110 iterations.
+  paused and cleared, and exploiter phases keep coming at the configured interval.
   No turn is a ship's last, so its panels come only every `panel_interval`;
   the iteration counts show what is done alone (70, not 70/...), and
   Remaining shows "-". Moving the slider down during the run gives it that
@@ -532,7 +532,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
-    exploiter (iteration of 14).
+    exploiter (iteration of its configured length).
   - **Run Iterations** (added 2026-12-09): iterations this run, of the run's
     length. A ship's, such as 40/120, are of the number the Run Iterations
     slider sets, counted from the ship's start brought to a whole turn; the
@@ -584,7 +584,26 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     since its last history reset, or since training began.
 - The exploiters have a row of their own, always last and on their own
   band, with their own tick box (which replaced a Train Exploiters
-  checkbox), named just "Exploiter"; its text is coloured like a ship's row.
+  checkbox). The "Exploiter" name is a button, separate from the tick box.
+  Its text is coloured like a ship's row.
+  - From 2026-12-18, open a dialog with four integer sliders. First phase
+    and phase interval each count 1–1,000 main iterations per ship
+    (defaults 20 and 110). Each exploiter trains 4–30 iterations (default
+    14). Its baseline penalty half-life is 1–100 iterations (default 7).
+    Warn about the first three warmup iterations only in the iterations
+    slider tooltip. Restore Defaults changes the draft. OK saves it in
+    the schedule, Cancel discards it. Keep the settings on Clear Schedule.
+    Older schedules use the defaults. During a running or paused run,
+    keep the dialog viewable with editing locked.
+  - Preview the phase positions, iteration counts per ship and the
+    exploiter shares of all run iterations and estimated time as the
+    sliders move. Count main iterations as in Run Iterations. For time
+    use the run's elapsed time plus the Remaining estimates, including
+    copies. For Endless, show long-run shares using the average interval
+    and the same iteration rates, ignoring the initial wait and copies.
+    With no ships selected, show the per-ship preview without a time
+    estimate. With exploiters off, both shares are zero.
+
   Its Run Iterations count the run's exploiter iterations, every phase's, such
   as 18/56 (2 phases of 2 ships' 14). An exploiter skipped for want of a
   copy counts as done. Its Ship Iterations stay empty (decided 2026-12-09:
@@ -795,23 +814,27 @@ How these are built (`src/training/ppo/league.py`):
   A quarter of pool picks are uniform and the rest
   are weighted by a softmax of minus the pilot's recent net harm against each
   version (temperature 0.5, an exponential average with weight 0.2 per fight).
-- An exploiter trains 14 iterations from the main pilot's copy, against the
+- An exploiter trains for the configured length (14 iterations by default)
+  from the main pilot's copy, against the
   newest snapshot of every other ship's main pilot (or the baseline where
   there is none), then joins its ship's pool.
   From 2026-12-17, use shorter, more frequent phases to introduce new
   opponents more often at a similar total iteration cost. Keep three
   iterations of critic warmup. Halve the exploiter's penalty for straying
-  from the copy every 7 iterations after warmup so it can specialize
-  during its 11 policy updates. Main pilots keep their 15-iteration
+  from the copy after each configured half-life following warmup
+  (7 iterations by default). Main pilots keep their 15-iteration
   half-life. Resume saved exploiters at their existing iteration with
-  these settings. At 14 or above, proceed directly to the final check.
+  the schedule's settings. At or above the target, proceed directly to the final check.
 - Exploiters train between rounds. Start after the first round that reaches
-  20 main iterations per ship in the run, then at 110-iteration intervals
-  (130, 240, ...). Skip a phase that would follow the last round because
+  the first threshold, then at the configured intervals measured from
+  that threshold (by default 20, 130, 240, ...). Round each threshold up
+  to a complete turn. For intervals shorter than a turn, run one phase
+  per round starting at the first threshold.
+  Skip a phase that would follow the last round because
   the main pilots would never meet those exploiters. In each phase every
-  ticked ship's exploiter trains its full 14 in schedule order. One cut short by a
+  ticked ship's exploiter trains its full length in schedule order. One cut short by a
   pause continues first, and one unfinished when a run is cleared continues in
-  the next run's first phase. With two iterations per turn and 750 per ship,
+  the next run's first phase. With defaults, two iterations per turn and 750 per ship,
   seven phases use 98 exploiter iterations per ship, down from 100 in five
   phases. The first phase uses the latest available snapshots, which for
   fresh ships on two-iteration turns are from iteration 12.
@@ -822,7 +845,8 @@ How these are built (`src/training/ppo/league.py`):
     Whole exploiters in a phase hunt the pilots as they stand.
 - An exploiter flies fights of its own. From phase 6 the next pool
   insertion number assigns a block of a thousand seeds starting at
-  1,000,000. The 14 iterations use the first 140 positions. An endless
+  1,000,000. The default 14 iterations use the first 140 positions and
+  the maximum 30 use all 300 reserved positions. An endless
   main run reaching iteration 90,000 still skips the original 300 positions
   in every block to preserve its seed sequence and avoid earlier exploiter
   fights. The run start, phase, ship and block identify the learner
@@ -830,7 +854,7 @@ How these are built (`src/training/ppo/league.py`):
   identity when a later run continues it. Sequence numbers also give
   pool versions their score keys and panel order, so the clock cannot
   change the opponents or merge two same-second saves.
-- Waiting until 20 iterations gives every scheduled main pilot time to
+- The default wait of 20 iterations gives every scheduled main pilot time to
   enter the pool before the first exploiter trains. This leaves most of
   the run for the main pilots to answer what the exploiters find.
 - A finished exploiter is checked before it joins the pool: it and its ship's
@@ -841,7 +865,7 @@ How these are built (`src/training/ppo/league.py`):
   exploiter no better than the baseline found no weakness the baseline doesn't
   already reach. If that is the usual outcome, the next step is to train each
   exploiter until it shows an edge or reaches a cap, as AlphaStar did, instead
-  of a fixed 14 iterations.
+  of a fixed number of iterations.
 - The panel flies 8 fights per pairing (2 seeds × 4 starting conditions), not
   20–40: with up to 150 pairings (25 baselines and 125 pool versions) that is
   already about 1,200 fights, roughly 3 minutes. 20–40 would take longer than
@@ -1921,6 +1945,13 @@ Balance changes to ships or weapons have the same effect, for the ships
 involved.
 
 ## Phases
+
+**2026-12-18**. Implemented configurable exploiter phases, length and
+penalty half-life (D5, D7, D8) so runs can trade off the frequency and
+length of exploiter training with a live estimate of the cost. Existing
+schedules retain the previous defaults. All 225 targeted source tests
+passed. Preview positions and counts matched 1,000 simulated schedules
+covering every supported turn length.
 
 **2026-12-17**. Revised D5 and D8 to start exploiters at 20 main
 iterations and repeat every 110. All 244 targeted source tests passed.
