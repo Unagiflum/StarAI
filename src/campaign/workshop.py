@@ -8,11 +8,15 @@ from .equipment import FUEL_RESERVE, FUEL_TANK_CAPACITY, MOUNTS, MOUNT_NAMES, PR
 from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, MINT, PANEL, STATUS, WHITE, menu_size
 from .media import load_png
 from .starmap import FIELD
-from .starbase import SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
+from .starbase import FUEL_COST, SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
 
 MENU_ICONS = {"Fuel": 21, "Modules": 22, "Exit": 24}
+# Inner edges of the two HD frames, below the printed plaques.
+MENU_CROPS = {4: (14, 62, 143, 129), 2: (10, 42, 95, 86)}
+PART_CROPS = {4: (14, 61, 145, 133), 2: (10, 41, 95, 87)}
+BUILDABLE = {"Earthling": "Earthling Cruiser"}
 PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
 GROUPS = ("Thruster", "Turning jet", "Module", "Lander")
@@ -20,16 +24,18 @@ SLOTS = (11, 8, 16, 10)
 PART_COST = 500  # Thrusters, turning jets and landers.
 UP, DOWN, LEFT, RIGHT = menu_keys.DIRECTIONS
 LIST_ROWS = 5
+ADJUSTMENTS = (("Buy", UP, 1, "↑"), ("Sell", DOWN, -1, "↓"),
+               ("Buy bar", RIGHT, 10, "→"), ("Sell bar", LEFT, -10, "←"))
 FUEL_GAUGE = pygame.Rect(STATUS.x + 12, STATUS.y + 127, STATUS.w - 24, 38)
 CREW_GAUGE = pygame.Rect(STATUS.x + 64, STATUS.y + 460, STATUS.w - 128, 30)
 
 
 class Workshop:
-    menu = ()
+    list_key = True
 
     def __init__(self, state):
         self.state = state
-        self.mode = "menu" if self.menu else "slots"
+        self.mode = "menu"
         self.focus = 0
         self.note = ""
         self.targets = []
@@ -41,7 +47,7 @@ class Workshop:
             self.mode = "preview"
             self.focus = self.before_list
             return
-        if self.mode == "menu" or (self.mode == "slots" and not self.menu):
+        if self.mode == "menu":
             return "exit"
         if self.mode in ("slots", "fuel"):
             self.focus = self.menu.index("Fuel" if self.mode == "fuel" else self.editor)
@@ -53,7 +59,7 @@ class Workshop:
     def handle(self, command, hit=None):
         if command == menu_keys.BACK or hit == "Back":
             return self.back()
-        if hit == "Fuel gauge" and self.menu:
+        if hit == "Fuel gauge" and "Fuel" in self.menu:
             self.mode = "fuel"
             self.note = ""
             return
@@ -70,7 +76,7 @@ class Workshop:
                 self.move(command)
                 self.note = ""
                 return
-            action, _ = self.slot_button()
+            action = self.slot_action()
             if command != menu_keys.SELECT and hit != action:
                 return
             if action == "Select":
@@ -80,22 +86,25 @@ class Workshop:
             else:
                 self.transact(action)
             return
-        if self.mode in ("fuel", "crew"):
-            if command == menu_keys.SELECT:
-                return self.back()
-            amount = {UP: 1, DOWN: -1, RIGHT: 10, LEFT: -10,
-                      "page up": 10, "page down": -10}.get(command, 0)
-            if hit:
-                amount = {"Buy": 1, "Sell": -1, "Buy bar": 10, "Sell bar": -10}.get(hit, 0)
-            if amount:
-                if self.mode == "fuel":
-                    self.note = change_fuel(self.state, amount)
-                elif abs(amount) == 1:
-                    self.adjust_crew(amount)
-            return
         if self.mode == "scrap":
             if command == menu_keys.SELECT or hit == "Scrap":
                 self.transact("Scrap")
+            elif command in (UP, RIGHT) or hit == "Buy":
+                # The last crew member and the hull refund are still pending.
+                self.mode = "crew"
+            return
+        if self.mode in ("fuel", "crew"):
+            if command == menu_keys.SELECT:
+                return self.back()
+            if self.mode == "fuel":
+                command = {"page up": RIGHT, "page down": LEFT}.get(command, command)
+            for key, direction, amount, _ in ADJUSTMENTS:
+                if hit == key or command == direction:
+                    if self.mode == "fuel":
+                        self.note = change_fuel(self.state, amount)
+                    else:
+                        self.adjust_crew(amount)
+                    break
             return
         if self.mode in ("preview", "list"):
             self.choose_item(command, hit)
@@ -113,11 +122,13 @@ class Workshop:
             self.slot = (2, 0)
         elif action == "Fuel":
             self.mode = "fuel"
-        elif action == "Exit":
+        elif action in ("Exit", "Back"):
             return "exit"
 
     def choose_item(self, command, hit):
         options = self.options()
+        if command == "list":
+            hit = "Preview" if self.mode == "list" else "List"
         if hit == "List" and self.mode == "preview" and len(options) > 1:
             self.before_list = self.focus
             self.mode = "list"
@@ -138,7 +149,7 @@ class Workshop:
             elif command != menu_keys.SELECT and hit != "Preview":
                 return
             self.mode = "preview"
-        elif command == menu_keys.SELECT or hit == options[self.focus]:
+        elif command == menu_keys.SELECT or hit == options[self.focus] or hit == "Build":
             self.transact(options[self.focus])
 
     def draw(self, game, background):
@@ -158,14 +169,13 @@ class Workshop:
                     pygame.draw.rect(view.canvas, highlight, gauge, 3)
             elif rect.collidepoint(view.mouse):
                 pygame.draw.rect(view.canvas, ICE, rect, 2)
-        if self.menu:
+        if "Fuel" in self.menu:
             view.buttons["Fuel gauge"] = FUEL_GAUGE
             if self.mode == "fuel" or FUEL_GAUGE.collidepoint(view.mouse):
                 pygame.draw.rect(view.canvas, highlight if self.mode == "fuel" else ICE, FUEL_GAUGE, 3)
         view.canvas.fill(INK, PANEL)
         if self.mode == "menu":
-            view.menu_title("Outfit")
-            view.stamp("graphics.playmenu", MENU_ICONS[self.menu[self.focus]], (PANEL.centerx, 755), 170)
+            self.menu_panel(view)
             for i, name in enumerate(self.menu):
                 view.button(name, name, PANEL.bottom - (len(self.menu) - i) * 44, i == self.focus)
         else:
@@ -177,22 +187,22 @@ class Workshop:
             view.text(self.note, bar.center, 35, GOLD, bar.w - 12)
         view.present()
 
-    def actions(self, view, entries, selected=None):
-        size = menu_size([label for _, label in entries] + ["Back"])
-        top = PANEL.bottom - 44 * (len(entries) + 1)
-        for i, (key, label) in enumerate(entries):
-            view.button(key, label, top + 44 * i, selected == i, size=size)
+    def adjustment_buttons(self, view, add, remove):
+        for i, (key, _, amount, arrow) in enumerate(ADJUSTMENTS):
+            label = f"{add if amount > 0 else remove} {abs(amount)}"
+            view.button(key, label, PANEL.bottom - (5 - i) * 44, shortcut=arrow)
+        return 39
+
+    def offer(self, view, key, label, cost):
+        size = menu_size([f"{label} {cost}"])
+        view.button(key, label, PANEL.bottom - 88, True, size=size, value=cost)
         return size
 
-    def offer(self, view, key, verb, price, art, index, top=MENU_TOP):
-        # Cover just the bottom edge of the framed HD picture with the
-        # priced action. Leave the printed name at the top unobstructed.
-        height = PANEL.bottom - 44 - top - (24 if art == "graphics.modulesmenu" else 54)
-        view.stamp(art, index, (PANEL.centerx, top + height // 2), height)
-        cost = f"{price:,} RU"
-        size = menu_size([f"{verb}   {cost}"])
-        view.button(key, verb, PANEL.bottom - 88, True, size=size, price=cost)
-        return size
+    def arrows(self, view, top):
+        side = 44
+        view.button("Previous", "←", top, rect=pygame.Rect(PANEL.left, top, side, 44))
+        view.button("Next", "→", top, rect=pygame.Rect(PANEL.right - side, top, side, 44))
+        return side
 
     def hit(self, point, view):
         for slot, rect in self.targets:
@@ -202,6 +212,7 @@ class Workshop:
 
     def run(self, game, background):
         clock = pygame.time.Clock()
+        self.list_key = pygame.K_l not in game.keys
         held = None
         while True:
             self.draw(game, background)
@@ -229,6 +240,8 @@ class Workshop:
                         command = "page up"
                     elif not command and event.key in (pygame.K_PAGEDOWN, pygame.K_KP3):
                         command = "page down"
+                    elif self.list_key and event.key == pygame.K_l and "Modules" in self.menu:
+                        command = "list"
                 else:
                     continue
                 held = None
@@ -264,6 +277,14 @@ class Outfit(Workshop):
     menu = ("Fuel", "Modules", "Exit")
     slot = (2, 0)
 
+    def menu_panel(self, view):
+        view.menu_title("Outfit")
+        self.menu_picture(view, self.menu[self.focus], 3)
+
+    def menu_picture(self, view, name, rows):
+        area = pygame.Rect(PANEL.left, MENU_TOP, PANEL.w, PANEL.bottom - rows * 44 - MENU_TOP)
+        view.picture("graphics.playmenu", MENU_ICONS[name], area, MENU_CROPS[view.art.content.scale])
+
     def move(self, command):
         group, i = self.slot
         if command in (UP, DOWN):
@@ -279,11 +300,8 @@ class Outfit(Workshop):
         occupied = i < self.state.landers if group == 3 else i in (e.drives, e.jets)[group]
         return GROUPS[group] if occupied else ""
 
-    def slot_button(self):
-        old = self.installed()
-        if old:
-            return "Sell", f"Sell   +{PRICES.get(old, PART_COST):,} RU"
-        return "Select", "Install..."
+    def slot_action(self):
+        return "Sell" if self.installed() else "Select"
 
     def open_slot(self):
         self.mode = "preview"
@@ -320,39 +338,45 @@ class Outfit(Workshop):
             self.mode = "slots"
             self.focus = 0
 
+    def equipment_offer(self, view, part, top, *, selling=False):
+        # Keep the full sale name readable, even for the Ion Bolt Gun.
+        height = 58 if selling else 44
+        button = pygame.Rect(PANEL.left, PANEL.bottom - 44 - height, PANEL.w, height)
+        area = pygame.Rect(PANEL.left, top, PANEL.w, button.top - top)
+        view.picture("graphics.modulesmenu", PARTS[part], area, PART_CROPS[view.art.content.scale])
+        cost = f"{PRICES.get(part, PART_COST):,}RU"
+        if selling:
+            view.button("Sell", f"Sell {part.title()}\n+{cost}", button.y, True, rect=button, size=32)
+            return 32
+        return self.offer(view, part, part.title(), cost)
+
     def picker(self, view):
         options = self.options()
         top = MENU_TOP
         if len(options) > 1:
             listing = self.mode == "list"
-            side = 0 if listing and len(options) <= LIST_ROWS else 56
-            if side:
-                view.button("Previous", "←", top, rect=pygame.Rect(PANEL.left, top, side, 44))
-                view.button("Next", "→", top, rect=pygame.Rect(PANEL.right - side, top, side, 44))
+            side = 0 if listing and len(options) <= LIST_ROWS else self.arrows(view, top)
             label = "Preview" if listing else "List"
-            view.button(label, label, top, rect=pygame.Rect(PANEL.left + side, top, PANEL.w - 2 * side, 44))
+            rect = pygame.Rect(PANEL.left + side, top, PANEL.w - 2 * side, 44)
+            view.button(label, label, top, rect=rect, size=menu_size([label + " [L]"], rect.w),
+                        shortcut="[L]" if self.list_key else None)
             top += 44
         if self.mode == "list":
-            start = self.focus // LIST_ROWS * LIST_ROWS
-            size = menu_size([f"{p} {PRICES[p]:,} RU" for p in options], width=PANEL.w - 4)
+            start = max(0, min(self.focus - LIST_ROWS // 2, len(options) - LIST_ROWS))
+            size = menu_size([f"{p.title()} {PRICES[p]:,}RU" for p in options], width=PANEL.w - 4)
             height = (PANEL.bottom - 44 - top) // LIST_ROWS
             for row, part in enumerate(options[start:start + LIST_ROWS]):
                 rect = pygame.Rect(PANEL.left, top + row * height, PANEL.w, height)
-                view.button(part, part, rect.y, self.focus == start + row, rect=rect,
-                            size=size, price=f"{PRICES[part]:,} RU")
+                view.button(part, part.title(), rect.y, self.focus == start + row, rect=rect,
+                            size=size, value=f"{PRICES[part]:,}RU")
             return size
-        part = options[self.focus]
-        return self.offer(view, part, "Install", PRICES.get(part, PART_COST),
-                          "graphics.modulesmenu", PARTS[part], top)
+        return self.equipment_offer(view, options[self.focus], top)
 
     def controls(self, view):
-        x = PANEL.centerx
         if self.mode == "fuel":
-            view.menu_title("Fuel")
-            view.stamp("graphics.playmenu", 21, (x, MENU_TOP + 36), 70)
-            view.text("20 RU per unit", (x, MENU_TOP + 91), 32, MINT)
-            return self.actions(view, (("Buy", "Buy 1"), ("Sell", "Sell 1"),
-                                       ("Buy bar", "Buy up to 10"), ("Sell bar", "Sell up to 10")))
+            view.menu_title(f"Fuel: {FUEL_COST} RU")
+            self.menu_picture(view, "Fuel", 5)
+            return self.adjustment_buttons(view, "Buy", "Sell")
         group, i = self.slot
         title = MOUNT_NAMES.get(i) if group == 2 else None
         view.menu_title(title or f"{GROUPS[group]} {i+1}")
@@ -360,10 +384,10 @@ class Outfit(Workshop):
             return self.picker(view)
         part = self.installed()
         if part:
-            view.stamp("graphics.modulesmenu", PARTS[part], (x, MENU_TOP + 123), 238)
-        else:
-            view.text("Empty", (x, MENU_TOP + 123), 36, ICE)
-        return self.actions(view, (self.slot_button(),), 0)
+            return self.equipment_offer(view, part, MENU_TOP, selling=True)
+        view.text("Empty", (PANEL.centerx, MENU_TOP + 123), 36, ICE)
+        view.button("Select", "Install...", PANEL.bottom - 88, True)
+        return 39
 
     def stats(self, view):
         # Display units follow DrawFlagshipStats in sis.c.
@@ -440,7 +464,8 @@ class Outfit(Workshop):
 
 class Shipyard(Workshop):
     title = "Shipyard"
-    editor = "Fleet"
+    editor = "Crew"
+    menu = ("Crew", "Back")
     slot = (2, 0)  # DMS_MoveCursor treats the flagship as the third row.
 
     def __init__(self, state):
@@ -492,33 +517,43 @@ class Shipyard(Workshop):
             col = (col + (1 if command == RIGHT else -1)) % 6
         self.slot = row, col
 
-    def slot_button(self):
-        if self.index is None:
-            return "Select", "Build..."
-        return "Select", "Edit crew"
+    def menu_panel(self, view):
+        view.menu_title(self.title)
+
+    def slot_action(self):
+        return "Select"
 
     def open_slot(self):
         self.mode = "preview" if self.index is None else "crew"
 
     def options(self):
-        return ("Build",)
+        return tuple(BUILDABLE)
 
     def adjust_crew(self, delta):
-        if self.index and delta < 0 and self.state.escorts[self.index - 1]["crew"] == 1:
-            self.mode = "scrap"
-            self.note = "Dismissing the last crew member will scrap this ship."
-        else:
-            self.note = change_crew(self.state, self.index, delta)
+        # Price each berth separately, including when crossing the hire
+        # threshold. Leave the final escort dismissal pending until A1.
+        index = self.index
+        step = 1 if delta > 0 else -1
+        self.note = ""
+        for i in range(abs(delta)):
+            if index and step < 0 and self.state.escorts[index - 1]["crew"] == 1:
+                self.mode = "scrap"
+                return
+            error = change_crew(self.state, index, step)
+            if error:
+                if not i:
+                    self.note = error
+                return
 
     def transact(self, action):
-        if action == "Build":
-            if self.state.resource_units < SHIP_COST["Earthling"]:
+        if action in BUILDABLE:
+            if self.state.resource_units < SHIP_COST[action]:
                 self.note = "Insufficient RU."
                 return
-            self.state.resource_units -= SHIP_COST["Earthling"]
-            self.state.escorts.append({"ship": "Earthling", "crew": 1})
+            self.state.resource_units -= SHIP_COST[action]
+            self.state.escorts.append({"ship": action, "crew": 1})
             self.bays.append(6 * self.slot[0] + self.slot[1])
-            self.door = self.bays[-1], "Earthling", self.now
+            self.door = self.bays[-1], action, self.now
             self.mode = "crew"
             self.note = ""
         elif action == "Scrap":
@@ -530,33 +565,27 @@ class Shipyard(Workshop):
             self.mode = "slots"
 
     def controls(self, view):
-        index = self.index
-        s = self.state
-        x = PANEL.centerx
-        if index is None:
-            if self.mode == "preview":
-                view.menu_title("Earthling Cruiser")
-                return self.offer(view, "Build", "Build", SHIP_COST["Earthling"], "ship.earthling.icons", 1)
-            view.menu_title(f"Bay {self.slot[0] * 6 + self.slot[1] + 1}")
-            view.text("Empty bay", (x, MENU_TOP + 123), 36, ICE)
-            return self.actions(view, (self.slot_button(),), 0)
-        ship = s.escorts[index - 1] if index else None
-        name = ship["ship"] if ship else "Earthling"
-        if index == 0:
-            view.menu_title(s.flagship_name)
-            view.stamp("ship.flagship.icons", 0, (x, MENU_TOP + 78), 136)
-            label = f"Crew   {s.crew} / {s.equipment.crew_capacity}"
-        else:
-            view.menu_title("Fwiffo's Eluder" if name == "Spathi" else "Earthling Cruiser")
-            view.stamp("ship." + name.lower() + ".icons", 1, (x, MENU_TOP + 78), 135)
-            label = f"Crew   {ship['crew']} / {ESCORT_CAPACITY[name]}"
-        view.text(label, (x, MENU_TOP + 173), 34, MINT, PANEL.w - 12)
+        if self.mode == "preview":
+            options = self.options()
+            name = options[self.focus]
+            view.menu_title(BUILDABLE[name])
+            top = MENU_TOP
+            if len(options) > 1:
+                self.arrows(view, top)
+                top += 44
+            area = pygame.Rect(PANEL.left, top, PANEL.w, PANEL.bottom - 88 - top)
+            view.picture("ship." + name.lower() + ".icons", 1, area)
+            return self.offer(view, "Build", "Build", f"{SHIP_COST[name]:,} RU")
         if self.mode == "crew":
-            dismiss = "Scrap ship..." if index and ship["crew"] == 1 else f"Dismiss   +{crew_cost(s, -1)} RU"
-            return self.actions(view, (("Buy", f"Hire   {crew_cost(s, 1)} RU"), ("Sell", dismiss)))
+            view.menu_title(f"Crew: {crew_cost(self.state, 1)} RU")
+            return self.adjustment_buttons(view, "Hire", "Dismiss")
+        self.menu_panel(view)
         if self.mode == "scrap":
-            return self.actions(view, (("Scrap", f"Scrap  +{SHIP_COST[name]:,} RU"),), 0)
-        return self.actions(view, (self.slot_button(),), 0)
+            name = self.state.escorts[self.index - 1]["ship"]
+            view.button("Buy", "Hire 1", PANEL.bottom - 132, shortcut="↑")
+            return self.offer(view, "Scrap", "Scrap", f"+{SHIP_COST[name]:,} RU")
+        view.button("Select", "Build..." if self.index is None else "Edit crew", PANEL.bottom - 88, True)
+        return 39
 
     def diagram(self, view, background):
         large = view.art.content.scale == 4

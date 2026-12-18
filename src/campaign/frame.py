@@ -16,6 +16,8 @@ from .stars import BY_NAME
 
 
 GOLD = (255, 221, 107)
+DARK_AMBER = (53, 36, 0)
+ARROWS = ("↑", "↓", "←", "→")
 ICE = (143, 202, 255)
 MINT = (107, 255, 196)
 WHITE = (240, 248, 255)
@@ -73,7 +75,7 @@ def inset(surface, rect, color):
 
 
 def font_for(text, size):
-    if text in ("←", "→", "↓"):
+    if text in ARROWS:
         return ui.monospace_font(size, bold=True)
     font = ui.uqm_font(size, TINY_FONT)
     return font if all(ch in font.font.glyphs for ch in text) else ui.key_name_font(size)
@@ -116,7 +118,7 @@ def label(surface, text, center, size, color, limit, *, center_ink=False, align=
         rect.left = center[0]
     elif align == "right":
         rect.right = center[0]
-    if center_ink:
+    if center_ink or text in ARROWS:
         rect.y = center[1] - image.get_bounding_rect().centery
     surface.blit(image, rect)
 
@@ -178,8 +180,17 @@ class CampaignFrame:
     def stamp(self, key, i, center, size, *, outline=0):
         self.fit_stamp(self.canvas, key, i, center, size, outline=outline)
 
+    def picture(self, key, index, area, crop=None):
+        """Fit an illustration inside its entire viewport, with black letterboxing."""
+        image = self.art.image(key, index)
+        if crop:
+            image = image.subsurface(crop)
+        dest = image.get_rect().fit(area)
+        self.canvas.fill("black", area)
+        self.canvas.blit(pygame.transform.smoothscale(image, dest.size), dest)
+
     def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39,
-               shortcut=None, price=None):
+               shortcut=None, value=None):
         if rect is None:
             rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
@@ -188,11 +199,11 @@ class CampaignFrame:
                     destination=destination, warning=warning, back=text == "Back")
         color = WHITE if selected or warning else CYAN
         size = min(size, rect.h)
-        detail = price or shortcut
+        detail = value or shortcut
         if detail:
             width = font_for(detail, size).size(detail)[0]
             self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24, align="left")
-            self.text(detail, (rect.right - 9, rect.centery), size, MINT if price else GOLD, width, align="right")
+            self.text(detail, (rect.right - 9, rect.centery), size, MINT if value else GOLD, width, align="right")
         elif "\n" in text:
             name, detail = text.split("\n", 1)
             self.text(name, (rect.centerx, rect.centery - 12), size, color, rect.w - 14)
@@ -308,7 +319,7 @@ class CampaignFrame:
         inset(panel, SHIP_GRID, "black")
         inset(panel, READOUT, (0, 51, 13))
         inset(panel, MOTION, INK)
-        panel.fill((61, 63, 67), FUNDS)
+        panel.fill(DARK_AMBER, FUNDS)
         label(panel, f"{state.resource_units} RU", (FUNDS.right - 4, FUNDS.centery),
               28, GOLD, FUNDS.w - 8, center_ink=True, align="right")
         grid = self.formation(state.equipment, [e["ship"] for e in state.escorts], self.frame.h / self.canvas.height)

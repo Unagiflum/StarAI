@@ -322,9 +322,9 @@ also show the shared ship grid and escort placement.
   frame. Keep the blue grid dark and sparse. Outline the ship silhouettes
   in black at 1.5 screen pixels.
   Share one row between the green date and right-aligned RU balance
-  on grey. Fit six digits plus RU. Use the whole row below for flight
-  status. Fade
-  Navigating or Autopilot at about two cycles per second while flight
+  in gold on dark amber (#352400). Fit six digits plus RU. Use the
+  whole row below for flight status. Fade Navigating or Autopilot
+  at about two cycles per second while flight
   time advances, including at rest and while turning. Use Autopilot
   for an active local or interstellar course. Show a steady Choose Target
   during destination selection. In a system, show “↓ for Autopilot”
@@ -413,6 +413,10 @@ also show the shared ship grid and escort placement.
   Leave the session intact if loading fails.
   Back restores the calling menu and selection. Exit Campaign uses the
   F10 confirmation.
+  In the in-game Settings menu, place Escort, Flagship, Enemy and
+  Selection on the left of four single-line buttons. Align the current
+  values on the right in mint. Left and Right cycle choices. A1 or
+  clicking anywhere on a row advances its value. Keep Back separate.
 - **Earth Starbase.** Follow `UQM Starbase.png` and group Starbase
   Commander, Outfit Starship, Shipyard, Depart Starbase and Game in
   that order on the station view.
@@ -432,21 +436,45 @@ also show the shared ship grid and escort placement.
   an escort. Show the cost or refund on the action at the bottom of
   the picture. Clicking the diagram can open a preview or crew editor
   without spending or refunding RU. Click the priced action to trade.
-  In Outfit, start with Fuel, Modules and Exit. In Modules, highlight
-  the selected location in both views where applicable. Up and Down
+  In Outfit, start with Fuel, Modules and Exit. Crop the HD menu and
+  equipment images to the illustration inside the frame. Omit the baked
+  lettering and plaque. Fill the available width or height, preserving
+  aspect ratio with black bands. Put the equipment name and right-aligned
+  price on the purchase button (e.g. `Crew Pod 2,000RU`). Show the refund
+  beneath the item name on the Sell button.
+  In Modules, highlight the selected location in both views where
+  applicable. Up and Down
   switch groups. Left and Right wrap across slots. During a preview
   use the arrows or wheel to cycle through compatible choices. Offer
-  a temporary priced list for multiple choices, five entries per page.
-  Choosing a row returns to the picture without buying. Back closes
-  one level at a time.
+  a temporary priced list for multiple choices with five visible rows.
+  Keep the selection in view through the full list. Centre the arrow
+  symbols vertically. If L is unassigned, show `[L]` on List and Preview
+  and use L to toggle between them. Choosing a row returns to the picture
+  without buying. Back cancels the list to the original preview.
   Selecting Fuel or clicking its reading highlights the fuel gauge.
   Show the fuel level in the installed tanks. Up and Down change one
   unit. Right and Page Up buy up to ten units. Left and Page Down
-  sell up to ten. A2 returns to Outfit.
-  Open Shipyard directly on the fleet. Back leaves the crew editor or
-  returns from the fleet to Starbase. Highlight the active crew count
-  while editing. Building a ship opens its crew editor. Animate the
-  hangar power lines and slide the bay doors on building or scrapping
+  sell up to ten. Use `Fuel: 20 RU` as the title. Align the four action
+  labels Buy 1, Sell 1, Buy 10 and Sell 10 on the left and their arrow
+  symbols on the right. A2 returns to Outfit.
+  Open Shipyard on Crew and Back. Crew focuses the flagship schematic.
+  Navigate vertically through the flagship and the two rows of bays,
+  wrapping and retaining the column. Wrap horizontally within each row.
+  A1 on a ship or clicking it edits crew. Highlight the active crew
+  reading on the status panel or in the bay. Keep names, ship images
+  and duplicate counts out of the corner except for build previews.
+  In the editor show the hire rate and matching buttons. Up and Down
+  or the wheel hire and dismiss one. Right and Left change up to ten,
+  respecting berths, funds and each individual crew price.
+  At zero escort crew, show red SCRAP in the bay without a warning
+  sentence. Only A1 or the priced scrap action completes the sale.
+  Back or hiring restores the last crew member. Never scrap the flagship.
+  Selecting an empty bay previews the available ships and their prices.
+  Cycle choices with directions, the wheel or clickable arrows when
+  multiple ships are available. Build with one crew and immediately
+  open crew editing. A2 steps back through fleet navigation and the
+  Shipyard menu to Starbase. Animate the hangar power lines and slide
+  the bay doors on building or scrapping
   a ship without delaying input. Keep Game in flight and on the main
   Starbase screen. Omit it from both workshops. Remove redundant
   RU, routine transaction messages, the extra Done button and any
@@ -454,7 +482,8 @@ also show the shared ship grid and escort placement.
   Preserve warnings, prices and the pilot fallback explanation in Settings.
   Opening Outfit must preserve every hundredth of fuel. Show both decimal
   places for balances, capacity and landing costs. Travel estimates use
-  tenths. Retain whole-unit trades.
+  tenths. Trade whole units except when filling to capacity or selling
+  the remaining fuel. Round the actual cost or refund to the nearest RU.
 - **`UQM ScanView.png`.** Centre the named globe between aligned columns
   of planetary readings. Use distinct, readable colours for labels and
   values. Put the surface map below, with the mineral value key and scan
@@ -486,7 +515,8 @@ also show the shared ship grid and escort placement.
   Show the destruction sequence when the last crew member dies.
   Keep story contacts intact. Present the original crew reports across
   the flight viewport with the lander font and a progressive scan.
-  The first advance during the scan reveals the rest of the text.
+  Play the report text blips at 16% volume. The first advance during
+  the scan reveals the rest of the text.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
   Cargo, A1 or a click jettisons the entire selected mineral category
@@ -1869,3 +1899,28 @@ repeat suppression, preview cancellation, installation, sale, fuel,
 construction, crew changes and scrapping. Inspected both HD packs,
 checked the slot and button hit areas and compared frames during
 door opening and closing. Used dummy SDL and temporary profiles.
+
+### 2026-12-18. Starbase controls and campaign readability
+
+Changed the RU field to dark amber to distinguish it from the grey
+panelling. Raised the report blips from 12% to 16%. The in-game Settings
+menu now shows each label and value in one row.
+
+Outfit crops the two HD packs at display time so the illustrations can
+fill the panel without enlarging the printed captions. Equipment names
+and prices use the game font. The five-row list scrolls and accepts L
+when free. Replaced the whole-unit limit at full and empty tanks to
+allow exact top-offs and sales of remaining fuel. At 20 RU per unit,
+filling from 59.32 to 60.00 costs 14 RU.
+
+Restored the Crew entry point and schematic focus from `shipyard.c`
+to keep the ship details on the diagram. Only an empty bay opens a
+ship preview. Added ten-person changes with individual berth pricing
+and kept explicit confirmation for SCRAP so held input cannot sell a
+ship. Removed the redundant dismissal sentence.
+
+**Verification.** 429 source tests passed across campaign, menus,
+input, audio, fleet and UI. Reviewed 2× and 4× previews and exercised
+keyboard, wheel and mouse input with dummy SDL at 800×500 and 1536×960.
+Checked fuel rounding, crew price changes, L rebinding, purchase
+cancellation, construction and holding a dismissal key at SCRAP.

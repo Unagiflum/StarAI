@@ -391,7 +391,7 @@ class Adventure:
         if self.audio and self.audio.enabled and pygame.mixer.get_init():
             tone = self.effect("sounds.menu", 0)
             tone.stop()
-            tone.set_volume(.12)
+            tone.set_volume(.16)
             tone.play()
 
     def play_effects(self, trip):

@@ -280,7 +280,7 @@ class SolEncounterTests(Isolated):
         s.resource_units = 2500
         s.escorts.clear()
         yard = Shipyard(s)
-        for command in ("down", "select", "select", "up", "select"):
+        for command in ("select", "down", "select", "select", "up", "select"):
             yard.handle(command)
         self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
         self.assertEqual(s.resource_units, 1397)
@@ -298,23 +298,27 @@ class SolEncounterTests(Isolated):
 
     def check_action(self, editor, key, label):
         view = Mock()
+        view.art.content.scale = 4
         editor.controls(view)
-        view.button.assert_called_once()
-        action, text = view.button.call_args.args[:2]
-        if cost := view.button.call_args.kwargs.get("price"):
+        actions = [c for c in view.button.call_args_list if c.args[0] == key]
+        self.assertEqual(len(actions), 1)
+        text = actions[0].args[1]
+        if cost := actions[0].kwargs.get("value"):
             text += " " + cost
-        self.assertEqual((action, " ".join(text.split())), (key, label))
+        self.assertEqual(text.replace("\n", " "), label)
+        return view
 
     def test_shipyard_keyboard_preview_cancel_and_build(self):
         s = self.state
         s.resource_units = 1100
         yard = Shipyard(s)
+        yard.handle("select")
         yard.handle("down")
         yard.handle("right")
-        self.check_action(yard, "Select", "Build...")
+        self.check_action(yard, "Select", "Build...").picture.assert_not_called()
         yard.handle("select")
         self.assertEqual((yard.mode, len(s.escorts), s.resource_units), ("preview", 1, 1100))
-        self.check_action(yard, "Build", "Build 1,100 RU")
+        self.check_action(yard, "Build", "Build 1,100 RU").picture.assert_called_once()
         yard.handle("back")
         self.assertEqual((yard.mode, yard.slot, s.resource_units), ("slots", (0, 1), 1100))
         yard.handle("select")
@@ -345,6 +349,60 @@ class SolEncounterTests(Isolated):
         yard.handle("right")
         yard.handle("up")
         self.assertEqual(yard.index, 1)
+
+    def test_crew_batches_price_each_berth_and_stop_at_limits(self):
+        s = self.state
+        s.crew, s.crew_bought, s.resource_units = 45, 998, 18
+        yard = Shipyard(s)
+        yard.handle(None, (2, 0))
+        yard.handle("right")
+        self.assertEqual((s.crew, s.crew_bought, s.resource_units), (49, 1002, 2))
+        yard.handle(None, "Sell bar")
+        self.assertEqual((s.crew, s.crew_bought, s.resource_units), (39, 992, 36))
+        yard.handle(None, "Buy bar")
+        self.assertEqual((s.crew, s.crew_bought, s.resource_units), (49, 1002, 2))
+        s.resource_units = 50
+        yard.handle("right")
+        self.assertEqual((s.crew, s.resource_units), (50, 45))
+        yard.handle("back")
+        for key in ("down", "left", "up", "up"):
+            yard.handle(key)
+        self.assertEqual(yard.slot, (1, 5))
+        yard.handle(None, (0, 0))
+        yard.handle("left")
+        self.assertEqual(s.escorts[0]["crew"], 8)
+        yard.handle("left")
+        funds = s.resource_units
+        for _ in range(3):
+            yard.handle("left")
+        self.assertEqual((yard.mode, yard.note, s.escorts[0]["crew"]), ("scrap", "", 1))
+        yard.handle("up")
+        self.assertEqual((yard.mode, s.resource_units), ("crew", funds))
+        yard.handle(None, "Sell bar")
+        yard.handle(None, "Buy")
+        self.assertEqual((yard.mode, s.resource_units), ("crew", funds))
+        yard.handle("down")
+        yard.handle("select")
+        self.assertEqual((s.escorts, s.resource_units), ([], funds + 1100))
+        s.crew = 3
+        yard.handle(None, (2, 0))
+        yard.handle("left")
+        self.assertEqual((yard.mode, s.crew), ("crew", 0))
+
+    def test_future_ship_choices_cycle_before_purchase(self):
+        s = self.state
+        s.resource_units = 2000
+        with patch.dict("src.campaign.workshop.BUILDABLE", {"Spathi": "Spathi Eluder"}):
+            yard = Shipyard(s)
+            yard.handle(None, (1, 0))
+            yard.handle(None, "Next")
+            self.assertEqual(yard.focus, 1)
+            yard.handle("up")
+            self.assertEqual((yard.focus, s.resource_units), (0, 2000))
+            yard.handle("left")
+            yard.handle(None, "Build")
+            self.assertEqual((yard.mode, s.resource_units), ("crew", 200))
+            self.assertEqual(s.escorts[-1], {"ship": "Spathi", "crew": 1})
 
     def test_unaffordable_build_and_scrap_confirmation_for_unique_escort(self):
         s = self.state
@@ -396,10 +454,10 @@ class SolEncounterTests(Isolated):
             with self.subTest(part=part):
                 outfit.handle(None, slot)
                 self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("preview", "", 500))
-                self.check_action(outfit, part, "Install 500 RU")
+                self.check_action(outfit, part, f"{part.title()} 500RU")
                 outfit.handle(None, part)
                 self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", part, 0))
-                self.check_action(outfit, "Sell", "Sell +500 RU")
+                self.check_action(outfit, "Sell", f"Sell {part.title()} +500RU")
                 outfit.handle(None, "Sell")
                 self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "", 500))
         s.resource_units = 499
@@ -433,7 +491,7 @@ class SolEncounterTests(Isolated):
     def test_module_list_pages_and_keyboard_choice_only_preview(self):
         outfit = Outfit(self.state)
         outfit.handle(None, (2, 14))
-        outfit.handle(None, "List")
+        outfit.handle("list")
         extra = {f"Upgrade {i}": 1000 for i in range(6)}
         with patch.dict(starbase.PRICES, extra):
             outfit.handle(None, "Next")
@@ -442,22 +500,47 @@ class SolEncounterTests(Isolated):
             view = Mock()
             outfit.controls(view)
             self.assertEqual([call.args[0] for call in view.button.call_args_list],
-                             ["Previous", "Next", "Preview", "Upgrade 5"])
+                             ["Previous", "Next", "Preview", "Upgrade 1", "Upgrade 2", "Upgrade 3",
+                              "Upgrade 4", "Upgrade 5"])
             outfit.handle("right")
             outfit.handle("select")
             self.assertEqual((outfit.mode, outfit.focus, outfit.installed()), ("preview", 0, ""))
 
+    def test_module_list_key_toggles_preview_without_purchase(self):
+        outfit = Outfit(self.state)
+        outfit.handle(None, (2, 14))
+        view = self.check_action(outfit, "Crew pod", "Crew Pod 2,000RU")
+        self.assertEqual(next(c.kwargs["shortcut"] for c in view.button.call_args_list if c.args[0] == "List"), "[L]")
+        outfit.handle("list")
+        outfit.handle("down")
+        outfit.handle("list")
+        self.assertEqual((outfit.mode, outfit.focus, outfit.installed()), ("preview", 1, ""))
+        outfit.list_key = False
+        view.reset_mock()
+        outfit.controls(view)
+        self.assertIsNone(next(c.kwargs["shortcut"] for c in view.button.call_args_list if c.args[0] == "List"))
+
     def test_workshop_back_and_trade_feedback(self):
         s = self.state
         yard = Shipyard(s)
-        self.assertEqual(yard.mode, "slots")
+        self.assertEqual((yard.mode, yard.menu), ("menu", ("Crew", "Back")))
+        yard.handle("select")
+        self.assertEqual((yard.mode, yard.index), ("slots", 0))
         yard.handle("select")
         view = Mock()
         yard.controls(view)
-        self.assertNotIn("Done", [c.args[0] for c in view.button.call_args_list])
+        view.picture.assert_not_called()
+        view.stamp.assert_not_called()
+        view.text.assert_not_called()
+        view.menu_title.assert_called_once_with("Crew: 3 RU")
+        self.assertEqual([(c.args[1], c.kwargs["shortcut"]) for c in view.button.call_args_list],
+                         [("Hire 1", "↑"), ("Dismiss 1", "↓"), ("Hire 10", "→"), ("Dismiss 10", "←")])
         yard.handle("down")
         self.assertEqual((yard.note, s.crew), ("", 49))
         yard.handle("back")
+        self.assertEqual(yard.mode, "slots")
+        yard.handle("back")
+        self.assertEqual((yard.mode, yard.focus), ("menu", 0))
         self.assertEqual(yard.handle("back"), "exit")
         self.assertNotIn("Game", Outfit.menu)
 
@@ -485,6 +568,29 @@ class SolEncounterTests(Isolated):
             self.assertFalse(starbase.change_fuel(s, -10))
             self.assertEqual((s.fuel, s.resource_units), (fuel, 200))
 
+    def test_fuel_limit_trades_round_once_to_nearest_ru(self):
+        s = self.state
+        outfit = Outfit(s)
+        outfit.handle(None, "Fuel")
+        view = Mock()
+        view.art.content.scale = 4
+        outfit.controls(view)
+        view.menu_title.assert_called_once_with("Fuel: 20 RU")
+        self.assertEqual([(c.args[1], c.kwargs["shortcut"]) for c in view.button.call_args_list],
+                         [("Buy 1", "↑"), ("Sell 1", "↓"), ("Buy 10", "→"), ("Sell 10", "←")])
+        for fuel, command, price in ((5932, "up", 14), (5985, "up", 3), (5632, "right", 74),
+                                     (5998, "up", 0), (5997, "page up", 1)):
+            with self.subTest(fuel=fuel):
+                s.fuel, s.resource_units = fuel, price
+                outfit.handle(command)
+                self.assertEqual((s.fuel, s.resource_units, outfit.note), (6000, 0, ""))
+                s.fuel = 6000 - fuel
+                outfit.handle("left")
+                self.assertEqual((s.fuel, s.resource_units), (0, price))
+        s.fuel, s.resource_units = 5932, 13
+        outfit.handle(None, "Buy")
+        self.assertEqual((s.fuel, s.resource_units, outfit.note), (5932, 13, "Insufficient RU."))
+
     def test_outfit_bar_limits_and_slot_trades(self):
         s = self.state
         s.resource_units = 71
@@ -505,11 +611,11 @@ class SolEncounterTests(Isolated):
         self.assertEqual(s.equipment.modules[2], "Crew pod")
         self.assertEqual(outfit.note, "This module is still in use.")
         outfit.handle(None, (2, 15))
-        self.check_action(outfit, "Sell", "Sell +2,000 RU")
+        self.check_action(outfit, "Sell", "Sell Ion Bolt Gun +2,000RU")
         outfit.handle("select")
         self.assertEqual((s.equipment.modules[15], s.resource_units), ("", 2211))
         outfit.handle(None, (2, 8))
-        self.check_action(outfit, "Sell", "Sell +750 RU")
+        self.check_action(outfit, "Sell", "Sell Storage Bay +750RU")
         outfit.handle(None, (2, 9))
         self.assertEqual(outfit.mode, "preview")
         self.assertNotIn("Ion bolt gun", outfit.options())

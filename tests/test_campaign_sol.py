@@ -448,9 +448,26 @@ class FrameTests(Isolated):
         self.assertEqual(next(c.kwargs["align"] for c in label.call_args_list if c.args[1] == "987654 RU"), "right")
         self.assertEqual(rows["FEB 17 2155"][2], frame.DATE.center)
         self.assertEqual(rows["987654 RU"][3], rows["FEB 17 2155"][3])
-        green, grey = (status.get_at(rect.center) for rect in (frame.DATE, frame.FUNDS))
+        green, amber = (status.get_at(rect.center) for rect in (frame.DATE, frame.FUNDS))
         self.assertGreater(green.g, green.r)
-        self.assertLess(max(grey[:3]) - min(grey[:3]), 10)
+        self.assertEqual(amber[:3], (53, 36, 0))
+
+    def test_workshop_art_fills_one_dimension_and_excludes_plaque(self):
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        area = pygame.Rect(20, 20, 100, 100)
+        for w, h in ((30, 60), (60, 30)):
+            source = pygame.Surface((w + 10, h + 20))
+            source.fill("red")
+            crop = pygame.Rect(5, 15, w, h)
+            source.fill("green", crop)
+            view.art.image = Mock(return_value=source)
+            view.canvas.fill("blue")
+            view.picture("icon", 0, area, crop)
+            self.assertEqual(view.canvas.get_at(area.topleft), pygame.Color("black"))
+            self.assertEqual(view.canvas.get_at((19, 19)), pygame.Color("blue"))
+            self.assertEqual(view.canvas.get_at(area.center), pygame.Color("green"))
+            self.assertEqual(view.canvas.get_at(area.midleft), pygame.Color("green" if w > h else "black"))
+            self.assertEqual(view.canvas.get_at(area.midtop), pygame.Color("green" if h > w else "black"))
 
     def test_storage_bays_show_installed_capacity_and_partial_load(self):
         panel = pygame.Surface(frame.STATUS.size)
@@ -1035,6 +1052,32 @@ class FlightMenuTests(Isolated):
         self.assertEqual(self.game.settings["Escort pilot"], "Original")
         self.assertEqual(state.load_game(state.checkpoints()[0]), self.game)
         self.assertIn("Campaign saved.", [call.args[0] for call in g.view.text.call_args_list])
+
+    def test_corner_settings_single_rows_and_value_click(self):
+        g = self.session
+        g.state.settings["Escort pilot"] = "User-Trained"
+        def click(row):
+            return [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
+                                       pos=(frame.PANEL.right - 10, frame.MENU_TOP + row * 44 + 22))]
+
+        with patch.object(pygame.event, "get", side_effect=[click(2), click(0), click(4), click(4)]):
+            panel.game_menu(g)
+        self.assertEqual(g.state.settings["Escort pilot"], "Human")
+        rows = {c.args[0]: c for c in g.view.text.call_args_list}
+        for i, key in enumerate(("Escort", "Flagship", "Enemy", "Selection")):
+            self.assertEqual(rows[key].args[1], (frame.PANEL.left + 9, frame.MENU_TOP + i * 44 + 22))
+        self.assertEqual(rows["User-Trained"].args[1], (frame.PANEL.right - 9, frame.MENU_TOP + 22))
+        self.assertEqual(rows["User-Trained"].args[3], frame.MINT)
+
+    def test_away_team_blip_volume(self):
+        g = self.session
+        g.audio = Mock(enabled=True)
+        g.effect = Mock()
+        with patch.object(pygame.mixer, "get_init", return_value=True):
+            g.report_sound()
+        g.effect.assert_called_once_with("sounds.menu", 0)
+        g.effect.return_value.set_volume.assert_called_once_with(.16)
+        g.effect.return_value.play.assert_called_once()
 
     def test_exit_requires_confirmation_and_mouse_back_only_closes_game(self):
         g = self.session

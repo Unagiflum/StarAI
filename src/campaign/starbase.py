@@ -15,6 +15,7 @@ from .state import ESCORT_CAPACITY
 
 
 SHIP_COST = {"Earthling": 1100, "Spathi": 1800}
+FUEL_COST = 20
 SERVICES = ("Starbase Commander", "Outfit Starship", "Shipyard", "Depart Starbase", "Game")
 FUNCTIONS = (("modules",), ("fuel",), ("ships", "crew"), ("ru", "minerals", "life"))
 
@@ -100,13 +101,18 @@ def trade_module(state, slot, part):
 
 
 def change_fuel(state, units):
-    # ChangeFuelQuantity clamps a ten-unit bar to budget and tank limits.
-    room = (state.equipment.fuel_capacity - state.fuel) // 100
-    amount = max(-(state.fuel // 100), min(units, room, state.resource_units // 20))
+    # Only tank limits can split a unit. Price the entire trade in
+    # hundredths before rounding, including a final fractional refund.
+    room = max(0, state.equipment.fuel_capacity - state.fuel)
+    amount = max(-state.fuel, min(units * 100, room))
+    cost = (abs(amount) * FUEL_COST + 50) // 100
+    if amount > 0 and cost > state.resource_units:
+        amount = state.resource_units // FUEL_COST * 100
+        cost = amount // 100 * FUEL_COST
     if not amount:
         return "No fuel left." if units < 0 else "Tank full." if not room else "Insufficient RU."
-    state.fuel += amount * 100
-    state.resource_units -= amount * 20
+    state.fuel += amount
+    state.resource_units -= cost if amount > 0 else -cost
     return ""
 
 

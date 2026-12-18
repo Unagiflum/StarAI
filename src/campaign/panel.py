@@ -13,6 +13,10 @@ from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoin
                     save_date, save_game, save_summary, slot_path)
 
 
+SETTING_LABELS = {"Escort pilot": "Escort", "Flagship pilot": "Flagship",
+                  "Enemy pilot": "Enemy", "Ship selection": "Selection"}
+
+
 def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None, plates=False):
     view = game.view
     screen = game.screen
@@ -26,6 +30,9 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         rects = [pygame.Rect(662, top + i * step, 636, step - 5) for i in range(len(labels))]
         background = pygame.transform.smoothscale(view.sky, view.canvas.size)
     size = menu_size(labels, min(rect.w for rect in rects), 49 if plates else 39)
+    if adjust:
+        # Reserve room for the widest choice so changing pilots never resizes the rows.
+        size = menu_size([f"{SETTING_LABELS[name]} {value}" for name in OPTIONS for value in OPTIONS[name]])
     while True:
         view.canvas.fill(INK)
         if layout:
@@ -41,6 +48,9 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         for i, (rect, label) in enumerate(zip(rects, labels)):
             if plates:
                 view.plate_button(i, label, rect, i == focus, size)
+            elif adjust and label in OPTIONS:
+                view.button(i, SETTING_LABELS[label], 0, i == focus, rect, size=size,
+                            value=game.state.settings[label])
             else:
                 view.button(i, label, 0, i == focus, rect, size=size)
         view.present()
@@ -279,8 +289,6 @@ def game_menu(game):
         view.canvas.fill(INK, PANEL)
         if editing:
             view.menu_title("Settings")
-            for i, name in enumerate(names):
-                view.text(settings[name], (PANEL.centerx, rects[i].bottom + 16), 30, MINT, PANEL.w - 8)
         else:
             view.menu_title("Game")
             for i, line in enumerate(wrap(message, 19)):
@@ -290,8 +298,7 @@ def game_menu(game):
     focus = 0
     while True:
         labels = (*names, "Back") if editing else ("Save Game", "Load Game", "Settings", "Exit Campaign", "Back")
-        step = 72 if editing else 44
-        rects = [pygame.Rect(PANEL.x, MENU_TOP + step * i, PANEL.w, 44) for i in range(len(labels))]
+        rects = [pygame.Rect(PANEL.x, MENU_TOP + 44 * i, PANEL.w, 44) for i in range(len(labels))]
         index = choose(game, "", labels, first=focus, layout=(rects, background),
                        adjust=adjust if editing else None)
         if index is None or labels[index] == "Back":
