@@ -22,6 +22,8 @@ from src.training.ppo.league import OpponentPool
 
 # Earlier version 4 saves may include a game identifier. It is ignored.
 STATE_VERSION = 4
+# The learner schema is unchanged. Version 5 on disk uses external records.
+STORAGE_VERSION = 5
 
 
 def check_schedule(schedule) -> None:
@@ -41,7 +43,10 @@ def check_training_files(schedule, user_dir: Path) -> None:
         if pilot_training_state_path(model).exists():
             saved = read_json(metadata) if metadata.exists() else {}
             training = saved.get("training") if isinstance(saved, dict) else None
-            if not isinstance(training, dict) or training.get("state_version") != STATE_VERSION:
+            if not metadata.exists() and model.with_suffix(".history.db").exists():
+                # First checkpoint committed before its pilot could be published.
+                continue
+            if not isinstance(training, dict) or training.get("state_version") not in (STATE_VERSION, STORAGE_VERSION):
                 raise RuntimeError(f"Incompatible PPO save for {ship}. Start with a fresh training directory.")
 
 
@@ -69,13 +74,13 @@ def clear_history(user_dir: Path, ship: str) -> None:
     """Start a fresh chart without rewriting either the pilot or its PPO state."""
 
     from src.training.harm import HARM_VERSION
-    from src.training.ppo.schedule import progress_from_metadata, recorded_limit
+    from src.training.ppo.schedule import read_progress, recorded_limit
 
     model, path = model_paths(user_dir, ship)
     if not pilot_training_state_path(model).exists():
         raise ValueError(f"{ship} has no training state.")
     metadata = read_json(path)
-    progress = progress_from_metadata(ship, metadata)
+    progress = read_progress(ship, user_dir)
     if (not progress.copied or not isinstance(metadata.get("training"), dict)
             or not isinstance(metadata.get("progress"), dict)):
         raise ValueError(f"{ship} has no saved training progress.")

@@ -170,7 +170,7 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
                 if schedule.ships != validated_ships:
                     raise RuntimeError("The scheduled ships changed during training")
                 pilot_files.check_schedule(schedule)
-                progress = {ship: read_progress(ship, user_dir) for ship in schedule.ships}
+                progress = {ship: read_progress(ship, user_dir, include_history=False) for ship in schedule.ships}
                 done = {ship: item.iteration for ship, item in progress.items()}
                 if not schedule.in_run:
                     schedule = schedule.start_run(done)

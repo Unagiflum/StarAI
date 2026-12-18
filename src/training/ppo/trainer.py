@@ -2,9 +2,8 @@
 baseline, then improve it with PPO.
 
 Progress lives beside the model the game plays (spec D6): ``<Ship>-NN.pth``
-and ``.json`` are the pilot; ``<Ship>-NN.ppo.pth`` holds the copy, critic,
-optimizers and history needed to continue. Every finished step saves both,
-so training can stop between steps and continue later.
+and ``.json`` are the pilot. The replaceable ``.ppo.pth`` checkpoint references
+the frozen ``.copy.npz`` and an exact prefix of the ship's ``.history.db``.
 
 A ship moves through two stages:
 
@@ -36,12 +35,13 @@ import random
 import shutil
 import tempfile
 import time
+import uuid
 from typing import Any, Sequence
 
 import numpy as np
 
 import src.const as const
-from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, read_json
+from src.persistence import EXPECTED_READ_ERRORS, atomic_copy_file, atomic_write_json, read_json, replace_file
 from src.training import torch_backend
 from src.training.baseline import arena, deployment
 from src.training.contracts import OBSERVATION_INPUT_SIZE, SHIP_TYPE_CATALOG_ORDER
@@ -55,7 +55,7 @@ from src.training.model_registry import (
     pilot_training_state_path,
 )
 from src.training.pilot_network import PilotWeights, is_pilot_architecture
-from src.training.ppo import identity
+from src.training.ppo import history, identity
 from src.training.ppo.display import damage
 from src.training.ppo.identity import fingerprint_files, game_fingerprint
 from src.training.ppo import learner as ppo_learner
@@ -63,7 +63,7 @@ from src.training.ppo import league as ppo_league
 # An exploiter trains EXPLOITER_ITERATIONS against the current pilots, then
 # joins the opponent pool (spec D8).
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
-from src.training.ppo.pilot_files import STATE_VERSION
+from src.training.ppo.pilot_files import STATE_VERSION, STORAGE_VERSION
 from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY, fight_seconds, recorded_limit
 from src.training.ppo.rollout import (
     CopyJob,
@@ -194,6 +194,8 @@ def widen_state_inputs(state: dict[str, Any], input_size: int = OBSERVATION_INPU
             return torch.cat([tensor, padding.to(tensor.device)], dim=-1)
 
         for name in ("policy", "teacher"):
+            if name not in learner:
+                continue
             network = learner[name]
             network["input_mean"] = widened(network["input_mean"])
             network["input_scale"] = widened(network["input_scale"], 1.0)
@@ -1000,6 +1002,8 @@ class ShipTraining:
             self.state_path = main_state_path
             self._check_user_pilot(replace_existing)
         self.state = self._load_state()
+        self._saved_iteration = self.iteration if self.state_path.exists() else None
+        self._migrating = self._saved_iteration is not None and not self.state.pop("external", False)
         if role == ROLE_EXPLOITER and self.state["copy"] is None:
             # Start from the main pilot's copy of the baseline.
             main = _resume_state(main_state_path, ship, ROLE_MAIN, self.runtime) if main_state_path.exists() else None
@@ -1082,17 +1086,59 @@ class ShipTraining:
         return pilot_name(iteration)
 
     def _save(self, pilot: PilotWeights, *, note: str) -> None:
-        """Write the playable pilot for the game, then the state to continue
-        from. ``pilot`` is the newest; the user's pilot file gets the playable pilot
-        (``playable_pilot``), which is ``pilot`` until a check has chosen
-        one."""
-
-        if self.role == ROLE_MAIN:
-            self._save_model(self.playable_pilot(pilot), note=note)
+        """Commit training before publishing the playable pilot and progress."""
         if self.learner is not None:
             self.state["learner"] = self.learner.state_dict()
-        _write_state(self.state_path, self.state)
+        packed = dict(self.state, version=STORAGE_VERSION)
+        if self._migrating:
+            backup = self.state_path.with_suffix(".v4.pth")
+            if not backup.exists():
+                atomic_copy_file(self.state_path, backup)
+        if self.state["copy"] is not None:
+            frozen = pilot_from_arrays(self.state["copy"])
+            path = _copy_path(self.state_path)
+            if not self.state.get("copy_key"):
+                frozen.save(path)
+                self.state["copy_key"] = frozen.matchup_key(self.ship)
+            packed["copy_key"] = self.state["copy_key"]
+            packed["copy_width"] = frozen.input_size
+            packed.pop("copy")
+            if packed["learner"] is not None:
+                packed["learner"] = {k: v for k, v in packed["learner"].items() if k != "teacher"}
+        if self.role == ROLE_MAIN:
+            self._retire_scores()
+            database = history.database_path(self.model_path)
+            ref = history.append(database, self.state, result_history)
+            for name in history.SERIES:
+                packed.pop(name, None)
+            packed["history_ref"] = ref
+            playable = self.playable_pilot(pilot)
+            metadata = self._model_metadata(playable, note=note, ref=ref)
+            packed["publication"] = metadata
+            packed.pop("unselected_pilot", None)
+            if not self.state.get("champion"):
+                packed["unselected_pilot"] = pilot_arrays(playable)
+        _write_state(self.state_path, packed)
+        self._migrating = False
+        self._saved_iteration = self.iteration
         self.saved_at = time.time()
+        if self.role == ROLE_MAIN:
+            history.attach(self.state, database, ref, validate=False)
+            self.state["publication"] = metadata
+            _publish(self.model_path, self.metadata_path, playable, metadata)
+
+    def _retire_scores(self):
+        """Pool sequence numbers are never reused. Archive evicted opponents."""
+        if self.pool is None:
+            return
+        active = {entry.name for entry in self.pool.all_entries()}
+        scores = self.state["opponent_scores"]
+        retired = {key: scores.pop(key) for key in list(scores)
+                   if key.count(":") == 3 and key not in active}
+        if retired:
+            self.state.setdefault("retired_scores", []).append(
+                {"iteration": self.iteration, "scores": retired}
+            )
 
     def playable_pilot(self, newest: PilotWeights) -> PilotWeights:
         """The pilot the game flies: the best checked so far (``champion``),
@@ -1101,12 +1147,14 @@ class ShipTraining:
         champion = self.state.get("champion")
         return pilot_from_arrays(champion["pilot"]) if champion else newest
 
-    def _save_model(self, pilot: PilotWeights, *, note: str) -> None:
-        from src.training.checkpoint import save_training_checkpoint
-        from src.training.model_persistence import rotate_previous_model_save
-
+    def _model_metadata(self, pilot: PilotWeights, *, note: str, ref: dict) -> dict:
+        key = pilot.matchup_key(self.ship)
+        previous = self.state.get("publication", {})
+        same = previous.get("training", {}).get("weights_key") == key
         progress = {
-            "completed_batches": self.iteration,
+            # Older games match this field against the playable weights.
+            "completed_batches": previous["progress"]["completed_batches"] if same else self.iteration,
+            "training_iteration": self.iteration,
             "stage": self.stage,
             "seconds": float(self.state.get("seconds", 0.0)),
             "copy_seconds": float(self.state.get("copy_seconds", 0.0)),
@@ -1116,13 +1164,15 @@ class ShipTraining:
         evaluations = self.state["evaluations"]
         panels = self.state["panels"]
         cutoff = self.history_start["iteration"] if self.history_start else -1
-        if self.history_start:
-            evaluations = [row for row in evaluations if int(row.get("iteration") or 0) > cutoff]
-            panels = [row for row in panels if int(row.get("iteration") or 0) > cutoff]
-        latest = current_harm(evaluations[-1]) if evaluations else None
+        latest = evaluations[-1] if evaluations else None
+        if latest and int(latest.get("iteration") or 0) <= cutoff:
+            latest = None
+        latest = current_harm(latest)
         panel = None
         if panels:
             panel = {key: value for key, value in panels[-1].items() if key != "results"}
+            if int(panel.get("iteration") or 0) <= cutoff:
+                panel = None
         champion = self.state.get("champion")
         playable = None
         scored = False
@@ -1147,7 +1197,10 @@ class ShipTraining:
             architecture=pilot.architecture(),
             training={
                 "method": "ppo",
-                "state_version": STATE_VERSION,
+                "state_version": STORAGE_VERSION,
+                "save_id": uuid.uuid4().hex,
+                "weights_key": key,
+                "history_ref": ref,
                 "harm": HARM_VERSION,
                 "note": note,
                 "pace": self.pace.to_json(),
@@ -1156,23 +1209,14 @@ class ShipTraining:
                 "latest_panel": panel,
                 "playable": playable,
                 "history": result_history(
-                    evaluations, panels, champion=champion if scored and champion["iteration"] > cutoff else None,
+                    [], [], champion=champion if scored and champion["iteration"] > cutoff else None,
                 ),
             },
             progress=progress,
         )
         if self.history_start is not None:
             metadata["training"]["history_start"] = self.history_start
-        network = pilot.to_network()
-        # Keep the last good pair, which the game falls back to if this
-        # write is cut short.
-        rotate_previous_model_save(self.model_path, self.metadata_path)
-        save_training_checkpoint(
-            self.model_path,
-            network,
-            extra_state={"completed_batches": self.iteration},
-        )
-        atomic_write_json(self.metadata_path, metadata)
+        return metadata
 
     @property
     def _work(self) -> Path:
@@ -1534,6 +1578,7 @@ class ShipTraining:
             self.log(_exploiter_check_line(self.ship, check))
         entry = self.pool.add(self.ship, pilot, kind=ROLE_EXPLOITER, iteration=self.iteration)
         self.state_path.unlink(missing_ok=True)
+        _copy_path(self.state_path).unlink(missing_ok=True)
         self.log(f"{self.ship} exploiter joined the opponent pool after {self.iteration} iterations")
         return entry
 
@@ -1626,26 +1671,30 @@ class ShipTraining:
         if self.role != ROLE_MAIN or self.pool is None or self.stage != STAGE_PPO:
             return None
         began = time.time()
+        snapshot = self.state.get("last_snapshot")
+        snapshot_due = snapshot is None or self.iteration - int(snapshot) >= ppo_league.SNAPSHOT_EVERY
+        current = self._history_iteration(self.iteration)
+        due = self.panel_due(every) or (last and self.panel_iteration() != current)
+        if not due:
+            self.log(f"{self.ship} panel waits until iteration {self.next_panel_iteration(every)}")
+            if not snapshot_due and self._saved_iteration == self.iteration:
+                return None
         self._ensure_learner()
         pilot = self.learner.pilot()
-        snapshot = self.state.get("last_snapshot")
-        if snapshot is None or self.iteration - int(snapshot) >= ppo_league.SNAPSHOT_EVERY:
+        if snapshot_due:
             newest = self.pool.newest(self.ship, ROLE_MAIN)
             # A panel cut short by a pause has already added this snapshot.
             if newest is None or newest.iteration != self.iteration:
                 self.pool.add(self.ship, pilot, kind=ROLE_MAIN, iteration=self.iteration)
             self.state["last_snapshot"] = self.iteration
-        path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
-        include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
-        jobs = ppo_league.panel_jobs(
-            self.ship, path, self.pool, include_kept=include_kept, frame_limit=self.fight_frames
-        )
-        since = self.panel_iteration()
-        current = self._history_iteration(self.iteration)
-        due = self.panel_due(every) or (last and since != current)
-        if not jobs or not due:
-            if jobs:
-                self.log(f"{self.ship} panel waits until iteration {self.next_panel_iteration(every)}")
+        jobs = []
+        if due:
+            path = self._pilot_file(pilot, f"panel_{self.iteration:04d}")
+            include_kept = len(self.state["panels"]) % ppo_league.PANEL_KEPT_EVERY == 0
+            jobs = ppo_league.panel_jobs(
+                self.ship, path, self.pool, include_kept=include_kept, frame_limit=self.fight_frames
+            )
+        if not jobs:
             self._spent(began)
             self._save(pilot, note=f"PPO iteration {self.iteration}")
             return None
@@ -1693,12 +1742,49 @@ def _panel_line(ship: str, summary: Mapping[str, Any]) -> str:
     )
 
 
+def _copy_path(path: Path) -> Path:
+    return path.with_suffix("").with_suffix(".copy.npz")
+
+
+def _publish(model, path, pilot, metadata):
+    """Rotate only on a change of weights. Progress has its own iteration."""
+    from src.training.checkpoint import save_training_checkpoint
+    from src.training.model_persistence import load_model_save_pair, rotate_previous_model_save
+
+    key = metadata["training"]["weights_key"]
+    current = load_model_save_pair(model, path) or {}
+    if ((current.get("training") or {}).get("weights_key") != key
+            or current["progress"]["completed_batches"] != metadata["progress"]["completed_batches"]):
+        rotate_previous_model_save(model, path)
+        save_training_checkpoint(model, pilot.to_network(), extra_state={
+            "completed_batches": metadata["progress"]["completed_batches"],
+            "weights_key": key,
+        })
+    atomic_write_json(path, metadata)
+
+
 def _read_state(path: Path) -> dict[str, Any]:
     torch = torch_backend.require_torch()
     state = torch.load(path, map_location="cpu", weights_only=False)
-    if not isinstance(state, dict) or state.get("format") != STATE_FORMAT or state.get("version") != STATE_VERSION:
-        raise RuntimeError(f"Incompatible PPO state in {path}. Expected version {STATE_VERSION}. "
+    if (not isinstance(state, dict) or state.get("format") != STATE_FORMAT
+            or state.get("version") not in (STATE_VERSION, STORAGE_VERSION)):
+        raise RuntimeError(f"Incompatible PPO state in {path}. Expected version {STATE_VERSION} or {STORAGE_VERSION}. "
                            "Start with a fresh training directory.")
+    if state["version"] == STORAGE_VERSION:
+        state["external"] = True
+        state["version"] = STATE_VERSION
+        if state["role"] == ROLE_MAIN:
+            history.attach(state, history.database_path(path.with_suffix("")), state["history_ref"])
+        if state.get("copy_key"):
+            frozen = PilotWeights.load(_copy_path(path))
+            if frozen.matchup_key(state["ship"]) != state["copy_key"]:
+                raise RuntimeError(f"Wrong baseline copy for {path}")
+            state["copy"] = pilot_arrays(frozen)
+            # Keep the original copy file through later schema changes.
+            # On the first load only, widen the rest of the learner too.
+            width = state.get("copy_width", frozen.input_size)
+            if width > frozen.input_size:
+                state["copy"] = pilot_arrays(frozen.with_input_size(width))
     for key, default in (
         ("panels", []), ("opponent_scores", {}), ("last_snapshot", None), ("copy_seconds", 0.0),
     ):
@@ -1728,22 +1814,35 @@ def _resume_state(path, ship, role, runtime):
 def check_resume(ships, repository, pool, runtime):
     """Refuse incompatible saves across the whole schedule before its first write."""
     pool.check_compatible()
+    repair = []
     for ship in ships:
-        model, _ = model_paths(repository.user_dir, ship)
+        model, metadata = model_paths(repository.user_dir, ship)
         main = pilot_training_state_path(model)
         exploiter = pool.ship_directory(ship) / "exploiter.ppo.pth"
         if main.exists():
-            _resume_state(main, ship, ROLE_MAIN, runtime)
+            state = _resume_state(main, ship, ROLE_MAIN, runtime)
+            publication = state.get("publication")
+            if publication:
+                current = read_json(metadata) if metadata.exists() else {}
+                if (not model.exists() or current.get("training", {}).get("save_id")
+                        != publication["training"]["save_id"]):
+                    pilot = state["champion"]["pilot"] if state.get("champion") else state["unselected_pilot"]
+                    repair.append((model, metadata, pilot_from_arrays(pilot), publication))
         if exploiter.exists():
             _resume_state(exploiter, ship, ROLE_EXPLOITER, runtime)
+    for item in repair:
+        _publish(*item)
 
 
 def _write_state(path: Path, state: Mapping[str, Any]) -> None:
     torch = torch_backend.require_torch()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
-    torch.save(dict(state), temporary)
-    os.replace(temporary, path)
+    with temporary.open("wb") as stream:
+        torch.save(dict(state), stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    replace_file(temporary, path)
 
 
 # The final tests run on a pilot, kept beside the user's models: the final
@@ -1813,7 +1912,7 @@ def check_pilot(
             "ship": ship,
             "source": current.source,
             "description": current.description,
-            "iteration": progress.get("completed_batches"),
+            "iteration": progress.get("training_iteration", progress.get("completed_batches")),
             "playable_iteration": playable.get("iteration"),
             "time": time.time(),
             "harm": result["harm"],

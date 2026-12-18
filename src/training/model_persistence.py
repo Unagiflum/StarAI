@@ -104,6 +104,10 @@ def load_model_save_pair(
         )
         if not _completed_batches_match(extra_state, metadata):
             return None
+        if "weights_key" in extra_state:
+            training = metadata.get("training")
+            if not isinstance(training, Mapping) or training.get("weights_key") != extra_state["weights_key"]:
+                return None
         return metadata
     except EXPECTED_READ_ERRORS + (TrainingCheckpointError,):
         return None

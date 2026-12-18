@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 import itertools
 import math
 from pathlib import Path
@@ -661,20 +662,42 @@ class ShipProgress:
         return max(0.0, self.seconds - self.copy_seconds) / self.iteration
 
 
-def read_progress(ship: str, user_dir: Path) -> ShipProgress:
+def read_progress(ship: str, user_dir: Path, *, include_history: bool = True) -> ShipProgress:
     """A ship's progress from its pilot's metadata (no PyTorch needed)."""
 
     from src.training.model_registry import model_paths
 
     _model, metadata_path = model_paths(Path(user_dir), ship)
-    if not metadata_path.exists():
-        return ShipProgress(ship)
     try:
+        stamp = metadata_path.stat()
+        if include_history:
+            # The screen refreshes every five seconds. Each atomic publication
+            # or history reset replaces metadata, even when weights are unchanged.
+            try:
+                return _charted_progress(ship, metadata_path, stamp.st_mtime_ns, stamp.st_size, stamp.st_ino)
+            except (RuntimeError, KeyError, TypeError, ValueError):
+                # Standalone playable pairs have no database. Keep current
+                # scores available and retry the chart on the next refresh.
+                pass
         metadata = read_json(metadata_path)
-        saved_at = metadata_path.stat().st_mtime
     except EXPECTED_READ_ERRORS:
         return ShipProgress(ship)
-    return progress_from_metadata(ship, metadata, saved_at)
+    return progress_from_metadata(ship, metadata, stamp.st_mtime)
+
+
+@lru_cache(maxsize=2 * len(SHIP_TYPE_CATALOG_ORDER))
+def _charted_progress(ship, path, mtime_ns, size, inode):
+    from src.training.ppo import history
+
+    metadata = read_json(path)
+    training = metadata.get("training") if isinstance(metadata, dict) else None
+    if isinstance(training, dict) and training.get("history_ref"):
+        start = training.get("history_start") or {}
+        training["history"] = history.chart(
+            history.database_path(path), training["history_ref"],
+            int(start.get("iteration", -1)), training["history"]["checks"],
+        )
+    return progress_from_metadata(ship, metadata, mtime_ns / 1e9)
 
 
 def progress_from_metadata(ship: str, metadata, saved_at: float | None = None) -> ShipProgress:
@@ -741,7 +764,7 @@ def progress_from_metadata(ship: str, metadata, saved_at: float | None = None) -
     return ShipProgress(
         ship=ship,
         stage=str(progress.get("stage", "ppo")),
-        iteration=max(0, int(progress.get("completed_batches", 0) or 0) - offset),
+        iteration=max(0, int(progress.get("training_iteration", progress.get("completed_batches", 0)) or 0) - offset),
         history_start=offset,
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),

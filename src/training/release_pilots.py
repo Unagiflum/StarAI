@@ -179,7 +179,7 @@ def _released(ship: str, pth_path: Path, metadata: Mapping[str, Any]) -> Release
     difference, half_width = _margin(playable)
     return ReleasedPilot(
         ship=ship,
-        iteration=_optional_int(progress.get("completed_batches")),
+        iteration=_optional_int(progress.get("training_iteration", progress.get("completed_batches"))),
         playable_iteration=_optional_int(playable.get("iteration")),
         dealt_difference=float(difference),
         dealt_half_width=float(half_width),

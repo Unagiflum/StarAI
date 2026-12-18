@@ -872,6 +872,10 @@ class UserPilotTests(unittest.TestCase):
         # means without pretending the paired margins apply to them.
         metadata = read_json(training.metadata_path)
         saved = metadata["training"]
+        # Recreate the inline history from before the SQLite migration.
+        saved.pop("history_ref")
+        saved["state_version"] = trainer.STATE_VERSION
+        saved["history"] = trainer.result_history([check, latest], [])
         for entry in [*saved["history"]["checks"], saved["latest_evaluation"], saved["playable"]]:
             self.assertNotIn("outputs", entry)
             entry.pop("dealt_mean", None)

@@ -331,7 +331,7 @@ def completed_batches_from_metadata(metadata: Mapping[str, Any]) -> int | None:
     progress = metadata.get("progress", {})
     if not isinstance(progress, Mapping):
         return None
-    completed = progress.get("completed_batches")
+    completed = progress.get("training_iteration", progress.get("completed_batches"))
     return int(completed) if completed is not None else None
 
 

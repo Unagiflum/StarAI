@@ -465,9 +465,36 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     repeat of 0, and ships always have 64 directions. A pilot's metadata
     records those conditions (`training_game_settings`), so the player's
     Game Settings need no lock while training runs.
-- The schedule, and each ship's progress, survive closing the game. The
-  schedule is `pilot_training.json` in the user's data; a ship's training
-  state is `<Ship>-01.ppo.pth` beside its model.
+- The schedule and each ship's progress survive closing the game. The
+  schedule is `pilot_training.json` in the user's data.
+- **Incremental training saves (implemented 2026-12-17).** Rewriting all
+  previous fight results at every update made writes per turn grow with
+  the length of a run. Keep the full training state beside the pilot, split
+  as follows so that long runs have bounded checkpoint sizes.
+  - `<Ship>-01.ppo.pth` commits each completed iteration. It holds the
+    learner, optimizer states, champion with paired scores, current opponent
+    scores, timing, progress, and references to the copy and history.
+    Skip the extra end-of-turn save and panel staging when neither a panel
+    nor a snapshot is due and the iteration has already been saved.
+  - `<Ship>-01.copy.npz` holds the immutable baseline copy used to reconstruct
+    the frozen teacher. A running exploiter keeps its own copy beside its
+    short-lived checkpoint in the pool folder.
+  - `<Ship>-01.history.db` stores the main pilot's iteration statistics,
+    complete evaluations, panels, retired pool scores and compact chart
+    points in SQLite. Commit new rows before replacing the checkpoint.
+    Only the database identity and row counts referenced by the checkpoint
+    are committed training progress. Replace any uncommitted tail on retry.
+    A missing or mismatched history or copy must stop resume.
+  - Publish the playable pair after the checkpoint. Replace and back up
+    weights only when they change. Keep `completed_batches` matched between
+    weights and metadata for existing games. Use `progress.training_iteration`
+    for live progress, falling back to `completed_batches` for older saves.
+    Repair interrupted publication before advancing the schedule.
+  - Accept version 4 training saves with their existing resume checks.
+    On the first save keep a byte-for-byte `.ppo.v4.pth` backup, migrate and
+    verify its records and write storage version 5. The learner and schedule
+    remain version 4. Playable pairs still work without the training files.
+    Delete Pilot removes the new files and migration backup as well.
 - A ship's first turn moves whatever the user's pilot file holds (an old
   network, or a pilot installed by hand) to `models_backup`, then makes a
   fresh copy of its baseline; Default pilots play no part in training (D12).
@@ -600,8 +627,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   - Use the reset count for targets, turn alignment, panels and log messages.
     Clearing at 143 with 10 per turn gives a first turn from 0 to 10,
     with no seven-iteration alignment turn. Other ships keep their counts.
-  - Store the reset point in pilot metadata and trim the compact history on
-    each save. Keep the playable pilot, learner, optimizer, full training
+  - Store the reset point in pilot metadata and filter compact history
+    when reading the charts. Keep the playable pilot, learner, optimizer, full training
     records, opponent pool and exploiters intact. Lifetime iterations still
     identify training seeds and snapshots so a new chart can start without
     repeating earlier training.

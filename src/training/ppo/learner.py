@@ -315,7 +315,9 @@ class PPOLearner:
     def load_state_dict(self, state) -> None:
         self.seed = state["seed"]
         self.policy.load_state_dict(state["policy"])
-        self.teacher.load_state_dict(state["teacher"])
+        # New checkpoints reconstruct the frozen teacher from the baseline copy.
+        if "teacher" in state:
+            self.teacher.load_state_dict(state["teacher"])
         self.critic.load_state_dict(state["critic"])
         self.policy_optimizer.load_state_dict(state["policy_optimizer"])
         self.critic_optimizer.load_state_dict(state["critic_optimizer"])
