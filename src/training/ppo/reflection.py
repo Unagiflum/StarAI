@@ -40,6 +40,28 @@ COLUMNS, SIGNS = _observation_map()
 ACTIONS = _action_map()
 
 
+def averaged_layers(torch, layers, *, policy):
+    """Evaluate both orientations in one pass, preserving parameter names.
+
+    The maps follow the network between CPU and GPU. They are derived from
+    the observation and action schemas, so checkpoints only need the mode.
+    """
+    class Average(torch.nn.Sequential):
+        def forward(self, x):
+            rows = x.reshape(-1, x.shape[-1])
+            flipped = rows.index_select(1, self.columns) * self.signs
+            a, b = super().forward(torch.cat((rows, flipped))).chunk(2)
+            if self.actions is not None:
+                b = b.index_select(1, self.actions)
+            return ((a + b) * 0.5).reshape(*x.shape[:-1], a.shape[-1])
+
+    result = Average(*layers)
+    result.register_buffer("columns", torch.as_tensor(COLUMNS), persistent=False)
+    result.register_buffer("signs", torch.as_tensor(SIGNS), persistent=False)
+    result.register_buffer("actions", torch.as_tensor(ACTIONS) if policy else None, persistent=False)
+    return result
+
+
 class Reflection:
     """Create index tensors once per fit on the learner device."""
 

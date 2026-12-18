@@ -2,7 +2,8 @@
 
 A pilot rescales each observation input by a mean and spread measured on its
 baseline's play, clips the result at +/-``INPUT_CLIP``, and passes it through
-ReLU layers to one logit per action. Battles fly its likeliest action.
+ReLU layers to one logit per action. Pilots trained with enforced symmetry
+average logits from both orientations. Battles fly the likeliest action.
 
 The game loads a pilot like any slot model: ``<Ship>-NN.pth`` holds the
 network (``save_training_checkpoint``), and the metadata's architecture has
@@ -35,8 +36,9 @@ def pilot_architecture_metadata(
     input_size: int = OBSERVATION_INPUT_SIZE,
     hidden_layer_width: int = PILOT_HIDDEN_WIDTH,
     hidden_layer_count: int = PILOT_HIDDEN_COUNT,
+    enforce_symmetry: bool = False,
 ) -> dict[str, Any]:
-    return {
+    architecture = {
         "kind": PILOT_ARCHITECTURE_KIND,
         "input_size": int(input_size),
         "hidden_layer_width": int(hidden_layer_width),
@@ -45,6 +47,9 @@ def pilot_architecture_metadata(
         "activation": "relu",
         "input_clip": INPUT_CLIP,
     }
+    if enforce_symmetry:
+        architecture["enforce_symmetry"] = True
+    return architecture
 
 
 def is_pilot_architecture(architecture: Mapping[str, Any] | None) -> bool:
@@ -58,6 +63,7 @@ def normalize_pilot_architecture(architecture: Mapping[str, Any]) -> dict[str, A
         input_size=int(architecture.get("input_size", OBSERVATION_INPUT_SIZE)),
         hidden_layer_width=int(architecture.get("hidden_layer_width", PILOT_HIDDEN_WIDTH)),
         hidden_layer_count=int(architecture.get("hidden_layer_count", PILOT_HIDDEN_COUNT)),
+        enforce_symmetry=architecture.get("enforce_symmetry", False),
     )
 
 
@@ -72,7 +78,7 @@ def pilot_network_class():
         torch = torch_backend.require_torch()
 
         class PilotNetwork(torch.nn.Module):
-            def __init__(self, input_size: int, width: int, count: int):
+            def __init__(self, input_size: int, width: int, count: int, enforce_symmetry: bool = False):
                 super().__init__()
                 self.register_buffer("input_mean", torch.zeros(input_size))
                 self.register_buffer("input_scale", torch.ones(input_size))
@@ -82,7 +88,13 @@ def pilot_network_class():
                     layers += [torch.nn.Linear(size, width), torch.nn.ReLU()]
                     size = width
                 layers.append(torch.nn.Linear(size, ACTION_OUTPUT_SIZE))
-                self.layers = torch.nn.Sequential(*layers)
+                self.enforce_symmetry = enforce_symmetry
+                if enforce_symmetry:
+                    from src.training.ppo import reflection
+
+                    self.layers = reflection.averaged_layers(torch, layers, policy=True)
+                else:
+                    self.layers = torch.nn.Sequential(*layers)
 
             def standardize(self, observations):
                 return ((observations - self.input_mean) / self.input_scale).clamp(
@@ -105,6 +117,7 @@ def build_pilot_network(architecture: Mapping[str, Any], device: Any | None = No
         architecture["input_size"],
         architecture["hidden_layer_width"],
         architecture["hidden_layer_count"],
+        architecture.get("enforce_symmetry", False),
     )
     return model.to(device) if device is not None else model
 
@@ -124,6 +137,20 @@ class PilotWeights:
     mean: Any
     scale: Any
     layers: tuple[tuple[Any, Any], ...]
+    enforce_symmetry: bool = False
+
+    def __post_init__(self):
+        if self.enforce_symmetry:
+            import numpy as np
+            from src.training.ppo import reflection
+
+            # Workers record standardized observations for PPO. Reflecting
+            # these must be equivalent to reflecting before rescaling.
+            cols = reflection.COLUMNS
+            if (self.mean.shape != cols.shape or self.scale.shape != cols.shape
+                    or not np.array_equal(self.mean, self.mean[cols] * reflection.SIGNS)
+                    or not np.array_equal(self.scale, self.scale[cols])):
+                raise ValueError("Enforced reflection needs symmetric input normalization")
 
     @property
     def input_size(self) -> int:
@@ -144,10 +171,18 @@ class PilotWeights:
         import numpy as np
 
         hidden = np.asarray(standardized, dtype=np.float32)
+        if self.enforce_symmetry:
+            from src.training.ppo import reflection
+
+            flipped = hidden[..., reflection.COLUMNS] * reflection.SIGNS
+            hidden = np.stack((hidden, flipped))
         for weight, bias in self.layers[:-1]:
             hidden = np.maximum(hidden @ weight.T + bias, 0.0)
         weight, bias = self.layers[-1]
-        return hidden @ weight.T + bias
+        logits = hidden @ weight.T + bias
+        if self.enforce_symmetry:
+            return (logits[0] + logits[1][..., reflection.ACTIONS]) * 0.5
+        return logits
 
     def choose_action(self, observation, rng=None) -> int:
         """The likeliest action, or with ``rng`` (a numpy Generator) one
@@ -181,6 +216,7 @@ class PilotWeights:
             mean=np.concatenate([self.mean, np.zeros(extra, np.float32)]),
             scale=np.concatenate([self.scale, np.ones(extra, np.float32)]),
             layers=((widened, first_bias), *self.layers[1:]),
+            enforce_symmetry=self.enforce_symmetry,
         )
 
     def architecture(self) -> dict[str, Any]:
@@ -189,6 +225,7 @@ class PilotWeights:
             input_size=self.input_size,
             hidden_layer_width=int(hidden[0][0].shape[0]) if hidden else 0,
             hidden_layer_count=len(hidden),
+            enforce_symmetry=self.enforce_symmetry,
         )
 
     def matchup_key(self, ship: str) -> str:
@@ -205,6 +242,9 @@ class PilotWeights:
         if first[:, size:].any():
             size = pilot.input_size
         digest = hashlib.sha256()
+        if self.enforce_symmetry:
+            # Same raw weights can fly differently. Keep legacy keys intact.
+            digest.update(b"enforced-reflection-v1")
         for pair in (
             (pilot.mean[:size], pilot.scale[:size]),
             (first[:, :size], bias),
@@ -227,10 +267,13 @@ class PilotWeights:
             mean=array(network.input_mean),
             scale=array(network.input_scale),
             layers=tuple((array(layer.weight), array(layer.bias)) for layer in linear),
+            enforce_symmetry=network.enforce_symmetry,
         )
 
     def load_into(self, network) -> None:
         torch = torch_backend.require_torch()
+        if self.enforce_symmetry != network.enforce_symmetry:
+            raise ValueError("Pilot reflection mode differs from the network's")
         linear = [module for module in network.layers if hasattr(module, "weight")]
         if len(linear) != len(self.layers):
             raise ValueError("pilot layer count differs from the network's")
@@ -257,6 +300,8 @@ class PilotWeights:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         arrays = {"mean": self.mean, "scale": self.scale}
+        if self.enforce_symmetry:
+            arrays["enforce_symmetry"] = True
         for index, (weight, bias) in enumerate(self.layers):
             arrays[f"weight{index}"] = weight
             arrays[f"bias{index}"] = bias
@@ -281,6 +326,7 @@ class PilotWeights:
             return cls(
                 mean=arrays["mean"].astype(np.float32),
                 scale=arrays["scale"].astype(np.float32),
+                enforce_symmetry=bool(arrays.get("enforce_symmetry", False)),
                 layers=tuple(
                     (
                         arrays[f"weight{index}"].astype(np.float32),

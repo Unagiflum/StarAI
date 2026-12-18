@@ -218,6 +218,10 @@ The prototype's values:
 | Critic-only iterations at the start | 3 |
 | Penalty for straying from the copy | 0.3, halving every 15 iterations, off after 90 |
 
+New copies entering PPO enforce left/right symmetry in the policy,
+frozen copy and critic. See [D21](#enforced-symmetry-in-training-and-play)
+for the decision, saved mode and treatment of existing pilots.
+
 How the fights become training samples (decided 2026-12-05, after a review of
 the first run):
 
@@ -1337,7 +1341,7 @@ worker must match its parent. A change during a batch invalidates it.
 Torch and the learner device remain separate resume requirements because
 fight workers use NumPy alone.
 
-### D21. Reflection during copying
+### D21. Reflection during copying, PPO and play
 
 2026-12-17. After the [fleet audit](SHIP_MECHANICS_AND_DEFENSE_SPEC.md#reflection-audit),
 teach both orientations of a decision. This updates D5 for all four
@@ -1364,9 +1368,51 @@ Pool the first and second moments of both orientations before clipping.
 Signed fields have zero mean. Exchanged fields share mean and scale.
 Generate reflections on demand for the sampled batch. Continue to
 measure agreement and combat on the original examples and starts.
-Keep inference, schema 15, action schema 1, pilot files and state v4.
+Keep observation schema 15, action schema 1 and training state v4.
 Existing copies keep their own rescaling when resumed. Training a new
 copy is the point at which augmentation starts.
+
+#### Enforced symmetry in training and play
+
+2026-12-17. Adopt the enforced policy and critic from the experiment
+below for all new PPO pilots. This supersedes the earlier decisions
+to leave enforcement off after the screens. The reason is consistent
+steering in mirrored situations. The 100-iteration trial measured
+44.8% more time per run and zero steering disagreement on the probe.
+
+Keep all four paired supervised fits and intermediate student flights
+as before. Enable enforcement on the final copy before its agreement
+measurement, first playable check and promotion. Main pilots and
+exploiters inherit the mode from their copy. Use the same mode for
+sampling fights, greedy checks, pool opponents and actual play.
+
+For a marked pilot, standardize and clip once. Run the network on
+the row and its reflection together, restore left/right action order
+on the second result and average the logits before sampling, argmax
+or softmax. This also applies to old and new PPO probabilities,
+entropy, KL stopping and the frozen teacher. Average the two scalar
+critic values for warmup, advantages, end-of-fight bootstrap and
+value loss. Backpropagate through both orientations. Keep one reward,
+action and ratio per real decision, and leave the experimental soft
+penalty at zero. The distribution respects reflection. Exact greedy
+ties still use the usual action order, and sampled turns can differ.
+
+Store `enforce_symmetry` in the pilot architecture, NumPy worker and
+pool files, and the copy and champion arrays in v4 state. Rebuild the
+reflection maps on the learner or game device. Distinguish matchup
+keys for the same weights with different modes. A missing marker
+preserves ordinary inference, earlier matchup keys and the earlier
+training rule on resume. Existing pilots and checkpoints stay in place.
+
+Verification used a temporary repository. Replaying iteration 41 from
+the enforced Yehat trial on CUDA with the production workers and learner
+reproduced the recorded statistics and weights exactly across 100 fights
+and 46,416 decisions. The game-loaded iteration 100 network had exactly
+reflected logits on 4,653 sampled rows. NumPy and CUDA agreed on every
+greedy choice. The standard evaluator reproduced all 200 recorded
+deployments after export and reload. All 2,420 source tests passed.
+A further resume check reproduced the next update and both optimizers
+exactly after a round trip through training state.
 
 #### Paired batch check
 
@@ -1399,7 +1445,7 @@ source tests passed.
 
 #### PPO reflection experiment
 
-Keep the production PPO weight at zero during evaluation. For the
+Keep the production soft penalty weight at zero. For the
 offline trial, add a soft penalty on disagreement between the policy
 on each training row and its reflection, after undoing the action
 permutation. Use the average of the two KL divergences, with gradients
@@ -1549,8 +1595,8 @@ iteration 10 checks.
 
 2026-12-17. The two arms finished within 0.001 harm dealt per
 deployment. Enforced reflection removed the observed left/right
-inconsistency at a cost of 37.6% more training time. Keep ordinary PPO
-and paired copying as the defaults.
+inconsistency at a cost of 37.6% more training time. This screen kept
+ordinary PPO and paired copying as the defaults pending further tests.
 
 Ran `.venv\Scripts\python.exe -B -u -m work.ppo.enforced_reflection --workers 22`
 at `4070b5b6` with OpenBLAS, MKL and OpenMP limited to one thread each,
@@ -1706,7 +1752,7 @@ and a 0.83 percentage point rightward bias on the paired probe.
 
 These intervals describe the same 200 starts for one ship and training
 stream. They do not account for other training runs or simultaneous
-comparisons across checkpoints. Retain ordinary PPO for now. Local
+comparisons across checkpoints. This trial retained ordinary PPO. Local
 `comparison.html` toggles between equal time and equal iteration.
 `matched.csv` and `iterations.csv` contain the corresponding scores.
 
@@ -1791,7 +1837,7 @@ The longer run shows a benefit at a fixed iteration count and no
 clear endpoint advantage at equal time. The ordinary run ended before
 619.84 s, so this experiment cannot compare the arms at that budget.
 The intervals describe the 200 matched starts for this Yehat training
-stream. Keep the production settings unchanged. The `Yehat_100`
+stream. The trial left production settings unchanged. The `Yehat_100`
 directory contains `comparison.html`, `matched.csv`, `iterations.csv`
 and both final learner states.
 

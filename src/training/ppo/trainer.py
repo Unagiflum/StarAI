@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import math
 import multiprocessing
@@ -138,17 +138,21 @@ def iteration_seeds(base, iteration, role):
 def pilot_arrays(pilot: PilotWeights) -> dict[str, Any]:
     """A pilot as plain arrays, for the training state file."""
 
-    return {
+    arrays = {
         "mean": pilot.mean,
         "scale": pilot.scale,
         "layers": [[weight, bias] for weight, bias in pilot.layers],
     }
+    if pilot.enforce_symmetry:
+        arrays["enforce_symmetry"] = True
+    return arrays
 
 
 def pilot_from_arrays(arrays: Mapping[str, Any]) -> PilotWeights:
     return PilotWeights(
         mean=np.asarray(arrays["mean"], np.float32),
         scale=np.asarray(arrays["scale"], np.float32),
+        enforce_symmetry=arrays.get("enforce_symmetry", False),
         layers=tuple(
             (np.asarray(weight, np.float32), np.asarray(bias, np.float32))
             for weight, bias in arrays["layers"]
@@ -1306,6 +1310,10 @@ class ShipTraining:
             self.status("Copying", round_index + 1, COPY_ROUNDS)
             seed = ppo_learner.stream_seed("copy", self.ship, self.state["seed_base"], round_index)
             pilot, loss = ppo_learner.fit_copy(observations, labels, device=self.device, seed=seed)
+            if round_index == COPY_ROUNDS - 1:
+                # From the first playable check through PPO, keep the mode
+                # with the copy so exploiters and resumed runs inherit it.
+                pilot = replace(pilot, enforce_symmetry=True)
             # Agreement says how often the copy picks the baseline's action,
             # not how well it fights: the copy's check after the last round
             # does that. The frames are spread over every opponent.

@@ -498,6 +498,44 @@ class TrainerTestCase(unittest.TestCase):
 
 @unittest.skipIf(torch_backend.get_torch() is None, "PyTorch unavailable")
 class TrainerLeagueTests(TrainerTestCase):
+    def test_new_copy_enforces_symmetry_in_the_game_pool_and_both_learners(self):
+        from src.training.contracts import OBSERVATION_INPUT_SIZE
+        from src.training.model_loader import load_inference_model
+        from src.training.pilot_network import PilotWeights
+        from src.training.ppo import reflection, trainer
+
+        main = self.training()
+        workers = FakeWorkers()
+        rows = np.random.default_rng(5).normal(size=(24, OBSERVATION_INPUT_SIZE)).astype(np.float16)
+        with mock.patch.object(main, "_copy_data", return_value=(rows, np.arange(24))):
+            self.assertTrue(main.make_copy(workers))
+        checked = {job.pilot_path for job in workers.jobs if job.pilot_path}
+        self.assertEqual(len(checked), 1)
+        pilot = PilotWeights.load(next(iter(checked)))
+        self.assertTrue(pilot.enforce_symmetry)
+        self.assertTrue(main.learner.pilot().enforce_symmetry)
+        self.assertTrue(main.state["champion"]["pilot"]["enforce_symmetry"])
+        stored = self.repository.user_pilot("Yehat")
+        game = load_inference_model(stored, device_choice="cpu").model
+        self.assertTrue(game.enforce_symmetry)
+        entry = self.pool.add("Yehat", pilot, kind=league.MAIN, iteration=0)
+        for other in (trainer.flyable_pilot(stored), rollout.load_pilot(str(entry.path(self.pool)))):
+            self.assertEqual(other.matchup_key("Yehat"), pilot.matchup_key("Yehat"))
+
+        torch = torch_backend.require_torch()
+        x = torch.tensor(rows).float()
+        y = reflection.Reflection(torch, "cpu").observations(x)
+        with torch.no_grad():
+            torch.testing.assert_close(game(x), game(y)[:, reflection.ACTIONS], rtol=0, atol=0)
+            np.testing.assert_allclose(game(x), pilot.logits(rows), rtol=1e-4, atol=1e-5)
+            for training in (self.training(), self.training(role=trainer.ROLE_EXPLOITER)):
+                training._ensure_learner()
+                model = training.learner
+                self.assertTrue(model.pilot().enforce_symmetry)
+                torch.testing.assert_close(model.policy(x), game(x), rtol=0, atol=0)
+                torch.testing.assert_close(model.teacher(x), game(x), rtol=0, atol=0)
+                torch.testing.assert_close(model.critic(x), model.critic(y), rtol=0, atol=0)
+
     def test_resume_ignores_build_on_schedule_metadata_main_and_exploiter(self):
         from src.training.ppo import pilot_files, trainer
 

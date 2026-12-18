@@ -157,15 +157,18 @@ def trainable_samples(fights: Sequence[Fight]) -> np.ndarray:
     return np.concatenate(keep) if keep else np.zeros(0, np.int64)
 
 
-def _critic(torch, input_size: int, device):
+def _critic(torch, input_size: int, device, *, enforce_symmetry: bool):
     width = PILOT_HIDDEN_WIDTH
-    return torch.nn.Sequential(
+    layers = [
         torch.nn.Linear(input_size, width),
         torch.nn.ReLU(),
         torch.nn.Linear(width, width),
         torch.nn.ReLU(),
         torch.nn.Linear(width, 1),
-    ).to(device)
+    ]
+    if enforce_symmetry:
+        return reflection.averaged_layers(torch, layers, policy=False).to(device)
+    return torch.nn.Sequential(*layers).to(device)
 
 
 def input_rescaling(observations: np.ndarray, chunk: int = 65536, *, mirror: bool = False):
@@ -277,11 +280,15 @@ class PPOLearner:
         torch = self.torch = torch_backend.require_torch()
         self.device = device
         self.seed = seed
+        if policy is not None and policy.enforce_symmetry != copy.enforce_symmetry:
+            raise ValueError("Policy and frozen copy must use the same reflection mode")
         with torch.random.fork_rng(devices=[]):
             self.policy = (policy or copy).to_network(device)
             self.teacher = copy.to_network(device)
             torch.random.default_generator.manual_seed(stream_seed("critic", seed))
-            self.critic = _critic(torch, copy.input_size, device)
+            # All value calls, including warmup and bootstrap, use the same
+            # averaging rule. Each real action still supplies a single ratio.
+            self.critic = _critic(torch, copy.input_size, device, enforce_symmetry=copy.enforce_symmetry)
         self.teacher.eval()
         for parameter in self.teacher.parameters():
             parameter.requires_grad_(False)
