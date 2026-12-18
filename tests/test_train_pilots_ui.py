@@ -414,8 +414,8 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIsNone(session.cue())
 
     def test_the_state_shows_the_step_and_its_progress(self):
-        # A run of 200 in turns of 10 has exploiter phases after 30 and 180:
-        # 2 phases x 2 ships x 20 iterations. The Vux's is the phase's second.
+        # A run of 200 in turns of 10 has exploiter phases after 20 and 130.
+        # 2 phases x 2 ships x 14 iterations. The Vux's is the phase's second.
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         schedule = replace(schedule.start_run({"Yehat": 0, "Vux": 0}), phase=True, exploiter_index=1)
         save_schedule(schedule)
@@ -433,14 +433,14 @@ class TrainingScreenTests(unittest.TestCase):
         # An exploiter trains on the exploiters' row, not its ship's.
         process.messages = [
             {"kind": "turn", "ship": "Vux", "role": "exploiter", "seconds": 0.0},
-            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 20},
+            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 14},
         ]
         screen._poll()
         self.assertEqual(screen._state_label("Vux")[0], "Waiting")
         (name, color), (state, _state_color), iterations = screen._exploiter_labels()
         # State names the ship and the iteration under way; Run Iterations
-        # count the run's: the Yehat's 20 and the Vux's 4 done, of 80.
-        self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/20", "24/80"))
+        # count the Yehat's 14 and the Vux's 4 done, of 56.
+        self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/14", "18/56"))
         self.assertEqual(color, train_pilots.ui.WHITE)
         screen.draw()
         # The exploiters' row, training, is outlined; the Yehat's isn't.
@@ -493,10 +493,10 @@ class TrainingScreenTests(unittest.TestCase):
         screen._poll()
         self.assertIsNone(screen.step_fraction())
         process.messages = [
-            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 20, "fights": (240, 320)},
+            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 14, "fights": (240, 320)},
         ]
         screen._poll()
-        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/20")
+        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/14")
         self.assertEqual(screen.step_fraction(), 0.75)
         screen.draw()
         self.assertTrue(filled(0.7))
@@ -730,9 +730,9 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual((slider.value, slider.max_val, slider.floor), (1010, 1010, 80))
         self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Vux")), ("70", "60"))
         self.assertEqual(screen._state_label("Yehat")[0], "Paused")
-        self.assertEqual(screen._exploiter_labels()[2], "40")
+        self.assertEqual(screen._exploiter_labels()[2], "28")
         # The run's count takes in the exploiters'; the ships' own doesn't.
-        self.assertEqual(screen._totals(), {"run": "170", "iterations": "130", "time": "00:00:00", "remaining": "-"})
+        self.assertEqual(screen._totals(), {"run": "158", "iterations": "130", "time": "00:00:00", "remaining": "-"})
 
         # A stop below the top gives it that end (a stop is a few pixels).
         self.click(screen, (slider.value_to_position(120), slider.line_rect.centery))
@@ -1339,8 +1339,8 @@ class TrainingScreenTests(unittest.TestCase):
         screen = train_pilots.TrainingScreen(self.surface)
         screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 4)
         screen.progress["Vux"] = ShipProgress("Vux", "ppo", 20)
-        # The first phase follows the round that reaches 30: Yehat from 10, Vux from 20.
-        self.assertEqual(screen._exploiter_labels()[1][0], "Waiting (66)")
+        # The first phase follows 20 iterations per ship, after Yehat reaches 10.
+        self.assertEqual(screen._exploiter_labels()[1][0], "Waiting (46)")
 
     def test_the_exploiters_row_shows_the_newest_exploiters_find_in_one_line(self):
         from src.UI import ui
@@ -1564,22 +1564,22 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual((screen._totals()["run"], screen._totals()["iterations"]), ("0/200", "0/200"))
 
     def test_the_exploiters_row_and_the_run_total_count_the_runs_exploiter_iterations(self):
-        # Two exploiter phases (after 30 and 180) of 2 ships x 20 iterations.
+        # Two exploiter phases (after 20 and 130) of 2 ships x 14 iterations.
         save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200))
         screen = train_pilots.TrainingScreen(self.surface)
-        self.assertEqual(screen._exploiter_labels()[2], "0/80")
+        self.assertEqual(screen._exploiter_labels()[2], "0/56")
         # They are the run's iterations, not a pilot's: under Run Iterations,
         # and in its total only.
         exploiters = self.drawn_texts(screen)[screen._exploiter_rect().top]
-        self.assertEqual(exploiters["run"][0], "0/80")
+        self.assertEqual(exploiters["run"][0], "0/56")
         self.assertNotIn("iterations", exploiters)
-        self.assertEqual((screen._totals()["run"], screen._totals()["iterations"]), ("0/480", "0/400"))
+        self.assertEqual((screen._totals()["run"], screen._totals()["iterations"]), ("0/456", "0/400"))
         # Past the first phase, a paused run counts it done, and the second's
         # first exploiter's iterations.
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         save_schedule(replace(schedule.start_run({"Yehat": 0, "Vux": 0}), phases=1, phase=True, exploiter_iteration=7))
         screen = train_pilots.TrainingScreen(self.surface)
-        self.assertEqual(screen._exploiter_labels()[2], "47/80")
+        self.assertEqual(screen._exploiter_labels()[2], "35/56")
 
     def test_the_logs_box_stands_apart_shows_the_latest_line_and_opens_the_log(self):
         from src.training.ppo.schedule import log_path, schedule_path
@@ -2235,7 +2235,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(paces, [rule, default, rule, default])
         self.assertEqual(lengths, [90 * const.FPS] * 4)
         self.assertIn("90 s fights, pace limit 11 s, quiet cost 0.47 damage per 10 s", lines[0])
-        self.assertTrue(any("Yehat exploiter: iteration 0 to 20" in line and rule.describe() in line for line in lines))
+        self.assertTrue(any("Yehat exploiter: iteration 0 to 14" in line and rule.describe() in line for line in lines))
 
     def test_a_finished_run_is_summed_up_in_the_log(self):
         schedule = Schedule(ships=("Yehat", "Vux")).start_run({"Yehat": 40, "Vux": 0})

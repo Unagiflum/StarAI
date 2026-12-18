@@ -65,11 +65,11 @@ DEFAULT_FIGHT_SECONDS = 50
 FIGHT_SECONDS_RANGE = (20, 300)
 FIGHT_SECONDS_STEP = 5
 # An exploiter trains this many iterations, then joins the opponent pool.
-EXPLOITER_ITERATIONS = 20
+EXPLOITER_ITERATIONS = 14
 # Exploiter phases come after the round in which the run reaches this many
 # iterations, then every EXPLOITERS_EVERY more (spec D8).
-EXPLOITERS_FIRST_AT = 30
-EXPLOITERS_EVERY = 150
+EXPLOITERS_FIRST_AT = 20
+EXPLOITERS_EVERY = 110
 # A ship's main pilot flies its panel (spec D8) on the turn that reaches a
 # multiple of this many iterations, rounded up to whole turns
 # (``panel_interval``), and always on its first turn and its last turn of a
@@ -347,7 +347,7 @@ class Schedule:
         return counting.phases
 
     def _phase_iterations_trained(self) -> int:
-        """Count an exploiter paused under the old 30-iteration limit only
+        """Count an exploiter paused under an earlier, longer limit only
         up to its current target so it cannot count toward the next ship."""
 
         if not self.phase:

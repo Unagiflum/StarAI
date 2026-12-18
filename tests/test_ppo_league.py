@@ -838,9 +838,9 @@ class TrainerLeagueTests(TrainerTestCase):
 
         yehat = self.pool.add("Yehat", random_pilot(width=8), kind=league.MAIN, iteration=12)
         # Pause just short of the target and resume for exactly one update.
-        exploiter.state["iteration"] = 18
-        exploiter.run(ExploiterWorkers(), target_iterations=19)
-        self.assertEqual(exploiter.iteration, 19)
+        exploiter.state["iteration"] = 12
+        exploiter.run(ExploiterWorkers(), target_iterations=13)
+        self.assertEqual(exploiter.iteration, 13)
         self.assertFalse(exploiter.done())
         self.assertIsNone(self.pool.newest("Yehat", league.EXPLOITER))
         exploiter = self.training(role=trainer.ROLE_EXPLOITER, fight_frames=35 * const.FPS)
@@ -848,8 +848,8 @@ class TrainerLeagueTests(TrainerTestCase):
         exploiter.run(workers)
 
         self.assertTrue(exploiter.done())
-        self.assertEqual(self.pool.newest("Yehat", league.EXPLOITER).iteration, 20)
-        self.assertAlmostEqual(exploiter.state["history"][-1]["stray_weight"], 0.3 * 0.5 ** (16 / 10))
+        self.assertEqual(self.pool.newest("Yehat", league.EXPLOITER).iteration, 14)
+        self.assertAlmostEqual(exploiter.state["history"][-1]["stray_weight"], 0.3 * 0.5 ** (10 / 7))
         self.assertFalse(exploiter.state_path.exists())
         # The main pilot's files are untouched.
         self.assertEqual(read_progress("Yehat", self.repository.user_dir).iteration, main.iteration)
@@ -870,13 +870,13 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertIn("found an edge", line)
         self.assertIn("net damage +0.333 vs the baseline's +0.067: +0.267", line)
 
-    def test_only_exploiters_halve_the_penalty_after_ten_policy_iterations(self):
-        main = self.trained(iteration=13)
+    def test_only_exploiters_halve_the_penalty_after_seven_policy_iterations(self):
+        main = self.trained(iteration=10)
         exploiter = self.training(role=league.EXPLOITER)
-        exploiter.state["iteration"] = 13
-        # Three critic-only iterations, then ten with policy updates.
+        exploiter.state["iteration"] = 10
+        # Three critic-only iterations, then seven with policy updates.
         self.assertAlmostEqual(exploiter.iterate(FakeWorkers()).stray_weight, 0.15)
-        self.assertAlmostEqual(main.iterate(FakeWorkers()).stray_weight, 0.3 * 0.5 ** (10 / 15))
+        self.assertAlmostEqual(main.iterate(FakeWorkers()).stray_weight, 0.3 * 0.5 ** (7 / 15))
 
     def test_exploiter_saved_past_the_new_target_only_needs_its_check(self):
         main = self.trained()
@@ -1658,34 +1658,42 @@ class ScheduleTests(unittest.TestCase):
         step, _schedule = schedule.turn_done().next_step({"Yehat": 10, "Vux": 0})
         self.assertEqual((step.ship, step.end), ("Vux", 10))
 
-    def test_exploiters_train_at_30_iterations_then_every_150_but_not_after_the_last_round(self):
+    def test_two_iteration_turns_run_seven_exploiter_phases_in_750_iterations(self):
+        schedule = Schedule(ships=("Yehat",), turn_iterations=2, run_iterations=750, fight_seconds=200)
+        self.assertEqual(schedule.exploiter_iterations_left(), 98)
+        steps, finished = self.steps_of(schedule.start_run({}), {"Yehat": 0})
+        phases = [(steps[i-1][2], end) for i, (kind, _, end) in enumerate(steps) if kind == "exploiter"]
+        self.assertEqual(phases, [(at, 14) for at in (20, 130, 240, 350, 460, 570, 680)])
+        self.assertEqual(finished.phases, 7)
+
+    def test_exploiters_train_at_20_iterations_then_every_110_but_not_after_the_last_round(self):
         def phases(turn, run):
             return Schedule(ships=("Yehat",), turn_iterations=turn, run_iterations=run).exploiter_phases()
 
-        # After rounds reaching 30 and 180.
+        # After rounds reaching 20 and 130.
         self.assertEqual(phases(10, 200), 2)
-        self.assertEqual(phases(10, 180), 1)
-        # A turn of 20 reaches 40, then 180; one of 40 reaches 40, but 200 is the last round.
+        self.assertEqual(phases(10, 130), 1)
+        # A turn of 20 reaches 20, then 140. A turn of 40 reaches 40, then 160.
         self.assertEqual(phases(20, 200), 2)
-        self.assertEqual(phases(40, 200), 1)
-        self.assertEqual(phases(10, 30), 0)
+        self.assertEqual(phases(40, 160), 1)
+        self.assertEqual(phases(40, 200), 2)
+        self.assertEqual(phases(10, 20), 0)
         self.assertEqual(Schedule(ships=("Yehat",), exploiters=False).exploiter_phases(), 0)
 
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         steps, _finished = self.steps_of(schedule.start_run({}), {"Yehat": 0, "Vux": 0})
         exploiters = [index for index, step in enumerate(steps) if step[0] == "exploiter"]
         self.assertEqual([steps[index][1] for index in exploiters], ["Yehat", "Vux", "Yehat", "Vux"])
-        # The first phase follows the round that reaches 30, every ship's exploiter in turn.
-        self.assertEqual(steps[exploiters[0] - 1], ("main", "Vux", 30))
-        self.assertEqual(steps[exploiters[2] - 1], ("main", "Vux", 180))
+        self.assertEqual(steps[exploiters[0] - 1], ("main", "Vux", 20))
+        self.assertEqual(steps[exploiters[2] - 1], ("main", "Vux", 130))
 
     def test_the_wait_for_exploiters_counts_the_iterations_trained_before_their_phase(self):
         from src.training.ppo.schedule import EXPLOITER
 
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         iterations = {"Yehat": 7, "Vux": 20}
-        # Before the run: Yehat to 10, then both three turns, to 40 and 50.
-        self.assertEqual(schedule.iterations_before_exploiters(iterations), 3 + 30 + 30)
+        # Before the run: Yehat to 10, then both two turns, to 30 and 40.
+        self.assertEqual(schedule.iterations_before_exploiters(iterations), 3 + 20 + 20)
         schedule = schedule.start_run(iterations)
         # Walk the run: before each main turn, the wait is the iterations of
         # the turns left until the next phase; during a phase there is none.
@@ -1721,24 +1729,25 @@ class ScheduleTests(unittest.TestCase):
 
     def test_an_exploiter_cut_short_continues_and_the_phase_reaches_every_ship(self):
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
-        schedule = replace(schedule.start_run({}), round=4, phase=True)
-        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 20)
+        schedule = replace(schedule.start_run({}), round=3, phase=True)
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 14)
 
-        step, schedule = schedule.next_step({"Yehat": 30, "Vux": 30})
+        iterations = {"Yehat": 20, "Vux": 20}
+        step, schedule = schedule.next_step(iterations)
         self.assertEqual((step.kind, step.ship), ("exploiter", "Yehat"))
         schedule = schedule.exploiter_paused(12)
-        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 20 - 12)
-        previous = schedule.exploiter_paused(27)
-        self.assertEqual(previous.exploiter_iterations_trained(), 20)
-        self.assertEqual(previous.exploiter_iterations_left(), 60)
-        step, schedule = schedule.next_step({"Yehat": 30, "Vux": 30})
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 2 * 14 - 12)
+        previous = schedule.exploiter_paused(19)
+        self.assertEqual(previous.exploiter_iterations_trained(), 14)
+        self.assertEqual(previous.exploiter_iterations_left(), 42)
+        step, schedule = schedule.next_step(iterations)
         self.assertEqual((step.kind, step.ship), ("exploiter", "Yehat"))
-        step, schedule = schedule.exploiter_done().next_step({"Yehat": 30, "Vux": 30})
+        step, schedule = schedule.exploiter_done().next_step(iterations)
         self.assertEqual((step.kind, step.ship), ("exploiter", "Vux"))
-        step, schedule = schedule.exploiter_done().next_step({"Yehat": 30, "Vux": 30})
-        self.assertEqual((step.kind, step.ship, step.end), ("main", "Yehat", 40))
+        step, schedule = schedule.exploiter_done().next_step(iterations)
+        self.assertEqual((step.kind, step.ship, step.end), ("main", "Yehat", 30))
         self.assertEqual(schedule.phases, 1)
-        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 20)
+        self.assertEqual(schedule.exploiter_iterations_left(), 2 * 14)
 
     def walk(self, schedule, iterations, count):
         """``schedule`` after ``count`` steps, with ``iterations`` moved on
@@ -1758,7 +1767,7 @@ class ScheduleTests(unittest.TestCase):
     def test_a_run_under_way_can_be_shortened_but_not_to_end_before_the_next_round(self):
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         iterations = {"Yehat": 0, "Vux": 0}
-        # Rounds 1 to 3, the exploiter phase after the third, then the Yehat's turn in round 4.
+        # Rounds 1 to 3, the exploiter phase after the second, then the Yehat's turn in round 4.
         schedule = self.walk(schedule.start_run(iterations), iterations, 9)
         self.assertEqual((schedule.round, iterations), (4, {"Yehat": 40, "Vux": 30}))
         self.assertEqual(schedule.shortest_run, 50)
@@ -1774,24 +1783,24 @@ class ScheduleTests(unittest.TestCase):
 
         self.assertEqual(iterations, {"Yehat": 120, "Vux": 120})
         self.assertTrue(finished.finished)
-        # The phase after 180 is past the shorter run's end; the one after 30 was flown.
+        # The phase after 130 is past the shorter run's end. The one after 20 was flown.
         self.assertFalse(any(kind == "exploiter" for kind, _ship, _end in steps))
         self.assertEqual(shorter.exploiter_phases(), 1)
         self.assertEqual(shorter.exploiter_iterations_left(), 0)
 
     def test_a_run_under_way_can_grow_and_gains_the_exploiter_phases_it_reaches(self):
-        schedule = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=30)
+        schedule = Schedule(ships=("Yehat",), turn_iterations=10, run_iterations=20)
         iterations = {"Yehat": 0}
-        schedule = self.walk(schedule.start_run(iterations), iterations, 3)
+        schedule = self.walk(schedule.start_run(iterations), iterations, 2)
         # The last round is under way: the run can't be shorter, only longer.
-        self.assertEqual((schedule.round, schedule.shortest_run), (3, 30))
-        self.assertEqual(schedule.with_run_length(10).run_length, 30)
+        self.assertEqual((schedule.round, schedule.shortest_run), (2, 20))
+        self.assertEqual(schedule.with_run_length(10).run_length, 20)
 
         longer = schedule.with_run_length(200)
         steps, _finished = self.steps_of(longer, iterations)
 
         self.assertEqual(iterations, {"Yehat": 200})
-        self.assertEqual([step for step in steps if step[0] == "exploiter"], [("exploiter", "Yehat", 20)] * 2)
+        self.assertEqual([step for step in steps if step[0] == "exploiter"], [("exploiter", "Yehat", 14)] * 2)
         self.assertEqual(longer.exploiter_phases(), 2)
 
     def test_a_runs_length_moves_in_whole_turns_only_while_it_is_under_way(self):
@@ -1810,20 +1819,20 @@ class ScheduleTests(unittest.TestCase):
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=30, endless=True)
         iterations = {"Yehat": 0, "Vux": 0}
         schedule = schedule.start_run(iterations)
-        # Far past its length: into round 40, with the phases after 30, 180 and 330.
-        schedule = self.walk(schedule, iterations, 40 * 2 - 1 + 3 * 2)
+        # Far past its length: into round 40, with phases after 20, 130, 240 and 350.
+        schedule = self.walk(schedule, iterations, 40 * 2 - 1 + 4 * 2)
 
         self.assertEqual((schedule.round, iterations), (40, {"Yehat": 400, "Vux": 390}))
         self.assertFalse(schedule.finished)
-        self.assertEqual(schedule.phases, 3)
+        self.assertEqual(schedule.phases, 4)
         self.assertIsNone(schedule.target("Yehat"))
         self.assertEqual(schedule.turn_end("Yehat"), 400)
         self.assertIsNone(schedule.exploiter_phases())
         self.assertIsNone(schedule.exploiter_iterations_left())
         self.assertIsNone(exploiter_estimate(schedule, {"Yehat": ShipProgress("Yehat", "ppo", 400)}))
-        self.assertEqual(schedule.exploiter_iterations_trained(), 3 * 2 * 20)
-        # The next phase follows round 48, at 480: the Vux has 90 to go, the Yehat 80.
-        self.assertEqual(schedule.iterations_before_exploiters(iterations), 170)
+        self.assertEqual(schedule.exploiter_iterations_trained(), 4 * 2 * 14)
+        # At round 46 the Vux has 70 to go and the Yehat 60.
+        self.assertEqual(schedule.iterations_before_exploiters(iterations), 130)
         # Saved and loaded, it is still endless.
         self.assertTrue(Schedule.from_json(schedule.to_json()).endless)
 
@@ -2000,7 +2009,7 @@ class ScheduleTests(unittest.TestCase):
 
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200)
         # Two phases of two exploiters, at the ships' 60 s until they have their own time.
-        self.assertEqual(exploiter_estimate(schedule, progress).remaining, 2 * 2 * 20 * 60)
+        self.assertEqual(exploiter_estimate(schedule, progress).remaining, 2 * 2 * 14 * 60)
         timed = schedule.start_run({}).add_exploiter_seconds(300, 10)
         self.assertEqual(exploiter_estimate(timed, progress).step, 30)
 
