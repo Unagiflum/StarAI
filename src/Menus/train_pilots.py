@@ -150,6 +150,7 @@ WIDEST_FOUND = "{ship}: -9.99 ±9.99, best vs {ship} -9.99"
 # Turn numbers are right-aligned, so the ships' names line up; unchecked ships,
 # without one, keep its room.
 TURN_DIGITS = len(str(len(SHIP_TYPE_CATALOG_ORDER)))
+TURN_PREFIX_WIDTH = TURN_DIGITS + 2  # Number, period and space.
 SHIP_BUTTON_RADIUS = 5
 # The columns of iteration counts: the run's, and the ships' all told.
 COUNT_COLUMNS = ("run", "iterations")
@@ -308,6 +309,11 @@ def latest_log_line(path) -> str | None:
         return None
     lines = [line for line in tail.splitlines() if line.strip()]
     return lines[-1] if lines else None
+
+
+def _ship_label(name, turn=None) -> str:
+    number = f"{turn:>{TURN_DIGITS}}." if turn is not None else ""
+    return f"{number:<{TURN_PREFIX_WIDTH}}{name}"
 
 
 def _count_text(done, wanted) -> str:
@@ -571,7 +577,7 @@ class TrainingScreen:
 
         longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
         entries = {column: [text] for column, text in HEADERS}
-        entries["ship"] += [f"{len(SHIP_TYPE_CATALOG_ORDER)}. {longest}", "Exploiter", "Total"]
+        entries["ship"] += [_ship_label(longest), _ship_label("Exploiter"), "Total"]
         entries["state"].append(f"{longest}...")
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
@@ -653,7 +659,7 @@ class TrainingScreen:
         return self._box(self._exploiter_rect())
 
     def _exploiter_button_rect(self):
-        return self._result_rect(len(SHIP_TYPE_CATALOG_ORDER), "ship")
+        return self._ship_button_rect(len(SHIP_TYPE_CATALOG_ORDER))
 
     def _delete_rect(self, index):
         row = self._row_rect(index)
@@ -1673,7 +1679,11 @@ class TrainingScreen:
     def _blit(self, font, text, left, row, color):
         self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
 
-    def _draw_name_button(self, button, hovered):
+    def _draw_name_button(self, button, hovered, editable):
+        if not editable:
+            border = ui.LIGHT_GREY if hovered else INACTIVE_COLOR
+            pygame.draw.rect(self.screen, border, button, 1, border_radius=SHIP_BUTTON_RADIUS)
+            return
         fill = ui.MENU_BUTTON_COLOR_HI if hovered else ui.MENU_BUTTON_COLOR
         layer = pygame.Surface(button.size, pygame.SRCALPHA)
         pygame.draw.rect(layer, fill, layer.get_rect(), border_radius=SHIP_BUTTON_RADIUS)
@@ -1681,7 +1691,7 @@ class TrainingScreen:
 
     def _ship_button_rect(self, index):
         rect = self._result_rect(index, "ship")
-        prefix = (TURN_DIGITS + 2) * _advance(self.table_font, "0")
+        prefix = TURN_PREFIX_WIDTH * _advance(self.table_font, "0")
         rect.x += prefix
         rect.width -= prefix
         return rect
@@ -1856,11 +1866,9 @@ class TrainingScreen:
             draw_box(self.screen, self._check_rect(index), bool(self.included[ship]), editable)
             ticked = ship in turns
             color = ui.WHITE if ticked else INACTIVE_COLOR
-            number = f"{turns[ship]:>{TURN_DIGITS}}." if ticked else ""
             button = self._ship_button_rect(index)
             hovered = button.collidepoint(mouse)
-            if editable:
-                self._draw_name_button(button, hovered)
+            self._draw_name_button(button, hovered and editable, editable)
             if ship in plan.pace_overrides:
                 self.screen.blit(self.pace_marker, self.pace_marker.get_rect(topright=button.topright))
             if ship in plan.damage_overrides:
@@ -1871,7 +1879,7 @@ class TrainingScreen:
             name_color = color
             if editable and not ticked:
                 name_color = ui.WHITE if hovered else ui.LIGHT_GREY
-            self._text(f"{number:<{TURN_DIGITS + 1}} {ship}", "ship", row, name_color)
+            self._text(_ship_label(ship, turns.get(ship)), "ship", row, name_color)
             self._text(self._state_label(ship)[0], "state", row, color)
             progress = self.progress[ship]
             values, scores, pace = numbers[ship]
@@ -1970,8 +1978,9 @@ class TrainingScreen:
         (name, color), (state, _color), iterations = self._exploiter_labels()
         ticked = bool(plan.exploiters)
         button = self._exploiter_button_rect()
-        self._draw_name_button(button, button.collidepoint(mouse))
-        self._text(name, "ship", row, ui.WHITE if button.collidepoint(mouse) else color)
+        hovered = button.collidepoint(mouse)
+        self._draw_name_button(button, hovered, editable)
+        self._text(_ship_label(name), "ship", row, ui.WHITE if hovered else color)
         self._text(state, "state", row, color)
         if iterations is not None:
             self._text(iterations, "run", row, color)

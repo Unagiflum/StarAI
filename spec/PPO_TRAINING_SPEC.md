@@ -586,6 +586,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   band, with their own tick box (which replaced a Train Exploiters
   checkbox). The "Exploiter" name is a button, separate from the tick box.
   Its text is coloured like a ship's row.
+  - **Name buttons (implemented 2026-12-18).** Align the Exploiter label
+    and button with the ship names, leaving the run number space blank.
+    During a running or paused schedule, keep a thin rounded outline on
+    both ship and Exploiter buttons so the override triangles stay attached
+    to visible corners.
   - From 2026-12-18, open a dialog with four integer sliders. First phase
     and phase interval each count 1–1,000 main iterations per ship
     (defaults 20 and 110). Each exploiter trains 4–30 iterations (default

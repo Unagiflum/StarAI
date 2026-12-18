@@ -285,7 +285,7 @@ class TrainingScreenTests(unittest.TestCase):
                 screen.draw()
             labels = [call.args[0] for call in draw.call_args_list if call.args[1] == "ship"]
             self.assertEqual(labels[:3], [" 3. Arilou", " 1. Vux", " 2. Yehat"])
-            self.assertEqual(labels[-2:], ["Exploiter", "Total"])
+            self.assertEqual(labels[-2:], ["    Exploiter", "Total"])
             self.assertEqual(screen._plan().ships, ships)
             self.assertEqual(train_pilots.TrainingScreen(self.surface).order, original)
             for _ in range(2):
@@ -1620,7 +1620,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual({color for _text, color in spathi.values()}, {grey})
         # The exploiters' row is white while ticked, like the ships'.
         exploiters = rows[screen._exploiter_rect().top]
-        self.assertEqual(exploiters["ship"], ("Exploiter", ui.WHITE))
+        self.assertEqual(exploiters["ship"], ("    Exploiter", ui.WHITE))
         # Turn numbers are right-aligned and unticked ships keep their room,
         # so every name starts in the same place.
         names = [row(ship)["ship"][0] for ship in screen.order]
@@ -1687,6 +1687,24 @@ class TrainingScreenTests(unittest.TestCase):
             self.click(screen, box.center)
         opened.assert_called_once()
         self.assertIsNone(train_pilots.latest_log_line(Path(const.USER_DATA_ROOT) / "missing.log"))
+
+    def test_locked_name_buttons_line_up_and_frame_both_override_markers(self):
+        from src.training.ppo.pace import PaceRule
+
+        plan = Schedule(ships=("Vux",), pace_overrides={"Vux": PaceRule()},
+                        damage_overrides={"Vux": DamageRewards()})
+        save_schedule(plan.start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        ship = screen._ship_button_rect(0)
+        exploiter = screen._exploiter_button_rect()
+        self.assertEqual((exploiter.left, exploiter.size), (ship.left, ship.size))
+        with mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)):
+            screen.draw()
+        for button in (ship, screen._ship_button_rect(1), exploiter):
+            for point in (button.midleft, button.midtop, (button.centerx, button.bottom - 1)):
+                self.assertEqual(self.surface.get_at(point)[:3], train_pilots.INACTIVE_COLOR)
+        self.assertEqual(self.surface.get_at((ship.right - 7, ship.top))[:3], train_pilots.ui.BRIGHT_GREEN)
+        self.assertEqual(self.surface.get_at((ship.right - 7, ship.bottom - 1))[:3], train_pilots.DAMAGE_MARKER)
 
     def test_exploiter_dialog_previews_draft_and_saves_only_on_ok(self):
         save_schedule(Schedule(ships=("Yehat",), turn_iterations=2, run_iterations=750))
