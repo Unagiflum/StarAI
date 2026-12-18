@@ -18,6 +18,7 @@ from src.Menus import train_pilots
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import service
 from src.training.ppo import session as training_session
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.schedule import ExploiterSettings, Schedule, ShipProgress, load_schedule, save_schedule
 
 
@@ -770,31 +771,102 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual([line for line in screen.log_lines if line.startswith("Run changed")],
                          ["Run changed to 230 iterations a ship (was 200)."])
 
-    def test_the_fight_controls_lead_the_strip_and_everything_fits_in_one_row(self):
+    def test_the_two_rows_of_controls_align_with_the_table_and_each_other(self):
         screen = train_pilots.TrainingScreen(self.surface)
-        controls = [
-            screen.fight_slider, screen.pace_slider, screen.cost_slider, screen.turn_slider, screen.run_slider,
-            screen.clear_button, screen.delete_all_button, screen.start_button, screen.back_button,
-        ]
-        rects = [control.rect for control in controls]
-
-        self.assertEqual({rect.y for rect in rects}, {rects[0].y})
-        self.assertEqual(rects[0].left, screen.table_left)
-        self.assertEqual(rects[-1].right, screen.table_right)
-        for left, right in zip(rects, rects[1:]):
-            self.assertLess(left.right, right.left)
-        # The fight controls stand apart from the run's sliders.
-        self.assertGreater(rects[3].left - rects[2].right, rects[1].left - rects[0].right)
-        self.assertEqual(rects[2].left - rects[1].right, rects[1].left - rects[0].right)
+        upper = [s.rect for s in (screen.taken_slider, screen.exponent_slider, screen.pace_slider, screen.cost_slider)]
+        lower = [s.rect for s in (screen.fight_slider, screen.turn_slider, screen.run_slider,
+                                  screen.clear_button, screen.delete_all_button, screen.start_button, screen.back_button)]
+        for row in (upper, lower):
+            self.assertEqual({r.y for r in row}, {row[0].y})
+            self.assertEqual((row[0].left, row[-1].right), (screen.table_left, screen.table_right))
+            for left, right in zip(row, row[1:]):
+                self.assertLess(left.right, right.left)
+        self.assertLess(screen.status_rect.bottom, upper[0].top)
+        self.assertLess(upper[0].bottom, lower[0].top)
+        self.assertLessEqual(lower[0].bottom, const.SCREEN_HEIGHT)
+        self.assertEqual((upper[1].right, upper[2].left), (lower[2].right, lower[3].left))
+        self.assertEqual(upper[1].right - upper[0].left, upper[-1].right - upper[2].left)
+        self.assertEqual(len({r.height for r in upper + lower}), 1)
+        self.assertGreater(lower[5].left - lower[4].right, lower[6].left - lower[5].right)
+        self.assertGreater(screen.back_button.bg_color[2], screen.back_button.bg_color[0])
         self.assertTrue(screen.pace_slider.rect.contains(screen.pace_off_rect))
         # Every label fits its box, at the widest values.
-        for slider, value in ((screen.fight_slider, 300), (screen.pace_slider, 30), (screen.cost_slider, 1.0),
+        for slider, value in ((screen.taken_slider, 2), (screen.exponent_slider, 1),
+                              (screen.fight_slider, 300), (screen.pace_slider, 30), (screen.cost_slider, 1.0),
                               (screen.turn_slider, 50), (screen.run_slider, 1000),
                               (screen.run_slider, screen.run_slider.max_val)):
             slider.value = value
             label = screen.font.size(f"{slider.label}: {slider.format_value()}")[0]
             room = (screen.pace_off_box.left if slider is screen.pace_slider else slider.rect.right) - slider.line_rect.x
             self.assertLess(label, room, slider.label)
+
+    def test_damage_sliders_set_hundredths_and_one_override_controls_both(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        ship = screen.order[0]
+        button = screen._ship_button_rect(0)
+        self.assertEqual(screen._plan().damage_rewards, DamageRewards())
+        for per_ship in (False, True):
+            if per_ship:
+                self.click(screen, button.center)
+                dialog = screen.dialog
+                self.assertFalse(dialog.taken_slider.enabled or dialog.exponent_slider.enabled)
+                self.assertEqual(dialog._damage(), screen._plan().damage_rewards)
+                self.click(screen, dialog.damage_rect.center)
+                self.assertTrue(dialog.taken_slider.enabled and dialog.exponent_slider.enabled)
+            owner = screen.dialog if per_ship else screen
+            for slider, maximum in ((owner.taken_slider, 200), (owner.exponent_slider, 100)):
+                line = slider.line_rect
+                for i in range(maximum + 1):
+                    x = line.left + round(i * (line.width - 1) / maximum)
+                    self.drag(screen, slider.get_handle_rect().center, (x, line.centery))
+                    self.assertEqual(slider.value, i / 100)
+                screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=5, pos=line.center))
+                self.assertEqual(slider.value, (maximum - 1) / 100)
+                if per_ship:
+                    self.click(screen, line.midleft)
+        self.click(screen, dialog.damage_rect.center)
+        self.assertEqual(dialog._damage(), DamageRewards(1.99, 0.99))
+        self.click(screen, dialog.damage_rect.center)
+        self.assertEqual(dialog._damage(), DamageRewards(0, 0))
+        self.click(screen, dialog.confirm_button.rect.center)
+        self.assertEqual(load_schedule().damage_overrides, {ship: DamageRewards(0, 0)})
+        self.assertEqual(load_schedule().pace_overrides, {})
+        screen.taken_slider.value = 0.75
+        self.click(screen, button.center)
+        self.click(screen, screen.dialog.damage_rect.center)
+        self.click(screen, screen.dialog.cancel_button.rect.center)
+        self.assertEqual(screen._plan().damage_for(ship), DamageRewards(0, 0))
+        self.click(screen, button.center)
+        self.click(screen, screen.dialog.damage_rect.center)
+        self.click(screen, screen.dialog.override_rect.center)
+        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.assertEqual(load_schedule().damage_overrides, {})
+        self.assertEqual(load_schedule().damage_for(ship), DamageRewards(0.75, 0.99))
+        self.assertIn(ship, load_schedule().pace_overrides)
+
+    def test_both_badges_and_effective_rewards_remain_visible_when_locked(self):
+        from src.training.ppo.pace import PaceRule
+
+        ship = "Androsynth"
+        rewards = DamageRewards(1.25, 0.3)
+        plan = Schedule(ships=(ship,), damage_rewards=rewards, damage_overrides={ship: rewards},
+                        pace_overrides={ship: PaceRule(on=False)})
+        save_schedule(plan.start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        button = screen._ship_button_rect(0)
+        with mock.patch("pygame.mouse.get_pos", return_value=button.center), \
+                mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
+            screen.draw()
+        self.assertIn(rewards.describe(), draw.call_args.args[2])
+        self.assertIn("pace limit off", draw.call_args.args[2])
+        self.assertFalse(screen.taken_slider.enabled or screen.exponent_slider.enabled)
+        self.assertEqual(self.surface.get_at((button.right - 5, button.top + 4))[:3], train_pilots.ui.BRIGHT_GREEN)
+        self.assertEqual(self.surface.get_at((button.right - 5, button.bottom - 5))[:3], train_pilots.DAMAGE_MARKER)
+        self.assertNotEqual(self.surface.get_at((button.right - 1, button.bottom - 1))[:3], train_pilots.DAMAGE_MARKER)
+        self.click(screen, button.center)
+        self.assertIsNone(screen.dialog)
+        screen._clear()
+        self.assertEqual(load_schedule().damage_overrides, plan.damage_overrides)
 
     def test_the_pace_rule_is_set_on_the_screen_and_saved_on_leaving(self):
         from src.training.ppo.pace import PaceRule
@@ -890,13 +962,13 @@ class TrainingScreenTests(unittest.TestCase):
         with mock.patch("pygame.mouse.get_pos", return_value=screen.fight_slider.rect.center),                 mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
             screen.draw()
         self.assertEqual([call.args[2] for call in draw.call_args_list], [train_pilots.FIGHT_LENGTH_TOOLTIP])
-        # The real tooltip sits above the slider, so it never covers it.
+        # A lower slider's tooltip clears both rows.
         real, drawn = train_pilots.ui.draw_tooltip, []
         with mock.patch("pygame.mouse.get_pos", return_value=screen.fight_slider.rect.center),                 mock.patch.object(train_pilots.ui, "draw_tooltip",
                                   side_effect=lambda *a, **k: drawn.append(real(*a, **k))):
             screen.draw()
         (rect,) = drawn
-        self.assertLessEqual(rect.bottom, screen.fight_slider.rect.top)
+        self.assertLessEqual(rect.bottom, screen.taken_slider.rect.top)
 
         save_schedule(Schedule(ships=("Yehat",), fight_seconds=80).start_run({"Yehat": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -2286,7 +2358,7 @@ class ServiceTests(unittest.TestCase):
         ])
         self.assertEqual(load_schedule(schedule_file).next_index, 1)
 
-    def test_turns_and_exploiters_train_under_the_schedules_pace_rule(self):
+    def test_turns_and_exploiters_train_under_the_schedules_reward_and_pace_rules(self):
         from src.training.ppo import trainer
         from src.training.ppo.pace import PaceRule
         from src.training.ppo.schedule import MAIN, Step
@@ -2296,9 +2368,12 @@ class ServiceTests(unittest.TestCase):
         schedule_file = Path(directory.name) / "pilot_training.json"
         rule = PaceRule(limit_seconds=11, cost_per_10_seconds=0.7)
         default = PaceRule(on=False)
-        schedule = Schedule(ships=("Yehat", "Vux"), pace=default, pace_overrides={"Yehat": rule}, fight_seconds=90)
+        rewards, override = DamageRewards(1.5, 0.2), DamageRewards(0.5, 1)
+        schedule = Schedule(ships=("Yehat", "Vux"), pace=default, pace_overrides={"Yehat": rule}, fight_seconds=90,
+                            damage_rewards=rewards, damage_overrides={"Vux": override})
         save_schedule(schedule.start_run({}), schedule_file)
         paces = []
+        damage = []
         lengths = []
 
         class Training:
@@ -2306,6 +2381,7 @@ class ServiceTests(unittest.TestCase):
 
             def __init__(self, *args, **options):
                 paces.append(options.get("pace"))
+                damage.append(options.get("damage_rewards"))
                 lengths.append(options.get("fight_frames"))
 
             def run(self, pool, **options):
@@ -2330,6 +2406,9 @@ class ServiceTests(unittest.TestCase):
                 service._exploiter_turn(ship, schedule_file, None, None, None, lines.append, None, lambda: False)
 
         self.assertEqual(paces, [rule, default, rule, default])
+        self.assertEqual(damage, [rewards, override, rewards, override])
+        self.assertIn(rewards.describe(), lines[0])
+        self.assertTrue(any("Vux exploiter" in line and override.describe() in line for line in lines))
         self.assertEqual(lengths, [90 * const.FPS] * 4)
         self.assertIn("90 s fights, pace limit 11 s, quiet cost 0.47 damage per 10 s", lines[0])
         self.assertTrue(any("Yehat exploiter: iteration 0 to 14" in line and rule.describe() in line for line in lines))

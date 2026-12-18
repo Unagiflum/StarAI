@@ -60,6 +60,7 @@ from src.training.ppo.display import damage
 from src.training.ppo.identity import fingerprint_files, game_fingerprint
 from src.training.ppo import learner as ppo_learner
 from src.training.ppo import league as ppo_league
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 from src.training.ppo.pilot_files import STATE_VERSION, STORAGE_VERSION
 from src.training.ppo.schedule import EXPLOITER_ITERATIONS, PANEL_EVERY, ExploiterSettings, fight_seconds, recorded_limit
@@ -972,12 +973,14 @@ class ShipTraining:
         status: Callable[[str, int | None, int | None], None] | None = None,
         on_update: Callable[[int], None] | None = None,
         pace: PaceRule = DEFAULT_PACE,
+        damage_rewards: DamageRewards = DamageRewards(),
         fight_frames: int = arena.DEFAULT_FRAMES,
     ):
         if ship not in SHIP_TYPE_CATALOG_ORDER:
             raise ValueError(f"unknown ship {ship!r}")
         self.ship = ship
         self.pace = pace
+        self.damage_rewards = damage_rewards
         self.fight_frames = int(fight_frames)
         self.repository = repository or PilotRepository(
             const.DEFAULT_PILOTS_PATH, const.MODELS_PATH
@@ -1477,7 +1480,7 @@ class ShipTraining:
         matches = training_matches(self.ship, SHIP_TYPE_CATALOG_ORDER, seeds)
         opponents = self.opponents_for(matches)
         jobs = [
-            RolloutJob(match, pilot_path, opponent, self.pace, self.fight_frames)
+            RolloutJob(match, pilot_path, opponent, self.pace, self.fight_frames, damage_rewards=self.damage_rewards)
             for match, (opponent, _name) in zip(matches, opponents)
         ]
         if self.role == ROLE_EXPLOITER:

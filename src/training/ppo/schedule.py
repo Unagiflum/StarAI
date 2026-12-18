@@ -41,6 +41,7 @@ import src.const as const
 from src.persistence import EXPECTED_READ_ERRORS, atomic_write_json, file_lock, read_json
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import HARM_VERSION
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
@@ -214,6 +215,11 @@ class Schedule:
     # Keep settings for unchecked ships too, just like the fleet defaults.
     pace_overrides: Mapping[str, PaceRule] = field(default_factory=dict)
     exploiter_settings: ExploiterSettings = ExploiterSettings()
+    damage_rewards: DamageRewards = DamageRewards()
+    damage_overrides: Mapping[str, DamageRewards] = field(default_factory=dict)
+
+    def damage_for(self, ship: str) -> DamageRewards:
+        return self.damage_overrides.get(ship, self.damage_rewards)
 
     def pace_for(self, ship: str) -> PaceRule:
         """The rule for both the ship's main pilot and its exploiter."""
@@ -308,6 +314,8 @@ class Schedule:
             exploiter_settings=self.exploiter_settings,
             pace=self.pace,
             pace_overrides=self.pace_overrides,
+            damage_rewards=self.damage_rewards,
+            damage_overrides=self.damage_overrides,
             fight_seconds=self.fight_seconds,
         )
 
@@ -554,12 +562,19 @@ class Schedule:
                         continue
             return kept
 
+        def overrides(key, rule_type):
+            saved = data.get(key)
+            return {
+                ship: rule_type.from_json(rule)
+                for ship, rule in saved.items()
+                if ship in SHIP_TYPE_CATALOG_ORDER and isinstance(rule, Mapping)
+            } if isinstance(saved, Mapping) else {}
+
         ships = data.get("ships", ())
         ships = tuple(
             ship for ship in dict.fromkeys(ships if isinstance(ships, (list, tuple)) else ())
             if ship in SHIP_TYPE_CATALOG_ORDER
         )
-        overrides = data.get("pace_overrides")
         settings = cls(
             ships=ships,
             # Schedules from before turns were iterations hold turn_minutes:
@@ -572,11 +587,9 @@ class Schedule:
             exploiters=bool(data.get("exploiters", defaults.exploiters)),
             exploiter_settings=ExploiterSettings.from_json(data.get("exploiter_settings")),
             pace=PaceRule.from_json(data.get("pace")),
-            pace_overrides={
-                ship: PaceRule.from_json(rule)
-                for ship, rule in overrides.items()
-                if ship in SHIP_TYPE_CATALOG_ORDER and isinstance(rule, Mapping)
-            } if isinstance(overrides, Mapping) else {},
+            pace_overrides=overrides("pace_overrides", PaceRule),
+            damage_rewards=DamageRewards.from_json(data.get("damage_rewards")),
+            damage_overrides=overrides("damage_overrides", DamageRewards),
             fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
         )
         version = data.get("version", 1)

@@ -718,13 +718,17 @@ class TrainerLeagueTests(TrainerTestCase):
             self.assertGreaterEqual(panel_interval(turn), 30, turn)
 
     def test_an_iteration_records_how_the_pilot_did_against_each_opponent(self):
+        from src.training.ppo.damage_rewards import DamageRewards
+
         self.pool.add("Vux", random_pilot(width=8), kind=league.MAIN, iteration=5)
-        training = self.trained(iteration=0)
+        rewards = DamageRewards(0.75, 0.4)
+        training = self.trained(iteration=0, damage_rewards=rewards)
         workers = FakeWorkers()
 
         training.iterate(workers)
 
         self.assertEqual(training.iteration, 1)
+        self.assertEqual({job.damage_rewards for job in workers.jobs}, {rewards})
         names = set(training.state["opponent_scores"])
         self.assertIn(league.baseline_name("Vux"), names)
         self.assertTrue(any(league.original_name(ship) in names for ship in SHIP_TYPE_CATALOG_ORDER))
@@ -1992,6 +1996,22 @@ class ScheduleTests(unittest.TestCase):
         path.write_text('{"version": 2, "pace": {"limit_seconds": "x", "cost_per_10_seconds": "nan"}}',
                         encoding="utf-8")
         self.assertEqual(load_schedule(path).pace, DEFAULT_PACE)
+
+    def test_damage_settings_default_for_old_schedules_and_survive_clear(self):
+        from src.training.ppo.damage_rewards import DamageRewards
+        from src.training.ppo.schedule import Schedule
+
+        old = {"version": 4, "ships": ["Vux"]}
+        self.assertEqual(Schedule.from_json(old).damage_for("Vux"), DamageRewards())
+        schedule = Schedule.from_json(dict(old, damage_rewards={"taken": 1.125, "exponent": "bad"},
+                                           damage_overrides={"Vux": {"taken": -1, "exponent": 2},
+                                                             "Umgah": None, "unknown": {}}))
+        self.assertEqual(schedule.damage_rewards, DamageRewards(1.12, 0.5))
+        self.assertEqual(schedule.damage_overrides, {"Vux": DamageRewards(0, 1)})
+        run = schedule.start_run({})
+        self.assertEqual(Schedule.from_json(run.to_json()), run)
+        self.assertEqual(run.cleared().damage_for("Vux"), DamageRewards(0, 1))
+        self.assertEqual(run.cleared().damage_for("Umgah"), schedule.damage_rewards)
 
     def test_ship_pacing_is_optional_and_independent_of_schedule_order(self):
         from src.training.ppo.pace import PaceRule

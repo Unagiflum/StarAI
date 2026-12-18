@@ -1,7 +1,8 @@
-"""Pacing controls shared by the training strip and the ship dialog."""
+"""Damage and pacing controls shared by the training strip and ship dialog."""
 
 import pygame
 
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.display import HARM_PER_DAMAGE, damage
 from src.training.ppo.pace import COST_RANGE, DEFAULT_COST_PER_10_SECONDS, LIMIT_SECONDS_RANGE, PaceRule
 from src.UI import ui, ui_button, ui_slider
@@ -10,6 +11,7 @@ from src.UI.confirm_dialog import PANEL_BORDER_COLOR, PANEL_COLOR, SCRIM_ALPHA
 
 OFF_LABEL = "Off"
 OVERRIDE_LABEL = "Override Default Pacing Settings"
+DAMAGE_OVERRIDE_LABEL = "Override Default Damage Rewards"
 PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
 
 
@@ -26,15 +28,26 @@ def _cost_values(current):
     return tuple(values)
 
 
+def damage_specs(rewards):
+    """Discrete stops keep wheel and drag values identical at every hundredth."""
+
+    return (
+        ("taken_slider", (0, 2, rewards.taken, "Damage Taken"),
+         dict(values=tuple(i / 100 for i in range(201)), decimal_places=2, value_suffix="×")),
+        ("exponent_slider", (0, 1, rewards.exponent, "Cost Exponent"),
+         dict(values=tuple(i / 100 for i in range(101)), decimal_places=2)),
+    )
+
+
 def slider_specs(pace):
-    """Attribute, slider arguments, formatting and widest value."""
+    """Attribute, slider arguments and formatting."""
 
     return (
         ("pace_slider", (*LIMIT_SECONDS_RANGE, pace.limit_seconds, "Pace Limit"),
-         dict(is_int=True, value_suffix=" s"), LIMIT_SECONDS_RANGE[1]),
+         dict(is_int=True, value_suffix=" s")),
         ("cost_slider", (*COST_RANGE, pace.cost_per_10_seconds, "Quiet Cost"),
          dict(values=_cost_values(pace.cost_per_10_seconds), decimal_places=2,
-              value_suffix=" / 10 s", display_value=damage), COST_RANGE[1]),
+              value_suffix=" / 10 s", display_value=damage)),
     )
 
 
@@ -67,7 +80,7 @@ def draw_off(surface, font, box, off, editable, hovered):
     surface.blit(label, label.get_rect(midleft=(box.right + 5, box.centery + 1)))
 
 
-class PaceDialog:
+class ShipSettingsDialog:
     """Keep edits local until OK, including when switching back to the default."""
 
     def __init__(self, screen_rect, font, ship, plan, on_apply):
@@ -79,6 +92,9 @@ class PaceDialog:
         self.fight_seconds = plan.fight_seconds
         self.override = ship in plan.pace_overrides
         self.draft = plan.pace_for(ship)
+        self.damage_default = plan.damage_rewards
+        self.damage_override = ship in plan.damage_overrides
+        self.damage_draft = plan.damage_for(ship)
         self.scrim = pygame.Surface(screen_rect.size, pygame.SRCALPHA)
         self.scrim.fill((0, 0, 0, SCRIM_ALPHA))
         line = font.get_linesize()
@@ -86,23 +102,32 @@ class PaceDialog:
         width = max(int(screen_rect.width * 0.30), font.size(PACE_PAST_FIGHT_WARNING)[0] + 2 * pad)
         height = max(48, int(screen_rect.height * 0.06))
         button_height = max(40, 2 * line)
-        self.rect = pygame.Rect(0, 0, width, 5 * pad + 2 * line + 2 * height + button_height)
+        self.rect = pygame.Rect(0, 0, width, 7 * pad + 3 * line + 4 * height + button_height)
         self.rect.center = screen_rect.center
         left, top = self.rect.x + pad, self.rect.y + pad
         self.title = font.render(ship, True, ui.WHITE)
         self.title_rect = self.title.get_rect(midtop=(self.rect.centerx, top))
-        self.override_box = pygame.Rect(left, top + line + pad, line, line)
-        self.override_rect = self.override_box.copy()
-        self.override_rect.width += 10 + font.size(OVERRIDE_LABEL)[0]
-        y = self.override_rect.bottom + pad // 2
-        for name, args, options, _ in slider_specs(self.draft):
-            slider = ui_slider.Slider(left, y, width - 2 * pad, *args, height=height, **options)
-            setattr(self, name, slider)
-            y += height + pad // 2
+
+        def group(y, label, specs):
+            box = pygame.Rect(left, y, line, line)
+            hit = box.copy()
+            hit.width += 10 + font.size(label)[0]
+            y = box.bottom + pad // 2
+            for name, args, options in specs:
+                slider = ui_slider.Slider(left, y, width - 2 * pad, *args, height=height, **options)
+                slider.label_color = ui.WHITE  # Keep inherited values readable when disabled.
+                setattr(self, name, slider)
+                y += height + pad // 2
+            return box, hit
+
+        self.damage_box, self.damage_rect = group(
+            top + line + pad, DAMAGE_OVERRIDE_LABEL, damage_specs(self.damage_draft),
+        )
+        self.override_box, self.override_rect = group(
+            self.exponent_slider.rect.bottom + pad, OVERRIDE_LABEL, slider_specs(self.draft),
+        )
         self.pace_off_box, self.pace_off_rect = off_rects(self.pace_slider, font)
-        # A disabled slider blends an explicit label colour with grey.
-        # Inherited values should remain easy to read.
-        self.cost_slider.label_color = ui.WHITE
+        self._show_damage(self.damage_draft)
         self._show(self.draft)
         button_width = (width - 3 * pad) // 2
         y = self.rect.bottom - pad - button_height
@@ -113,6 +138,15 @@ class PaceDialog:
             self.rect.right - pad - button_width, y, button_width, button_height, "Cancel",
             self._cancel, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
+
+    def _show_damage(self, rewards):
+        for slider, value in ((self.taken_slider, rewards.taken), (self.exponent_slider, rewards.exponent)):
+            slider.value = value
+            slider.handle_x = slider.value_to_position(value)
+            slider.enabled = self.damage_override
+
+    def _damage(self):
+        return DamageRewards(self.taken_slider.value, self.exponent_slider.value)
 
     def _show(self, rule):
         self.pace_off = not rule.on
@@ -127,7 +161,8 @@ class PaceDialog:
         return slider_rule(self.pace_slider, self.cost_slider, self.pace_off)
 
     def _confirm(self):
-        self.on_apply(self.ship, self._rule() if self.override else None)
+        self.on_apply(self.ship, self._rule() if self.override else None,
+                      self._damage() if self.damage_override else None)
         self.closed = True
 
     def _cancel(self):
@@ -141,6 +176,12 @@ class PaceDialog:
                 self._confirm()
             return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if self.damage_rect.collidepoint(event.pos):
+                if self.damage_override:
+                    self.damage_draft = self._damage()
+                self.damage_override = not self.damage_override
+                self._show_damage(self.damage_draft if self.damage_override else self.damage_default)
+                return
             if self.override_rect.collidepoint(event.pos):
                 if self.override:
                     self.draft = self._rule()
@@ -153,8 +194,8 @@ class PaceDialog:
                 return
             self.confirm_button.handle_event(event, sounds)
             self.cancel_button.handle_event(event, sounds)
-        self.pace_slider.handle_event(event, sounds)
-        self.cost_slider.handle_event(event, sounds)
+        for slider in (self.taken_slider, self.exponent_slider, self.pace_slider, self.cost_slider):
+            slider.handle_event(event, sounds)
 
     def draw(self, surface):
         mouse = pygame.mouse.get_pos()
@@ -162,9 +203,13 @@ class PaceDialog:
         pygame.draw.rect(surface, PANEL_COLOR, self.rect, border_radius=8)
         pygame.draw.rect(surface, PANEL_BORDER_COLOR, self.rect, 3, border_radius=8)
         surface.blit(self.title, self.title_rect)
-        draw_box(surface, self.override_box, self.override)
-        label = self.font.render(OVERRIDE_LABEL, True, ui.WHITE)
-        surface.blit(label, label.get_rect(midleft=(self.override_box.right + 10, self.override_box.centery)))
+        for box, state, text in ((self.damage_box, self.damage_override, DAMAGE_OVERRIDE_LABEL),
+                                 (self.override_box, self.override, OVERRIDE_LABEL)):
+            draw_box(surface, box, state)
+            label = self.font.render(text, True, ui.WHITE)
+            surface.blit(label, label.get_rect(midleft=(box.right + 10, box.centery)))
+        self.taken_slider.draw(surface, self.font)
+        self.exponent_slider.draw(surface, self.font)
         warning = not self.pace_off and self.pace_slider.value >= self.fight_seconds
         self.pace_slider.label_color = ui.RED if warning else ui.WHITE
         self.pace_slider.draw(surface, self.font)

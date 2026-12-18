@@ -200,7 +200,7 @@ Remove the Monte Carlo training and every setting only it uses:
 - action frame span and frame span multiplier
 - replay size and gradient steps
 - "Go to epsilon"
-- the reward sliders, both schemes: PPO has one fixed reward (D10)
+- the two old reward schemes and their sliders. PPO uses D10.
 
 Settings that PPO has its own version of (learning rate, minibatch size,
 network size, discount, match length) become fixed constants in the code,
@@ -715,12 +715,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   using the same font size and alignment of decimal places across each
   numeric column. On overflow, tighten count spacing first, then shrink
   the affected column's entries together to preserve alignment.
-- The controls sit in a slimmer strip along the bottom. On the left, the
-  fight controls: Fight Length (20–300 s, D5) and the pacing (D11), Pace
-  Limit (5–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
-  per 10 s); then Iterations per Turn (1–50) and Run Iterations (each ship's
-  iterations in a run, up to 1,000, or Endless at its top); then Clear
-  Schedule, Delete All, Start and Back. Clear Schedule, whose words are
+- The controls occupy two rows below the log with the same outside edges
+  as the table and a shared centre gap. The top row pairs Damage Taken
+  and Cost Exponent (D10) on the left with Pace Limit (5–30 s, Off box
+  in its corner) and Quiet Cost (0–0.67 damage per 10 s, D11) on the right.
+  Below, place Fight Length (20–300 s, D5), Iterations per Turn (1–50)
+  and Run Iterations (each ship's iterations in a run, up to 1,000, or
+  Endless at its top) on the left. On the right place Clear Schedule,
+  Delete All, Start and Back. Back is blue because training continues
+  after leaving the screen. Clear Schedule, whose words are
   long, is wider than the other buttons. Keep the run button the same size
   throughout. Show green Start when a ship is ticked, disabled Start when
   none are ticked, yellow Pause with dark text while running, disabled
@@ -733,13 +736,19 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   the same Pace Limit, Off and Quiet Cost controls, and OK and Cancel.
   With the box unchecked the controls show the current defaults and are
   disabled. OK saves the ship's rule or removes it when unchecked. Cancel
-  and Escape discard edits. The sole override marker is a solid green
+  and Escape discard edits. The pacing override marker is a solid green
   triangle flush with the ship button's top and right edges. Follow the
   button's rounded corner so no strip of button colour shows around it.
   Show it even for Off and overrides equal to the fleet defaults. Hovering
   shows the effective rule even while a running or paused schedule locks
   edits. Keep overrides by ship name across sorting, unchecking and Clear
   Schedule. Existing schedules inherit their saved defaults.
+- **Damage rewards (2026-12-18).** The same dialog has a separate
+  **Override Default Damage Rewards** checkbox for both Damage Taken
+  (0.00–2.00×) and Cost Exponent (0.00–1.00). Both sliders move in
+  hundredths. Use the same inheritance, persistence, locking and editing
+  rules as pacing. Mirror the green marker in blue at bottom right for
+  this group. Show both effective groups on hover.
 - **Quiet Cost precision (implemented 2026-12-17).** On both sliders,
   advance one displayed hundredth of damage per wheel notch and snap
   dragging to the same 68 positions, from 0.00 through 0.67. The previous
@@ -905,7 +914,17 @@ How these are built (`src/training/ppo/league.py`):
 Harm against scripts doesn't show whether a pilot is fun or hard for a person to
 beat.
 
-### D10. The reward is harm dealt minus harm taken, less a quiet cost
+### D10. Damage rewards and quiet cost
+
+Ships can benefit from different incentives to trade damage or preserve
+their crew. For main and exploiter PPO updates, scale each side's harm
+by `(cost / maximum catalog cost) ** Cost Exponent` in place of the usual
+square root, using the damaged ship's cost. Subtract Damage Taken times
+own harm from enemy harm, then subtract the unchanged quiet cost. Include
+kills, own deaths and signed reversals. Default to 1.00× and 0.50 for
+existing and new schedules. Log the effective pair for each turn.
+Keep ordinary harm for opponent selection, checks, promotion, reported net
+damage and charts so pilots remain comparable across training settings.
 
 The prototype rewarded only harm dealt, so harm taken cost the pilot nothing
 directly. In play-testing, the Yehat let Vux limpets stick to it and lost:
@@ -1945,6 +1964,10 @@ Balance changes to ships or weapons have the same effect, for the ships
 involved.
 
 ## Phases
+
+**2026-12-18**. Added configurable training damage rewards for main and
+exploiter pilots, a paired per-ship override, and two aligned rows of
+training controls. Evaluation and historical scoring stay fixed.
 
 **2026-12-18**. Implemented configurable exploiter phases, length and
 penalty half-life (D5, D7, D8) so runs can trade off the frequency and

@@ -44,6 +44,7 @@ from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
 from src.training.ppo.display import damage
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.pace import PaceRule
 from src.training.ppo import service as training_service
 from src.training.ppo import session as training_session
@@ -109,6 +110,8 @@ INACTIVE_COLOR = ui.GREY
 STATUS_BAND = (0, 0, 0, 170)
 STATUS_BAND_HI = (0, 0, 0, 240)
 DELETE_ALL_COLORS = ((150, 60, 0, 75), (150, 60, 0, 255))
+BACK_COLORS = ((40, 85, 200, 75), (40, 85, 200, 255))
+DAMAGE_MARKER = (70, 155, 255)
 # The widest time the clock columns make room for, right-aligned.
 WIDEST_TIME = "9999:59:59"
 # The run slider's longest run, but for a run under way already longer;
@@ -171,13 +174,11 @@ HEADER_TOOLTIPS = {
     ),
     "pace": "90th percentile of each fight's longest gap in pressure, in seconds. Coded pilot in parentheses.",
 }
-# The fight controls, left of the run's: the fight length, the pace limit
-# with its Off box, and the quiet cost.
 FIGHT_LENGTH_TOOLTIP = "Time limit for PPO fights, checks and panels. Final tests get twice as long."
 PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off disables the cost."
 QUIET_COST_TOOLTIP = (
     "{cost:.2f} damage per 10 s past the pace limit.\n"
-    "Equal to {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
+    "At standard scoring, {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
     f"{DAMAGE_UNIT}"
 )
 TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
@@ -503,82 +504,64 @@ class TrainingScreen:
         self.delete_left = self.table_right - size - 6
         pad = int(0.006 * width)
         self._lay_out_columns(self.table_left + int(0.043 * width), self.delete_left - pad)
-        self.pace_marker = self._pace_marker()
+        self.pace_marker = self._override_marker(ui.BRIGHT_GREEN)
+        self.damage_marker = pygame.transform.flip(self._override_marker(DAMAGE_MARKER), False, True)
         self.columns["handle"] = self.table_left
         self.columns["check"] = self.table_left + int(0.017 * width)
-        # The log's box stands apart from the table and the buttons, which
-        # move down to make room for it.
+        # Keep the log between the table and the two rows of controls.
         totals = self._totals_rect()
         apart = int(0.014 * height)
         self.status_rect = pygame.Rect(
             self.table_left, totals.bottom + apart,
             self.table_right - self.table_left, self.row_height + 6,
         )
-        strip_height = int(0.05 * height)
-        strip_y = min(max(int(0.905 * height), self.status_rect.bottom + apart), height - strip_height - 4)
-        # The strip, left to right: the fight controls, the run's sliders,
-        # then the buttons, each group set apart. Clear Schedule, whose
-        # words are long, is wider than the other buttons.
+        # The two rows share their outside edges and centre division.
         gap = int(0.0065 * width)
-        group_gap = int(0.02 * width)
-        button_width = int(0.085 * width)
-        short_width = int(0.068 * width)
+        half = (self.table_right - self.table_left - int(0.02 * width)) // 2
+        right = self.table_right - half
+        row_gap = int(0.007 * height)
+        strip_height = (height - self.status_rect.bottom - 3 * row_gap) // 2
+        top = self.status_rect.bottom + row_gap
+        bottom = top + strip_height + row_gap
+
+        def sliders(left, y, specs):
+            # Distribute rounding across the row so the last edge always lines up.
+            for i, (name, args, options) in enumerate(specs):
+                x = i * (half + gap) // len(specs)
+                end = (i + 1) * (half + gap) // len(specs) - gap
+                slider = ui_slider.Slider(left + x, y, end - x, *args, height=strip_height, **options)
+                setattr(self, name, slider)
+
+        sliders(self.table_left, top, pilot_pacing.damage_specs(self.schedule.damage_rewards))
+        sliders(right, top, pilot_pacing.slider_specs(self.schedule.pace))
+        sliders(self.table_left, bottom, (
+            ("fight_slider", (*FIGHT_SECONDS_RANGE, int(self.schedule.fight_seconds), "Fight Length"),
+             dict(is_int=True, step=FIGHT_SECONDS_STEP, value_suffix=" s")),
+            ("turn_slider", (*TURN_ITERATIONS_RANGE, self.schedule.turn_iterations, "Iterations per Turn"),
+             dict(is_int=True)),
+            # _fit_run_slider sets the top stop to Endless.
+            ("run_slider", (RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_MOST + 10,
+                            min(RUN_ITERATIONS_MOST, self.schedule.run_iterations), "Run Iterations"),
+             dict(is_int=True, step=10, max_label=ENDLESS_LABEL)),
+        ))
+        # Leave extra space between Delete All and Start. The four buttons
+        # share the remaining width in the ratio 5:4:4:4.
+        short = (half - 4 * gap) * 4 // 17
         self.back_button = ui_button.Button(
-            self.table_right - short_width, strip_y, short_width, strip_height, "Back",
-            self._back, ui.CAN_RED, ui.CAN_RED_HI,
+            self.table_right - short, bottom, short, strip_height, "Back", self._back, *BACK_COLORS,
         )
         self.start_button = ui_button.Button(
-            self.back_button.rect.x - gap - short_width, strip_y, short_width, strip_height, "Start",
+            self.back_button.rect.x - gap - short, bottom, short, strip_height, "Start",
             self._start_or_pause, ui.OK_GREEN, ui.OK_GREEN_HI,
         )
         self.delete_all_button = ui_button.Button(
-            self.start_button.rect.x - 2 * gap - short_width, strip_y, short_width, strip_height,
+            self.start_button.rect.x - 2 * gap - short, bottom, short, strip_height,
             "Delete All", self._ask_delete_all, *DELETE_ALL_COLORS,
         )
         self.clear_button = ui_button.Button(
-            self.delete_all_button.rect.x - gap - button_width, strip_y, button_width, strip_height,
+            right, bottom, self.delete_all_button.rect.x - gap - right, strip_height,
             "Clear Schedule", self._ask_clear, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
-        # Each slider: its attribute, its settings, and the value whose
-        # label is widest.
-        sliders = (
-            ("fight_slider", (FIGHT_SECONDS_RANGE[0], FIGHT_SECONDS_RANGE[1], int(self.schedule.fight_seconds),
-                              "Fight Length"),
-             dict(is_int=True, step=FIGHT_SECONDS_STEP, value_suffix=" s"), FIGHT_SECONDS_RANGE[1]),
-            *pilot_pacing.slider_specs(self.schedule.pace),
-            ("turn_slider", (TURN_ITERATIONS_RANGE[0], TURN_ITERATIONS_RANGE[1], self.schedule.turn_iterations,
-                             "Iterations per Turn"),
-             dict(is_int=True), TURN_ITERATIONS_RANGE[1]),
-            # Its scale is set by _fit_run_slider: here, a stop past the
-            # longest run, for its Endless label's width.
-            ("run_slider", (RUN_ITERATIONS_RANGE[0], RUN_ITERATIONS_MOST + 10,
-                            min(RUN_ITERATIONS_MOST, self.schedule.run_iterations), "Run Iterations"),
-             dict(is_int=True, step=10, max_label=ENDLESS_LABEL), (RUN_ITERATIONS_MOST, RUN_ITERATIONS_MOST + 10)),
-        )
-        # Each gets room for its widest label (the pace limit's beside its
-        # Off box), and an even share of what is left. A slider's widest
-        # value may be several, the widest of whose labels counts.
-        box = max(10, self.font.get_height() - 6)
-        off_width = 6 + box + 5 + self.font.size(pilot_pacing.OFF_LABEL)[0]
-        needs = []
-        for name, settings, options, widest in sliders:
-            probe = ui_slider.Slider(0, strip_y, 100, *settings, height=strip_height, **options)
-            label = 0
-            for value in widest if isinstance(widest, tuple) else (widest,):
-                probe.value = value
-                label = max(label, self.font.size(f"{probe.label}: {probe.format_value()}")[0])
-            need = label + 2 * probe.padding_x + 4
-            needs.append(need + (off_width if name == "pace_slider" else 0))
-        room = self.clear_button.rect.x - group_gap - self.table_left - 3 * gap - group_gap
-        share = max(0, room - sum(needs)) // len(needs)
-        x = self.table_left
-        for index, ((name, settings, options, _widest), need) in enumerate(zip(sliders, needs)):
-            slider = ui_slider.Slider(x, strip_y, need + share, *settings, height=strip_height, **options)
-            setattr(self, name, slider)
-            # The fight controls are the first three.
-            x = slider.rect.right + (group_gap if index == 2 else gap)
-        # The pace limit's Off box sits in its slider's top right corner,
-        # level with the slider's label.
         self.pace_off_box, self.pace_off_rect = pilot_pacing.off_rects(self.pace_slider, self.font)
         self._fit_run_slider()
 
@@ -593,7 +576,7 @@ class TrainingScreen:
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
-        # Keep the pacing override triangle clear of the longest ship name.
+        # Keep both override triangles clear of the longest ship name.
         chars["ship"] += 1
         # Leave room for the clear-history X beside the heading and counts.
         chars["iterations"] += 2
@@ -756,15 +739,7 @@ class TrainingScreen:
                 # The length being moved to, until it is let go.
                 return self._run_moved(self.schedule)
             return self.schedule
-        return replace(
-            self.schedule.with_ships(self._scheduled_ships()),
-            turn_iterations=int(self.turn_slider.value),
-            run_iterations=self._run_iterations(),
-            endless=bool(self.endless),
-            exploiters=bool(self.exploiters),
-            pace=self._pace_rule(),
-            fight_seconds=fight_seconds(self.fight_slider.value),
-        )
+        return self._plan_settings().with_ships(self._scheduled_ships())
 
     def _run_iterations(self) -> int:
         """The run length asked for in whole turns of the turn length set,
@@ -794,13 +769,20 @@ class TrainingScreen:
 
         return pilot_pacing.slider_rule(self.pace_slider, self.cost_slider, self.pace_off)
 
-    def _apply_ship_pace(self, ship, rule):
-        overrides = dict(self.schedule.pace_overrides)
-        if rule is None:
-            overrides.pop(ship, None)
-        else:
-            overrides[ship] = rule
-        self.schedule = replace(self.schedule, pace_overrides=overrides)
+    def _apply_ship_settings(self, ship, pace, rewards):
+        def updated(current, rule):
+            overrides = dict(current)
+            if rule is None:
+                overrides.pop(ship, None)
+            else:
+                overrides[ship] = rule
+            return overrides
+
+        self.schedule = replace(
+            self.schedule,
+            pace_overrides=updated(self.schedule.pace_overrides, pace),
+            damage_overrides=updated(self.schedule.damage_overrides, rewards),
+        )
         self._save_schedule()
 
     def _apply_exploiter_settings(self, settings):
@@ -904,6 +886,7 @@ class TrainingScreen:
             endless=bool(self.endless),
             exploiters=bool(self.exploiters),
             pace=self._pace_rule(),
+            damage_rewards=DamageRewards(self.taken_slider.value, self.exponent_slider.value),
             fight_seconds=fight_seconds(self.fight_slider.value),
         )
 
@@ -1018,6 +1001,7 @@ class TrainingScreen:
         self.run_slider.enabled = editable or self.schedule.in_run
         self._fit_run_slider()
         self.fight_slider.enabled = editable
+        self.taken_slider.enabled = self.exponent_slider.enabled = editable
         self.pace_slider.enabled = editable and not self.pace_off
         self.cost_slider.enabled = editable and not self.pace_off
         self.pace_slider.label_color = ui.RED if self._pace_past_fight() else None
@@ -1186,8 +1170,8 @@ class TrainingScreen:
             if self._ship_button_rect(index).collidepoint(event.pos):
                 if self.sounds:
                     self.sounds.play_sound(ui.SUCCESS_SOUND)
-                self.dialog = pilot_pacing.PaceDialog(
-                    self.screen.get_rect(), self.font, ship, self._plan(), self._apply_ship_pace,
+                self.dialog = pilot_pacing.ShipSettingsDialog(
+                    self.screen.get_rect(), self.font, ship, self._plan(), self._apply_ship_settings,
                 )
                 return
             if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
@@ -1702,12 +1686,12 @@ class TrainingScreen:
         rect.width -= prefix
         return rect
 
-    def _pace_marker(self):
+    def _override_marker(self, color):
         """Keep the button's rounded top right corner and cut away the lower left half."""
 
-        side = _advance(self.table_font, "0") + 3
+        side = min(_advance(self.table_font, "0") + 3, self._ship_button_rect(0).height // 2)
         marker = pygame.Surface((side, side), pygame.SRCALPHA)
-        pygame.draw.rect(marker, ui.BRIGHT_GREEN, marker.get_rect(), border_top_right_radius=SHIP_BUTTON_RADIUS)
+        pygame.draw.rect(marker, color, marker.get_rect(), border_top_right_radius=SHIP_BUTTON_RADIUS)
         pygame.draw.polygon(marker, (0, 0, 0, 0), [(0, 1), (0, side - 1), (side - 2, side - 1)])
         return marker
 
@@ -1879,8 +1863,11 @@ class TrainingScreen:
                 self._draw_name_button(button, hovered)
             if ship in plan.pace_overrides:
                 self.screen.blit(self.pace_marker, self.pace_marker.get_rect(topright=button.topright))
+            if ship in plan.damage_overrides:
+                self.screen.blit(self.damage_marker, self.damage_marker.get_rect(bottomright=button.bottomright))
             if hovered:
-                tooltip = (plan.pace_for(ship).describe(), button, 420)
+                details = plan.damage_for(ship).describe() + "\n" + plan.pace_for(ship).describe()
+                tooltip = (details, button, 420)
             name_color = color
             if editable and not ticked:
                 name_color = ui.WHITE if hovered else ui.LIGHT_GREY
@@ -1946,6 +1933,7 @@ class TrainingScreen:
         strip_tooltip = self._strip_tooltip(mouse)
         if strip_tooltip is not None:
             text, anchor, width = strip_tooltip
+            anchor = anchor.union(self.taken_slider.rect)
             ui.draw_tooltip(self.screen, self.small, text, mouse, anchor, max_width=width, above=True)
         for column, text in HEADER_TOOLTIPS.items():
             if column == "dealt":
@@ -2017,7 +2005,8 @@ class TrainingScreen:
         return pygame.Rect(left, row.y, right - left, row.height)
 
     def _sliders(self):
-        return (self.fight_slider, self.pace_slider, self.cost_slider, self.turn_slider, self.run_slider)
+        return (self.taken_slider, self.exponent_slider, self.pace_slider, self.cost_slider,
+                self.fight_slider, self.turn_slider, self.run_slider)
 
     def _strip_tooltip(self, mouse):
         """Keep each setting's meaning visible even when it is locked."""
@@ -2028,7 +2017,11 @@ class TrainingScreen:
         if slider is self.run_slider and self.schedule.in_run:
             return RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run), slider.rect, 420
 
-        if slider is self.fight_slider:
+        if slider is self.taken_slider:
+            text = "Multiplier on damage taken during training, including death."
+        elif slider is self.exponent_slider:
+            text = "Ship cost scaling for training damage dealt and taken. 0.00 is equal value, 1.00 is full cost."
+        elif slider is self.fight_slider:
             text = FIGHT_LENGTH_TOOLTIP
         elif slider is self.pace_slider:
             text = PACE_LIMIT_TOOLTIP

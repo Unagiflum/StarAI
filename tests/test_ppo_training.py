@@ -25,6 +25,7 @@ from src.training.model_registry import (
 )
 from src.training.pilot_network import INPUT_CLIP
 from src.training.ppo import rollout
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.rollout import Fight, RecordingPilot, net_harm, with_training_delays
 
 from test_pilot_network import random_pilot
@@ -41,6 +42,47 @@ def fight(rewards, ends):
 
 
 class RewardTests(unittest.TestCase):
+    def test_training_replaces_each_damaged_ships_cost_scale(self):
+        from src.training.harm import harm_profile_for_name
+
+        ship, enemy = "Shofixti", "Androsynth"
+        self.assertEqual(DamageRewards().factors(ship, enemy), (1.0, 1.0))
+        for exponent in (0, 0.25, 0.5, 1):
+            for loss in (0, 0.75, 2):
+                dealt, taken = DamageRewards(loss, exponent).factors(ship, enemy)
+                self.assertAlmostEqual(dealt * harm_profile_for_name(enemy).scale, (15 / 30) ** exponent)
+                self.assertAlmostEqual(taken * harm_profile_for_name(ship).scale, loss * (5 / 30) ** exponent)
+
+    def test_weighted_rollout_changes_learning_only_and_leaves_quiet_cost_alone(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from src.training.ppo.learner import advantages
+
+        match = arena.ArenaMatch("Shofixti", "Androsynth", 100_000)
+        job = rollout.RolloutJob(match, "pilot", damage_rewards=DamageRewards(2, 1))
+        effects = [
+            SimpleNamespace(component=HARM_KILL_ENEMY, amount=1.0),
+            SimpleNamespace(component=HARM_DAMAGE_ENEMY, amount=-0.25),
+            SimpleNamespace(component=HARM_OWN_DEATH, amount=0.5),
+            SimpleNamespace(component=HARM_DAMAGE_TAKEN, amount=-0.125),
+        ]
+
+        def run_match(match, *, controllers, on_step, **options):
+            pilot = controllers[1]
+            pilot.in_play = True
+            pilot.decide(np.zeros(OBSERVATION_INPUT_SIZE, np.float32))
+            pilot.watch = mock.Mock(effects=effects, quiet_frame=True)
+            pilot.watch.pace.quiet = deployment.PACE_LIMIT + 1
+            on_step(SimpleNamespace(player1=None))
+
+        with mock.patch.object(rollout, "load_pilot", side_effect=lambda path: random_pilot() if path else None), \
+                mock.patch.object(rollout.arena, "run_match", run_match):
+            result = rollout.rollout(job)
+        expected = 0.75 * (15 / 30) ** 0.5 - 2 * 0.375 * (5 / 30) ** 0.5 - rollout.QUIET_COST_PER_FRAME
+        self.assertAlmostEqual(result.quiet_cost, rollout.QUIET_COST_PER_FRAME)
+        self.assertAlmostEqual(result.net_harm, 0.375)
+        self.assertAlmostEqual(float(advantages([result], np.zeros(1))[0]), expected)
+
     def test_net_harm_is_dealt_minus_taken(self):
         totals = {HARM_DAMAGE_ENEMY: 1.0, HARM_KILL_ENEMY: 0.5, HARM_DAMAGE_TAKEN: 0.25, HARM_OWN_DEATH: 1.0}
         self.assertAlmostEqual(net_harm(totals), 0.25)

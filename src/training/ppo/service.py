@@ -202,6 +202,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
     ship = step.ship
     schedule = load_schedule(schedule_file)
     pace = schedule.pace_for(ship)
+    rewards = schedule.damage_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN, seconds=schedule.seconds.get(ship, 0.0))
     began = time.time()
     ended = False
@@ -216,11 +217,12 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             status=_status(messages, ship),
             on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration - offset),
             pace=pace,
+            damage_rewards=rewards,
             fight_frames=schedule.fight_frames,
         )
         log(
             f"{ship}'s turn: {training.stage}, iteration {training.iteration - offset} to {step.end}"
-            f" ({schedule.fight_seconds} s fights, {pace.describe()})"
+            f" ({schedule.fight_seconds} s fights, {pace.describe()}, {rewards.describe()})"
         )
         try:
             training.run(pool, target_iterations=offset + step.end, should_stop=stopping, should_abort=stopping)
@@ -255,6 +257,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
 
     schedule = load_schedule(schedule_file)
     pace = schedule.pace_for(ship)
+    rewards = schedule.damage_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER, seconds=schedule.exploiter_seconds)
     began = time.time()
     try:
@@ -262,7 +265,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
             exploiter_run=(offset + schedule.starts[ship], schedule.phases),
             exploiter_settings=schedule.exploiter_settings,
-            status=_status(messages, ship), pace=pace, fight_frames=schedule.fight_frames,
+            status=_status(messages, ship), pace=pace, damage_rewards=rewards, fight_frames=schedule.fight_frames,
         )
     except trainer.MissingCopyError as error:
         # The ship has no copy to start from: its exploiter is skipped.
@@ -273,10 +276,8 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     target = schedule.exploiter_settings.iterations
     finished = False
     try:
-        if first >= target:
-            log(f"{ship} exploiter: checking at iteration {first} ({pace.describe()})")
-        else:
-            log(f"{ship} exploiter: iteration {first} to {target} ({pace.describe()})")
+        step = f"checking at iteration {first}" if first >= target else f"iteration {first} to {target}"
+        log(f"{ship} exploiter: {step} ({pace.describe()}, {rewards.describe()})")
         try:
             training.run(
                 pool, target_iterations=target, should_stop=stopping, should_abort=stopping

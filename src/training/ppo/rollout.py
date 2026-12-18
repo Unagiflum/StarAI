@@ -2,7 +2,7 @@
 
 A pilot flies player 1 against Coded, Original or a saved neural pilot.
 While its ship is in play it records each standardized observation
-and the action it took. Its reward (spec D10) is harm dealt minus harm
+and the action it took. Its default reward (spec D10) is harm dealt minus harm
 taken, measured as the deployment score measures harm (``harm.py``,
 limpets included), less a small cost for each frame it stays quiet past
 the pace limit (spec D11): the training screen's ``pace.PaceRule``. A life
@@ -38,6 +38,7 @@ from src.training.harm import (
     HARM_OWN_DEATH,
 )
 from src.training.pilot_network import PilotWeights
+from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.pace import DEFAULT_PACE, PaceRule
 
 
@@ -204,12 +205,16 @@ class RecordingPilot(PilotController):
     """
 
     def __init__(self, pilot: PilotWeights, *, seed, pace: PaceRule = DEFAULT_PACE,
-                 record_taken: bool = False):
+                 record_taken: bool = False, damage_factors: tuple[float, float] = (1.0, 1.0)):
         super().__init__(pilot, seed=seed, greedy=False)
         self.pace = pace
         self.observations: list[np.ndarray] = []
         self.actions: list[int] = []
         self.rewards: list[float] = []
+        # Keep the ledger reward for league sampling and reporting. Only
+        # allocate a second array when this matchup needs different weights.
+        self.dealt_factor, self.taken_factor = damage_factors
+        self.weighted: list[float] | None = [] if damage_factors != (1.0, 1.0) else None
         # Only the offline reward trials need the signed own loss per decision.
         self.taken: list[float] | None = [] if record_taken else None
         self.ends: list[int] = []
@@ -225,6 +230,8 @@ class RecordingPilot(PilotController):
             self.observations.append(standardized.astype(np.float16))
             self.actions.append(action)
             self.rewards.append(0.0)
+            if self.weighted is not None:
+                self.weighted.append(0.0)
             if self.taken is not None:
                 self.taken.append(0.0)
             self.ends.append(0)
@@ -241,6 +248,8 @@ class RecordingPilot(PilotController):
                 dealt = sum(c.amount for c in found if c.component in DEALT)
                 taken = sum(c.amount for c in found if c.component in TAKEN)
                 self.rewards[-1] += dealt - taken - cost
+                if self.weighted is not None:
+                    self.weighted[-1] += self.dealt_factor * dealt - self.taken_factor * taken - cost
                 if self.taken is not None:
                     self.taken[-1] += taken
             if simulation.player1 is not flown:
@@ -272,6 +281,7 @@ class RecordingPilot(PilotController):
             quiet_cost=float(self.quiet_cost),
             final_observation=self.final_observation(),
             taken=None if self.taken is None else np.asarray(self.taken, np.float32),
+            weighted=None if self.weighted is None else np.asarray(self.weighted, np.float32),
         )
 
 
@@ -317,6 +327,7 @@ class Fight:
     quiet_cost: float = 0.0
     final_observation: np.ndarray | None = None
     taken: np.ndarray | None = None
+    weighted: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -328,10 +339,10 @@ class Fight:
         return float(self.rewards.sum()) + float(self.quiet_cost)
 
     def learning_rewards(self, own_loss: float) -> np.ndarray:
-        """Vary only the signed loss term. Keep the actual net and quiet cost intact."""
+        """Use scheduled rewards for PPO. Offline loss trials reweight raw samples."""
 
         if own_loss == 1.0:
-            return self.rewards
+            return self.rewards if self.weighted is None else self.weighted
         if self.taken is None or self.taken.shape != self.rewards.shape:
             raise ValueError("Changing the loss weight requires own harm per decision")
         return self.rewards + (1.0 - own_loss) * self.taken
@@ -346,6 +357,7 @@ class RolloutJob:
     # The fight's length (the training screen's Fight Length).
     frames: int = arena.DEFAULT_FRAMES
     record_taken: bool = False
+    damage_rewards: DamageRewards = DamageRewards()
 
 
 def rollout(job: RolloutJob) -> Fight:
@@ -353,8 +365,10 @@ def rollout(job: RolloutJob) -> Fight:
 
     match = with_training_delays(job.match)
     key = battle_key(match)
-    pilot = RecordingPilot(load_pilot(job.pilot_path), seed=key, pace=job.pace,
-                           record_taken=job.record_taken)
+    pilot = RecordingPilot(
+        load_pilot(job.pilot_path), seed=key, pace=job.pace, record_taken=job.record_taken,
+        damage_factors=job.damage_rewards.factors(match.ship, match.opponent),
+    )
     controllers = {1: pilot}
     on_step = pilot.on_step
     opponent = job.opponent.controller(key, match.opponent)
