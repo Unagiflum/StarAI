@@ -504,7 +504,8 @@ class TrainingScreen:
         width, height = const.SCREEN_WIDTH, const.SCREEN_HEIGHT
         self.table_left = int(0.035 * width)
         self.table_right = int(0.965 * width)
-        self.table_top = int(0.088 * height)
+        scale = height / 960
+        self.table_top = round(78 * scale)
         self.row_height = int(0.0275 * height)
         size = self.row_height - 6
         self.delete_left = self.table_right - size - 6
@@ -514,20 +515,17 @@ class TrainingScreen:
         self.damage_marker = pygame.transform.flip(self._override_marker(DAMAGE_MARKER), False, True)
         self.columns["handle"] = self.table_left
         self.columns["check"] = self.table_left + int(0.017 * width)
-        # Keep the log between the table and the two rows of controls.
-        totals = self._totals_rect()
-        apart = int(0.014 * height)
-        self.status_rect = pygame.Rect(
-            self.table_left, totals.bottom + apart,
-            self.table_right - self.table_left, self.row_height + 6,
-        )
+        # The log is a one-row footer attached to Total.
+        self.status_rect = self._totals_rect().move(0, self.row_height)
+        self.status_font = ui.monospace_font(max(SMALLEST_TABLE_FONT, self.table_size - 2), bold=True)
         # The two rows share their outside edges and centre division.
         gap = int(0.0065 * width)
         half = (self.table_right - self.table_left - int(0.02 * width)) // 2
         right = self.table_right - half
-        row_gap = int(0.007 * height)
-        strip_height = (height - self.status_rect.bottom - 3 * row_gap) // 2
-        top = self.status_rect.bottom + row_gap
+        top = self.status_rect.bottom + round(12 * scale)
+        row_gap = round(8 * scale)
+        bottom_margin = round(24 * scale)
+        strip_height = (height - bottom_margin - top - row_gap) // 2
         bottom = top + strip_height + row_gap
 
         def sliders(left, y, specs):
@@ -1679,8 +1677,8 @@ class TrainingScreen:
     def _blit(self, font, text, left, row, color):
         self.screen.blit(font.render(text, True, color), (left, self._text_top(font, row)))
 
-    def _draw_name_button(self, button, hovered, editable):
-        if not editable:
+    def _draw_name_button(self, button, hovered, active):
+        if not active:
             border = ui.LIGHT_GREY if hovered else INACTIVE_COLOR
             pygame.draw.rect(self.screen, border, button, 1, border_radius=SHIP_BUTTON_RADIUS)
             return
@@ -1868,7 +1866,7 @@ class TrainingScreen:
             color = ui.WHITE if ticked else INACTIVE_COLOR
             button = self._ship_button_rect(index)
             hovered = button.collidepoint(mouse)
-            self._draw_name_button(button, hovered and editable, editable)
+            self._draw_name_button(button, hovered and editable, active=editable and ticked)
             if ship in plan.pace_overrides:
                 self.screen.blit(self.pace_marker, self.pace_marker.get_rect(topright=button.topright))
             if ship in plan.damage_overrides:
@@ -1979,8 +1977,8 @@ class TrainingScreen:
         ticked = bool(plan.exploiters)
         button = self._exploiter_button_rect()
         hovered = button.collidepoint(mouse)
-        self._draw_name_button(button, hovered, editable)
-        self._text(_ship_label(name), "ship", row, ui.WHITE if hovered else color)
+        self._draw_name_button(button, hovered and editable, active=editable and ticked)
+        self._text(_ship_label(name), "ship", row, ui.WHITE if hovered and editable else color)
         self._text(state, "state", row, color)
         if iterations is not None:
             self._text(iterations, "run", row, color)
@@ -2123,9 +2121,9 @@ class TrainingScreen:
     def _status_text(self):
         """The log's latest line, cut to fit its box, and the left padding."""
 
-        pad = _advance(self.table_font, "0")
+        pad = _advance(self.status_font, "0")
         width = self.status_rect.width - 2 * pad
-        return fit_text(self._status_line(), width, lambda value: _advance(self.table_font, value)), pad
+        return fit_text(self._status_line(), width, lambda value: _advance(self.status_font, value)), pad
 
     def status_tooltip(self):
         """Show the log path and any text that did not fit in the box."""
@@ -2143,11 +2141,13 @@ class TrainingScreen:
         rect = self.status_rect
         hovered = rect.collidepoint(mouse)
         box = pygame.Surface(rect.size, pygame.SRCALPHA)
-        pygame.draw.rect(box, STATUS_BAND_HI if hovered else STATUS_BAND, box.get_rect(), border_radius=5)
-        pygame.draw.rect(box, ui.WHITE if hovered else ui.GREY, box.get_rect(), 1, border_radius=5)
+        fill = STATUS_BAND_HI if hovered else STATUS_BAND
+        border = ui.WHITE if hovered else ui.GREY
+        pygame.draw.rect(box, fill, box.get_rect(), border_bottom_left_radius=5, border_bottom_right_radius=5)
+        pygame.draw.rect(box, border, box.get_rect(), 1, border_bottom_left_radius=5, border_bottom_right_radius=5)
         self.screen.blit(box, rect.topleft)
         text, pad = self._status_text()
-        self._blit(self.table_font, text, rect.x + pad, rect, ui.WHITE)
+        self._blit(self.status_font, text, rect.x + pad, rect, ui.WHITE)
 
     def run(self):
         clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)

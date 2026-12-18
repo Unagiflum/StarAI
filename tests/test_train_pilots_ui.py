@@ -781,12 +781,13 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual((row[0].left, row[-1].right), (screen.table_left, screen.table_right))
             for left, right in zip(row, row[1:]):
                 self.assertLess(left.right, right.left)
-        self.assertLess(screen.status_rect.bottom, upper[0].top)
-        self.assertLess(upper[0].bottom, lower[0].top)
-        self.assertLessEqual(lower[0].bottom, const.SCREEN_HEIGHT)
+        self.assertEqual(screen.table_top, 78)
+        self.assertEqual(upper[0].top - screen.status_rect.bottom, 12)
+        self.assertEqual(lower[0].top - upper[0].bottom, 8)
+        self.assertEqual(const.SCREEN_HEIGHT - lower[0].bottom, 24)
         self.assertEqual((upper[1].right, upper[2].left), (lower[2].right, lower[3].left))
         self.assertEqual(upper[1].right - upper[0].left, upper[-1].right - upper[2].left)
-        self.assertEqual(len({r.height for r in upper + lower}), 1)
+        self.assertEqual({r.height for r in upper + lower}, {42})
         self.assertGreater(lower[5].left - lower[4].right, lower[6].left - lower[5].right)
         self.assertGreater(screen.back_button.bg_color[2], screen.back_button.bg_color[0])
         self.assertTrue(screen.pace_slider.rect.contains(screen.pace_off_rect))
@@ -1656,26 +1657,27 @@ class TrainingScreenTests(unittest.TestCase):
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertEqual(screen._exploiter_labels()[2], "35/56")
 
-    def test_the_logs_box_stands_apart_shows_the_latest_line_and_opens_the_log(self):
+    def test_log_footer_attaches_to_totals_shows_the_latest_line_and_opens_the_log(self):
         from src.training.ppo.schedule import log_path, schedule_path
 
         log_path(schedule_path()).write_text("first line\n2026-12-06 11:53 Utwig panel " + "x" * 500 + "\n\n",
                                              encoding="utf-8")
         screen = train_pilots.TrainingScreen(self.surface)
         box = screen.status_rect
-        # Apart from the table above and the buttons and sliders below.
-        self.assertGreater(box.top, screen._totals_rect().bottom)
-        for control in (screen.turn_slider, screen.run_slider, screen.start_button, screen.back_button):
-            self.assertGreater(control.rect.top, box.bottom)
-            self.assertLessEqual(control.rect.bottom, const.SCREEN_HEIGHT)
-        self.assertEqual((box.left, box.right), (screen.table_left, screen.table_right))
+        self.assertEqual(box.top, screen._totals_rect().bottom)
+        self.assertEqual(box.size, screen._totals_rect().size)
+        self.assertEqual(box.left, screen.table_left)
+        screen._draw_status((-1, -1))
+        self.assertEqual(self.surface.get_at(box.topleft)[:3], train_pilots.ui.GREY)
+        self.assertNotEqual(self.surface.get_at((box.left, box.bottom - 1))[:3], train_pilots.ui.GREY)
         # The log's latest line, from before the screen opened, cut to fit.
         self.assertTrue(screen._status_line().startswith("2026-12-06 11:53 Utwig panel"))
         drawn = []
         screen._blit = lambda font, text, left, row, color: drawn.append((font, text, left))
         screen._draw_status((-1, -1))
         font, text, left = drawn[-1]
-        self.assertIs(font, screen.table_font)
+        self.assertIs(font, screen.status_font)
+        self.assertLess(font.get_height(), screen.table_font.get_height())
         self.assertTrue(text.endswith("..."))
         self.assertGreater(left, box.left)
         self.assertLessEqual(left + train_pilots._advance(font, text), box.right)
@@ -1687,6 +1689,21 @@ class TrainingScreenTests(unittest.TestCase):
             self.click(screen, box.center)
         opened.assert_called_once()
         self.assertIsNone(train_pilots.latest_log_line(Path(const.USER_DATA_ROOT) / "missing.log"))
+
+    def test_unchecked_and_locked_buttons_show_the_row_through_the_outline(self):
+        for locked in (False, True):
+            plan = Schedule(ships=("Vux",), exploiters=locked)
+            save_schedule(plan.start_run({}) if locked else plan)
+            screen = train_pilots.TrainingScreen(self.surface)
+            screen.background = None
+            with mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)):
+                screen.draw()
+            ship = screen._ship_button_rect(screen.order.index("Vux" if locked else "Yehat"))
+            for button in (ship, screen._exploiter_button_rect()):
+                self.assertEqual(self.surface.get_at(button.midtop)[:3], train_pilots.INACTIVE_COLOR)
+                # Compare the interior above the lettering with the adjacent row band.
+                x = button.centerx
+                self.assertEqual(self.surface.get_at((x, button.top + 2)), self.surface.get_at((x, button.top - 1)))
 
     def test_locked_name_buttons_line_up_and_frame_both_override_markers(self):
         from src.training.ppo.pace import PaceRule

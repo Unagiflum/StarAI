@@ -588,9 +588,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   Its text is coloured like a ship's row.
   - **Name buttons (implemented 2026-12-18).** Align the Exploiter label
     and button with the ship names, leaving the run number space blank.
-    During a running or paused schedule, keep a thin rounded outline on
-    both ship and Exploiter buttons so the override triangles stay attached
-    to visible corners.
+    When a row is unchecked or a schedule is running or paused, draw the
+    ship and Exploiter buttons with a thin rounded outline and no fill.
+    This keeps the row band visible and anchors the override triangles.
   - From 2026-12-18, open a dialog with four integer sliders. First phase
     and phase interval each count 1–1,000 main iterations per ship
     (defaults 20 and 110). Each exploiter trains 4–30 iterations (default
@@ -631,10 +631,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - A totals row under them adds up the run's iterations (ships' and
   exploiters'), the ships' iterations all told, the ships' times and the
   exploiters', and the time left.
-- Below the table, apart from it and from the buttons, the training log's
-  latest line (from the log file when the screen opens) sits in a box like a
-  button, in the table's font, cut with "..." to fit. Clicking it opens the
-  log; hovering shows the whole line and the log's path.
+- **Log footer (implemented 2026-12-18).** To give the controls more room,
+  attach the training log directly below Total as a dark footer one row
+  high, with square top corners and rounded bottom corners. Show the latest
+  line (from the log file when the screen opens) in the table's monospaced
+  typeface two sizes smaller, cut with "..." to fit. Clicking opens the log.
+  Hovering shows the path and any line that was cut short.
 - **Clear History (implemented 2026-12-17).** When no run is running or
   paused, a small muted red X drawn with two thin strokes follows the Ship Iterations count on a
   trained ship with history to clear. It brightens on hover. Confirm once
@@ -721,7 +723,11 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   numeric column. On overflow, tighten count spacing first, then shrink
   the affected column's entries together to preserve alignment.
 - The controls occupy two rows below the log with the same outside edges
-  as the table and a shared centre gap. The top row pairs Damage Taken
+  as the table and a shared centre gap. At 1536 × 960, start the table
+  78 px from the top to balance the space around the title. Leave 12 px
+  below the footer, 8 px between the two 42 px control rows and 24 px
+  below the controls. Keep the title and training indicator in place.
+  The top row pairs Damage Taken
   and Cost Exponent (D10) on the left with Pace Limit (5–30 s, Off box
   in its corner) and Quiet Cost (0–0.67 damage per 10 s, D11) on the right.
   Below, place Fight Length (20–300 s, D5), Iterations per Turn (1–50)
