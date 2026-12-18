@@ -248,8 +248,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
 
 
 def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset=0) -> None:
-    """``ship``'s exploiter, to its whole 30 iterations; a pause leaves it
-    to continue next time."""
+    """Train the ship's exploiter to completion, resuming after a pause."""
 
     from src.training.ppo import trainer
     from src.training.ppo.schedule import load_schedule, update_schedule
@@ -272,7 +271,10 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     first = training.iteration
     finished = False
     try:
-        log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS} ({pace.describe()})")
+        if first >= trainer.EXPLOITER_ITERATIONS:
+            log(f"{ship} exploiter: checking at iteration {first} ({pace.describe()})")
+        else:
+            log(f"{ship} exploiter: iteration {first} to {trainer.EXPLOITER_ITERATIONS} ({pace.describe()})")
         try:
             training.run(
                 pool, target_iterations=trainer.EXPLOITER_ITERATIONS, should_stop=stopping, should_abort=stopping

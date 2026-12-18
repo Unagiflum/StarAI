@@ -89,10 +89,11 @@ FIGHTS_PER_ITERATION = len(SHIP_TYPE_CATALOG_ORDER) * len(arena.CELLS) * SEEDS_P
 # Training seeds start here; evaluation seeds are never trained on. An
 # iteration flies seeds base + 10 * iteration + k.
 TRAINING_SEED_BASE = 100_000
-# Above this boundary reserve the first 300 seeds per thousand for D8,
-# including on endless schedules.
+# Keep the original 30-iteration reservation even for shorter exploiters.
+# Changing it would shift endless main runs into previously used seeds.
 EXPLOITER_SEED_BASE = 1_000_000
 EXPLOITER_SEED_STRIDE = 1_000
+EXPLOITER_RESERVED_SEEDS = 300
 EVALUATION_SEEDS = (1000, 1001)
 # How often a pool flying fights asks whether the player has paused.
 POLL_SECONDS = 0.1
@@ -129,7 +130,7 @@ CHECK_OBJECTIVE = "deployment_harm"
 def iteration_seeds(base, iteration, role):
     first = base + iteration * 10
     if role == ROLE_MAIN and first >= EXPLOITER_SEED_BASE:
-        reserved = 10 * EXPLOITER_ITERATIONS
+        reserved = EXPLOITER_RESERVED_SEEDS
         block, offset = divmod(first - EXPLOITER_SEED_BASE, EXPLOITER_SEED_STRIDE - reserved)
         first = EXPLOITER_SEED_BASE + block * EXPLOITER_SEED_STRIDE + reserved + offset
     return [first + k for k in range(SEEDS_PER_ITERATION)]
@@ -1398,7 +1399,7 @@ class ShipTraining:
 
     def _fly_exploiter_iteration(self, pool, jobs, iteration: int) -> list:
         """An exploiter iteration's fights, its status giving the iteration
-        of the exploiter's 30 and, as ``fights``, how many are flown."""
+        within the phase and, as ``fights``, how many are flown."""
 
         total = len(jobs)
         reported = 0.0
@@ -1446,7 +1447,9 @@ class ShipTraining:
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
         )
-        stats = self.learner.update(fights, iteration)
+        half_life = (ppo_learner.EXPLOITER_STRAY_HALF_LIFE if self.role == ROLE_EXPLOITER
+                     else ppo_learner.STRAY_HALF_LIFE)
+        stats = self.learner.update(fights, iteration, stray_half_life=half_life)
         self.state["iteration"] = iteration + 1
         if self.on_update is not None:
             self.on_update(self.iteration)
@@ -1487,7 +1490,7 @@ class ShipTraining:
         check_every: int | None = None,
     ) -> None:
         """Train until the target, or until ``should_stop`` says so after a
-        step. An exploiter trains to ``target_iterations`` or its own 30,
+        step. An exploiter trains to ``target_iterations`` or ``EXPLOITER_ITERATIONS``,
         whichever is lower. A main pilot is checked at the target (the end of
         a turn) and, with ``check_every``, at its multiples on the way.
 

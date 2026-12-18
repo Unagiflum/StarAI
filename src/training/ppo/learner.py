@@ -38,10 +38,11 @@ POLICY_GRADIENT_CLIP = 0.5
 CRITIC_GRADIENT_CLIP = 1.0
 # The first iterations train only the critic.
 WARMUP_ITERATIONS = 3
-# The penalty for straying from the copy: its weight, halving every
-# STRAY_HALF_LIFE iterations after the warmup, and off after STRAY_HALF_LIVES.
+# The penalty for straying from the copy decays after warmup. Shorter
+# exploiter training gives the policy less time to specialize.
 STRAY_WEIGHT = 0.3
 STRAY_HALF_LIFE = 15
+EXPLOITER_STRAY_HALF_LIFE = 10
 STRAY_HALF_LIVES = 6
 # Copying: rescaling spreads get this floor, so constant inputs stay finite.
 SCALE_FLOOR = 1e-2
@@ -88,13 +89,13 @@ def stream_seed(*parts):
     return stable_seed(SEED_VERSION, *parts)
 
 
-def stray_weight(iteration: int) -> float:
+def stray_weight(iteration: int, half_life: int = STRAY_HALF_LIFE) -> float:
     """The straying penalty's weight for the update at ``iteration`` (from 0)."""
 
     after = int(iteration) - WARMUP_ITERATIONS
-    if after > STRAY_HALF_LIVES * STRAY_HALF_LIFE:
+    if after > STRAY_HALF_LIVES * half_life:
         return 0.0
-    return STRAY_WEIGHT * 0.5 ** (max(0, after) / STRAY_HALF_LIFE)
+    return STRAY_WEIGHT * 0.5 ** (max(0, after) / half_life)
 
 
 def advantages(
@@ -353,6 +354,7 @@ class PPOLearner:
         gamma: float = GAMMA,
         own_loss: float = 1.0,
         symmetry: float = 0.0,
+        stray_half_life: int = STRAY_HALF_LIFE,
     ) -> UpdateStats:
         """Update on ``fights``, the fights of ``iteration``. Before
         ``WARMUP_ITERATIONS`` only the critic learns."""
@@ -391,7 +393,7 @@ class PPOLearner:
             (advantage - advantage.mean()) / (advantage.std() + 1e-8)
         ).to(device)
         keep = torch.from_numpy(trainable_samples(fights)).to(device)
-        stray = stray_weight(iteration)
+        stray = stray_weight(iteration, stray_half_life)
         approximate_kl = strayed = 0.0
         stopped = iteration < WARMUP_ITERATIONS
         policy_updated = False

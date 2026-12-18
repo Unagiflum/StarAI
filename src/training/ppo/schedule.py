@@ -65,10 +65,9 @@ DEFAULT_FIGHT_SECONDS = 50
 FIGHT_SECONDS_RANGE = (20, 300)
 FIGHT_SECONDS_STEP = 5
 # An exploiter trains this many iterations, then joins the opponent pool.
-EXPLOITER_ITERATIONS = 30
+EXPLOITER_ITERATIONS = 20
 # Exploiter phases come after the round in which the run reaches this many
-# iterations, then every EXPLOITERS_EVERY more: a sixth of the time, from
-# early in the run (spec D8).
+# iterations, then every EXPLOITERS_EVERY more (spec D8).
 EXPLOITERS_FIRST_AT = 30
 EXPLOITERS_EVERY = 150
 # A ship's main pilot flies its panel (spec D8) on the turn that reaches a
@@ -347,6 +346,14 @@ class Schedule:
                 counting = replace(counting, phases=counting.phases + 1)
         return counting.phases
 
+    def _phase_iterations_trained(self) -> int:
+        """Count an exploiter paused under the old 30-iteration limit only
+        up to its current target so it cannot count toward the next ship."""
+
+        if not self.phase:
+            return 0
+        return self.exploiter_index * EXPLOITER_ITERATIONS + min(self.exploiter_iteration, EXPLOITER_ITERATIONS)
+
     def exploiter_iterations_left(self) -> int | None:
         """Exploiter iterations still to train in the run under way, or in
         the next run; None in an endless run with exploiters."""
@@ -355,8 +362,8 @@ class Schedule:
             return None
         done = self.phases if self.in_run else 0
         left = max(0, self.exploiter_phases() - done) * len(self.ships) * EXPLOITER_ITERATIONS
-        if self.in_run and self.phase:
-            left -= min(left, self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration)
+        if self.in_run:
+            left -= min(left, self._phase_iterations_trained())
         return left
 
     def exploiter_iterations_trained(self) -> int:
@@ -365,10 +372,7 @@ class Schedule:
 
         if not self.in_run:
             return 0
-        trained = self.phases * len(self.ships) * EXPLOITER_ITERATIONS
-        if self.phase:
-            trained += self.exploiter_index * EXPLOITER_ITERATIONS + self.exploiter_iteration
-        return trained
+        return self.phases * len(self.ships) * EXPLOITER_ITERATIONS + self._phase_iterations_trained()
 
     def iterations_before_exploiters(self, iterations: Mapping[str, int]) -> int | None:
         """The ships' training iterations, all told, before the next
