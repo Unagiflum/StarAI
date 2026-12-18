@@ -1331,7 +1331,7 @@ class PlayablePilotTests(TrainerTestCase):
         self.assertLess(events.index(5), events.index("Checking"))
 
     def test_a_check_keeps_each_fight_but_the_pilots_metadata_does_not(self):
-        frames = 200 * const.FPS
+        frames = 300 * const.FPS
         training = self.trained(iteration=9, fight_frames=frames)
         training.state["champion"] = None
         workers = FakeWorkers(net=0.25)
@@ -1403,7 +1403,7 @@ class PlayablePilotTests(TrainerTestCase):
         from src.training.ppo import trainer
         from src.training.ppo.pace import PaceRule
 
-        for ship, seconds in (("Yehat", 20), ("Vux", 200)):
+        for ship, seconds in (("Yehat", 20), ("Vux", 300)):
             self.trained(ship, fight_frames=seconds * const.FPS, pace=PaceRule(limit_seconds=11, on=ship == "Yehat"))
             for final in (False, True):
                 with self.subTest(ship=ship, final=final):
@@ -1578,6 +1578,16 @@ class ScheduleTests(unittest.TestCase):
                 iterations[step.ship] = step.end
                 schedule = schedule.turn_done()
         self.fail("the run never finished")
+
+    def test_one_iteration_turns_alternate_even_with_different_starting_counts(self):
+        iterations = {"Yehat": 47, "Vux": 200}
+        schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=1, run_iterations=2)
+        steps, finished = self.steps_of(schedule.start_run(iterations), iterations)
+        self.assertEqual(steps, [
+            ("main", "Yehat", 48), ("main", "Vux", 201),
+            ("main", "Yehat", 49), ("main", "Vux", 202),
+        ])
+        self.assertTrue(finished.finished)
 
     def test_a_run_brings_ships_to_a_multiple_then_gives_each_the_same_turns(self):
         # Ships of a run advance together: one ahead stays ahead (2026-12-05).
@@ -1757,7 +1767,8 @@ class ScheduleTests(unittest.TestCase):
     def test_a_runs_length_moves_in_whole_turns_only_while_it_is_under_way(self):
         schedule = Schedule(ships=("Yehat",), turn_iterations=15, run_iterations=200)
         self.assertEqual(schedule.with_run_length(215).run_iterations, 215)
-        self.assertEqual(schedule.with_run_length(1).run_iterations, 5)
+        self.assertEqual(schedule.with_run_length(1).run_iterations, 1)
+        self.assertEqual(schedule.with_run_length(0).run_iterations, 1)
         under_way = schedule.start_run({"Yehat": 0})
         self.assertEqual(under_way.with_run_length(215).run_iterations, 210)
         self.assertEqual(under_way.with_run_length(10).run_iterations, 15)
@@ -1869,7 +1880,7 @@ class ScheduleTests(unittest.TestCase):
             '{"ships": ["Yehat"], "turn_iterations": 2, "next_index": 3, "elapsed_seconds": 50.0}',
             encoding="utf-8",
         )
-        self.assertEqual(load_schedule(path), Schedule(ships=("Yehat",), turn_iterations=5))
+        self.assertEqual(load_schedule(path), Schedule(ships=("Yehat",), turn_iterations=2))
         # One saved when turns were minutes gets the default turn.
         path.write_text('{"ships": ["Yehat"], "turn_minutes": 5.0}', encoding="utf-8")
         self.assertEqual(load_schedule(path).turn_iterations, DEFAULT_TURN_ITERATIONS)
@@ -1936,7 +1947,7 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(load_schedule(path).fight_frames, 120 * const.FPS)
         self.assertEqual(schedule.cleared().fight_seconds, 120)
 
-        for saved, kept in (('"x"', 50), ("999", 200), ("10", 20), ("132", 130), ("133", 135),
+        for saved, kept in (('"x"', 50), ("999", 300), ("200", 200), ("298", 300), ("10", 20), ("132", 130), ("133", 135),
                             ('"nan"', 50), ("null", 50)):
             path.write_text(f'{{"version": 2, "fight_seconds": {saved}}}', encoding="utf-8")
             self.assertEqual(load_schedule(path).fight_seconds, kept, saved)
@@ -2017,13 +2028,15 @@ class ScheduleTests(unittest.TestCase):
         models = Path(directory.name)
         pool = league.OpponentPool.beside(models)
         self.assertIsNone(pilot_files.latest_exploiter_check(models))
-        for ship, created in (("Yehat", 5.0), ("Vux", 9.0)):
+        for ship, created, gain in (("Yehat", 5.0, -12.0), ("Vux", 9.0, 9.0)):
             pool.ship_directory(ship).mkdir(parents=True)
             (pool.ship_directory(ship) / league.EXPLOITER_CHECKS_FILE).write_text(
-                json.dumps([{"created": created, "net_difference": created}]), encoding="utf-8"
+                json.dumps([{"created": created, "net_difference": gain},
+                            {"created": 1.0, "net_difference": 20.0}]), encoding="utf-8"
             )
 
-        self.assertEqual(pilot_files.latest_exploiter_check(models), ("Vux", {"created": 9.0, "net_difference": 9.0}))
+        self.assertEqual(pilot_files.latest_exploiter_check(models),
+                         ("Vux", {"created": 9.0, "net_difference": 9.0}, 12.0))
 
     def test_a_ship_without_a_pilot_is_waiting(self):
         directory = tempfile.TemporaryDirectory()

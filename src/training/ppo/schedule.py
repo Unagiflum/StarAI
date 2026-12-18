@@ -55,14 +55,14 @@ SCHEDULE_VERSION = 4
 # longer on slow ones. Every turn ends with a check against the baseline, so
 # short turns cost more checks (spec D7).
 DEFAULT_TURN_ITERATIONS = 10
-TURN_ITERATIONS_RANGE = (5, 50)
+TURN_ITERATIONS_RANGE = (1, 50)
 # The iterations each ship gets in a run: as few as one of the shortest turns.
 DEFAULT_RUN_ITERATIONS = 200
 RUN_ITERATIONS_RANGE = (TURN_ITERATIONS_RANGE[0], 1000)
 # The PPO fight limit also caps routine checks and panels. Independent
 # final tests allow twice as long. Only training bootstraps at the limit.
 DEFAULT_FIGHT_SECONDS = 50
-FIGHT_SECONDS_RANGE = (20, 200)
+FIGHT_SECONDS_RANGE = (20, 300)
 FIGHT_SECONDS_STEP = 5
 # An exploiter trains this many iterations, then joins the opponent pool.
 EXPLOITER_ITERATIONS = 30

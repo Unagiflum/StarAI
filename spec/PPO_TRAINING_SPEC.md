@@ -241,11 +241,13 @@ the first run):
   limit, and the pilot can't see the fight's clock. Its last decision
   bootstraps from the critic's value of the observation after the last
   frame, so its reward counts and it is trained on.
-- From 2026-12-16, Fight Length (20–200 s in 5 s steps, default 50 s)
+- Fight Length (20–300 s in 5 s steps, default 50 s)
   sets the limit for PPO training, checks of the copy and later pilots,
   their paired coded opponents, pool panels and exploiter checks. This
   lets late damage learned in longer fights count toward selection.
-  The independent final test allows twice that time, up to 400 s.
+  The independent final test allows twice that time, up to 600 s.
+  On 2026-12-17 the upper limit rose from 200 s to allow longer trials
+  for ships that often survive to the previous cutoff.
   Standalone evaluations use the pilot's saved fight length, defaulting
   to 50 s when absent. Copy data collection stays at 50 s. Since the pilot
   can't see the fight's clock, a pilot trained at one length flies or trains
@@ -343,10 +345,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   a panel flown again doesn't snapshot its pilot into the pool twice.
 - Every turn ends with a check against the baseline (decided 2026-12-05; it
   was every 10 iterations, whatever the turn), so the screen and the playable
-  pilot keep up with every turn, the alignment turn included. A check is about
-  200 fights to an iteration's 300, so short turns cost more: about a third
-  more time at 2 per turn. Iterations per Turn therefore starts at 5 (about
-  13% more); at 10 it costs what the old 10-iteration checks did.
+  pilot keep up with every turn, the alignment turn included. From
+  2026-12-17 allow turns as short as one iteration so ships can rotate
+  sooner when long fights and enforced symmetry make iterations slower.
+  Short turns cost more checks. A cached check flies 200 deployments
+  which can end early, so fight counts alone overstate its cost relative
+  to an iteration's 300 training fights. The default remains 10.
 - From 2026-12-14 source edits and rebuilds preserve the playable
   champion and its score. The previous rule also discarded good scores
   after unrelated UI changes. Ignore older game fingerprints, including
@@ -489,15 +493,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   - From 2026-12-13 the two ship scores and their chart dots use the
     central value alone so that colour consistently shows magnitude and
     direction. Shade from white at zero towards green for positive values
-    and red for negative ones on a square-root curve. Use fixed full-colour
-    magnitudes of 3.50 / 1.5 for mean damage and 1.50 for Net vs. Pool in
-    both the table and charts. To highlight the largest changes from coded on the current
-    table, use the largest absolute displayed difference across all ships,
-    including unticked ships, with a minimum of 0.10 / 1.5. Use this same scale
-    for both signs. Shade differences at the displayed precision, so a
-    difference that rounds to zero is white. Leave colour out of the tooltips.
-    The exploiter reaches full colour at 2.00 / 1.5. Keep its existing
-    confidence rule and the red pace warning.
+    and red for negative ones on a square-root curve. Longer fights put
+    several ships above the old colour ceiling. From 2026-12-17 scale
+    Damage, vs. Coded and Net vs. Pool independently to the largest
+    absolute displayed value in each column, including unticked ships.
+    Each chart uses its own full series of central values, independent
+    of zoom. Scale the exploiter against each ship's latest exploiter
+    result. Use one maximum for both signs and keep displayed zeros
+    neutral. Keep the exploiter's confidence rule, the red pace warning
+    and plain tooltips.
   - **State**: waiting, paused, done, or what the ship is doing now, with its
     steps: copying (round of 4), training (fights of the iteration's 300),
     checking against the baseline (fights), the panel (fights), or an
@@ -666,9 +670,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   numeric column. On overflow, tighten count spacing first, then shrink
   the affected column's entries together to preserve alignment.
 - The controls sit in a slimmer strip along the bottom. On the left, the
-  fight controls: Fight Length (20–200 s, D5) and the pacing (D11), Pace
+  fight controls: Fight Length (20–300 s, D5) and the pacing (D11), Pace
   Limit (5–30 s) with an Off box in its corner and Quiet Cost (0–0.67 damage
-  per 10 s); then Iterations per Turn (5–50) and Run Iterations (each ship's
+  per 10 s); then Iterations per Turn (1–50) and Run Iterations (each ship's
   iterations in a run, up to 1,000, or Endless at its top); then Clear
   Schedule, Delete All, Start and Back. Clear Schedule, whose words are
   long, is wider than the other buttons. Keep the run button the same size
@@ -1896,6 +1900,12 @@ Balance changes to ships or weapons have the same effect, for the ships
 involved.
 
 ## Phases
+
+**2026-12-17**. Implemented dynamic score colours, 300 s fights and
+one-iteration turns in D5 and D7. The 229 targeted source tests passed.
+A headless Androsynth mirror on seed 70000 reached the full 7,200 frames
+for a routine check and 14,400 for a final test. The defaults, saved pilot
+format and symmetry rules are unchanged.
 
 **2026-12-16**. Implemented the D5 fight limits for training checks,
 standalone checks, pool panels and exploiter comparisons. Duration is

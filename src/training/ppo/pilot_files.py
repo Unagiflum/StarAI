@@ -117,13 +117,14 @@ def delete_all_pilots(user_dir: Path) -> None:
     shutil.rmtree(OpponentPool.beside(user_dir).directory, ignore_errors=True)
 
 
-def latest_exploiter_check(user_dir: Path) -> tuple[str, dict] | None:
-    """The newest finished exploiter's check and its ship, if any."""
+def latest_exploiter_check(user_dir: Path) -> tuple[str, dict, float] | None:
+    """The newest check and the largest absolute net gain among ships' latest checks."""
 
     from src.persistence import EXPECTED_READ_ERRORS
     from src.training.ppo.league import EXPLOITER_CHECKS_FILE
 
     newest = None
+    largest = 0.0
     pool = OpponentPool.beside(user_dir)
     for ship in SHIP_TYPE_CATALOG_ORDER:
         path = pool.ship_directory(ship) / EXPLOITER_CHECKS_FILE
@@ -133,10 +134,14 @@ def latest_exploiter_check(user_dir: Path) -> tuple[str, dict] | None:
             checks = read_json(path)
         except EXPECTED_READ_ERRORS:
             continue
-        for check in checks if isinstance(checks, list) else ():
-            if not isinstance(check, dict):
-                continue
-            created = float(check.get("created", 0.0) or 0.0)
-            if newest is None or created > newest[0]:
-                newest = (created, ship, check)
-    return None if newest is None else (newest[1], newest[2])
+        if not isinstance(checks, list):
+            continue
+        latest = max((row for row in checks if isinstance(row, dict)),
+                     key=lambda row: float(row.get("created") or 0.0), default=None)
+        if latest is None:
+            continue
+        largest = max(largest, abs(float(latest.get("net_difference") or 0.0)))
+        created = float(latest.get("created") or 0.0)
+        if newest is None or created > newest[0]:
+            newest = (created, ship, latest)
+    return None if newest is None else (newest[1], newest[2], largest)

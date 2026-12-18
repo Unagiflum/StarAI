@@ -198,12 +198,7 @@ FOUND_TOOLTIP = (
 LOCKED_TOOLTIP = "Pause and clear the schedule to edit."
 # The run's length can change while it is under way.
 RUN_LENGTH_TOOLTIP = "Run length in whole turns. Current minimum is {shortest} iterations per ship."
-# Charted scores keep the same colours across checks. The comparison
-# scales to the largest displayed change in either direction.
-SCORE_SATURATION = {"dealt": damage(3.5), "panel": damage(2.25)}
-MIN_DIFFERENCE_SCALE = damage(0.10)
-# Exploiter checks retain their own scale and confidence threshold.
-RESULT_FULL_COLOR = damage(2.0)
+# A clear exploiter result starts halfway to its full colour.
 RESULT_CLEAR_SHARE = 0.5
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
 # A ship's results chart their history (``HistoryChart``): the columns, the
@@ -357,12 +352,12 @@ def counted_down(estimate: Estimate, since: float) -> float:
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
 
-def result_color(value, half=None, *, full=RESULT_FULL_COLOR) -> tuple | None:
+def result_color(value, half=None, *, full) -> tuple | None:
     """Shade by magnitude up to ``full``. Only the exploiter passes a
     margin to suppress inconclusive results and emphasise clear ones."""
 
     value = float(value)
-    if value == 0 or (half is not None and abs(value) <= abs(float(half))):
+    if full <= 0 or value == 0 or (half is not None and abs(value) <= abs(float(half))):
         return None
     target = ui.BRIGHT_GREEN if value > 0 else ui.RED
     share = math.sqrt(min(1.0, abs(value) / full))
@@ -371,10 +366,10 @@ def result_color(value, half=None, *, full=RESULT_FULL_COLOR) -> tuple | None:
     return tuple(round(white + (end - white) * share) for white, end in zip(ui.WHITE, target))
 
 
-def score_color(column, value) -> tuple:
-    """The same central-value shading for a ship's number and its chart dot."""
+def score_color(value, full) -> tuple:
+    """Shade a ship's number or chart dot at the displayed precision."""
 
-    return result_color(value, full=SCORE_SATURATION[column]) or ui.WHITE
+    return result_color(round(value, 2), full=full) or ui.WHITE
 
 
 def dealt_details(progress) -> str:
@@ -397,7 +392,7 @@ def dealt_details(progress) -> str:
     return "\n".join(lines)
 
 
-def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
+def exploiter_found(ship, check, largest) -> tuple[str, str, tuple | None, str]:
     """The exploiter row's line for ``ship``'s exploiter check, in three
     pieces, such as "ZoqFotPik: ", "+0.06 ±0.14" and ", best vs Earthling
     +1.42", with the result's colour when it is clear (``result_color``),
@@ -407,7 +402,7 @@ def exploiter_found(ship, check) -> tuple[str, str, tuple | None, str]:
     if difference is None:
         return f"{ship}: ", "-", None, ""
     difference, half = damage(difference), damage(check.get("net_half_width") or 0.0)
-    clear = result_color(difference, half)
+    clear = result_color(difference, half, full=damage(largest)) if round(difference, 2) else None
     gains = check.get("by_opponent") if isinstance(check.get("by_opponent"), dict) else {}
     best = None
     for opponent, values in gains.items():
@@ -1223,7 +1218,7 @@ class TrainingScreen:
     def _open_chart(self, ship, column):
         self.chart = HistoryChart(
             self.screen.get_rect(), f"{ship} — {dict(HEADERS)[column]}", self.font, self.small,
-            value_label=CHART_VALUE_LABEL[column], color=lambda point: score_color(column, point[1]),
+            value_label=CHART_VALUE_LABEL[column],
             signed=column != "dealt", unit_note=DAMAGE_UNIT,
         )
         self.charted = ship, column
@@ -1242,8 +1237,11 @@ class TrainingScreen:
         if older:
             note += "\n" + CHART_OLDER[column].format(count=older, s="" if older == 1 else "s")
         playable = None if column == "panel" else progress.playable_iteration
+        points = _damage_history(self._history(ship, column))
+        full = round(max((abs(point[1]) for point in points), default=0.0), 2)
+        self.chart.color = lambda point: score_color(point[1], full)
         self.chart.set_data(
-            _damage_history(self._history(ship, column)), note=note, playable=playable, iteration=progress.iteration,
+            points, note=note, playable=playable, iteration=progress.iteration,
             reference=damage(reference) if reference is not None else None,
         )
 
@@ -1781,21 +1779,17 @@ class TrainingScreen:
     def _table_numbers(self, rows, totals):
         """Measure the same values we draw, including any unsaved iteration."""
 
-        difference_scale = MIN_DIFFERENCE_SCALE
         columns = {key: [] for key in (*COUNT_COLUMNS, *CHARTED, *RIGHT_ALIGNED)}
         for values, scores, _pace in rows.values():
             for key, text in values.items():
                 columns[key].append(text)
-            for key, _value, text, difference in scores:
+            for key, _value, text, _difference in scores:
                 columns[key].append(text)
-                if difference is not None:
-                    difference_scale = max(difference_scale, abs(difference))
         columns["run"].append(self._exploiter_labels()[2])
         for key, text in totals.items():
             columns[key].append(text)
         for key, entries in columns.items():
             self._fit_numbers(key, entries)
-        return difference_scale
 
     def draw(self):
         if self.background:
@@ -1809,7 +1803,9 @@ class TrainingScreen:
         plan = self._plan()
         numbers, keys = self._table_data(plan)
         totals = self._totals()
-        difference_scale = self._table_numbers(numbers, totals)
+        self._table_numbers(numbers, totals)
+        scales = {column: max(map(abs, keys[column].values()), default=0.0)
+                  for column in (*CHARTED, "difference")}
         self._shade(self._row_rect(-1), HEADER_BAND)
         for column in SORTABLE:
             self._draw_sort_button(column, keys[column], mouse)
@@ -1869,12 +1865,12 @@ class TrainingScreen:
             for column in CHARTED:
                 self._draw_result_button(index, ship, column, mouse)
             for column, value, text, difference in scores:
-                ink = self._result_ink(ship, column, score_color(column, value), color, ticked)
+                ink = self._result_ink(ship, column, score_color(value, scales[column]), color, ticked)
                 if difference is not None:
                     _, _, aligned = self.number_layout[column]
                     mean, divider, gain = aligned[text].partition(HARM_SEPARATOR)
                     neutral = self._result_ink(ship, column, None, color, ticked)
-                    shade = result_color(difference, full=difference_scale)
+                    shade = result_color(difference, full=scales["difference"])
                     gain_ink = self._result_ink(ship, column, shade, color, ticked)
                     self._pieces(((mean, ink), (divider, neutral), (gain, gain_ink)), column, column, row)
                 else:
