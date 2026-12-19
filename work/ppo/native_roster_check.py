@@ -1,0 +1,127 @@
+"""Untimed checks. Select a set of new hulls, one pairing or the final roster."""
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import ctypes as ct
+from dataclasses import fields
+from itertools import product
+from unittest.mock import patch
+
+from .native_combat import compact, start
+
+
+def initialize():
+    compact()
+    from src.training.ppo import identity
+    if identity.rollout_library() is None:
+        raise RuntimeError("Build the current DLL first")
+
+
+def compare(job, *, trace=True, verbose=False):
+    import numpy as np
+    from src.training.ppo import identity, native, rollout
+    from .native_combat import fixtures
+
+    dll = identity.rollout_library()
+    errors = {}
+    batch = native.Batch(dll, [job])
+    if not batch.indices:
+        raise ValueError(f"Unsupported test {job}")
+    with batch.running(1):
+        owner = native.Owner(job, batch.pilots, trace=trace)
+        if native.external_script(job):
+            result = owner.scripted(dll, job)
+        else:
+            if dll.generate(ct.byref(owner.desc), batch.ptr):
+                raise RuntimeError(job)
+            result = owner.fight()
+    if trace:
+        with patch.object(fixtures, "KINDS", native.KINDS):
+            expected, state, controls, raw, logits, _ = fixtures.reference(job)
+        for name, x, y, tol in (("state", state, owner.trace, 1e-10), ("raw", raw, owner.raw, 1e-10),
+                                 ("mask", controls, owner.applied, 0), ("logits", logits, owner.logits, 1e-5)):
+            bad = ~(abs(x - y) <= tol)
+            if bad.any():
+                pos = tuple(map(int, np.unravel_index(bad.argmax(), bad.shape)))
+                errors[name] = (pos, float(x[pos]), float(y[pos]))
+        if verbose:
+            return job, expected, state, controls, raw, logits, owner
+    else:
+        expected = rollout.rollout(job)
+    if fixtures.fight_hash(expected) != fixtures.fight_hash(result):
+        for f in fields(result):
+            a, b = getattr(expected, f.name), getattr(result, f.name)
+            if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and a.shape == b.shape:
+                if a.tobytes() != b.tobytes():
+                    errors[f.name] = np.argwhere(a != b)[:1].tolist()
+            elif not np.array_equal(a, b):
+                errors[f.name] = "shape or scalar"
+    return len(expected.actions), int(expected.ends.sum()), errors
+
+
+def check(item):
+    return compare(item[0], trace=item[1])
+
+
+def jobs(root, protocol, names, modes, cells, frames, seed, pair=None):
+    from src.training.baseline import arena
+    from src.training.ppo import native, rollout
+    from .native_combat import fixtures
+
+    for cell in cells:
+        directory = root / str(cell)
+        directory.mkdir()
+        with patch.object(fixtures, "SHIPS", native.SHIPS):
+            fixtures.fixtures(directory, symmetric=cell % 2 == 0)
+        mine, theirs = arena.CELLS[cell]
+        pairs = [pair] if pair else product(native.SHIPS, repeat=2)
+        for ship, enemy in pairs:
+            if names and not {ship, enemy}.intersection(names):
+                continue
+            match = arena.ArenaMatch(ship, enemy, seed + cell, ship_condition=mine, opponent_condition=theirs)
+            for mode in modes:
+                choices = (rollout.Opponent(str(directory / f"{enemy}.npz"), greedy=cell == 1),
+                           rollout.BASELINE, rollout.ORIGINAL)
+                job = rollout.RolloutJob(
+                    match, str(directory / f"{ship}.npz"), choices[mode], frames=frames,
+                    damage_rewards=rollout.DamageRewards(1.4, 0.25), record_taken=True,
+                    pace=rollout.PaceRule(5, on=cell != 2))
+                if native.eligible(job):
+                    yield job, protocol == "trace"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--new", nargs="+")
+    group.add_argument("--pair", nargs=2)
+    group.add_argument("--all", action="store_true")
+    parser.add_argument("--modes", nargs="+", type=int, default=[0, 1, 2])
+    parser.add_argument("--cells", nargs="+", type=int, default=[0, 3])
+    parser.add_argument("--frames", type=int, default=480)
+    parser.add_argument("--seed", type=int, default=131700)
+    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--trace", action="store_true")
+    args = parser.parse_args()
+    root = start()
+    cases = list(jobs(root, "trace" if args.trace else "sample", args.new, args.modes, args.cells,
+                      args.frames, args.seed, args.pair))
+    if not cases:
+        raise ValueError("Empty selection")
+    failures = samples = lives = 0
+    print(root.name, len(cases), "checks", flush=True)
+    with ProcessPoolExecutor(max_workers=min(args.workers, len(cases)), initializer=initialize) as pool:
+        for (job, _), (n, ends, errors) in zip(cases, pool.map(check, cases), strict=True):
+            samples += n
+            lives += ends
+            if errors:
+                failures += 1
+                mode = 2 if job.opponent.original else int(job.opponent.pilot_path is None)
+                print(job.match.ship, job.match.opponent, job.match.seed, mode, errors, flush=True)
+    print(len(cases), "fights", len(cases) * args.frames, "frames", samples, "samples", lives,
+          "life ends", failures, "failures")
+    if failures:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

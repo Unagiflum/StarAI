@@ -13,6 +13,7 @@ from . import native_manifest as manifest
 
 SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge")
 PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1")
+KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet")
 STRIDE = 8 + 26 * 64  # optional diagnostic trace
 
 P, I, D = ct.c_void_p, ct.c_int, ct.c_double
@@ -24,7 +25,7 @@ class Pilot(ct.Structure):
 
 class Job(ct.Structure):
     _fields_ = [('frames', I), ('kinds', I*2), ('hp', I*2), ('delay', I*2),
-                ('mode', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
+                ('mode', I), ('watchOpponent', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
                 ('seeds', P), ('pilot', Pilot*2),
                 *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
                 ('samples', I), ('bootstrap', I), ('quietCost', D)]
@@ -39,6 +40,11 @@ def library(path, blas_path, binary_hash):
     if dll.version() != manifest.ABI or dll.job_size() != ct.sizeof(Job):
         raise ValueError("Unexpected PPO library ABI")
     dll.generate.argtypes = [ct.POINTER(Job), P]
+    dll.open_fight.argtypes = [ct.POINTER(Job)]
+    dll.open_fight.restype = P
+    dll.advance.argtypes = [P, I, ct.POINTER(D)]
+    dll.close_fight.argtypes = [P]
+    dll.close_fight.restype = None
     dll.control_new.restype = P
     for fn in (dll.cancel, dll.control_free):
         fn.argtypes = [P]
@@ -54,7 +60,7 @@ def library(path, blas_path, binary_hash):
 
 
 def eligible(j):
-    """The only scripted port is Earthling versus a training Yehat."""
+    """Ordinary training fights with both hulls verified in the native world."""
     if not isinstance(j, rollout.RolloutJob) or not j.pilot_path or not 1 <= j.frames <= 7200:
         return False
     m = j.match
@@ -62,9 +68,11 @@ def eligible(j):
             or m.challenge_starts is not None or m.opponent_successors
             or m.ship_condition not in arena.CONDITIONS or m.opponent_condition not in arena.CONDITIONS):
         return False
-    if j.opponent.pilot_path is None:
-        return (m.ship, m.opponent) == ("Yehat", "Earthling")
     return m.ship in SHIPS and m.opponent in SHIPS
+
+
+def external_script(j):
+    return j.opponent.pilot_path is None and (j.match.ship, j.match.opponent) != ("Yehat", "Earthling")
 
 
 def packed(path):
@@ -129,6 +137,7 @@ class Owner:
         desc.quietRate = j.pace.cost_per_frame
         desc.quietLimit = j.pace.limit_frames or 7201
         desc.mode = 2 if j.opponent.original else int(j.opponent.pilot_path is None)
+        desc.watchOpponent = not desc.mode or (m.opponent, m.ship) in arena.REENGAGE_AFTER
         self.hold = []
         for side, path in enumerate((j.pilot_path, j.opponent.pilot_path)):
             if path is None:
@@ -143,6 +152,39 @@ class Owner:
             p.rng = rng.bit_generator.ctypes.bit_generator
             self.hold.extend((rng, weights))
 
+    def scripted(self, dll, job):
+        from src.training.baseline.controller import BaselineController
+
+        enemy = job.match.opponent
+        script = job.opponent.controller(rollout.battle_key(job.match), enemy) or BaselineController(enemy)
+        view = (D * 682)()
+        handle = dll.open_fight(ct.byref(self.desc))
+        if not handle:
+            raise RuntimeError(f"Cannot start native fight for {job.match}")
+        player = None
+        action = -1
+        abandon = arena._abandon
+        try:
+            decisions = 0
+            while True:
+                if abandon is not None and decisions % arena.ABANDON_CHECK_FRAMES == 0 and abandon.is_set():
+                    raise arena.FightAbandoned()
+                current = dll.advance(handle, action, view)
+                if current == 0:
+                    return self.fight()
+                if current < 0:
+                    raise RuntimeError(f"Native scripted fight failed for {job.match}")
+                if current != player:
+                    if player is not None:
+                        script.reset()
+                    player = current
+                action = script.decide(view)
+                if not 0 <= action < 24:
+                    raise ValueError("Invalid scripted action")
+                decisions += 1
+        finally:
+            dll.close_fight(handle)
+
     def fight(self):
         n = self.desc.samples
         return rollout.Fight(
@@ -153,6 +195,15 @@ class Owner:
         )
 
 
+def scripted_fight(job):
+    """Run Python strategies in the existing processes, with independent GILs."""
+    from .identity import rollout_library
+    weights = packed(job.pilot_path)
+    if weights is None:
+        raise RuntimeError("Native policy changed after dispatch")
+    return Owner(job, {job.pilot_path: weights}).scripted(rollout_library(), job)
+
+
 class Batch:
     """One cancel flag and immutable policy snapshots shared across this batch."""
 
@@ -160,6 +211,7 @@ class Batch:
         self.dll = dll
         self.pilots = {}
         self.indices = set()
+        self.scripted = set()
         for index, job in enumerate(jobs):
             if not eligible(job):
                 continue
@@ -172,9 +224,13 @@ class Batch:
                     break
             else:
                 self.indices.add(index)
+                if external_script(job):
+                    self.scripted.add(index)
 
     def fight(self, job):
         owner = Owner(job, self.pilots)
+        if external_script(job):
+            return owner.scripted(self.dll, job)
         status = self.dll.generate(ct.byref(owner.desc), self.ptr)
         if status:
             raise RuntimeError(f"Native PPO fight failed ({status}) for {job.match}")

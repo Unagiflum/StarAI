@@ -303,7 +303,7 @@ struct Recorder {
             for (auto shot : w.objects)
                 if (shot->born == w.tick && shot->shot()) {
                     int i = shot->side - 1;
-                    if (i && j.mode) continue;
+                    if (i && !j.watchOpponent) continue;
                     const Body &next = w.ships[1 - i];
                     Body target = next.id == before[1 - i].id ? next : before[1 - i];
                     int t = attempt(*shot, target);
@@ -312,7 +312,7 @@ struct Recorder {
         double penalty = 0;
         for (int i = 0; i < 2; i++) {
             auto &s = w.ships[i];
-            if (active && (!i || !j.mode)) {
+            if (active && (!i || j.watchOpponent)) {
                 int value = pressed[i] || w.tick <= until[i] ? 0 : before[i].quiet + 1;
                 if (!i && value > j.quietLimit) penalty = j.quietRate;
                 s.quiet = value;

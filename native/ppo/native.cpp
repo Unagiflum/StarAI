@@ -1,9 +1,9 @@
 #include "policy.hpp"
 #include "coded.hpp"
 
-// One call per fight. The application scheduler owns the shared CPU budget.
+// The application scheduler owns the shared CPU budget.
 API int version() {
-    return 2;
+    return 3;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -22,51 +22,97 @@ API void control_free(Control *c) {
     delete c;
 }
 
-API int generate(Job *job, Control *control) try {
-    if (!job || !control || !gemm || !gemv) return -1;
-    Job &j = *job;
-    if (j.frames <= 0 || j.frames > 7200 || !j.seeds || !j.rows || !j.actions || !j.ends || !j.rewards ||
-        j.kinds[0] < 0 || j.kinds[0] >= Bolt || j.kinds[1] < 0 || j.kinds[1] >= Bolt ||
-        (j.mode && (j.kinds[0] != Yehat || j.kinds[1] != Earthling)) || j.mode < 0 || j.mode > 2 ||
-        !j.pilot[0].weights || !j.pilot[0].rng || (!j.mode && (!j.pilot[1].weights || !j.pilot[1].rng)))
-        return -1;
-    World w(j);
-    Random rng;
-    rng.seed(j.seeds + 1250);
+static bool valid(const Job &j) {
+    return gemm && gemv && j.frames > 0 && j.frames <= 7200 && j.seeds && j.rows && j.actions &&
+           j.ends && j.rewards && j.kinds[0] >= 0 && j.kinds[0] < Bolt && j.kinds[1] >= 0 &&
+           j.kinds[1] < Bolt && j.mode >= 0 && j.mode <= 2 && j.pilot[0].weights && j.pilot[0].rng &&
+           (j.mode || (j.pilot[1].weights && j.pilot[1].rng));
+}
+
+struct Fight {
+    World w;
     Recorder rec;
+    Random rng;
     Memory memory;
-    w.snapshot();
-    for (int i = 0; i < j.frames; i++) {
-        if (!(i % 16) && control->stop) return 1;
+
+    explicit Fight(Job &j) : w(j) {
+        rng.seed(j.seeds + 1250);
+        w.snapshot();
+    }
+
+    void step(int external = -1) {
+        Job &j = w.job;
         int picks[] = {-1, -1};
         Body before[] = {w.ships[0], w.ships[1]};
-        for (int k = 0; k < 2; k++)
-            if (before[k].active()) {
+        for (int k = 0; k < 2; k++) {
+            if (!before[k].active()) continue;
+            if (k && external >= 0) {
+                picks[k] = actions[external];
+            } else {
                 double raw[682];
                 float row[682];
                 observe(w, k, rec.history[k], raw);
                 if (k && j.mode) {
-                    if (j.mode == 2)
-                        picks[k] = View(raw).original(rng);
-                    else
-                        picks[k] = Coded(raw, memory).decide();
-                    continue;
+                    picks[k] = j.mode == 2 ? View(raw).original(rng) : Coded(raw, memory).decide();
+                } else {
+                    standardize(j.pilot[k], raw, row);
+                    int idx = neural(j.pilot[k], row, j.logits ? j.logits + 24 * (w.tick * 2 + k) : nullptr);
+                    picks[k] = actions[idx];
+                    if (!k) rec.save(j, row, idx);
                 }
-                standardize(j.pilot[k], raw, row);
-                int idx = neural(j.pilot[k], row, j.logits ? j.logits + 24 * (i * 2 + k) : nullptr);
-                picks[k] = actions[idx];
-                // Guard only the controls. PPO learns from the original policy index.
-                if (before[k].kind == Druuge && before[k].energy >= hulls[Druuge].cost1) picks[k] &= ~16;
-                if (!k) rec.save(j, row, idx);
             }
-        if (j.applied) std::copy_n(picks, 2, j.applied + i * 2);
+            // Guard only the controls. PPO learns from the original policy index.
+            if (before[k].kind == Druuge && before[k].energy >= hulls[Druuge].cost1) picks[k] &= ~16;
+        }
+        if (j.applied) std::copy_n(picks, 2, j.applied + w.tick * 2);
         w.step(picks);
         rec.score(w, before);
         if (before[1].id != w.ships[1].id) memory = {};
         w.snapshot();
     }
-    rec.finish(w);
+};
+
+API int generate(Job *job, Control *control) try {
+    if (!job || !control || !valid(*job)) return -1;
+    if (job->mode && (job->kinds[0] != Yehat || job->kinds[1] != Earthling)) return -1;
+    Fight fight(*job);
+    for (int i = 0; i < job->frames; i++) {
+        if (!(i % 16) && control->stop) return 1;
+        fight.step();
+    }
+    fight.rec.finish(fight.w);
     return 0;
 } catch (...) {
     return -1;
+}
+
+// For scripts that still live in Python, yield at opponent decisions only.
+// The caller retains the Job buffers through close_fight.
+API Fight *open_fight(Job *job) try {
+    if (!job || !valid(*job) || !job->mode) return nullptr;
+    return new Fight(*job);
+} catch (...) {
+    return nullptr;
+}
+API int advance(Fight *fight, int action, double *view) try {
+    if (!fight || !view || action < -1 || action >= 24) return -1;
+    auto &w = fight->w;
+    if (action >= 0) {
+        if (!w.ships[1].active() || w.tick >= w.job.frames) return -1;
+        fight->step(action);
+    }
+    while (w.tick < w.job.frames) {
+        if (w.ships[1].active()) {
+            observe(w, 1, fight->rec.history[1], view);
+            return w.ships[1].id;
+        }
+        fight->step();
+    }
+    fight->rec.finish(w);
+    return 0;
+} catch (...) {
+    return -1;
+}
+API void close_fight(Fight *fight) {
+    delete fight;
 }

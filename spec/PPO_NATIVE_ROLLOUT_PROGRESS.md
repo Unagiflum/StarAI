@@ -210,3 +210,24 @@ mechanics reuse this implementation, verify them against Python, and
 repeat mixed trials across several learners. Defer a roster-wide rewrite,
 shared gameplay engine and further specialization pending that evidence.
 Packaged verification remains on the separate packaging schedule.
+
+
+## 5. Roster expansion, 19 December 2026
+
+User requested more coverage and correctness tests only. No benchmarks.
+Run targeted tests during implementation and the full suite only at the
+final checkpoint. The already packaged build is separate.
+
+All 25 pairs of the first five hulls now use native combat against either
+script family. The two built-in Earthling scripts against Yehat are still
+fully native. Other scripts run their authoritative Python decision in a
+process worker using an observation-only C++ interface. It yields at each
+opponent decision and resets the controller on replacement. Native state,
+observations, learner inference, guard rules, rewards and sample buffers
+persist in C++. This is a partial step toward callback-free scripts.
+
+100 targeted scripted checks across two strength cells, 48,000 ticks,
+44,801 samples and 94 life ends passed state, observation, action, logit
+and sample comparisons. The 11-job mixed cancellation, retry and learner
+test passed (2,553 samples). All 11 focused integration tests passed.
+Run `work.ppo.native_roster_check --new <ships> --trace` to check new hulls.

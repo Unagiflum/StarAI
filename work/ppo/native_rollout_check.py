@@ -124,9 +124,11 @@ def mixed(root):
     with trainer.open_pool(2) as pool:
         if pool.accelerator is None:
             raise RuntimeError("Missing accelerator")
+        jobs.extend(replace(jobs[0], match=replace(jobs[0].match, opponent=name), opponent=controller)
+                    for name, controller in (("Druuge", rollout.BASELINE), ("Spathi", rollout.ORIGINAL)))
         expected = list(pool.map(rollout.rollout, jobs))
         try:
-            pool.fly(rollout.rollout, [replace(j, frames=7200) for j in (jobs[0], jobs[2])], lambda: True)
+            pool.fly(rollout.rollout, [replace(j, frames=7200) for j in (jobs[0], jobs[-2])], lambda: True)
         except trainer.Paused:
             pass
         else:

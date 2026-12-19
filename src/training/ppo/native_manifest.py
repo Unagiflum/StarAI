@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-ABI = 2
+ABI = 3
 DIRECTORY = ".ppo-native"
 DLL = "starai_ppo.dll"
 MANIFEST = "starai_ppo.json"

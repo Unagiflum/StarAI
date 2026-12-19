@@ -359,7 +359,10 @@ class FightPool:
         try:
             while finished < len(jobs):
                 while started < len(jobs) and len(running) < self.workers:
-                    if batch is not None and started in batch.indices:
+                    if batch is not None and started in batch.scripted:
+                        from .native import scripted_fight
+                        future = self.executor.submit(scripted_fight, jobs[started])
+                    elif batch is not None and started in batch.indices:
                         future = threads.submit(batch.fight, jobs[started])
                     else:
                         future = self.executor.submit(function, jobs[started])

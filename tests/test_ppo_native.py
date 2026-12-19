@@ -33,13 +33,13 @@ class SelectionTests(unittest.TestCase):
                    dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
 
-    def test_each_neural_pair_and_only_the_validated_scripted_matchup(self):
+    def test_each_pair_and_the_builtin_scripted_matchup(self):
         for ship in native.SHIPS:
             for enemy in native.SHIPS:
                 j = replace(job(), match=arena.ArenaMatch(ship, enemy, 42))
-                scripted = (ship, enemy) == ("Yehat", "Earthling")
-                self.assertEqual(native.eligible(j), scripted)
-                self.assertEqual(native.eligible(replace(j, opponent=rollout.ORIGINAL)), scripted)
+                self.assertTrue(native.eligible(j))
+                self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
+                self.assertEqual(native.external_script(j), (ship, enemy) != ("Yehat", "Earthling"))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
         outside = replace(job(opponent="Orz"), opponent=rollout.Opponent("them"))
         self.assertFalse(native.eligible(outside))
@@ -187,6 +187,8 @@ class ParityTests(unittest.TestCase):
             path = Path(folder) / "pilot.npz"
             random_pilot(width=512).save(path)
             jobs = [replace(job(), pilot_path=str(path), record_taken=True)]
+            jobs.append(replace(jobs[0], match=arena.ArenaMatch("Spathi", "Druuge", 42)))
+            jobs.append(replace(jobs[0], match=arena.ArenaMatch("Supox", "Yehat", 43), opponent=rollout.ORIGINAL))
             for i, ship in enumerate(native.SHIPS):
                 enemy = native.SHIPS[(i + 1) % len(native.SHIPS)]
                 match = arena.ArenaMatch(ship, enemy, 131700 + i, ship_condition=arena.WEAK)

@@ -39,10 +39,17 @@ applied to one homogeneous private batch. Measure the mixed case separately.
    transfers and ordered Fight delivery. Release training immediately
    afterwards. Use current private fixtures and report coverage and
    uncertainty. Decide on further investment from that evidence.
-5. Future work subject to a separate decision includes the remaining
-   hulls, other scripted opponents, broader training paths, inference
-   batching and shared gameplay. Packaged verification runs only on
-   the separately authorized packaging schedule.
+5. On 2026-12-19 the user requested the remaining PPO fights and
+   correctness checks only. Expand in independently buildable groups.
+   Use targeted tests while developing and reserve the full suite for
+   the final check. No timing or profiling. Preserve the original
+   Python controllers where a scripted decision has not been ported.
+   A worker may advance a native fight between decisions using only the
+   observation and action index, keeping Python objects out of native
+   physics. Track this separately from fully native generation.
+   Keep Python as the reference and fallback for unverified mechanics.
+   Leave shared gameplay, copying, evaluation and packaging verification
+   on their existing schedules.
 
 ## Compatibility and verification
 

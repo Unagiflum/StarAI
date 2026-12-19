@@ -136,7 +136,7 @@ struct Pilot {
     int symmetry, greedy;
 };
 struct Job {
-    int frames, kinds[2], hp[2], delay[2], mode, quietLimit;
+    int frames, kinds[2], hp[2], delay[2], mode, watchOpponent, quietLimit;
     double quietRate, dealt, taken;
     const u32 *seeds;
     Pilot pilot[2];
