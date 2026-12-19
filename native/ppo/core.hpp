@@ -76,6 +76,7 @@ enum Kind {
     Syreen,
     Arilou,
     Androsynth, Mmrnmrhm,
+    Vux,
     Bolt,
     Nuke,
     Seed,
@@ -88,6 +89,7 @@ enum Kind {
     Burst,
     SyreenBolt,
     Bubble, Missile,
+    Limpet,
     Shield,
     Laser,
     Rock,
@@ -97,7 +99,8 @@ enum Kind {
     Cone,
     Song, Crew, Pulse,
     AutoLaser, Warp,
-    TwinLaser
+    TwinLaser,
+    VuxLaser
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -176,6 +179,8 @@ struct Job {
 struct Body {
     int kind, side, born, id;
     Vec p, v, prev, impulse, drift;
+    bool close;
+    int limpets[2], attached;
     int bypass, teleport, pressed, creditPeriod;
     Vec destination;
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
@@ -192,11 +197,21 @@ struct Body {
     }
     bool blazing() const { return alt && kind == Androsynth; }
     bool inertial() const { return kind != Arilou && !blazing(); }
-    const Hull &stats() const {
-        return alt ? (blazing() ? blazerStats : ywingStats) : hulls[kind];
+    Hull stats() const {
+        Hull h = alt ? (blazing() ? blazerStats : ywingStats) : hulls[kind];
+        int n = limpets[alt];
+        if (!n) return h;
+        h.turnWait = min(255,h.turnWait+n);
+        h.thrustWait = min(255,h.thrustWait+n);
+        if (h.acceleration > 4) {
+            int value = max(4,h.acceleration-n);
+            h.top = h.top * value / h.acceleration;
+            h.acceleration = value;
+        } else h.top = 2*h.acceleration;
+        return h;
     }
     bool ship() const { return kind < Bolt; }
-    bool special() const { return kind == Crew; }
+    bool special() const { return kind == Crew || kind == Limpet; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
@@ -324,7 +339,7 @@ inline bool sweep(Body &a, Body &b, bool solid) {
         double r = double(i) / n;
         Vec x = (a.prev + va * r).wrapped(), y = (b.prev + vb * r).wrapped();
         if (overlap(a, b, x, y)) {
-            if (b.reversing && a.shot()) b.p = y;
+            if (b.reversing && a.shot() && !a.special()) b.p = y;
             if (solid) {
                 a.p = x;
                 if (b.kind != Planet) b.p = y;
@@ -345,7 +360,19 @@ inline double beam(Vec start, Vec d, Body &target, int width = 4) {
     if ((centreOffset - d*t).sq() > reach*reach) return INFINITY;
     Vec corner = start + centreOffset - Vec{m.w * .5, m.h * .5}, n = {d.y / length, -d.x / length};
     int steps = max(1, int(length));
-    for (int i = 0; i <= steps; ++i) {
+    double enter = 0., leave = 1.;
+    auto clip = [&](double v, double low, double high) {
+        if (!v) return low <= 0 && high >= 0;
+        double l = low / v, h = high / v;
+        enter = max(enter,min(l,h));
+        leave = min(leave,max(l,h));
+        return enter <= leave;
+    };
+    Vec lo = corner-start, pad{abs(n.x)*width*.5, abs(n.y)*width*.5};
+    if (!clip(d.x,lo.x-pad.x,lo.x+m.w+pad.x) || !clip(d.y,lo.y-pad.y,lo.y+m.h+pad.y))
+        return INFINITY;
+    int last = int(floor(leave * steps + 1e-12));
+    for (int i = int(ceil(enter*steps - 1e-12)); i <= last; ++i) {
         Vec p = start + d * (double(i) / steps);
         for (int j = 0; j < width; ++j) {
             int idx = (j % 2) ? (width-1-j)/2 : (width+j)/2;

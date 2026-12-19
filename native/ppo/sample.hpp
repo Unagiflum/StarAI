@@ -12,7 +12,7 @@ inline Vec rightOf(Vec d) {
 }
 
 struct History {
-    int crew = 0, gap = 0, active = 0, n = 0, recent[8]{};
+    int maxLimpets = 0, crew = 0, gap = 0, active = 0, n = 0, recent[8]{};
     bool awaiting = false, disarmed = false;
     void update(double *x) {
         int current = rounded(x[78] * 50);
@@ -20,16 +20,18 @@ struct History {
             if (crew && !current && !x[662]) awaiting = true;
             crew = 0;
         } else if (x[107]) {
+            int count = rounded(x[115]*64);
             bool lost = x[type_index[Utwig]] && !x[79] && !x[116] && !x[672];
             if (crew || awaiting) {
                 ++active;
-                if (awaiting || current < crew || (lost && !disarmed)) {
+                if (awaiting || current < crew || count > maxLimpets || (lost && !disarmed)) {
                     gap = 0;
                     recent[n++ % 8] = active;
                     awaiting = false;
                 } else
                     ++gap;
             }
+            maxLimpets = crew ? max(count,maxLimpets) : count;
             crew = crew ? min(crew, current) : current;
             disarmed = lost;
         }
@@ -109,6 +111,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
         x[32 + k] = bool(s.held & (1 << k));
     x[37] = s.blazing();
     x[38] = s.alt && s.kind == Mmrnmrhm;
+    x[39] = s.limpets[s.alt] / 64.;
     x[40] = w.shielded(s);
     if (s.kind == KohrAh)
         for (auto b : w.objects)
@@ -325,6 +328,7 @@ struct Recorder {
     History history[2];
     int credit[64]{};
     bool disarmed[2]{};
+    int limpetCount[2]{};
     void save(Job &j, const float *row, int index) {
         for (int i = 0; i < 682; i++)
             j.rows[n * 682 + i] = half(row[i]);
@@ -361,13 +365,19 @@ struct Recorder {
             }
             step[target] += scale_harm[kind] * .5 * amount / normalCrew[kind];
             if (h.kill && (!target || h.source == 1))
-                step[target] += scale_harm[kind] * (disarmed[target] ? .5 : 1.);
+                step[target] += max(0., scale_harm[kind] * (disarmed[target] ? .5 : 1.) -
+                    baseValue[kind]*.5*(1-std::ldexp(1.,-limpetCount[target])));
         }
         for (int i = 0; i < 2; ++i) {
             auto &s = w.ships[i];
             if (s.id != before[i].id) {
+                limpetCount[i] = 0;
                 disarmed[i] = false;
                 continue;
+            }
+            for (int k=before[i].attached; k<s.attached; ++k) {
+                step[i] += std::ldexp(.25*baseValue[s.kind],-limpetCount[i]++);
+                pressed[1-i] = true;
             }
             if (s.kind == Mycon && s.hp > before[i].hp) pressed[i] = true;
             if (s.kind == Utwig) {

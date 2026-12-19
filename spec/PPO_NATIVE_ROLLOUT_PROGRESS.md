@@ -314,3 +314,13 @@ movement and ramming, random bubble paths and animation, dual lasers,
 Y-Wing missiles and turn credit transitions. Fixed projectile animation
 after damage and the gravity component of laser velocity. All 408
 targeted runs passed (163,200 frames, 157,984 samples, 151 ends).
+
+
+### Vux
+
+Nineteen hulls. Added close spawning, laser contact, homing limpets,
+per-form movement penalties, cumulative harm and the RNG draws that
+select attachment points on the compact alpha masks. The longer run
+matched 221/222. Tightening the mask scan to Python's segment/box
+interval fixed the remaining grazing hit. All 12 Spathi vs Vux mode
+and strength cases passed the repeat.
