@@ -3,7 +3,7 @@
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 3;
+    return 4;
 }
 API int job_size() {
     return int(sizeof(Job));

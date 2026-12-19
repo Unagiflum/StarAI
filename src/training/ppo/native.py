@@ -13,11 +13,13 @@ from . import native_manifest as manifest
 
 SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon", "Utwig",
          "Shofixti", "KohrAh",
-         "Ilwrath", "ZoqFotPik")
+         "Ilwrath", "ZoqFotPik",
+         "Pkunk")
 PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
                "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1",
                "ShofixtiA1", "KohrAhA1", "KohrAhA2",
-               "IlwrathA1", "ZoqFotPikA1")
+               "IlwrathA1", "ZoqFotPikA1",
+               "PkunkA1")
 KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2",
          "ShofixtiA2",
          "ZoqFotPikA2")
@@ -34,7 +36,7 @@ class Pilot(ct.Structure):
 class Job(ct.Structure):
     _fields_ = [('frames', I), ('kinds', I*2), ('hp', I*2), ('delay', I*2),
                 ('mode', I), ('watchOpponent', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
-                ('seeds', P), ('pilot', Pilot*2),
+                ('seeds', P), ('rebirths', P*2), ('pilot', Pilot*2),
                 *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
                 ('samples', I), ('bootstrap', I), ('quietCost', D)]
 
@@ -120,6 +122,22 @@ class Owner:
         if self.seeds.shape != (3, 625):
             raise RuntimeError("Unexpected Python Random state")
         desc.seeds = self.seeds.ctypes.data
+        # Like ArenaSimulation, use independent streams for each deployment.
+        # A permanent replacement must complete entry before it can die again.
+        self.rebirths = []
+        for side, name in enumerate((m.ship, m.opponent)):
+            if name != "Pkunk":
+                continue
+            ship = SHIP_DEFINITIONS[name]
+            counts = np.zeros(j.frames // 35 + 2, np.int32)
+            for life in range(len(counts)):
+                for attempt in range(j.frames // 35 + 1):
+                    draw = random.Random(f"{key}|rebirth|{side + 1}|{life}|{attempt}").random()
+                    if draw >= ship.initial_rebirth_chance * ship.rebirth_chance_decay**attempt:
+                        break
+                    counts[life] += 1
+            self.rebirths.append(counts)
+            desc.rebirths[side] = counts.ctypes.data
 
         def allocate(name, shape, dtype):
             array = np.zeros(shape, dtype)

@@ -48,7 +48,7 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     Vec d = delta(s.p, centre);
     double distance = d.length();
     out[2] = max(0., 1 - distance / 1020.);
-    out[3] = -max(1, s.hp / 4) / 10.;
+    out[3] = s.hp ? -max(1, s.hp / 4) / 10. : 0.;
     int frames = hulls[s.kind].horizon;
     if (distance - s.v.length() * frames > 1020) return;
     double reach = hulls[s.kind].planetReach;
@@ -102,7 +102,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
             x[25] = cos(a);
         }
     }
-    x[31] = s.trackable();
+    x[31] = s.returnAt || s.trackable();
     x[41] = s.fadeDirection != 0;
     x[42] = s.fadeDirection;
     for (int k = 0; k < 5; k++)
@@ -178,7 +178,7 @@ inline void observe(World &w, int side, History &history, double *x) {
     auto &s = w.ships[side], &enemy = w.ships[1 - side];
     bool original = side && w.job.mode == 2;
     int delay = original ? 0 : w.job.delay[side];
-    bool visible = !enemy.absent && enemy.entry <= 13;
+    bool visible = enemy.hp && !enemy.absent && enemy.entry <= 13;
     shipFields(w, x + 25, x + 655, s, visible ? &enemy : nullptr);
     if (visible) {
         x[type_index[enemy.kind]] = 1;
@@ -250,6 +250,8 @@ inline void observe(World &w, int side, History &history, double *x) {
             p[12] = o.hp / 50.;
         }
     }
+    if (s.kind == Pkunk) x[629] = std::ldexp(.7, -s.reborn);
+    if (visible && enemy.kind == Pkunk) x[632] = std::ldexp(.7, -enemy.reborn);
     x[621] = delay / 10.;
     x[622] = min(2., s.quiet / 360.);
     planetFeatures(x + 623, s, f, r);
@@ -324,6 +326,7 @@ struct Recorder {
         bool pressed[2]{};
         double step[2] = {};
         int crew = before[1].hp;
+        int starting = before[1].reborn ? hulls[before[1].kind].hp : j.hp[1];
         for (int k = 0; k < w.hitCount; k++) {
             auto h = w.hits[k];
             int target = h.victim - 1;
@@ -331,9 +334,9 @@ struct Recorder {
             int kind = before[target].kind;
             int amount = h.amount;
             if (target) {
-                int old = max(0, j.hp[1] - crew);
+                int old = max(0, starting - crew);
                 crew -= amount;
-                int lost = max(0, j.hp[1] - crew);
+                int lost = max(0, starting - crew);
                 amount = 0;
                 // Restored crew cancels only damage by this life of the trainee.
                 for (int i = old; i < lost; ++i) {

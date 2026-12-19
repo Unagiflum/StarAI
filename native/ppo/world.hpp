@@ -21,6 +21,7 @@ struct World {
     Job &job;
     Random rng;
     int tick = 0, sequence = 0, events = 0, wait = 0, pending = 0;
+    int deployment[2]{};
     Body ships[2]{}, pool[capacity]{};
     Group objects;
     // Point defence uses the previous tracking lists. Natural expiry removes
@@ -226,7 +227,8 @@ struct World {
             p.animationTimer = shot.frameWait + 1;
             p.hp = shot.hp;
             p.ttl = shot.life;
-            p.heading = (s.heading + shot.direction + 64) % 64;
+            int direction = k == Burst && offset ? (offset == 1 ? -16 : 16) : shot.direction;
+            p.heading = (s.heading + direction + 64) % 64;
             Vec d = forward[p.heading];
             if (k == Spit) p.frame = rng.pick(16);
             double gap = k == Spit ? spitLaunch[p.frame * 64 + p.heading] : shot.gap[p.heading];
@@ -336,7 +338,7 @@ struct World {
                 s.heading = (s.heading + k + 64) % 64;
                 bool blocked = false;
                 for (auto o : objects) {
-                    if (o == &s || (!o->ship() && o->kind != Planet &&
+                    if (o == &s || (o->ship() && !o->hp) || (!o->ship() && o->kind != Planet &&
                                     !(o->kind == Rock && o->born < tick - 1 && tick > s.born + 1)))
                         continue;
                     if (overlap(s, *o, s.p, o->p)) {
@@ -406,6 +408,10 @@ struct World {
         }
         if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Pkunk:
+            if (s.energy == h.energy) return;
+            s.energy = min(h.energy, s.energy + 2);
+            break;
         case Ilwrath:
             s.fadeDirection = 1;
             break;
@@ -733,8 +739,90 @@ struct World {
             }
         prune();
     }
+    void explosions(Body &s) {
+        int count = std::clamp(int(s.radius() * 2 / 35) + 3, 4, 9);
+        for (int i = 0; i < count * 3; ++i) rng.uniform();
+        s.hideAt = tick + 3 * (count - 1);
+    }
+    bool reentryClear(const Body &s, Vec p) const {
+        if (delta(p, centre).length() <= 1020) return false;
+        for (auto b : objects) {
+            if (b->kind == Planet || b->shield()) continue;
+            double dist = delta(p, b->p).length();
+            if ((b->kind == Rock && dist < b->radius() + s.radius()) ||
+                (b->shot() && b->side != s.side && dist < 1000) ||
+                (b->ship() && b->hp && dist < 2000)) return false;
+        }
+        return true;
+    }
+    void rebirth() {
+        int ready = 0;
+        Vec pos[2];
+        for (int i = 0; i < 2; i++) {
+            auto &s = ships[i];
+            pos[i] = s.p;
+            if (!s.returnAt) continue;
+            if (s.hideAt == tick) {
+                // Keep the same pilot, quiet clock and PPO episode across rebirth.
+                int id = s.id;
+                for (auto b : objects)
+                    if (b == &s || b->owner == id) b->removed = true;
+                prune();
+                s.id = id;
+                s.absent = true;
+            }
+            if (s.returnAt == tick) ready |= 1 << i;
+        }
+        if (!ready) return;
+        bool found = false;
+        for (int t = 0; t < 1000 && !found; ++t) {
+            for (int i = 0; i < 2; ++i)
+                if (ready & (1<<i)) pos[i] = rng.position();
+            found = delta(pos[0], pos[1]).length() >= 2000;
+            for (int i = 0; i < 2 && found; ++i)
+                if (ready & (1<<i)) found = reentryClear(ships[i], pos[i]);
+        }
+        if (!found) throw std::runtime_error("rebirth placement");
+        for (int i = 0; i < 2; i++) if (ready & (1<<i)) {
+            Body &s = ships[i], old = s;
+            s = {};
+            s.kind = Pkunk;
+            s.id = old.id;
+            s.quiet = old.quiet;
+            s.side = i+1;
+            s.reborn = old.reborn;
+            s.born = tick;
+            s.p = s.prev = pos[i];
+            s.heading = rng.pick(64);
+            s.hp = hulls[Pkunk].hp;
+            s.energy = s.maxEnergy();
+            s.credits = 4;
+            s.spend = s.cooldown();
+            s.entry = 36;
+            objects.add(s);
+            ++events;
+        }
+    }
     void aftermath() {
-        bool dead[2] = {ships[0].hp <= 0, ships[1].hp <= 0};
+        bool dead[2]{};
+        for (int i = 0; i < 2; ++i) {
+            auto &s = ships[i];
+            if (s.hp || s.returnAt) continue;
+            if (s.kind == Pkunk) {
+                ++events;
+                if (!job.rebirths[i] || deployment[i] > job.frames/35 + 1)
+                    throw std::runtime_error("rebirth stream");
+                if (s.reborn < job.rebirths[i][deployment[i]]) {
+                    ++s.reborn;
+                    explosions(s);
+                    s.returnAt = s.hideAt + 48;
+                    s.held = 0;
+                    s.prev = s.p;
+                    continue;
+                }
+            }
+            dead[i] = true;
+        }
         if (dead[0] || dead[1]) {
             if (wait) {
                 wait = 0;
@@ -743,11 +831,9 @@ struct World {
                 objects.add(ships[1]);
             }
             for (auto &s : ships)
-                if (!s.hp) {
-                    // Death still consumes three draws per scheduled explosion in headless play.
-                    int count = std::clamp(int(s.radius() * 2 / 35) + 3, 4, 9);
-                    for (int i = 0; i < count * 3; ++i)
-                        rng.uniform();
+                if (dead[s.side - 1]) {
+                    explosions(s);
+                    ++deployment[s.side-1];
                     for (auto o : objects)
                         if (o == &s || o->owner == s.id) o->removed = true;
                 }
@@ -755,7 +841,7 @@ struct World {
             for (int i = 0; i < 2; i++)
                 if (dead[i]) {
                     spawn(i, rng.pick(64));
-                    if (i == 1 && !dead[0]) {
+                    if (i == 1 && !dead[0] && ships[0].hp) {
                         --objects.count;
                         ships[i].absent = true;
                         wait = tick + 72;
@@ -768,6 +854,7 @@ struct World {
             ships[1].entry = 36;
             objects.add(ships[1]);
         }
+        if (ships[0].returnAt || ships[1].returnAt) rebirth();
         for (auto &s : ships)
             if (s.entry) --s.entry;
     }
@@ -803,7 +890,7 @@ struct World {
                           o.entry,
                           o.kind == Rock ? o.sprite : 0,
                           o.spin,
-                          o.ship() && o.trackable(),
+                          o.ship() && (o.returnAt || o.trackable()),
                           o.homing() || o.kind == Laser};
             for (int k : info)
                 *dst++ = k;

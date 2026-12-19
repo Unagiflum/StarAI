@@ -86,7 +86,7 @@ def tables(assets, out):
     array('int', 'signs', reflection.SIGNS.astype(int))
     array('int', 'opposite', reflection.ACTIONS)
     array('int', 'type_index', [schema.SHIP_TYPE_CATALOG_ORDER.index(x) for x in SHIPS])
-    array('double', 'scale_harm', [harm_profile_for_name(x).scale for x in SHIPS])
+    array('double', 'scale_harm', [harm_profile_for_name(x).scale * harm_profile_for_name(x).life_factor for x in SHIPS])
     angles = [i*const.TURN_ANGLE for i in range(64)]
     array('Vec', 'forward', ['{%r,%r}' % direction_vector(a) for a in angles])
 

@@ -71,6 +71,7 @@ enum Kind {
     Thraddash, Mycon, Utwig,
     Shofixti, KohrAh,
     Ilwrath, ZoqFotPik,
+    Pkunk,
     Bolt,
     Nuke,
     Seed,
@@ -80,6 +81,7 @@ enum Kind {
     Cannon, Flame, Plasma, Volley,
     ScoutBolt, Saw, Gas,
     Fire, Spit,
+    Burst,
     Shield,
     Laser,
     Rock,
@@ -148,6 +150,7 @@ struct Job {
     int frames, kinds[2], hp[2], delay[2], mode, watchOpponent, quietLimit;
     double quietRate, dealt, taken;
     const u32 *seeds;
+    const int *rebirths[2];
     Pilot pilot[2];
     // All buffers owned by the caller. Trace fields can be null.
     double *trace, *raw;
@@ -166,7 +169,7 @@ struct Body {
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
-    int fade, fadeDirection;
+    int fade, fadeDirection, reborn, hideAt, returnAt;
     bool cloaked;
     bool removed, planetContact, absent;
     bool hurt(int amount) {

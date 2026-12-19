@@ -265,3 +265,15 @@ with a different seed exposed six Zoq-Fot-Pik differences. Adjusted
 coasting predictions for variable-speed omitted attacks, planet blocking
 and the solid contact list at the start of a lethal frame. The targeted
 138-case repeat passed all 82,800 frames and 80,548 samples.
+
+
+### Pkunk
+
+Thirteen hulls. The adapter derives independent per-deployment rebirth
+outcomes from the Python arena's keyed streams. ABI 4 passes these counts
+to the DLL. Native combat now handles three-way fire, recharge, wrecks,
+delayed rebirth, placement and the reduced harm value. Rebirth preserves
+the active pilot and sample stream. Corrected turn blocking, asteroid
+rotation and the dead pilot's final planet feature. The strong-cell
+75-case trace check passed and all 75 weak-cell reruns passed after those
+corrections (41,250 frames and 36,865 samples in the latter).
