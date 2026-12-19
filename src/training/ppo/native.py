@@ -14,7 +14,8 @@ from . import native_manifest as manifest
 SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon", "Utwig",
          "Shofixti", "KohrAh",
          "Ilwrath", "ZoqFotPik",
-         "Pkunk")
+         "Pkunk",
+         "Umgah")
 PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
                "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1",
                "ShofixtiA1", "KohrAhA1", "KohrAhA2",
@@ -22,7 +23,8 @@ PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "Dru
                "PkunkA1")
 KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2",
          "ShofixtiA2",
-         "ZoqFotPikA2")
+         "ZoqFotPikA2",
+         "UmgahA1")
 CAPACITY = 160
 STRIDE = 8 + 26 * CAPACITY  # optional diagnostic trace
 

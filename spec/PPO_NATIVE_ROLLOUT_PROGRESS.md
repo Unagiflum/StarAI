@@ -277,3 +277,12 @@ the active pilot and sample stream. Corrected turn blocking, asteroid
 rotation and the dead pilot's final planet feature. The strong-cell
 75-case trace check passed and all 75 weak-cell reruns passed after those
 corrections (41,250 frames and 36,865 samples in the latter).
+
+
+### Umgah
+
+Fourteen hulls. Native area contacts now include the changing antimatter
+mask, and explicit point defence considers area blockers. The 162-case
+run passed except for signed zero in three Umgah–Thraddash sample
+buffers. Applying even a zero physics impulse to stationary shots, as
+Python does, fixed those. The 12-case four-cell repeat passed.

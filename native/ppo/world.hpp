@@ -48,7 +48,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->kind == Laser || b->kind == Glory || b->kind == Tongue) ++events;
+                if (b->shot() || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -76,7 +76,7 @@ struct World {
             s.p = s.prev = rng.position();
             bool ok = true;
             for (auto other : objects)
-                if ((!other->ship() || other->hp) && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
+                if ((!other->ship() || other->hp) && other->kind != Cone && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
                     ok = false;
                     break;
                 }
@@ -183,6 +183,11 @@ struct World {
             }
         }
     }
+    void positionCone(Body &p, Body &s) {
+        p.heading = s.heading;
+        Vec d = forward[s.heading], a = anchors[p.frame];
+        p.p = (gun(s, coneGun) - Vec{-d.y*a.x - d.x*a.y, d.x*a.x - d.y*a.y}).wrapped();
+    }
     void mount(Body &b, Body &s, int age) {
         b.heading = s.heading;
         b.frame = age;
@@ -202,7 +207,12 @@ struct World {
             return;
         }
         ++events;
-        if (k == Tongue) {
+        if (k == Cone) {
+            p.hp = 100;
+            p.ttl = 1;
+            p.frame = s.frame++ % 3;
+            positionCone(p,s);
+        } else if (k == Tongue) {
             p.hp = 1;
             p.ttl = 10;
             mount(p, s, 0);
@@ -394,7 +404,8 @@ struct World {
                 reveal(s);
             }
             int k = primary[s.kind];
-            for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
+            if (s.kind == Umgah) launch(s,Cone);
+            else for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
         if (!(mask & 16) || s.a2) return;
@@ -408,6 +419,12 @@ struct World {
         }
         if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Umgah:
+            if (s.thrust) return;
+            s.v = forward[s.heading] * (-160.);
+            s.impulse = {};
+            s.reversing = true;
+            break;
         case Pkunk:
             if (s.energy == h.energy) return;
             s.energy = min(h.energy, s.energy + 2);
@@ -523,6 +540,11 @@ struct World {
                     b.cloaked = b.fade == 5;
                 }
             }
+            if (b.kind == Cone) {
+                if (b.born != tick) b.removed = true;
+                else positionCone(b, ships[b.side - 1]);
+                continue;
+            }
             if (b.kind == Tongue) {
                 if (b.frame >= 9) b.removed = true;
                 else mount(b, ships[b.side-1], b.frame + 1);
@@ -559,11 +581,11 @@ struct World {
                 b.frame = std::clamp(11 - (b.ttl + 12) / 13, 0, 10);
             }
             if (b.homing()) track(b);
-            if (b.ship()) {
+            if (b.ship() || b.shot()) {
                 b.v = b.v + b.impulse;
                 b.impulse = {};
             }
-            if (b.shot() && !shots[b.kind - Bolt].inertia) b.p = (b.p + b.v).wrapped();
+            if (b.reversing || (b.shot() && !shots[b.kind - Bolt].inertia)) b.p = (b.p + b.v).wrapped();
             else fly(b);
             if (b.shot() && b.kind != Saw) {
                 b.removed = --b.ttl <= 0;
@@ -627,6 +649,8 @@ struct World {
             Vec impulse = n * (-2 * va / (1 / m + 1 / k));
             a.v = a.v + impulse / m;
             b.v = b.v - impulse / k;
+            if (a.reversing) a.v = {};
+            if (b.reversing) b.v = {};
         }
         if (depth > 0) {
             a.p = (a.p + n * (depth * (k / (m + k)))).wrapped();
@@ -641,16 +665,16 @@ struct World {
         Body &planet = *objects.items[0];
         for (auto b : objects)
             if (b->ship() && b->active()) hulls.add(*b);
-        for (auto a : objects) if (!a->removed && (a->kind == Glory || a->kind == Tongue)) {
+        for (auto a : objects) if (!a->removed && (a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
             for (auto b : objects) {
                 if (b->removed || b->entry) continue;
                 double dist = delta(a->p, b->p).length();
                 int hit;
-                if (a->kind == Tongue) {
+                if (a->kind == Tongue || a->kind == Cone) {
                     if ((b->side == a->side) || !(b->ship() || b->shot() || b->kind == Rock || b->kind == Planet || b->kind == Tongue)) continue;
                     if (!overlap(*a, *b, a->p, b->p)) continue;
                     hit = a->damage();
-                    a->removed = true;
+                    a->removed = a->kind == Tongue;
                 } else {
                     if (dist > gloryRange) continue;
                     hit = 1 + int(18 * (1. - dist / gloryRange));
@@ -668,15 +692,22 @@ struct World {
                 o->p = gun(ships[o->side - 1], laserGun);
                 for (int i = -expiredCount; i < objects.count; ++i) {
                     auto target = i < 0 ? &expired[i + expiredCount] : objects.items[i];
-                    if (target->id == o->target && !target->entry && (!target->ship() || target->hp) &&
-                        beam(ships[o->side - 1].p, *target)) {
-
-                        if (target->ship())
-                            damage(*target, 1, o->side);
-                        else if (target->kind == Rock || target->hurt(1))
-                            target->removed = true;
-                        break;
+                    if (target->id != o->target || target->entry || (target->ship() && !target->hp)) continue;
+                    Vec start = ships[o->side - 1].p, d = delta(start, target->p);
+                    double closest = beam(start, d, *target);
+                    for (auto b : objects) {
+                        if ((b->kind != Cone && b->kind != Tongue) || b->side == o->side || b->removed) continue;
+                        double distance = beam(start,d,*b);
+                        if (distance < closest) {
+                            target = b;
+                            closest = distance;
+                        }
                     }
+                    if (std::isfinite(closest)) {
+                        if (target->ship()) damage(*target, 1, o->side);
+                        else if (target->kind == Rock || target->hurt(1)) target->removed = true;
+                    }
+                    break;
                 }
             }
         }
@@ -730,6 +761,10 @@ struct World {
             if (!a->removed && sweep(*a, planet, false)) {
                 a->removed = true;
             }
+        for (auto &s : ships) if (s.reversing) {
+            s.v = s.impulse = {};
+            s.reversing = false;
+        }
         for (auto r : objects)
             pending += r->kind == Rock && r->removed;
         if (ships[0].entry <= 14 && ships[1].entry <= 14)

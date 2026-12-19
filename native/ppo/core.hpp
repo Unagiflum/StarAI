@@ -72,6 +72,7 @@ enum Kind {
     Shofixti, KohrAh,
     Ilwrath, ZoqFotPik,
     Pkunk,
+    Umgah,
     Bolt,
     Nuke,
     Seed,
@@ -87,7 +88,8 @@ enum Kind {
     Rock,
     Planet, UtwigShield,
     Glory,
-    Tongue
+    Tongue,
+    Cone
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -170,7 +172,7 @@ struct Body {
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     int fade, fadeDirection, reborn, hideAt, returnAt;
-    bool cloaked;
+    bool cloaked, reversing;
     bool removed, planetContact, absent;
     bool hurt(int amount) {
         if (shot() && shots[kind - Bolt].frames > 1)
@@ -191,6 +193,7 @@ struct Body {
     int maxEnergy() const { return hulls[kind].energy; }
     double mass() const { return ship() ? hulls[kind].mass : 3; }
     int mask() const {
+        if (kind == Cone) return CONE_MASK + frame * 64 + heading;
         if (kind == Tongue) return TONGUE_MASK + frame * 64 + heading;
         if (kind == Planet) return PLANET_MASK + sprite;
         if (kind == Rock) return ROCK_MASK + sprite;
@@ -198,6 +201,7 @@ struct Body {
         return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
+        if (kind == Cone) return {346,346};
         if (kind == Spit) return spitSizes[frame];
         if (kind == Rock || kind == Tongue) {
             auto m = masks[mask()];
@@ -278,6 +282,7 @@ inline bool sweep(Body &a, Body &b, bool solid) {
         double r = double(i) / n;
         Vec x = (a.prev + va * r).wrapped(), y = (b.prev + vb * r).wrapped();
         if (overlap(a, b, x, y)) {
+            if (b.reversing) b.p = y;
             if (solid) {
                 a.p = x;
                 if (b.kind != Planet) b.p = y;
@@ -287,20 +292,26 @@ inline bool sweep(Body &a, Body &b, bool solid) {
     }
     return !solid && overlap(a, b, a.p, b.p);
 }
-inline bool beam(Vec start, Body &target) {
-    Vec d = delta(start, target.p);
+// Distance to the first opaque sample along a finite laser segment.
+inline double beam(Vec start, Vec d, Body &target, int width = 4) {
     double length = d.length();
-    if (!length) return false;
+    if (!length) return INFINITY;
     auto &m = masks[target.mask()];
-    Vec corner = start + d - Vec{m.w * .5, m.h * .5}, n = {d.y / length, -d.x / length};
+    Vec centreOffset = delta(start, target.p);
+    double reach = (m.w + m.h + width) * .5;
+    double t = std::clamp(centreOffset.dot(d) / d.sq(),0.,1.);
+    if ((centreOffset - d*t).sq() > reach*reach) return INFINITY;
+    Vec corner = start + centreOffset - Vec{m.w * .5, m.h * .5}, n = {d.y / length, -d.x / length};
     int steps = max(1, int(length));
     for (int i = 0; i <= steps; ++i) {
         Vec p = start + d * (double(i) / steps);
-        for (int j : {2, 1, 0, 3}) {
-            Vec q = p + n * (j / 3. * 4 - 2) - corner;
+        for (int j = 0; j < width; ++j) {
+            int idx = (j % 2) ? (width-1-j)/2 : (width+j)/2;
+            double offset = width == 1 ? 0. : double(idx) / (width-1) * width - width * .5;
+            Vec q = p + n * offset - corner;
             int x = int(q.x), y = int(q.y);
-            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1)) return true;
+            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1)) return length*i/steps;
         }
     }
-    return false;
+    return INFINITY;
 }
