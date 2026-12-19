@@ -254,6 +254,282 @@ inline void Controller::rule(Rule r) {
             !(x[84] * 200 > spec.top && enemy.closing < 0) && interceptSeconds(two.range + 45) <= 1)
             steer(a);
         break;
+    case Rule::androsynth_blazer: {
+        double battery = energy / (x[26] * 50);
+        if (foe == Druuge) {
+            if (blazer)
+                steer(interceptHeading());
+            else if (battery >= .8 && d < 2400) {
+                a1(false);
+                a2(true);
+            } else {
+                steer(a);
+                if (allies) a1(false);
+            }
+        } else if (blazer) {
+            if (battery > .1) steer(foe == Mmrnmrhm || foe == Supox ? a : project(spec.top));
+        } else if (d < 1000 && battery >= .5)
+            a2(true);
+        break;
+    }
+    case Rule::androsynth_escort_blaze:
+        if (!blazer && energy / (x[26] * 50) >= .25 && x[257] && x[262] >= 100. / 300) a2(true);
+        break;
+    case Rule::androsynth_return:
+        if (blazer) {
+            if (mem.phase == 2)
+                steer(interceptHeading());
+            else
+                mem.phase = 1;
+        } else if (mem.phase) {
+            mem.phase = 2;
+            if (energy >= 6 + d / 240) a2(true);
+        }
+        break;
+    case Rule::androsynth_chmmr:
+        if (!satellites()) break;
+        [[fallthrough]];
+    case Rule::androsynth_saved_ram:
+        if (blazer)
+            steer(project(spec.top));
+        else {
+            point(a);
+            if ((r == Rule::androsynth_saved_ram || d <= 800) && energy >= .9 * (x[26] * 50)) a2(true);
+        }
+        point(a);
+        a1(false);
+        a2(false);
+        break;
+    case Rule::chenjesu_dogi:
+        if (energy >= spec.cost2 && rounded(x[74] * 4) < 4) a2(true);
+        break;
+    case Rule::chenjesu_crystal:
+        point(aimError());
+        if (held1)
+            a1(keepShot());
+        else if (pointing())
+            a1(true);
+        break;
+    case Rule::kohr_ah_pursuit:
+        if (hp > .3 * (x[25] * 50) && hp <= .95 * (x[25] * 50)) {
+            if (!inRange(2)) a2(false);
+            if (d < 1400) {
+                double angle = side(Other, a, 80);
+                if (heldShot()) steer(angle, abs(angle) < 45);
+            } else
+                steer(aim(), abs(aim()) < 55);
+        }
+        break;
+    case Rule::kohr_ah_gas:
+        if (inRange(2)) a2(true);
+        for (int i = 0; i < count; i++)
+            if (!inactive(objects[i]) && objects[i].r <= two.range) a2(true);
+        break;
+    case Rule::kohr_ah_saw:
+        point(aimError());
+        if (heldShot())
+            a1(keepShot());
+        else if (pointing())
+            a1(!held1);
+        break;
+    case Rule::face_opponent:
+        point(a);
+        break;
+    case Rule::mmrnmrhm_forms:
+        if (!ywing != (d <= aimWeapons[Mmrnmrhm].range)) a2(!held2);
+        break;
+    case Rule::mmrnmrhm_attack:
+        if (ywing)
+            a1(true);
+        else if (d <= one.range) {
+            a1(true);
+            steer(a);
+        }
+        break;
+    case Rule::melnorme_charge:
+        chargeShot();
+        break;
+    case Rule::melnorme_aim:
+        if (inRange()) point(aimError());
+        break;
+    case Rule::melnorme_precise_release:
+        if (energy < spec.cost2) chargeShot();
+        if (inRange()) point(aimError());
+        if (inRange(2) && pointing(2)) a2(true);
+        if (energy >= spec.cost2) {
+            if (!held1 || a2)
+                chargeShot();
+            else {
+                double offset = yaw * turn * (yaw == held ? steps : min(1, steps));
+                a1(!(inRange() && abs(wrap(aim() - offset)) <= 3.5));
+            }
+        }
+        break;
+    case Rule::shofixti_glory:
+        if (inRange(2) && (fatal() || (foe != Shofixti && !x[116] &&
+                                       d + max(0., -enemy.closing) * 2 + 10 <= killDistance(x[78] * 50))))
+            a2(!held2);
+        break;
+    case Rule::orz_marines:
+    case Rule::orz_marines_uncounted: {
+        int out = rounded((x[70] + x[71]) * 8);
+        if (r == Rule::orz_marines_uncounted)
+            for (int i = 0; i < 5; i++)
+                if (x[426 + 13 * i] && x[650 + i]) --out;
+        if (out < 2 && hp > 2 && foe != Thraddash && satellites() <= 1) {
+            a1(true);
+            a2(true);
+        }
+        break;
+    }
+    case Rule::orz_turret: {
+        double distance = 0;
+        double heading = satelliteShot(1, &distance);
+        bool sat = std::isfinite(heading);
+        if (!sat) heading = aim();
+        double tol = sat ? max(turn * .5, deg(atan2(20., max(1., distance)))) : tolerance(1);
+        bool on;
+        if (!yaw.set || foe == Chenjesu || foe == KohrAh)
+            on = aimGun(1, heading, tol);
+        else {
+            on = abs(error(1, heading)) <= max(tol, 11.25);
+            if (!on) turnTurret(heading);
+        }
+        if (on && (sat || inRange())) a1(true);
+        break;
+    }
+    case Rule::mycon_crossing:
+        if (foe == Yehat && x[84] * 200 > spec.top && energy >= 2 * spec.cost1 && hp >= 12)
+            crossing(400, 35);
+        break;
+    case Rule::mycon_follow_up: {
+        if (foe != Yehat) break;
+        if (energy >= 2 * spec.cost1) {
+            mem.reserve = true;
+            break;
+        }
+        if (!mem.reserve || x[64] || x[84] * 200 <= spec.top) break;
+        bool wide = x[621] > 0 && x[78] < x[76] && (hp <= 9 || x[78] * 50 > 5);
+        if (wide && !ready1) mem.fired = true;
+        if (energy < spec.cost1 - 4) break;
+        if (hp >= 12 && d > 1300)
+            a1(false);
+        else
+            crossing(525, wide && mem.fired ? 90 : 35);
+        break;
+    }
+    case Rule::mycon_regenerate:
+        if (hp < x[25] * 50 - myconGain && energy >= spec.cost2) a2(true);
+        break;
+    case Rule::mycon_save_regenerate_out_of_reach:
+    case Rule::mycon_save_regenerate_out_of_reach_below_12: {
+        double deficit = x[25] * 50 - hp;
+        bool hold = r == Rule::mycon_save_regenerate_out_of_reach ? deficit >= 4 : hp < 12;
+        if (deficit >= myconGain && energy >= spec.cost2) {
+            a1(false);
+            a2(true);
+        } else if (hold && !inRange())
+            a1(false);
+        break;
+    }
+    case Rule::mycon_retreat_regenerate:
+    case Rule::mycon_retreat_regenerate_firing:
+    case Rule::mycon_retreat_regenerate_below_8: {
+        if (x[25] * 50 - hp < myconGain || (r == Rule::mycon_retreat_regenerate_below_8 && hp >= 8)) {
+            mem.regen.running = false;
+            break;
+        }
+        if (energy >= spec.cost2) {
+            a1(false);
+            a2(true);
+        } else if (!(r == Rule::mycon_retreat_regenerate_firing && inRange()))
+            a1(false);
+        movement = true;
+        double near = enemyReach() + 195;
+        keepRange(mem.regen, Run, near, near + 200, plan.offset);
+        if (!mem.regen.running) whip();
+        break;
+    }
+    case Rule::gravity_whip_when_slow:
+        if (speed < spec.top) whip();
+        break;
+    case Rule::mycon_plasmoid:
+        point(aimError());
+        if (velocity.x <= spec.top || (speed > 1e-6 && abs(travel) > 90)) a1(true);
+        break;
+    case Rule::ilwrath_flame_cloak:
+        if (d <= 300 && (!x[56] || pointing(1, deg(atan2(60., max(1., d)))))) a1(true);
+        if (x[56] && !x[67] && d > 300 + max(0., enemy.closing) * (cloakFrames + 1) &&
+            energy >= spec.cost2 + 4)
+            a2(!held2);
+        break;
+    case Rule::ilwrath_hang_back:
+        if (d > 300 && enemy.closing <= 0 && x[84] * 200 > spec.top) {
+            boost(false);
+            point(a);
+        }
+        break;
+    case Rule::ilwrath_follow:
+        if (d <= 300) {
+            if (enemy.closing < 0 && pointing(1, deg(atan2(60., max(1., d))))) steer(a);
+            point(aimError());
+        }
+        break;
+    case Rule::supox_slides: {
+        double sd = 0, sat = satelliteShot(1, &sd);
+        double e = aimError(), se = error(1, sat);
+        if (yaw.set)
+            a2(false);
+        else {
+            auto &b =
+                plan.satelliteBand.present && foe == Chmmr && rounded(x[124] * 3) > plan.satelliteLimit
+                    ? plan.satelliteBand
+                    : plan.band;
+            double near = b.present ? b.near : 600, far = b.present ? (b.far < 0 ? INFINITY : b.far) : 900;
+            double margin = b.present ? b.margin : 150, width = b.present ? b.width : 150;
+            double outside = enemyReach() + 45 + margin,
+                   cap = b.present ? (b.cap < 0 ? INFINITY : one.range * b.cap) : one.range * .95;
+            if (margin >= 0 && near < outside && outside <= cap - width) {
+                near = outside;
+                far = max(far, min(cap, near + width));
+            }
+            double facing = bearing({x[101], x[100]});
+            bool faced = (x[101] || x[100]) && abs(facing) <= 20;
+            const ViewObject *dodge = nullptr;
+            for (int i = 0; i < count; i++) {
+                auto &o = objects[i];
+                if (!inactive(o) && imminent(o, .5) && (!dodge || o.r < dodge->r)) dodge = &o;
+            }
+            if (x[113] && imminent(enemy, .5) && (!dodge || d < dodge->r)) dodge = &enemy;
+            if (dodge) {
+                double t = dodge->v.sq() <= 1e-9 ? 0 : max(0., -dodge->p.dot(dodge->v) / dodge->v.sq());
+                a2(true);
+                yaw(dodge->p.y + dodge->v.y * t >= 0 ? -1 : 1);
+                boost(d < near);
+            } else if (std::isfinite(sat) && near <= d && d <= far && !faced) {
+                a2(false);
+                point(se);
+                boost(false);
+            } else if (abs(e) > 6 || d > far) {
+                a2(false);
+                point(e);
+                boost(d > far && abs(e) <= 45 && helps(0));
+            } else if (d < near || faced) {
+                if (faced && abs(facing) >= 1) mem.lateral = facing > 0 ? -1 : 1;
+                a2(true);
+                yaw(faced ? mem.lateral : 0);
+                boost(d < near);
+            } else {
+                a2(false);
+                point(e);
+                boost(false);
+            }
+        }
+        if ((inRange() && abs(e) <= max(turn * .5, deg(atan2(45., max(1., d))))) ||
+            (std::isfinite(se) && abs(se) <= max(turn * .5, deg(atan2(20., max(1., sd))))))
+            a1(true);
+        break;
+    }
     default:
         throw std::logic_error("Unsupported Coded rule");
     }

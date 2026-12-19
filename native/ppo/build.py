@@ -285,6 +285,8 @@ def tables(assets, out):
     array("bool", "nativeCoded", [int(n in CODED) for n in SHIPS])
     code.append(f"constexpr double gloryPower = {definitions['ShofixtiA2'].damage[0]};")
     code.append(f"constexpr double tongueWidth = {definitions['ZoqFotPikA2'].area_width or 10};")
+    code.append(f"constexpr double myconGain = {ship_specs.ship_spec('Mycon').hp_gain};")
+    code.append(f"constexpr double cloakFrames = {definitions['IlwrathA2'].fade_duration or 5};")
     tracks = []
     for name, form, _ in variants[:-1]:
         for group in ("enemy_a1", "enemy_non_a1"):

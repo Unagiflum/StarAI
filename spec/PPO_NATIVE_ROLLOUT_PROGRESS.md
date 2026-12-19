@@ -497,3 +497,15 @@ observation errors were under 1.14e-13 and 2.78e-17 respectively.
 Applied controls, logits and fight hashes matched. The roster checker
 now accepts `--opponents` and rejects accidentally testing Python scripts
 against themselves on this path.
+
+
+### Coded tactics for ten more ships
+
+Added Chenjesu, KohrAh, Mycon, Androsynth, Mmrnmrhm, Shofixti,
+Melnorme, Orz, Supox and Ilwrath. This covers launch and release rules,
+firing while transformed, gravity assists, turret selection and slides.
+The focused Coded (mode 1) comparisons against all 25 trainees in cell
+0 passed 250/250 at 270 frames (67,500 frames, 65,559 samples, 57 life
+ends). The maximum raw difference was below 2.78e-17. State, controls,
+logits and fight hashes matched. Twenty-two Coded opponents use the
+native decision path.

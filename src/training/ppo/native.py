@@ -18,8 +18,10 @@ SHIPS = (
     "Mmrnmrhm", "Vux", "Slylandro", "Melnorme", "Chenjesu", "KzerZa", "Orz", "Chmmr",
 )
 CODED = frozenset({
-    "Earthling", "Spathi", "Yehat", "Utwig", "KzerZa", "Arilou", "Chmmr", "Pkunk",
-    "Slylandro", "Syreen", "Druuge", "ZoqFotPik",
+    "Earthling", "Spathi", "Yehat", "Utwig", "KzerZa", "Arilou", "Chmmr",
+    "Pkunk", "Slylandro", "Syreen", "Druuge", "ZoqFotPik", "Chenjesu", "KohrAh",
+    "Mycon", "Androsynth", "Mmrnmrhm", "Shofixti", "Melnorme", "Orz", "Supox",
+    "Ilwrath",
 })
 PROJECTILES = (
     "YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1", "ThraddashA1",

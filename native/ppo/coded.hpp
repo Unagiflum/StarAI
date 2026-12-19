@@ -26,10 +26,11 @@ struct RangeState {
 };
 struct Memory {
     double tap = turn, previous = -1, crew = -1, bypass = 0;
-    int held = 0, age = 0, outside = 0;
+    int held = 0, age = 0, outside = 0, phase = 0, lateral = -1;
+    bool reserve = false, fired = false;
     bool confused = false, charging = false;
     int side[Keys]{};
-    RangeState band, recharge;
+    RangeState band, recharge, regen;
     int evade = None, value = 0;
 };
 struct Claim {
@@ -467,7 +468,7 @@ struct Controller : View {
         }
         return NAN;
     }
-    double satelliteShot(int slot = 1) const {
+    double satelliteShot(int slot = 1, double *distance = nullptr) const {
         double a = NAN, best = INFINITY;
         int ticks = 0;
         for (int i = 0; i < count; i++)
@@ -477,6 +478,7 @@ struct Controller : View {
                 double b = intercept(
                     slot, [&](int f) { return satelliteAt(o, f); }, t);
                 if (std::isfinite(b) && (o.hp < best || (o.hp == best && t < ticks))) {
+                    if (distance) *distance = o.r;
                     best = o.hp;
                     ticks = t;
                     a = b;
@@ -629,6 +631,109 @@ struct Controller : View {
         if (name != Utwig || !canShield()) return true;
         return (foe == Chenjesu || foe == Melnorme || foe == Vux) && x[257] > .5;
     }
+
+    double project(double speed, double offset = 0) const {
+        Vec v = enemy.v + velocity;
+        double t = root(v.sq() - speed * speed, 2 * (enemy.p.dot(v) - offset * speed),
+                        enemy.p.sq() - offset * offset);
+        return std::isfinite(t) ? bearing(enemy.p + v * t) : enemy.angle;
+    }
+    bool keepShot() const {
+        auto shot = heldShot();
+        if (!shot || !enemy.seen) return false;
+        if ((shot->p - enemy.p).dot(shot->v - enemy.v) < 0) return true;
+        for (int i = 0; i < count; i++) {
+            auto &o = objects[i];
+            if (shot->damage < o.hp) continue;
+            if (o.expires && !o.secondary() && (foe == Earthling || foe == ZoqFotPik)) {
+                if (prediction::curveHit(foe, o.p - shot->p, o.v + velocity, velocity + shot->v, 30,
+                                         rounded(o.life), 72))
+                    return true;
+                continue;
+            }
+            double t = o.v.sq() > 1e-9 ? -o.p.dot(o.v) / o.v.sq() : INFINITY;
+            double miss = t > 0 && std::isfinite(t) ? (o.p + o.v * t).length() : o.r;
+            double limit = t >= 0 && miss <= 60 ? t : 72;
+            if (std::isfinite(prediction::pass(*shot, o, 30, limit))) return true;
+        }
+        return false;
+    }
+    int satellites() const {
+        int total = 0;
+        for (int i = 0; i < count; i++)
+            if (satellite(objects[i])) ++total;
+        return total;
+    }
+    void chargeShot() {
+        if (foe == Yehat || foe == Utwig || foe == Thraddash) {
+            bool protect = foe != Thraddash, active = protect && x[116];
+            bool confused = rounded(x[630] * confusionFrames) > ceil(enemy.r / one.speed);
+            bool pending = x[426] > 0;
+            bool setup = (active || x[79] * 50 >= hulls[foe].cost2) && !confused && !stalled();
+            if (setup && !pending && energy >= spec.cost2 && ready2 && inRange()) {
+                double a = project(two.speed, 92.5);
+                point(a);
+                a2(abs(a) <= turn / 2);
+                a1(x[660] > 0 || energy >= spec.cost2 + spec.cost1);
+                return;
+            }
+            a2(false);
+            if (active || (pending && !confused)) {
+                a1(true);
+                return;
+            }
+            if (protect && setup) {
+                int level = int(x[660] * 3);
+                if (x[660] >= .1 && level < 2 && x[78] * 50 > (2 << level) && enemy.r >= 700) {
+                    a1(true);
+                    return;
+                }
+            }
+        }
+        if (held1 && inRange() && pointing()) a1(false);
+        a1(true);
+    }
+    bool fatal() const {
+        double incoming = 0;
+        for (int i = 0; i < count; i++) {
+            auto &o = objects[i];
+            if (!inactive(o) && imminent(o, .15)) incoming += max(0., o.damage);
+        }
+        if (x[113] && imminent(enemy, .15)) incoming += max(0., enemy.damage);
+        double facing = bearing({x[101], x[100]});
+        for (int i = 0; i < 2; i++) {
+            auto &w = weapons[2 * (x[114] ? int(Bolt) : foe) + i];
+            if ((w.kind != 2 && w.kind != 3) ||
+                (i && (foe == Shofixti || foe == Slylandro || foe == Syreen)))
+                continue;
+            if (enemy.r > w.range + 45) continue;
+            if (!w.tracking &&
+                ((!x[100] && !x[101]) || abs(wrap(facing - w.offset)) > (foe == Umgah ? 40 : 20)))
+                continue;
+            incoming += w.damage;
+        }
+        if (foe == Chmmr || foe == KzerZa) {
+            for (int i = 0; i < count; i++) {
+                auto &o = objects[i];
+                if (o.secondary() && o.r <= (foe == Chmmr ? satelliteRange : fighterRange) + 45 &&
+                    (!o.home || (foe == KzerZa && o.delay <= 1. / 24)))
+                    incoming += 1;
+            }
+        }
+        return incoming > 0 && incoming >= hp - 1e-6;
+    }
+    void whip() {
+        if (planet.seen && planet.r > 1020) {
+            double a = side(Whip, planet.angle, 45);
+            if (assist && steer(a)) seeking = true;
+        }
+    }
+    void crossing(double reach, double tol) {
+        double a = bearing(enemy.p + (enemy.v + velocity) * 5);
+        a1(energy >= spec.cost1 && enemy.r < reach && abs(a) < tol && velocity.x <= spec.top);
+        a2(false);
+        steer(a, abs(a) < 45 && !over());
+    }
     Vec burn(double ticks) const;
     bool worth(const ViewObject &o) const;
     static double killDistance(double crew) {
@@ -671,9 +776,8 @@ struct Controller : View {
             if (plan.confusion && mem.confused && boost &&
                 (!std::isfinite(target) || abs(wrap(target)) > 45))
                 boost.force(false);
-        } else if (name == Mycon) {
-            for (int i = plan.earlyBegin; i < plan.earlyEnd; i++)
-                rule(rules[i]);
+        } else if (name == Mycon && hp < x[25] * 50 && energy >= spec.cost2) {
+            a2(true);
         }
         skirt();
         if (name == Utwig) {
