@@ -60,6 +60,8 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         for event in view.controls.events(game.sounds):
             if event.type == pygame.QUIT:
                 quit_game(screen, game.sounds)
+            if menu_keys.back_click(event):
+                return None
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 for i, rect in enumerate(rects):
                     if rect.collidepoint(view.local(event.pos)):
@@ -115,6 +117,8 @@ def edit_save(game, frozen, number, previous):
         for event in view.controls.events(game.sounds):
             if event.type == pygame.QUIT:
                 quit_game(game.screen, game.sounds)
+            if menu_keys.back_click(event):
+                return None
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 point = view.local(event.pos)
                 hit = next((i for i, rect in view.buttons.items() if rect.collidepoint(point)), None)

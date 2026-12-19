@@ -603,6 +603,34 @@ class FlightMenuTests(Isolated):
             self.assertEqual((g.menu, g.page), (None, None))
             self.assertEqual((g.frame, self.game.ticks), (0, 0))
 
+    def test_right_click_backs_out_one_menu_at_a_time_without_jettison_or_flight_input(self):
+        g = self.session
+        self.game.cargo[0] = 10
+        self.click("menu")
+        self.click("Cargo")
+        g.view.draw(g)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=g.view.buttons[0].center)
+        g.handle(right)
+        self.assertEqual((g.menu, g.page, self.game.cargo[0]), ("Cargo", None, 10))
+        g.handle(right)
+        self.assertIsNone(g.menu)
+        g.handle(right)
+        self.assertIsNone(g.menu)
+
+    def test_right_click_cancels_save_edit_and_returns_from_settings(self):
+        g = self.session
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(frame.PANEL.centerx, 725))
+        settings = g.state.settings.copy()
+        with patch.object(pygame.event, "get", side_effect=[
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(frame.PANEL.centerx, 770))],
+            [right], [right], [right],
+        ]) as polls:
+            panel.game_menu(g)
+            self.assertEqual(polls.call_count, 3)
+            self.assertIsNone(panel.edit_save(g, g.view.canvas.copy(), 1, None))
+        self.assertEqual(g.state.settings, settings)
+        self.assertFalse(state.checkpoints())
+
     def test_both_players_can_steer_and_thrust_in_flight(self):
         g = self.session
         for turn, thrust in ((pygame.K_a, pygame.K_w), (pygame.K_LEFT, pygame.K_UP)):

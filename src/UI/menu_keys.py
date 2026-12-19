@@ -89,6 +89,11 @@ def menu_command(event, key_map):
     return key_map.get(event.key)
 
 
+def back_click(event):
+    """Menus opt in so right-drag and player-specific actions stay independent."""
+    return event.type == pygame.MOUSEBUTTONDOWN and event.button == 3
+
+
 def _span_gap(low_a, high_a, low_b, high_b) -> int:
     """How far apart two spans lie, 0 when they overlap."""
 
@@ -250,6 +255,9 @@ class MenuFocus:
         delta 1 or -1, or None."""
 
         self.input_mode = last_input(event, self.input_mode)
+        if back_click(event):
+            self._held = None
+            return (BACK, self.focus)
         if event.type == pygame.KEYUP:
             if self._held is not None and self._held[0] == event.key:
                 self._held = None

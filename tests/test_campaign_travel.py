@@ -328,6 +328,16 @@ class ChartTests(unittest.TestCase):
         self.press(pygame.K_ESCAPE)
         self.assertIsNone(self.s.travel.course)
 
+    def test_right_drag_still_pans_the_chart(self):
+        self.chart.magnify(1)
+        for kind, pos in ((pygame.MOUSEBUTTONDOWN, FIELD.center), (pygame.MOUSEMOTION, (560, 456)),
+                          (pygame.MOUSEBUTTONUP, (560, 456))):
+            self.game.handle(pygame.event.Event(kind, pos=pos, button=3))
+        self.assertEqual(self.game.page, "Star Map")
+        self.assertNotEqual(self.chart.center, self.chart.ship)
+        self.assertIsNone(self.chart.drag)
+        self.assertIsNone(self.chart.course)
+
     def test_drag_wheel_hover_click_and_clear(self):
         def mouse(kind, pos):
             self.game.handle(pygame.event.Event(kind, pos=pos, button=1))

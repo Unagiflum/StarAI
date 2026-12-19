@@ -244,6 +244,11 @@ class EndMatchKeyboardTests(unittest.TestCase):
         self.dialog.handle_event(_key(P1[LEFT]))
         self.assertIs(self.dialog.handle_event(_key(P2[BACK])), False)
 
+    def test_right_click_cancels_even_over_focused_yes(self):
+        self.dialog.handle_event(_key(P1[LEFT]))
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=self.dialog.confirm_button.rect.center)
+        self.assertIs(self.dialog.handle_event(right), False)
+
     def test_a_move_sounds_but_not_one_the_edge_stops(self):
         sounds = mock.Mock()
         self.dialog.handle_event(_key(P1[RIGHT]), sounds)

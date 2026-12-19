@@ -76,6 +76,8 @@ def name_crew(content, screen, sounds, state):
         for event in view.controls.events(sounds):
             if event.type == pygame.QUIT:
                 quit_game(screen, sounds)
+            if menu_keys.back_click(event):
+                return False
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 point = view.local(event.pos)
                 hit = next((i for i, rect in view.buttons.items() if rect.collidepoint(point)), None)

@@ -77,6 +77,9 @@ class EndMatchDialog:
 
     def handle_event(self, event, sound_manager=None):
         """True for Yes, False for No, and None while undecided."""
+        if menu_keys.back_click(event):
+            _sound_decision(sound_manager, False)
+            return False
         command = menu_keys.menu_command(event, self.key_map)
         if command is not None:
             _player, command = command

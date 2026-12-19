@@ -109,7 +109,8 @@ class CampaignControls:
                 if event.type == pygame.QUIT:
                     quit_game(screen, sounds)
                 key = self.shortcut(event)
-                if key == pygame.K_F1 or keys.get(key, (None, None))[1] == menu_keys.BACK:
+                if (key == pygame.K_F1 or keys.get(key, (None, None))[1] == menu_keys.BACK
+                        or menu_keys.back_click(event)):
                     return
                 if key == pygame.K_F10:
                     request_exit(screen, sounds)

@@ -76,6 +76,14 @@ class MenuFocusTests(unittest.TestCase):
         self.assertEqual(self.focus.handle(_key(pygame.K_ESCAPE)), (BACK, "slider"))
         self.assertIsNone(self.focus.handle(_key(pygame.K_j)))
 
+    def test_right_click_backs_out_without_selecting_the_pointed_button(self):
+        self.focus.handle(_key(P1[RIGHT]))
+        pos = self.focus.rects["save"].center
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=pos, button=3)
+        self.assertEqual(self.focus.handle(right), (BACK, "slider"))
+        self.assertEqual(self.focus.update(1.0), [])
+        self.assertIsNone(self.focus.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=pos, button=3)))
+
     def test_left_and_right_step_a_slider_again_while_held(self):
         self.assertEqual(self.focus.handle(_key(P1[RIGHT])), (STEP, "slider", 1))
         self.assertEqual(self.focus.focus, "slider")

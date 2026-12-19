@@ -15,9 +15,8 @@ from .starbase import FUEL_COST, SHIP_COST, change_crew, change_fuel, crew_cost,
 from .state import ESCORT_CAPACITY
 
 
-MENU_ICONS = {"Modules": 22, "Exit": 24}
-# Inner edges of the two HD frames, below the printed plaques.
-MENU_CROPS = {4: (14, 62, 143, 129), 2: (10, 42, 95, 86)}
+# The green outline of the Modules schematic reaches the frame in both packs.
+MODULES_CROPS = {4: (12, 61, 146, 132), 2: (9, 41, 97, 89)}
 PART_CROPS = {4: (14, 61, 145, 133), 2: (10, 41, 95, 87)}
 FUEL_ART = const.source_path("campaign/art/red-atom.png")
 ION_ART = const.source_path("campaign/art/ion-bolt-gun.png")
@@ -69,8 +68,10 @@ class Workshop:
             self.note = ""
             return
         if isinstance(hit, tuple):
-            # A diagram click can open an editor but only the priced
-            # action or keyboard Select can spend or refund RU.
+            # Only an open purchase preview can spend RU from the diagram.
+            # Occupied slots never turn a repeated click into a sale.
+            if hit == self.slot and self.mode == "preview":
+                return self.choose_item(menu_keys.SELECT, None)
             self.slot = hit
             self.mode = "slots"
             self.focus = 0
@@ -127,7 +128,7 @@ class Workshop:
             self.slot = (2, 0)
         elif action == "Fuel":
             self.mode = "fuel"
-        elif action in ("Exit", "Back"):
+        elif action == "Back":
             return "exit"
 
     def choose_item(self, command, hit):
@@ -232,6 +233,8 @@ class Workshop:
                         event.type == pygame.KEYUP and held and event.key == held[0]):
                     held = None
                     continue
+                elif menu_keys.back_click(event):
+                    hit = "Back"
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     hit = self.hit(game.view.local(event.pos), game.view)
                 elif event.type == pygame.MOUSEWHEEL and event.y:
@@ -255,7 +258,9 @@ class Workshop:
                 result = self.handle(command, hit)
                 if result == "exit":
                     return False
-                if hit or result:
+                # Diagram targets stay put between quick clicks. Redraw
+                # changing action buttons before accepting another hit.
+                if hit and not (isinstance(hit, tuple) and self.mode == "preview"):
                     break
             # Repeat movement and unit changes only within the original
             # mode. Holding Down can never confirm scrapping an escort.
@@ -278,7 +283,7 @@ class Workshop:
 class Outfit(Workshop):
     title = "Outfit Starship"
     editor = "Modules"
-    menu = ("Fuel", "Modules", "Exit")
+    menu = ("Fuel", "Modules", "Back")
     slot = (2, 0)
 
     def menu_panel(self, view):
@@ -288,9 +293,10 @@ class Outfit(Workshop):
     def menu_picture(self, view, name, rows):
         area = pygame.Rect(PANEL.left, MENU_TOP, PANEL.w, PANEL.bottom - rows * 44 - MENU_TOP)
         if name == "Fuel":
-            view.file_picture(FUEL_ART, area, (14, 160, 1200, 916))
-        else:
-            view.picture("graphics.playmenu", MENU_ICONS[name], area, MENU_CROPS[view.art.content.scale])
+            view.file_picture(FUEL_ART, area, (145, 180, 960, 860))
+        elif name == "Modules":
+            view.canvas.fill("black", area)
+            view.picture("graphics.playmenu", 22, area.inflate(0, -10), MODULES_CROPS[view.art.content.scale])
 
     def move(self, command):
         group, i = self.slot

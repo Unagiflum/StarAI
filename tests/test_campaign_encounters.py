@@ -507,6 +507,57 @@ class SolEncounterTests(Isolated):
         self.assertEqual(outfit.mode, "preview")
         self.assertEqual((outfit.note, s.landers, s.resource_units), ("Insufficient RU.", 1, 499))
 
+    def test_second_slot_click_buys_only_the_displayed_equipment_and_never_sells(self):
+        s = self.state
+        s.resource_units = 2500
+        outfit = Outfit(s)
+        outfit.handle(None, (3, 1))
+        outfit.handle(None, (2, 14))
+        outfit.handle(None, "Previous")
+        self.assertEqual((outfit.mode, s.landers, s.resource_units), ("preview", 1, 2500))
+        outfit.handle(None, (2, 14))
+        self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 500))
+        outfit.handle(None, (2, 14))
+        outfit.handle(None, (2, 14))
+        self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 500))
+        outfit.handle(None, (3, 1))
+        outfit.handle(None, (3, 1))
+        self.assertEqual((s.landers, s.resource_units), (2, 0))
+        outfit.handle(None, (3, 2))
+        outfit.handle(None, (3, 2))
+        self.assertEqual((outfit.mode, outfit.note, s.landers), ("preview", "Insufficient RU.", 2))
+
+    def test_second_bay_click_builds_and_repeated_clicks_never_scrap(self):
+        s = self.state
+        s.resource_units = 2200
+        yard = Shipyard(s)
+        yard.handle(None, (0, 1))
+        yard.handle(None, (1, 3))
+        self.assertEqual((yard.mode, yard.bays, s.resource_units), ("preview", [0], 2200))
+        yard.handle(None, (1, 3))
+        self.assertEqual((yard.mode, yard.bays, s.resource_units), ("crew", [0, 9], 1100))
+        yard.handle("down")
+        self.assertEqual(yard.mode, "scrap")
+        yard.handle(None, (1, 3))
+        self.assertEqual((yard.mode, yard.bays, s.resource_units), ("crew", [0, 9], 1100))
+        self.assertEqual(s.escorts[-1]["crew"], 1)
+
+    def test_quick_lander_clicks_and_right_click_back_through_workshop(self):
+        self.state.resource_units = 500
+        outfit = Outfit(self.state)
+        outfit.targets = [((3, 1), pygame.Rect(10, 10, 30, 30))]
+        game = Mock(keys={})
+        game.view.local.side_effect = lambda point: point
+        left = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(20, 20), button=1)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(20, 20), button=3)
+        game.view.controls.events.side_effect = [[left, left], [right], [right]]
+        modes = []
+        with (patch.object(outfit, "draw", side_effect=lambda *_: modes.append(outfit.mode)),
+              patch("src.campaign.workshop.draw_training_cue"), patch.object(pygame.display, "flip")):
+            outfit.run(game, None)
+        self.assertEqual(modes, ["menu", "slots", "menu"])
+        self.assertEqual((self.state.landers, self.state.resource_units), (2, 0))
+
     def test_ion_bolt_gun_fits_inside_both_panels_with_black_clearance(self):
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
         view.mouse = (0, 0)
@@ -650,6 +701,34 @@ class SolEncounterTests(Isolated):
             self.assertFalse(starbase.change_fuel(s, -10))
             self.assertEqual((s.fuel, s.resource_units), (fuel, 200))
 
+    def test_outfit_back_has_no_picture_and_returns_to_starbase(self):
+        outfit = Outfit(self.state)
+        view = Mock()
+        outfit.handle("up")
+        self.assertEqual(outfit.menu[outfit.focus], "Back")
+        outfit.menu_panel(view)
+        view.picture.assert_not_called()
+        view.file_picture.assert_not_called()
+        self.assertEqual(outfit.handle("select"), "exit")
+        self.assertEqual(Outfit(self.state).handle(None, "Back"), "exit")
+
+    def test_modules_lower_outline_clears_the_buttons_in_both_packs(self):
+        outfit = Outfit(self.state)
+        outfit.handle("down")
+        for scale, size, edge in ((4, (167, 205), (114, 191, 40, 2)), (2, (112, 138), (77, 128, 26, 2))):
+            with self.subTest(scale=scale):
+                view = frame.CampaignFrame(Mock(scale=scale), pygame.Surface((800, 500)))
+                view.text = Mock()
+                # Only the bottom two rows of the original green outline.
+                source = pygame.Surface(size)
+                source.fill("green", edge)
+                view.art.image = Mock(return_value=source)
+                outfit.menu_panel(view)
+                bottom = frame.PANEL.bottom - 3 * 44
+                x = frame.PANEL.right - 50
+                self.assertTrue(any(view.canvas.get_at((x, y)).g > 128 for y in range(bottom - 12, bottom)))
+                self.assertEqual(view.canvas.get_at((x, bottom - 1)), pygame.Color("black"))
+
     def test_atomic_fuel_has_a_red_centre_and_black_margins_in_both_menus(self):
         outfit = Outfit(self.state)
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
@@ -664,6 +743,12 @@ class SolEncounterTests(Isolated):
                                frame.PANEL.bottom - rows * 44 - frame.MENU_TOP)
             centre = view.canvas.get_at(area.center)
             self.assertGreater(centre.r, max(centre.g, centre.b) + 100)
+            # The nucleus must stay separate from the connected orbit lines.
+            ink = pygame.mask.from_threshold(view.canvas.subsurface(area), "black", (40, 40, 40, 255))
+            ink.invert()
+            rings, nucleus = sorted(ink.get_bounding_rects(), key=lambda r: -r.width)
+            self.assertTrue(nucleus.collidepoint(area.w // 2, area.h // 2))
+            self.assertLess(nucleus.width, rings.width // 3)
             for x in (area.left, area.right - 1):
                 self.assertEqual(view.canvas.get_at((x, area.centery)), pygame.Color("black"))
 

@@ -450,12 +450,16 @@ class Adventure:
                 self.chart.pointer(event, self.view.local(event.pos))
             return
         click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+        # Keep the chart's right-drag and leave free flight and surface
+        # controls alone. Only a menu or a paused selection owns Back.
+        in_menu = self.page is not None or self.menu is not None or self.flight_focus is not None
+        back_click = in_menu and self.page != "Star Map" and menu_keys.back_click(event)
         key = event.key if event.type == pygame.KEYDOWN else None
         wheel = event.y if event.type == pygame.MOUSEWHEEL else 0
-        if not click and key is None and not wheel and not (
+        if not click and not back_click and key is None and not wheel and not (
                 self.page == "Star Map" and event.type == pygame.MOUSEBUTTONDOWN):
             return
-        command = self.keys.get(key, (None, None))[1]
+        command = menu_keys.BACK if back_click else self.keys.get(key, (None, None))[1]
         select = command == menu_keys.SELECT
         back = command == menu_keys.BACK or key == pygame.K_ESCAPE
         point = self.view.local(event.pos) if click else None

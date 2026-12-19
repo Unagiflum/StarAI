@@ -437,17 +437,26 @@ also show the shared ship grid and escort placement.
   On occupied equipment, show the refund and sell with one A1,
   subject to capacity checks. Require explicit confirmation to scrap
   an escort. Show the cost or refund on the action at the bottom of
-  the picture. Clicking the diagram can open a preview or crew editor
-  without spending or refunding RU. Click the priced action to trade.
-  In Outfit, start with Fuel, Modules and Exit. Crop the HD menu and
-  equipment images to the illustration inside the frame. Omit the baked
-  lettering and plaque. Fill the available width or height, preserving
-  aspect ratio with black bands. Centre the red atomic symbol on solid
-  black for both the Fuel entry and the fuel trading menu.
-  For the Ion Bolt Gun, use the restored
-  illustration in both previews. Keep the entire lower housing visible
-  and centre it on solid black. Put the equipment name and right-aligned
-  price on the purchase button (e.g. `Crew Pod 2,000RU`). Keep buy
+  the picture. Left-clicking an empty slot opens its priced preview.
+  Click the same slot again or click the priced action to buy or build
+  the displayed choice. Clicking another slot changes the selection
+  without trading. Click an occupied ship to edit crew. Diagram clicks
+  never sell equipment or scrap a ship. Use A1 or the priced action
+  for those transactions. Right-click backs out one level like A2.
+  In Outfit, start with Fuel, Modules and Back. Leave the picture area
+  empty on Back, as in Shipyard. Crop the HD menu and equipment images
+  to the illustration inside the frame. Omit the baked lettering and
+  plaque. Fill the available width or height, preserving aspect ratio
+  with black bands. Keep the full green Modules outline visible with
+  a little black space between its lower edge and the buttons.
+  Centre the red atomic symbol on solid black for both the Fuel entry
+  and the fuel trading menu. Space the three continuous orbits 120°
+  apart. Leave a visible gap around the smaller red nucleus so none
+  of the lines crosses it.
+  For the Ion Bolt Gun, use the restored illustration in both previews.
+  Keep the entire lower housing visible and centre it on solid black.
+  Put the equipment name and right-aligned price on the purchase
+  button (e.g. `Crew Pod 2,000RU`). Keep buy
   and sell actions the same height. Put Sell, the item name and the
   refund on one line. For landers, thrusters and turning jets, put
   spare vertical space above the image so its bottom meets the action.
@@ -603,6 +612,10 @@ also show the shared ship grid and escort placement.
 Reserve Esc, F1 and F10 in Input Keys. Keep Enter assignable. In menus
 it confirms only when unassigned, with normal text entry in edit fields.
 Keep player A1 and A2 as Select and Back. Esc backs out of menus.
+In ordinary menus, left-click activates the pointed control and
+right-click performs Back, including cancelling a confirmation.
+Keep right-drag for panning the Star Map. Preserve direct flight,
+lander and combat input and mandatory dialogue and ship choices.
 
 - Either player's bindings operate human-controlled campaign ships in
   navigation and combat and operate the lander. Keep AI assignments
@@ -1983,3 +1996,38 @@ outside the game assets. Its preview used the crop `(0, 60, 1536, 904)`.
 **Verification.** 196 campaign tests passed. Both fuel illustrations
 matched the selected preview pixel for pixel with the 2× and 4× HD
 packs. Checked that all four edges of each picture are black.
+
+### 2026-12-18. Outfit artwork and Back
+
+Changed the Outfit return action to Back and removed its illustration
+to match Shipyard. The original Modules artwork includes the bottom
+of the green outline. Expanded both HD crops to recover it and left
+five pixels of black clearance above the buttons on the campaign canvas.
+
+Revised the fuel atom so each orbit wraps in front of and behind the
+nucleus. The three axes in the generated artwork are within about
+1.5° of their target orientations. Both fuel panels use the same sprite.
+
+**Verification.** 198 campaign tests passed. Checked Fuel, fuel trading,
+Modules and Back at 800×500 and 1536×960 with the 2× and 4× HD packs.
+Verified that selecting Back by mouse or keyboard returns to Starbase.
+
+### 2026-12-18. Mouse purchases, Back and fuel orbits
+
+A second click on the same empty slot buys or builds the item in the
+preview. Selecting another slot still costs nothing. Selling and
+scrapping require the priced action or keyboard A1. Right-click now
+acts as Back in the workshops and ordinary menus. The Star Map keeps
+right-drag for panning. Active flight, lander and battle controls are
+unchanged.
+
+Reduced the red nucleus and left black space around it in both fuel
+views. The three continuous orange-red orbits no longer change colour
+or direction where they crossed the larger sphere.
+
+**Verification.** 448 source tests passed across campaign, menus,
+input, fleet, audio and UI. Scripted mouse events at 800×500 and
+1536×960 covered buying a lander and a selected module, switching
+ship bays, building, cancelling SCRAP and backing through nested
+menus. Checked the nucleus stays separate from the rings at both
+panel heights.

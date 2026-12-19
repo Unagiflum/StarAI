@@ -394,7 +394,7 @@ class Transmission:
                 command = self.keys.get(key, (None, None))[1]
                 click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                 action = self.hit(event) if click else None
-                if command == menu_keys.BACK or action == "back":
+                if command == menu_keys.BACK or action == "back" or menu_keys.back_click(event):
                     return
                 if (command in (menu_keys.LEFT, menu_keys.UP) or key in (pygame.K_PAGEUP, pygame.K_KP9)
                         or action == "prev"):
