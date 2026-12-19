@@ -63,7 +63,7 @@ struct Fight {
             }
             // Guard only the controls. PPO learns from the original policy index.
             if (before[k].kind == Shofixti &&
-                (!before[1-k].active() || delta(gun(before[k], gloryGun), before[1-k].p).length() > gloryRange))
+                (!before[1-k].active() || before[1-k].teleport || delta(gun(before[k], gloryGun), before[1-k].p).length() > gloryRange))
                 picks[k] &= ~16;
             if (before[k].kind == Druuge && before[k].energy >= hulls[Druuge].cost1) picks[k] &= ~16;
         }

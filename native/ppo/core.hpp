@@ -74,6 +74,7 @@ enum Kind {
     Pkunk,
     Umgah,
     Syreen,
+    Arilou,
     Bolt,
     Nuke,
     Seed,
@@ -92,7 +93,8 @@ enum Kind {
     Glory,
     Tongue,
     Cone,
-    Song, Crew, Pulse
+    Song, Crew, Pulse,
+    AutoLaser, Warp
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -171,7 +173,8 @@ struct Job {
 struct Body {
     int kind, side, born, id;
     Vec p, v, prev, impulse, drift;
-    int bypass;
+    int bypass, teleport, pressed;
+    Vec destination;
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
@@ -191,8 +194,8 @@ struct Body {
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
-    int damage() const { return kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
+    bool secondary() const { return kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? hulls[kind].turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
@@ -319,7 +322,7 @@ inline double beam(Vec start, Vec d, Body &target, int width = 4) {
     if (!length) return INFINITY;
     auto &m = masks[target.mask()];
     Vec centreOffset = delta(start, target.p);
-    double reach = (m.w + m.h + width) * .5;
+    double reach = target.radius() + width * .5;
     double t = std::clamp(centreOffset.dot(d) / d.sq(),0.,1.);
     if ((centreOffset - d*t).sq() > reach*reach) return INFINITY;
     Vec corner = start + centreOffset - Vec{m.w * .5, m.h * .5}, n = {d.y / length, -d.x / length};
@@ -331,7 +334,7 @@ inline double beam(Vec start, Vec d, Body &target, int width = 4) {
             double offset = width == 1 ? 0. : double(idx) / (width-1) * width - width * .5;
             Vec q = p + n * offset - corner;
             int x = int(q.x), y = int(q.y);
-            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1)) return length*i/steps;
+            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1)) return (q+corner-start).length();
         }
     }
     return INFINITY;

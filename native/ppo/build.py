@@ -106,7 +106,7 @@ def tables(assets, out):
     for name in SHIPS:
         spec = ship_specs.ship_spec(name)
         h = SHIP_DEFINITIONS[name]
-        assert h.inertia
+        assert h.inertia or name == "Arilou"
         hulls.append(row([h.max_hp, h.max_energy, h.energy_regen, h.energy_wait, h.max_thrust,
                           h.thrust_increment, h.thrust_wait, h.turn_wait, h.a1_cost, h.a1_wait,
                           h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec), h.start_energy,
@@ -138,7 +138,7 @@ def tables(assets, out):
     code.append(f"constexpr double recoilMax = {cannon.max_recoil}, recoilStep = {cannon.recoil_increment};")
     for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun"),
                               ("ZoqFotPik", "A2", "tongueGun"), ("Umgah", "A1", "coneGun"),
-                              ("Syreen", "A2", "songGun")):
+                              ("Syreen", "A2", "songGun"), ("Arilou", "A1", "autoGun")):
         w, h = ships[ship].sprites[0].get_size()
         x, y = ABILITY_DEFINITIONS[ship + slot].gun_locations[0]
         code.append(f"constexpr int {label} = {len(guns)};")

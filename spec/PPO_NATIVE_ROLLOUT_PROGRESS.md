@@ -296,3 +296,12 @@ the headless pulse in the object trace. Fixed pickup pressure on the same
 tick as damage, point defence tracking age, and reverse movement on crew
 contact. All 174 Syreen checks passed, covering 83,520 frames, 79,326
 samples and 124 life ends.
+
+
+### Arilou
+
+Sixteen hulls. Added teleportation including queued button presses,
+non-inertial movement and prediction, and a reusable finite laser ray.
+Fixed a grazing asteroid hit after the longer pass by matching Python's
+circular rejection before the mask samples. The affected 93 fights
+then passed (44,640 frames, 42,098 samples).

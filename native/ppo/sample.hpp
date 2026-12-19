@@ -54,11 +54,11 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     double reach = hulls[s.kind].planetReach;
     Vec p = {-d.dot(f), -d.dot(right)}, v = {s.v.dot(f), s.v.dot(right)};
     double closest = p.length();
-    Vec a = pull(p, closest);
+    Vec a = s.kind == Arilou ? Vec{} : pull(p, closest);
     for (int t = 0; t < frames; t++) {
         p = p + (v + a * .5);
         double r = p.length();
-        Vec next = pull(p, r);
+        Vec next = s.kind == Arilou ? Vec{} : pull(p, r);
         v = v + (a + next) * .5;
         a = next;
         double speed = v.length();
@@ -123,6 +123,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     ready[4] = double(s.spend) / cd;
     ready[6] = s.absorbed / 50.;
     ready[7] = s.entry / 24.;
+    ready[8] = s.teleport / 24.;
 }
 
 struct Slot {

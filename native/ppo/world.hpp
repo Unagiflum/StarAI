@@ -48,7 +48,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->special() || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
+                if (b->shot() || b->special() || b->kind == AutoLaser || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -76,7 +76,8 @@ struct World {
             s.p = s.prev = rng.position();
             bool ok = true;
             for (auto other : objects)
-                if ((!other->ship() || other->hp) && other->kind != Pulse && other->kind != Song && other->kind != Cone && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
+                if (((other->ship() && other->hp) || other->kind == Rock || other->kind == Planet ||
+                     other->shot() || other->special()) && overlap(s, *other, s.p, other->p)) {
                     ok = false;
                     break;
                 }
@@ -171,7 +172,11 @@ struct World {
         Random quick;
         quick.seed(j.seeds + 625);
         if (quick.uniform() < .2) {
-            auto &s = ships[quick.pick(2)];
+            Body *selected[2];
+            int count = 0;
+            for (auto &b : ships) if (b.kind != Arilou && b.top() < 72) selected[count++] = &b;
+            if (!count) return;
+            auto &s = *selected[quick.pick(count)];
             double lo = min(72., 1.10 * s.top()), hi = min(72., 1.75 * s.top());
             double speed = s.kind == Druuge ? recoilMax : s.kind == Thraddash ? 72. : lo + (hi - lo) * quick.uniform(),
                    v = s.v.length();
@@ -207,7 +212,11 @@ struct World {
             return;
         }
         ++events;
-        if (k == Song) {
+        if (k == AutoLaser) {
+            p.hp = p.ttl = 1;
+            p.p = gun(s,autoGun);
+            return;
+        } else if (k == Song) {
             p.hp = 100;
             p.ttl = 2;
             p.p = gun(s,songGun);
@@ -257,7 +266,7 @@ struct World {
     }
     bool defend(Body &s, Body &enemy) {
         Group targets;
-        if (enemy.trackable() && delta(s.p, enemy.p).length() <= 400) targets.add(enemy);
+        if (enemy.trackable() && !enemy.teleport && delta(s.p, enemy.p).length() <= 400) targets.add(enemy);
         for (int group = 0; group < 3; group++) {
             int start = targets.count;
             for (int t = -expiredCount; t < objects.count; t++) {
@@ -286,6 +295,10 @@ struct World {
     }
     void accelerate(Body &s, double top, double increment, double offset) {
         double a = rad(s.heading * turn + offset);
+        if (s.kind == Arilou) {
+            s.impulse = s.impulse + Vec{sin(a),-cos(a)} * top;
+            return;
+        }
         Vec v = s.v + Vec{sin(a), -cos(a)} * increment;
         double speed = sqrt(std::pow(v.x, 2.) + std::pow(v.y, 2.));
         if (speed > 72)
@@ -316,6 +329,7 @@ struct World {
         }
     }
     Vec predict(const Body &b, int frames) const {
+        if (b.kind == Arilou) return (b.p + (b.drift.sq() ? b.drift : b.impulse)).wrapped();
         Vec v = b.v + b.impulse, p = b.p;
         for (int i = 0; i < frames; ++i) {
             v = limited(v + gravity(p), 200);
@@ -327,12 +341,45 @@ struct World {
         s.fadeDirection = s.fade ? -1 : 0;
         s.cloaked = false;
     }
+    bool blocked(const Body &s, Vec position) const {
+        for (auto o : objects) {
+            if (o == &s || (o->ship() && !o->hp) ||
+                (!o->ship() && o->kind != Planet &&
+                 !(o->kind == Rock && o->born < tick - 1 && tick > s.born + 1))) continue;
+            if (overlap(s, *o, position, o->p)) return true;
+        }
+        return false;
+    }
+    void teleport(Body &s) {
+        s.v = s.impulse = s.drift = {};
+        for (int i=0; i<100; ++i) {
+            s.destination = rng.position();
+            if (!blocked(s, s.destination)) break;
+        }
+        s.teleport = 5;
+        Body &p = create(Warp, s.side);
+        p.hp = 1;
+        p.owner = s.id;
+        p.p = s.p;
+        p.ttl = 8;
+        s.energy -= hulls[s.kind].cost2;
+        s.a2 = hulls[s.kind].wait2 + 1;
+        s.regen = 0;
+        events += 2;
+    }
     void input(int side, int mask) {
         Body &s = ships[side], &enemy = ships[1 - side];
         if (!s.active()) return;
         if (mask < 0) throw std::runtime_error("missing action");
         auto &h = hulls[s.kind];
         if (s.kind == Utwig) drain(s, mask & 16);
+        if (s.teleport) {
+            s.pressed |= mask & ~s.held;
+            s.held = mask;
+            return;
+        }
+        int buffered = s.pressed;
+        s.pressed = 0;
         bool strafe = s.kind == Supox && (mask & 16);
         if (s.a1) --s.a1;
         if (s.a2) --s.a2;
@@ -346,23 +393,21 @@ struct World {
             }
             s.regen = 0;
         }
+        if (s.kind == Arilou) {
+            if (!s.thrust && !(mask & 1)) s.v = {};
+            if (((mask|buffered) & 16) && !s.a2 && s.energy >= h.cost2) {
+                s.held = mask;
+                teleport(s);
+                return;
+            }
+        }
         if ((mask & 6) && !strafe) {
             int k = (mask & 2) ? -1 : 1, c = period;
-            int steps = min(s.spend / c, (s.held & mask & 6) ? s.credits : 1);
+            int steps = min(s.spend / c, (s.held & mask & ~buffered & 6) ? s.credits : 1);
             for (int i = 0; i < steps; i++) {
                 int old = s.heading;
                 s.heading = (s.heading + k + 64) % 64;
-                bool blocked = false;
-                for (auto o : objects) {
-                    if (o == &s || (o->ship() && !o->hp) || (!o->ship() && o->kind != Planet &&
-                                    !(o->kind == Rock && o->born < tick - 1 && tick > s.born + 1)))
-                        continue;
-                    if (overlap(s, *o, s.p, o->p)) {
-                        blocked = true;
-                        break;
-                    }
-                }
-                if (blocked) {
+                if (blocked(s,s.p)) {
                     s.heading = old;
                     break;
                 }
@@ -388,7 +433,7 @@ struct World {
             accelerate(s, h.top, h.acceleration, offset);
         }
         bool guarding = s.kind == Utwig && (shielded(s) || ((mask & 16) && s.energy));
-        if ((mask & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !(s.kind == KohrAh && (previous & 8))) {
+        if (((mask|buffered) & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !(s.kind == KohrAh && (previous & 8))) {
             if (s.kind == KohrAh) {
                 int count = 0;
                 Body *oldest = nullptr;
@@ -410,7 +455,8 @@ struct World {
                 reveal(s);
             }
             int k = primary[s.kind];
-            if (s.kind == Umgah) launch(s,Cone);
+            if (s.kind == Arilou) launch(s,AutoLaser);
+            else if (s.kind == Umgah) launch(s,Cone);
             else for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
@@ -587,6 +633,32 @@ struct World {
                     b.cloaked = b.fade == 5;
                 }
             }
+            if (b.teleport) {
+                --b.teleport;
+                if (b.teleport == 2) b.prev = b.p = b.destination;
+                continue;
+            }
+            if (b.kind == Warp) {
+                auto &s = ships[b.side-1];
+                if (!s.teleport) b.removed = true;
+                else if (s.teleport <= 2) b.prev = b.p = s.p;
+                continue;
+            }
+            if (b.kind == AutoLaser) {
+                b.p = gun(ships[b.side-1], autoGun);
+                b.removed = --b.ttl < 0;
+                continue;
+            }
+            if (b.kind == Arilou) {
+                if (b.drift.sq()) b.v = b.drift;
+                else if (b.impulse.sq()) b.v = b.impulse;
+                else if (!b.thrust && !(b.held & 1)) b.v = {};
+                b.drift = b.impulse = {};
+                b.v = b.v + Vec{};
+                b.p = (b.p + b.v).wrapped();
+                b.v = limited(b.v,200);
+                continue;
+            }
             if (b.kind == Pulse) {
                 b.removed = tick >= b.born + 7;
                 continue;
@@ -696,6 +768,7 @@ struct World {
             double approach = a.v.dot(n);
             if (approach < 0) {
                 a.v = a.v - n * ((a.planetContact ? 1 : 2) * approach);
+                if (a.kind == Arilou && !a.planetContact) a.drift = a.v;
                 if (!a.planetContact) damage(a, max(1, a.hp / 4), 0);
             }
             a.planetContact = true;
@@ -718,6 +791,34 @@ struct World {
             b.p = (b.p - n * (depth * (m / (m + k)))).wrapped();
         }
     }
+    void ray(Body &laser, int direction, double reach, int width, int power) {
+        auto &s = ships[laser.side-1];
+        Vec f = forward[direction], g = delta(s.p,laser.p);
+        double across = g.x*f.y - g.y*f.x;
+        Vec tip = laser.p + f * (sqrt(max(0., reach*reach - across*across)) - g.dot(f));
+        Vec segment = tip - laser.p;
+        Body *target = nullptr;
+        double first = INFINITY;
+        for (auto b : objects) {
+            if (b->removed || b->entry || b->teleport) continue;
+            bool eligible = b->ship() ? b->hp && b->side != s.side :
+                b->shot() || b->kind == Planet || b->kind == Rock || b->kind == Cone ||
+                b->kind == Tongue || (b->special() && b->kind != Crew);
+            if (!eligible) continue;
+            double distance = beam(laser.p,segment,*b,width);
+            if (distance < first) {
+                first = distance;
+                target = b;
+            }
+        }
+        for (auto b : objects)
+            if (b->kind == Crew && !b->removed && beam(laser.p,segment,*b,width) < first) b->removed = true;
+        if (target) {
+            if (target->ship()) damage(*target,power,s.side);
+            else if (target->kind != Planet && (target->kind == Rock || target->hurt(power)))
+                target->removed = true;
+        }
+    }
     void collide() {
         Group hulls, rocks, shots, units;
         expiredCount = 0;
@@ -725,11 +826,11 @@ struct World {
             if ((b->shot() || b->special()) && !b->ttl) expired[expiredCount++] = *b;
         Body &planet = *objects.items[0];
         for (auto b : objects)
-            if (b->ship() && b->active()) hulls.add(*b);
+            if (b->ship() && b->active() && !b->teleport) hulls.add(*b);
         for (auto b : objects) if (b->special() && !b->removed) units.add(*b);
         for (auto a : objects) if (!a->removed && (a->kind == Song || a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
             for (auto b : objects) {
-                if (b->removed || b->entry) continue;
+                if (b->removed || b->entry || b->teleport) continue;
                 if (a->kind == Song) {
                     if (b->ship()) sing(*a,*b);
                     continue;
@@ -754,11 +855,18 @@ struct World {
             if (o->removed || o->entry || (o->ship() && !o->hp)) continue;
             if (o->kind == Rock) rocks.add(*o);
             if (o->shot()) shots.add(*o);
+            if (o->kind == AutoLaser) {
+                auto &s = ships[o->side-1], &enemy = ships[2-o->side];
+                o->p = gun(s,autoGun);
+                Vec d = delta(o->p,enemy.p);
+                int h = enemy.trackable() ? (rounded(atan2(d.x,-d.y)/(2*pi)*64)+64)%64 : s.heading;
+                ray(*o,h,436,6,1);
+            }
             if (o->kind == Laser) {
                 o->p = gun(ships[o->side - 1], laserGun);
                 for (int i = -expiredCount; i < objects.count; ++i) {
                     auto target = i < 0 ? &expired[i + expiredCount] : objects.items[i];
-                    if (target->id != o->target || target->entry || (target->ship() && !target->hp)) continue;
+                    if (target->id != o->target || target->teleport || target->entry || (target->ship() && !target->hp)) continue;
                     Vec start = ships[o->side - 1].p, d = delta(start, target->p);
                     double closest = beam(start, d, *target);
                     for (auto b : objects) {
@@ -1013,7 +1121,7 @@ struct World {
                           o.kind == Rock ? o.sprite : 0,
                           o.spin,
                           o.ship() && (o.returnAt || o.trackable()),
-                          o.homing() || o.kind == Laser};
+                          o.homing() || o.kind == AutoLaser || o.kind == Laser};
             for (int k : info)
                 *dst++ = k;
             *dst++ = o.prev.x;
