@@ -47,7 +47,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->kind == Laser) ++events;
+                if (b->shot() || b->kind == Laser || b->kind == Glory) ++events;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -196,7 +196,19 @@ struct World {
             return;
         }
         ++events;
-        if (k == Laser) {
+        if (k == Glory) {
+            p.hp = 100;
+            p.ttl = 1;
+            p.p = gun(s, gloryGun);
+        } else if (k == Gas) {
+            double a = rad(s.heading * turn + offset * 22.5);
+            Vec d{sin(a), -cos(a)};
+            p.p = s.p + d * (projectileGap + (s.size().y + sizes[Gas].y) / 2);
+            p.v = d * shots[Gas - Bolt].speed + s.v;
+            p.hp = shots[Gas - Bolt].hp;
+            p.ttl = shots[Gas - Bolt].life;
+            p.animationTimer = shots[Gas - Bolt].frameWait + 1;
+        } else if (k == Laser) {
             p.hp = p.ttl = 1;
             p.p = gun(s, laserGun);
         } else {
@@ -208,7 +220,7 @@ struct World {
             p.heading = (s.heading + shot.direction + 64) % 64;
             Vec d = forward[p.heading];
             p.p = (gun(s, shot.gun + offset) + d * shot.gap[p.heading]).wrapped();
-            p.v = d * shot.speed;
+            p.v = d * shot.speed + s.v * shot.inherit;
             p.rotation = p.heading;
             if (shot.omni) p.heading = 0;
         }
@@ -317,7 +329,17 @@ struct World {
                 s.spend -= c;
             }
         }
+        int previous = s.held;
         s.held = mask;
+        if (s.kind == KohrAh && !(mask & 8) && (previous & 8)) {
+            bool released = false;
+            for (auto b : objects)
+                if (b->kind == Saw && b->owner == s.id && !b->counter) {
+                    b->counter = 12;
+                    released = true;
+                }
+            events += released;
+        }
         if (!s.thrust && ((mask & 1) || (strafe && (mask & 6)))) {
             s.thrust = h.thrustWait + 1;
             double offset = 0;
@@ -325,7 +347,16 @@ struct World {
             accelerate(s, h.top, h.acceleration, offset);
         }
         bool guarding = s.kind == Utwig && (shielded(s) || ((mask & 16) && s.energy));
-        if ((mask & 8) && !s.a1 && s.energy >= h.cost1 && !guarding) {
+        if ((mask & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !(s.kind == KohrAh && (previous & 8))) {
+            if (s.kind == KohrAh) {
+                int count = 0;
+                Body *oldest = nullptr;
+                for (auto b : objects)
+                    if (b->kind == Saw && b->owner == s.id) {
+                        if (!count++) oldest = b;
+                    }
+                if (count >= 8) oldest->removed = true;
+            }
             s.energy -= h.cost1;
             s.regen = 0;
             s.a1 = h.wait1 + 1;
@@ -336,6 +367,15 @@ struct World {
         }
         if (!(mask & 16) || s.a2 || s.energy < h.cost2) return;
         switch (s.kind) {
+        case Shofixti:
+            if (previous & 16) return;
+            launch(s, Glory);
+            damage(s, s.hp, s.side);
+            ++events;
+            return;
+        case KohrAh:
+            for (int i = 0; i < 16; ++i) launch(s, Gas, i);
+            break;
         case Utwig:
             if (shielded(s)) return;
             launch(s, UtwigShield);
@@ -395,11 +435,40 @@ struct World {
         b.rotation = b.heading;
         if (!enemy.active() && shots[b.kind - Bolt].omni) b.heading = 0;
     }
+    void steerSaw(Body &b) {
+        if (b.counter > 0) {
+            b.v = {std::trunc(b.v.x * 16) / 32, std::trunc(b.v.y * 16) / 32};
+            if (!--b.counter || !b.v.sq()) {
+                b.v = {};
+                b.counter = -1;
+            }
+        } else if (b.counter < 0) {
+            if (b.a1) --b.a1;
+            else {
+                auto &enemy = ships[2-b.side];
+                Vec d = delta(b.p, enemy.p);
+                if (enemy.active() && d.norm() <= 896) {
+                    double angle = rad(mod(deg(atan2(d.x, -d.y)), 360));
+                    b.v = Vec{sin(angle), -cos(angle)} * 8;
+                    b.a1 = 4;
+                } else b.v = {};
+            }
+        }
+        if (b.animationTimer-- <= 0) {
+            b.frame ^= 1;
+            b.animationTimer = 1;
+        }
+    }
     void update() {
         for (auto p : objects) {
             Body &b = *p;
-            if (b.entry || b.removed || b.kind == Planet) continue;
+            if (b.entry || b.removed || b.kind == Planet || (b.ship() && !b.hp)) continue;
             b.prev = b.p;
+            if (b.kind == Glory) {
+                b.p = gun(ships[b.side - 1], gloryGun);
+                continue;
+            }
+            if (b.kind == Saw) steerSaw(b);
             if (b.shield()) {
                 Body &s = ships[b.side - 1];
                 b.p = s.p;
@@ -425,7 +494,7 @@ struct World {
             }
             if (b.shot() && !shots[b.kind - Bolt].inertia) b.p = (b.p + b.v).wrapped();
             else fly(b);
-            if (b.shot()) {
+            if (b.shot() && b.kind != Saw) {
                 b.removed = --b.ttl <= 0;
                 auto &spec = shots[b.kind - Bolt];
                 if (spec.frames > 1 && b.kind != Plasma && --b.animationTimer <= 0) {
@@ -499,8 +568,18 @@ struct World {
         for (auto b : objects)
             if (b->shot() && !b->ttl) expired[expiredCount++] = *b;
         Body &planet = *objects.items[0];
+        for (auto a : objects) if (a->kind == Glory) {
+            for (auto b : objects) {
+                if (b->removed || b->entry) continue;
+                double dist = delta(a->p, b->p).length();
+                if (dist > gloryRange) continue;
+                int hit = 1 + int(18 * (1. - dist / gloryRange));
+                if (b->ship()) damage(*b, hit, a->side);
+                if (b->kind == Rock || (b->shot() && b->hurt(hit))) b->removed = true;
+            }
+        }
         for (auto o : objects) {
-            if (o->removed || o->entry) continue;
+            if (o->removed || o->entry || (o->ship() && !o->hp)) continue;
             if (o->ship()) hulls.add(*o);
             if (o->kind == Rock) rocks.add(*o);
             if (o->shot()) shots.add(*o);
@@ -513,7 +592,7 @@ struct World {
 
                         if (target->ship())
                             damage(*target, 1, o->side);
-                        else if (target->kind == Rock || --target->hp <= 0)
+                        else if (target->kind == Rock || target->hurt(1))
                             target->removed = true;
                         break;
                     }
@@ -544,8 +623,8 @@ struct World {
                         a.removed = b.removed = true;
                         continue;
                     }
-                    a.hp -= b.damage();
-                    b.hp -= a.damage();
+                    a.hurt(b.damage());
+                    b.hurt(a.damage());
                     a.removed = a.hp <= 0 || a.hp <= b.hp;
                     b.removed = b.hp <= 0 || b.hp <= a.hp;
                 }
@@ -570,8 +649,8 @@ struct World {
             if (!a->removed && sweep(*a, planet, false)) {
                 a->removed = true;
             }
-        for (auto r : rocks)
-            pending += r->removed;
+        for (auto r : objects)
+            pending += r->kind == Rock && r->removed;
         if (ships[0].entry <= 14 && ships[1].entry <= 14)
             while (pending) {
                 asteroid();
@@ -633,16 +712,17 @@ struct World {
             *dst++ = o.p.y;
             *dst++ = o.v.x;
             *dst++ = o.v.y;
-            int info[] = {o.heading,
-                          o.hp,
-                          o.energy,
-                          o.ttl,
+            *dst++ = o.heading;
+            *dst++ = o.hp;
+            *dst++ = o.energy;
+            *dst++ = o.kind == Saw ? INFINITY : double(o.ttl);
+            int info[] = {
                           0,
                           o.credits,
                           o.progress,
                           o.spend,
                           o.regen,
-                          o.a1,
+                          o.ship() ? o.a1 : 0,
                           o.a2,
                           o.thrust,
                           o.entry,

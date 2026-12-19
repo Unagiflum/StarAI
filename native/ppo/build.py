@@ -103,20 +103,23 @@ def tables(assets, out):
               [gap - mask_projection_bounds(b.masks[0 if a.omnidirectional else i], angle)[0]
                for i, angle in enumerate(angles)])
         data = (a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
-                round(a.gun_directions[0] / const.TURN_ANGLE), len(guns), a.omnidirectional, a.frames,
-                a.frame_delay, a.inertia, name.endswith("A2"), a.tracking, a.hit_parent, a.hit_self,
-                len(a.gun_locations))
+                round((a.gun_directions or (0,))[0] / const.TURN_ANGLE), len(guns), a.omnidirectional, a.frames,
+                max(1, round(a.frame_delay)), a.inertia, name.endswith("A2"), a.tracking, a.hit_parent, a.hit_self,
+                len(a.gun_locations or ()), a.parent_vel)
         shots.append(row([*map(int, data), name + "Gap"]))
         w, h = ships[a.ship_name].sprites[0].get_size()
-        guns.extend(row((x - w//2, y - h//2)) for x, y in a.gun_locations)
+        guns.extend(row((x - w//2, y - h//2)) for x, y in (a.gun_locations or ()))
     array("Shot", "shots", shots)
     cannon = ABILITY_DEFINITIONS["DruugeA1"]
     code.append(f"constexpr int furnaceGain = {ABILITY_DEFINITIONS['DruugeA2'].energy_gain};")
     code.append(f"constexpr double recoilMax = {cannon.max_recoil}, recoilStep = {cannon.recoil_increment};")
-    w, h = ships["Earthling"].sprites[0].get_size()
-    x, y = ABILITY_DEFINITIONS["EarthlingA2"].gun_locations[0]
-    code.append(f"constexpr int laserGun = {len(guns)};")
-    guns.append(row((x - w//2, y - h//2)))
+    for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun")):
+        w, h = ships[ship].sprites[0].get_size()
+        x, y = ABILITY_DEFINITIONS[ship + slot].gun_locations[0]
+        code.append(f"constexpr int {label} = {len(guns)};")
+        guns.append(row((x - w//2, y - h//2)))
+    code.append(f"constexpr double projectileGap = {const.PROJ_GAP};")
+    code.append(f"constexpr double gloryRange = {ABILITY_DEFINITIONS['ShofixtiA2'].range};")
     array("Vec", "guns", guns)
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
 

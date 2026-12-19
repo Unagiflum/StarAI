@@ -243,3 +243,14 @@ the checked pool and opt-in trace to 160 objects. The targeted 234-case
 two-cell trace pass found four remaining Mycon cases. Fixed same-type
 interception and the arrival of a waiting opponent when the trainee dies.
 All 90 Mycon cases then passed (43,200 frames, 41,634 samples). No timing.
+
+
+### Shofixti and Kohr-Ah
+
+Ten hulls. Added the pre-action blast guard and area contacts, release and
+tracking of non-expiring saws, damage-dependent mask animation and gas
+bursts. Enemy saw counts respect perception delay. Of 216 new trace
+comparisons, 215 passed exactly and one had a signed-zero difference in
+observations. Matched Python's parent velocity term even for a zero
+coefficient. All 12 Shofixti vs Thraddash mode/cell checks then passed
+byte for byte. The test tool checks equal infinities explicitly.

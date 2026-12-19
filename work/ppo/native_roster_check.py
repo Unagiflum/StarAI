@@ -40,7 +40,8 @@ def compare(job, *, trace=True, verbose=False):
             expected, state, controls, raw, logits, _ = fixtures.reference(job)
         for name, x, y, tol in (("state", state, owner.trace, 1e-10), ("raw", raw, owner.raw, 1e-10),
                                  ("mask", controls, owner.applied, 0), ("logits", logits, owner.logits, 1e-5)):
-            bad = ~(abs(x - y) <= tol)
+            with np.errstate(invalid="ignore"):
+                bad = ~((x == y) | (abs(x - y) <= tol))
             if bad.any():
                 pos = tuple(map(int, np.unravel_index(bad.argmax(), bad.shape)))
                 errors[name] = (pos, float(x[pos]), float(y[pos]))

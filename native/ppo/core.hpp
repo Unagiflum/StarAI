@@ -69,6 +69,7 @@ enum Kind {
     Spathi,
     Druuge,
     Thraddash, Mycon, Utwig,
+    Shofixti, KohrAh,
     Bolt,
     Nuke,
     Seed,
@@ -76,10 +77,12 @@ enum Kind {
     Butt,
     Shell,
     Cannon, Flame, Plasma, Volley,
+    ScoutBolt, Saw, Gas,
     Shield,
     Laser,
     Rock,
-    Planet, UtwigShield
+    Planet, UtwigShield,
+    Glory
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -88,7 +91,7 @@ struct Hull {
 };
 struct Shot {
     int hp, damage, speed, life, turnWait, direction, gun;
-    int omni, frames, frameWait, inertia, secondary, tracking, hitParent, hitSelf, guns;
+    int omni, frames, frameWait, inertia, secondary, tracking, hitParent, hitSelf, guns, inherit;
     const double *gap;
 };
 #include "tables.inc"
@@ -161,6 +164,12 @@ struct Body {
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     bool removed, planetContact, absent;
+    bool hurt(int amount) {
+        if (shot() && shots[kind - Bolt].frames > 1)
+            animationTimer -= amount * shots[kind - Bolt].frameWait;
+        hp -= amount;
+        return hp <= 0;
+    }
     bool ship() const { return kind < Bolt; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }

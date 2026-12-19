@@ -70,7 +70,7 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     out[1] = std::clamp(1 - (closest - reach) / 300, 0., 1.);
 }
 
-inline void shipFields(World &w, double *x, double *ready, const Body &s, const Body *other) {
+inline void shipFields(World &w, double *x, double *ready, const Body &s, const Body *other, int delay = 0) {
     const Hull &h = hulls[s.kind];
     Vec f = forward[s.heading], r = rightOf(f);
     x[0] = h.hp / 50.;
@@ -106,6 +106,10 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     for (int k = 0; k < 5; k++)
         x[32 + k] = bool(s.held & (1 << k));
     x[40] = w.shielded(s);
+    if (s.kind == KohrAh)
+        for (auto b : w.objects)
+            if (b->kind == Saw && b->owner == s.id && w.tick - b->born >= delay)
+                x[50] += 1./8;
     int cd = s.cooldown();
     Body next = s;
     next.accrue(cd);
@@ -140,7 +144,7 @@ inline void omitted(double *x, const Body &s, const Slot &z) {
         t = outside / (closing + sqrt(discriminant));
     }
     double delay = (1 + t) / 24;
-    if (t > o.ttl || (x[677] && delay >= x[677])) return;
+    if ((o.kind != Saw && t > o.ttl) || (x[677] && delay >= x[677])) return;
     double a = rad(worldAngle(z.d) - s.heading * turn);
     x[677] = delay;
     x[678] = sin(a);
@@ -156,7 +160,7 @@ inline void observe(World &w, int side, History &history, double *x) {
     shipFields(w, x + 25, x + 655, s, visible ? &enemy : nullptr);
     if (visible) {
         x[type_index[enemy.kind]] = 1;
-        shipFields(w, x + 76, x + 666, enemy, &s);
+        shipFields(w, x + 76, x + 666, enemy, &s, delay);
     }
     Vec f = forward[s.heading], r = rightOf(f);
     constexpr int sizes[] = {1, 1, 8, 8, 5, 5, 5};
@@ -208,7 +212,7 @@ inline void observe(World &w, int side, History &history, double *x) {
                    angle = rad(mod(worldAngle(z.d) - s.heading * turn, 360));
             Vec rel = o.v - s.v;
             p[0] = 1;
-            p[1] = !o.ship() && o.kind != Planet && o.kind != Rock;
+            p[1] = o.kind != Saw && !o.ship() && o.kind != Planet && o.kind != Rock;
             p[2] = p[1] ? o.ttl / 24. : 5;
             p[3] = sin(angle);
             p[4] = cos(angle);
@@ -220,7 +224,7 @@ inline void observe(World &w, int side, History &history, double *x) {
                 p[8] = -rel.dot(u) / 200;
                 p[9] = rel.dot(rightOf(u)) / 200;
             }
-            p[10] = p[1] && !o.shield() ? -o.damage() / 10. : -0.;
+            p[10] = (p[1] || o.kind == Saw) && !o.shield() ? -o.damage() / 10. : -0.;
             p[12] = o.hp / 50.;
         }
     }
@@ -235,7 +239,8 @@ inline int attempt(const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
     bool nuke = shot.kind == Nuke;
     double speed = shot.homing() ? max(v.length(), double(shots[shot.kind - Bolt].speed)) : 0;
-    for (int i = 0; i < shot.ttl - int(nuke); ++i) {
+    int life = shot.kind == Saw ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke);
+    for (int i = 0; i < life; ++i) {
         Vec start = target.p + target.v * i, end = target.p + target.v * (i + 1);
         if (shot.homing()) {
             Vec d = delta(p, start);
