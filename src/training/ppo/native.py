@@ -17,6 +17,10 @@ SHIPS = (
     "KohrAh", "Ilwrath", "ZoqFotPik", "Pkunk", "Umgah", "Syreen", "Arilou", "Androsynth",
     "Mmrnmrhm", "Vux", "Slylandro", "Melnorme", "Chenjesu", "KzerZa", "Orz", "Chmmr",
 )
+CODED = frozenset({
+    "Earthling", "Spathi", "Yehat", "Utwig", "KzerZa", "Arilou", "Chmmr", "Pkunk",
+    "Slylandro", "Syreen", "Druuge", "ZoqFotPik",
+})
 PROJECTILES = (
     "YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1", "ThraddashA1",
     "ThraddashA2", "MyconA1", "UtwigA1", "ShofixtiA1", "KohrAhA1", "KohrAhA2", "IlwrathA1",
@@ -92,7 +96,7 @@ def eligible(j):
 
 def external_script(j):
     return (j.opponent.pilot_path is None and not j.opponent.original
-            and (j.match.ship, j.match.opponent) != ("Yehat", "Earthling"))
+            and j.match.opponent not in CODED)
 
 
 def packed(path):

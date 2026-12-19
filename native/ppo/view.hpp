@@ -21,13 +21,13 @@ struct ViewObject {
     bool seen, expires, home = false;
     int slot = -1;
     double damage, drain, delay = INFINITY;
-    double r, angle, closing, life;
+    double r, angle, closing, life, lateral, hp;
     Vec p, v;
     ViewObject() = default;
     explicit ViewObject(const double *b)
         : seen(b[0] != 0), expires(b[1] > .5), damage(-b[10] * 10), drain(-b[11] * 10),
           r(b[5] ? 100 / b[5] : 0), angle(deg(atan2(b[3], b[4]))), closing(b[8] * 200),
-          life(b[2] * 24), p{r * b[4], r * b[3]}, v{b[6] * 200, b[7] * 200} {}
+          life(b[2] * 24), lateral(b[9] * 200), hp(b[12] * 50), p{r * b[4], r * b[3]}, v{b[6] * 200, b[7] * 200} {}
     bool secondary() const { return slot >= 8; }
     int turns() const { return max(1, int(r / 64)); }
     static int intercept(Vec p, Vec v, double radius, double frames) {

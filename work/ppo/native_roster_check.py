@@ -68,7 +68,7 @@ def check(item):
     return compare(item[0], trace=item[1])
 
 
-def jobs(root, protocol, names, modes, cells, frames, seed, pair=None):
+def jobs(root, protocol, names, modes, cells, frames, seed, pair=None, opponents=None):
     from src.training.baseline import arena
     from src.training.ppo import native, rollout
     from .native_combat import fixtures
@@ -82,6 +82,8 @@ def jobs(root, protocol, names, modes, cells, frames, seed, pair=None):
         pairs = [pair] if pair else product(native.SHIPS, repeat=2)
         for ship, enemy in pairs:
             if names and not {ship, enemy}.intersection(names):
+                continue
+            if opponents and enemy not in opponents:
                 continue
             match = arena.ArenaMatch(ship, enemy, seed + cell, ship_condition=mine, opponent_condition=theirs)
             for mode in modes:
@@ -98,6 +100,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--new", nargs="+")
+    group.add_argument("--opponents", nargs="+")
     group.add_argument("--pair", nargs=2)
     group.add_argument("--all", action="store_true")
     parser.add_argument("--modes", nargs="+", type=int, default=[0, 1, 2])
@@ -109,7 +112,12 @@ def main():
     args = parser.parse_args()
     root = start()
     cases = list(jobs(root, "trace" if args.trace else "sample", args.new, args.modes, args.cells,
-                      args.frames, args.seed, args.pair))
+                      args.frames, args.seed, args.pair, args.opponents))
+    if args.opponents:
+        from src.training.ppo import native
+        for job, _ in cases:
+            if native.external_script(job):
+                raise ValueError(f"Still using Python for {job.match.opponent}")
     if not cases:
         raise ValueError("Empty selection")
     failures = samples = lives = 0
@@ -126,7 +134,7 @@ def main():
                 failures += 1
                 mode = 2 if job.opponent.original else int(job.opponent.pilot_path is None)
                 print(job.match.ship, job.match.opponent, job.match.seed, mode, errors, flush=True)
-            if i % 250 == 0:
+            if i % (50 if args.opponents else 250) == 0:
                 print(i, "checked,", failures, "failures", flush=True)
     if maxima:
         print("Maximum absolute differences", maxima)

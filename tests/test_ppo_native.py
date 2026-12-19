@@ -44,7 +44,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(native.eligible(j))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
                 self.assertFalse(native.external_script(replace(j, opponent=rollout.ORIGINAL)))
-                self.assertEqual(native.external_script(j), (ship, enemy) != ("Yehat", "Earthling"))
+                self.assertEqual(native.external_script(j), enemy not in native.CODED)
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
         outside = replace(job(opponent="Unknown"), opponent=rollout.Opponent("them"))
         self.assertFalse(native.eligible(outside))

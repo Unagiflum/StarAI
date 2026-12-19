@@ -1,263 +1,697 @@
 #pragma once
-#include "original.hpp"
+#include "forecast.hpp"
 
-// Earthling's short local forecasts use different rules from world motion.
-// In particular there is no wrapping and the selected controls may change
-// every forecast frame. Timers and held turn are restored from the view.
-struct Forecast {
-    Body timer{};
-    int held, next;
-    double nose = 0;
-    Vec p, v, planet;
-    Forecast(const View &s, Vec start, Vec target)
-        : held(s.held), next(max(0, rounded(s.x[30] * 24) - 1)), p(start), v(s.velocity), planet(target) {
-        timer.kind = Earthling;
-        timer.credits = rounded(s.x[657] * 4);
-        timer.progress = rounded(s.x[658] * 2);
-        timer.spend = rounded(s.x[659] * 2);
-    }
-    int rotate(double error) {
-        timer.accrue();
-        int available = min(timer.credits, timer.spend / 2);
-        int d = steerTurn(error, held, available);
-        int n = d == 0 ? 0 : d == held ? available : min(available, 1);
-        held = d;
-        timer.credits -= n;
-        timer.spend -= 2 * n;
-        return d * n;
-    }
-    void advance(int tick, double error, bool thrust) {
-        int steps = rotate(error);
-        if (steps) nose = angleDiff(nose + steps * turn);
-        Vec z = p - planet;
-        double r = z.length();
-        if (thrust && tick >= next) {
-            next = tick + 5;
-            double a = rad(nose);
-            Vec q = v + Vec{cos(a), sin(a)} * 3;
-            double speed = q.length();
-            if (speed > 72)
-                q = q * (72 / speed);
-            else if (speed > 24 && r > 1020)
-                q = q * (24 / speed);
-            Vec diff = q - v;
-            double change = diff.length();
-            v = v + (change > 3 ? diff * (3 / change) : diff);
-        }
-        Vec a = pull(z, r);
-        p = p + (v + a * .5);
-        z = p - planet;
-        v = v + (a + pull(z, z.length())) * .5;
-        double speed = v.length();
-        if (speed > 200) v = v * (200 / speed);
-    }
+namespace coded {
+enum Key {
+    Escape,
+    Skirt,
+    Keep,
+    BandRun,
+    BandFar,
+    BandOrbit,
+    BandNear,
+    Recharge,
+    Swing,
+    Whip,
+    Avoid,
+    Run,
+    Orbit,
+    Other,
+    Keys
 };
-
+enum Evade { None = -1, Coast, Heading, Shoot, Slide, Hop, Turret };
+struct RangeState {
+    double closing = 0, accel = 0;
+    bool seen = false, running = false;
+};
 struct Memory {
-    int escape = 0, away = 0, far = 0, evade = -2; // -2 inactive, -1 coast, otherwise heading
-    bool running = false, previous = false;
-    double accel = 0, closing = 0;
+    double tap = turn, previous = -1, crew = -1, bypass = 0;
+    int held = 0, age = 0, outside = 0;
+    bool confused = false, charging = false;
+    int side[Keys]{};
+    RangeState band, recharge;
+    int evade = None, value = 0;
 };
-struct Coded : View {
+struct Claim {
+    int value = 0;
+    bool set = false;
+    bool operator()(int v) {
+        if (set) return false;
+        value = v;
+        set = true;
+        return true;
+    }
+    void force(int v) {
+        set = true;
+        value = v;
+    }
+    operator int() const { return value; }
+};
+
+inline int visibleFoe(const double *x) {
+    for (int k = 0; k < Bolt; k++)
+        if (x[type_index[k]] > .5) return k;
+    return -1;
+}
+inline Hull observedHull(int name, const double *x) {
+    Hull h = x[62] ? blazerStats : x[63] ? ywingStats : hulls[name];
+    h.top = rounded(x[33] * 200);
+    h.acceleration = rounded(x[34] * 10);
+    h.thrustWait = rounded(x[29] * 24);
+    h.turnWait = rounded(x[31] * 24);
+    return h;
+}
+inline double root(double a, double b, double c) {
+    if (abs(a) < 1e-9) return abs(b) >= 1e-9 && -c / b > 0 ? -c / b : INFINITY;
+    double d = b * b - 4 * a * c;
+    if (d < 0) return INFINITY;
+    double one = (-b - sqrt(d)) / (2 * a), two = (-b + sqrt(d)) / (2 * a);
+    return min(one > 0 ? one : INFINITY, two > 0 ? two : INFINITY);
+}
+inline bool fireGate(double distance, double angle, double share) {
+    if (share >= 1) return true;
+    // The same little-endian <qd> key and reflected CRC-32 as fire_gate_open.
+    int64_t d = rounded(distance);
+    unsigned char bytes[16];
+    memcpy(bytes, &d, 8);
+    memcpy(bytes + 8, &angle, 8);
+    u32 crc = ~0u;
+    for (auto b : bytes) {
+        crc ^= b;
+        for (int i = 0; i < 8; i++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+    }
+    return double(~crc) / 4294967296. < share;
+}
+struct Controller : View {
+    const int name, foe;
+    const Behaviour &plan;
+    const Hull spec;
+    const Timing timing;
+    const Weapon &one, &two;
+    bool inertia, probe;
+    double energy, hp, charge, turret, travel;
+    int quiet;
+    bool held1, held2, ready1, ready2, shield, blazer, ywing;
     Memory &mem;
-    bool claimed = false;
-    Coded(const double *v, Memory &m) : View(v), mem(m) {}
-    void steer(double a, bool boost = true) {
-        if (claimed) return;
-        claimed = true;
-        turning = steerTurn(wrap(a), held, steps);
-        thrust = boost && !(planet.r > 1020 && speed > 24.5 && near(a, bearing(velocity)));
-    }
-    int frames(double a) const {
-        Forecast f(*this, {}, {});
-        int t = 0;
-        for (int i = rounded(wrap(a) / turn); i; i -= f.rotate(i * turn))
-            if (++t > 64) throw std::logic_error("turn forecast");
-        return t;
-    }
-    double closest(int offset) const {
-        Forecast f(*this, planet.p * (-1), {});
-        f.v = planet.v * (-1);
-        double distance = f.p.length();
-        for (int i = 0; i < 63; i++) {
-            double e = offset ? wrap(bearing(f.p * (-1)) + offset - f.nose) : 0;
-            f.advance(i, e, offset && abs(e) <= 90);
-            double r = f.p.length();
-            distance = min(distance, r);
-            if (r <= 150 || (r > 1020 && f.p.dot(f.v) > 0)) break;
+    int sides[Keys]{};
+    int previousEvade, previousValue;
+    ViewObject objects[16], friendly[5];
+    int count = 0, allies = 0;
+    Claim yaw, boost, a1, a2;
+    double target = NAN;
+    bool movement = false, assist = true, seeking = false, coast;
+    Controller(const double *data, int kind, Memory &state)
+        : View(data), name(kind), foe(visibleFoe(data)),
+          plan(plans[kind * (Bolt + 1) + (foe < 0 ? int(Bolt) : foe)]), spec(observedHull(name, x)),
+          timing(*this, spec.turnWait + 1), one(weapons[2 * (x[63] ? int(Bolt) : kind)]),
+          two(weapons[2 * kind + 1]), inertia(kind != Arilou && kind != Slylandro && !x[62]),
+          probe(kind == Slylandro), energy(x[28] * 50), hp(x[27] * 50),
+          charge(std::nearbyint((energy + (kind == Utwig ? x[661] * 50 : 0)) * 1e5) / 1e5),
+          turret(bearing({x[69], x[68]})), travel(bearing(velocity)), quiet(rounded(x[622] * 360)),
+          held1(x[60]), held2(x[61]), ready1(x[36] <= 0), ready2(x[38] <= 0), shield(x[65]), blazer(x[62]),
+          ywing(x[63]), mem(state), previousEvade(mem.evade), previousValue(mem.value), coast(plan.coast) {
+        if (!enemy.seen) enemy.r = INFINITY;
+        if (mem.previous >= 0) {
+            double d = wrap(heading - mem.previous);
+            if (abs(d) < 1)
+                mem.confused = false;
+            else if (!held || (d > 0) != (held > 0))
+                mem.confused = true;
+            if (held && d && held != mem.held) mem.tap = .5 * mem.tap + .5 * abs(d);
         }
-        return distance;
+        mem.previous = heading;
+        mem.held = held;
+        if (name == Yehat) mem.age = !shield ? 0 : rounded(x[38] * 24) == spec.wait2 ? 1 : mem.age + 1;
+        mem.evade = None;
+        for (int k = 0; k < 16; k++)
+            if (x[153 + k * 13]) {
+                auto &o = objects[count++];
+                o = ViewObject(x + 153 + k * 13);
+                o.slot = k;
+                if (o.secondary()) {
+                    o.home = x[642 + k - 8] > .5;
+                    if (x[634 + k - 8] > 0) o.delay = max(0., x[634 + k - 8] - 1. / 24);
+                }
+            }
+        for (int k = 0; k < 5 && x[361 + 13 * k]; k++)
+            friendly[allies++] = ViewObject(x + 361 + 13 * k);
     }
-    void avoid() {
-        if (planet.r - planet.v.length() * 63 > 1020 || closest(0) >= 240 + (mem.escape ? 40 : 0)) {
-            mem.escape = 0;
-            return;
+
+    int frames(double a) const { return timing.frames(a); }
+    bool over() const { return inertia && (!planet.seen || planet.r > 1020) && speed > spec.top + .5; }
+    bool helps(double a) const { return !coast || !over() || abs(wrap(a - travel)) > 45; }
+    bool point(double a) {
+        if (!std::isfinite(a) || !yaw(steerTurn(wrap(a), held, steps))) return false;
+        target = a;
+        return true;
+    }
+    bool steer(double a, bool on = true, bool brake = false) {
+        if (!point(a)) return false;
+        if (on && !brake && !helps(a)) on = false;
+        if (probe) on = on && abs(wrap(a)) > 135 && !x[57];
+        boost(on);
+        return true;
+    }
+    double side(Key key, double base, double offset, double drift = 0) {
+        int sign = sides[key] ? sides[key] : mem.side[key];
+        if (abs(drift) > .15 * max(1, spec.top)) sign = drift > 0 ? 1 : -1;
+        if (!sign) sign = abs(wrap(base + offset)) <= abs(wrap(base - offset)) ? 1 : -1;
+        sides[key] = sign;
+        return wrap(base + sign * offset);
+    }
+    bool dropped() const { return mem.crew >= 0 && hp < mem.crew - 1e-6; }
+    bool stalled() const { return plan.stalled >= 0 && quiet >= plan.stalled * 24; }
+    double enemyReach() const {
+        if (foe < 0) return 0;
+        if (foe == Ilwrath) return 300;
+        double r = 0;
+        for (int i = 0; i < 2; i++) {
+            auto &w = weapons[2 * (x[114] ? int(Bolt) : foe) + i];
+            if (w.kind > 0 && w.kind < 4) r = max(r, w.range);
         }
-        double best = -1, prev = -1, change = 360;
+        return r;
+    }
+    const Weapon &weapon(int slot) const { return slot == 1 ? one : two; }
+    bool inRange(int slot = 1, double scale = 1) const {
+        return enemy.seen && enemy.r <= weapon(slot).range * scale;
+    }
+    double aim(int slot = 1) const {
+        if (!enemy.seen) return NAN;
+        auto &gun = weapon(slot);
+        if (gun.kind != 1 || gun.tracking || gun.speed <= 0) return enemy.angle;
+        Vec v = enemy.v + velocity * (1 - gun.inherit);
+        double dist = 0;
+        int limit = gun.curve ? int(std::size(spitCurve)) - 1 : 1;
+        for (int i = 0; i < limit; i++) {
+            double speed = gun.curve ? spitCurve[i] : gun.speed;
+            Vec p = enemy.p + v * i;
+            double t = root(v.sq() - speed * speed, 2 * (p.dot(v) - dist * speed), p.sq() - dist * dist);
+            if (std::isfinite(t) && (!gun.curve || t <= 1 + 1e-9)) return bearing(p + v * t);
+            dist += speed;
+        }
+        return enemy.angle;
+    }
+    double error(int slot, double a) const {
+        if (slot == 1 && name == Orz) return wrap(a - turret);
+        double best = wrap(a - weapon(slot).offset);
+        if (slot == 1 && (name == Pkunk || ywing)) {
+            auto &w = aimWeapons[ywing ? int(Bolt) : name];
+            for (int i = 0; i < w.count; i++) {
+                double e = wrap(a - aimMounts[w.first + i].angle);
+                if (abs(e) < abs(best)) best = e;
+            }
+        }
+        return best;
+    }
+    double aimError(int slot = 1) const { return error(slot, aim(slot)); }
+    double tolerance(int slot, double tol = -1) const {
+        return tol >= 0 ? tol : max(weapon(slot).kind == 2 ? turn : turn * .5, mem.tap * .5);
+    }
+    bool pointing(int slot = 1, double tol = -1) const {
+        return enemy.seen && (weapon(slot).automatic || abs(aimError(slot)) <= tolerance(slot, tol));
+    }
+    bool aimGun(int slot, double a, double tol = -1) {
+        double e = error(slot, a);
+        point(e);
+        return abs(e) <= tolerance(slot, tol);
+    }
+    double interceptHeading(double fallback = NAN) const {
+        if (!enemy.seen || !spec.top) return fallback;
+        Vec v = enemy.v + velocity;
+        double best = INFINITY, chosen = fallback;
+        double s = sin(rad(heading)), c = cos(rad(heading));
+        for (int dx : {-8000, 0, 8000})
+            for (int dy : {-8000, 0, 8000}) {
+                Vec p{enemy.p.x + dx * s - dy * c, enemy.p.y + dx * c + dy * s};
+                double t = root(v.sq() - spec.top * spec.top, 2 * p.dot(v), p.sq());
+                if (t < best) {
+                    best = t;
+                    chosen = deg(atan2(p.y + v.y * t, p.x + v.x * t));
+                }
+            }
+        return chosen;
+    }
+    bool inactive(const ViewObject &o) const {
+        return o.home ? !(foe == KzerZa && o.secondary() && std::isfinite(o.delay))
+                      : foe == Orz && o.secondary() && !std::isfinite(o.delay);
+    }
+    bool imminent(const ViewObject &o, double seconds) const {
+        if (o.home && foe == KzerZa) return o.delay <= seconds + 1. / 24;
+        double r = name == Supox ? max(50., shotReach[name]) : shotReach[name];
+        return prediction::soon(o, foe, r, velocity, seconds * 24 + 1);
+    }
+    const ViewObject *threat(double seconds) const {
+        for (int i = 0; i < count; i++)
+            if (!inactive(objects[i]) && imminent(objects[i], seconds)) return &objects[i];
+        return enemy.seen && x[113] && imminent(enemy, seconds) ? &enemy : nullptr;
+    }
+    bool needShield(double seconds, bool loss) const {
+        if (name == Yehat && shield) {
+            if (mem.age < shieldLife) return false;
+            seconds = 0;
+            loss = false;
+        }
+        if (loss && dropped() && mem.crew - hp > max(0., x[633] * 50 - mem.bypass) + 1e-5) return true;
+        for (int i = 0; i < count; i++) {
+            auto &o = objects[i];
+            if (inactive(o)) continue;
+            if (o.secondary()) {
+                if (foe == KzerZa) {
+                    if (o.delay * 24 <= seconds * 24 + 1 + 1e-5) return true;
+                    continue;
+                }
+                if (foe == Slylandro || foe == Syreen) continue;
+                if (o.delay <= seconds + 1. / 24 &&
+                    ((foe == Chmmr && o.r <= satelliteRange) || (foe == Orz && imminent(o, seconds))))
+                    return true;
+            }
+            if (o.damage > 0 && imminent(o, seconds)) return true;
+        }
+        return enemy.seen && x[113] && imminent(enemy, seconds);
+    }
+
+    double clearance() const { return spec.planetReach + 20; }
+    double planetPass(int limit, int offset) const {
+        Vec center{};
+        Flight f(spec, offset ? timing : Timing(*this, timing.period, true), planet.p * -1, planet.v * -1,
+                 &center, inertia, probe);
+        double closest = f.distance;
+        for (int i = 0; i < limit; i++) {
+            if (!offset)
+                f.step(0, false, 0, false, true);
+            else {
+                double d = wrap(bearing(f.p * -1) + offset - f.nose);
+                f.step(d, probe ? (i == 0 && abs(d) > 135) : abs(d) <= 90);
+            }
+            closest = min(closest, f.distance);
+            if (f.distance <= 150 || (f.distance > 1020 && f.p.dot(f.v) > 0)) break;
+        }
+        return closest;
+    }
+    void avoidPlanet() {
+        if (!planet.seen || (!inertia && !probe)) return;
+        int limit = plan.horizon > 0 ? plan.horizon : spec.horizon;
+        if (plan.horizon <= 0 && x[64]) {
+            int speedup =
+                inertia && spec.acceleration > 0
+                    ? (int(ceil(double(spec.top) / spec.acceleration - 1e-9)) - 1) * (spec.thrustWait + 1) +
+                          1
+                    : 0;
+            limit = std::clamp(7 * (spec.turnWait + 1) + 1 + speedup + 12, 24, 96);
+        }
+        if (planet.r - planet.v.length() * limit > 1020) return;
+        int prev = mem.side[Escape];
+        if (planetPass(limit, 0) >= clearance() + (prev ? 40 : 0)) return;
+        double closest = -1, previous = -1;
         int choice = 0;
         for (int d : {90, 135, -90, -135}) {
-            double r = closest(d), angle = abs(wrap(planet.angle + d));
-            if (d == mem.escape) prev = r;
-            if (r > best || (r == best && angle < change)) {
-                best = r;
+            double r = planetPass(limit, d);
+            if (d == prev) previous = r;
+            if (r > closest ||
+                (r == closest && abs(wrap(planet.angle + d)) < abs(wrap(planet.angle + choice)))) {
+                closest = r;
                 choice = d;
-                change = angle;
             }
         }
-        if (prev < 0 || best >= prev + 30) mem.escape = choice;
-        double a = wrap(planet.angle + mem.escape);
-        steer(a, abs(a) <= 90);
+        if (prev && closest < previous + 30) choice = prev;
+        sides[Escape] = choice;
+        double a = wrap(planet.angle + choice);
+        steer(a, probe || abs(a) <= 90);
+    }
+    void skirt() {
+        if (inertia || probe || !planet.seen) return;
+        double reach = 12 * spec.top;
+        if (planet.r - reach > clearance()) return;
+        int prev = mem.side[Skirt];
+        if (!boost) {
+            sides[Skirt] = prev;
+            return;
+        }
+        auto blocked = [&](double a, double r) {
+            Vec u = unit(a);
+            double d = planet.p.dot(u);
+            return d > 0 && (planet.p - u * min(d, r)).length() < min(clearance(), planet.r) - 1e-6;
+        };
+        double wanted = wrap(std::isnan(target) ? yaw * turn : target);
+        if (blocked(wrap(rounded(wanted / turn) * turn), reach)) {
+            double angle = 0, best = INFINITY;
+            int first = 0, sign = 0;
+            for (int k = 0; k < 64; k++) {
+                double a = wrap(k * turn);
+                if (blocked(a, reach)) continue;
+                int side = wrap(a - planet.angle) >= 0 ? 1 : -1;
+                if (!first) first = side;
+                double delta = abs(wrap(a - wanted));
+                if ((side == prev && sign != prev) ||
+                    ((sign != prev || !prev || side == prev) &&
+                     (delta < best || (delta == best && side == first && sign != first)))) {
+                    angle = a;
+                    best = delta;
+                    sign = side;
+                }
+            }
+            if (!sign) {
+                boost.force(0);
+                return;
+            }
+            sides[Skirt] = sign;
+            yaw.force(steerTurn(angle, held, steps));
+            target = angle;
+        }
+        double d = yaw * turn * (yaw == held ? steps : min(1, steps));
+        if (blocked(0, 2 * spec.top) || blocked(d, 2 * spec.top)) boost.force(0);
+    }
+    void keepMoving() {
+        if (!enemy.seen || boost.set || !plan.keep || (inertia && speed >= .5 * spec.top)) return;
+        double a = side(Keep, enemy.angle, 90, velocity.dot(unit(enemy.angle + 90)));
+        if (yaw.set) {
+            if (!plan.takeAim || a1 || (inRange() && ready1 && energy >= spec.cost1)) return;
+            yaw.set = false;
+        }
+        steer(a, abs(a) <= 45);
+    }
+    bool recharging() {
+        if (plan.recharge < 0) return false;
+        if (energy < plan.recharge)
+            mem.charging = true;
+        else if (energy >= (plan.resume < 0 ? plan.recharge : plan.resume))
+            mem.charging = false;
+        return mem.charging;
+    }
+    double closingReach(RangeState &r, double seconds) const {
+        double old = r.seen ? r.closing : enemy.closing;
+        r.seen = true;
+        r.closing = enemy.closing;
+        r.accel = .9 * r.accel + .1 * (r.closing - old);
+        double t = seconds * 24;
+        return enemy.r - (max(0., r.closing) * t + .5 * max(0., r.accel) * t * t);
+    }
+    void keepRange(RangeState &r, Key key, double near, double release, double offset) {
+        double away = offset >= 180 ? wrap(enemy.angle + 180) : side(key, enemy.angle, offset);
+        double reach = closingReach(r, frames(away) / 24. + .5);
+        if (enemy.closing > 0 && reach <= near)
+            r.running = true;
+        else if (enemy.r > release || (enemy.closing < 0 && reach > near))
+            r.running = false;
+        if (r.running) steer(away);
+    }
+    void holdBand() {
+        auto &b = (plan.satelliteBand.present && foe == Chmmr && rounded(x[124] * 3) > plan.satelliteLimit)
+                      ? plan.satelliteBand
+                      : plan.band;
+        if (!b.present || !enemy.seen) return;
+        double near = b.near, far = b.far < 0 ? INFINITY : b.far;
+        if (b.margin >= 0) {
+            double outside = enemyReach() + 45 + b.margin, cap = b.cap < 0 ? INFINITY : one.range * b.cap;
+            if (near < outside && outside <= cap - b.width) {
+                near = outside;
+                far = max(far, min(cap, near + b.width));
+            }
+        }
+        if (!b.back) {
+            keepRange(mem.band, BandRun, near, (near + far) / 2, b.offset);
+            if (mem.band.running) return;
+        }
+        if (enemy.r > far) {
+            double a = b.intercept ? interceptHeading() : NAN;
+            if (std::isnan(a)) a = side(BandFar, enemy.angle, 45, enemy.lateral);
+            steer(a, enemy.closing < b.approach);
+        } else if (b.back && enemy.r < near)
+            steer(side(BandNear, enemy.angle, b.offset));
+        else if (b.inside == 1) {
+            point(enemy.angle);
+            boost(false);
+        } else if (b.inside == 2)
+            steer(side(BandOrbit, enemy.angle, 90));
+        else if (b.inside == 3)
+            steer(b.intercept ? interceptHeading(enemy.angle) : enemy.angle);
+    }
+    Vec localOffset(const ViewObject &o) const {
+        Vec raw = o.p - enemy.p, best = raw;
+        double s = sin(rad(heading)) * 8000, c = cos(rad(heading)) * 8000;
+        for (int i : {-1, 0, 1})
+            for (int j : {-1, 0, 1}) {
+                Vec d{raw.x + i * s - j * c, raw.y + i * c + j * s};
+                if (d.length() < best.length()) best = d;
+            }
+        return best;
+    }
+    bool satellite(const ViewObject &o) const {
+        return foe == Chmmr && enemy.seen && o.secondary() && !o.expires && o.hp > 0 &&
+               abs(localOffset(o).length() - orbitRadius) <= 96;
+    }
+    Vec satelliteAt(const ViewObject &o, int ticks) const {
+        Vec r = localOffset(o), v = o.v - enemy.v;
+        double phase = atan2(r.y, r.x) + orbitStep * ticks * (r.x * v.y - r.y * v.x >= 0 ? 1 : -1);
+        return enemy.p + enemy.v * ticks + Vec{cos(phase), sin(phase)} * r.length();
+    }
+    template <class Predict> double intercept(int slot, Predict predict, int &when) const {
+        auto &w = weapon(slot);
+        when = 0;
+        if (w.kind == 2) {
+            auto p = predict(0);
+            return p.length() > w.range ? NAN : bearing(p);
+        }
+        if (w.speed <= 0) return NAN;
+        int last = w.curve ? int(name == Earthling ? std::size(nukeCurve) : std::size(spitCurve)) - 1
+                           : int(w.range / w.speed);
+        double travel = 0;
+        for (int i = 1; i <= last; i++) {
+            Vec p = predict(i) + velocity * (1 - w.inherit) * i;
+            travel += w.curve ? (name == Earthling ? nukeCurve[i - 1] : spitCurve[i - 1]) : w.speed;
+            if (p.length() <= min(travel, w.range)) {
+                when = i;
+                return bearing(p);
+            }
+        }
+        return NAN;
+    }
+    double satelliteShot(int slot = 1) const {
+        double a = NAN, best = INFINITY;
+        int ticks = 0;
+        for (int i = 0; i < count; i++)
+            if (satellite(objects[i])) {
+                auto &o = objects[i];
+                int t;
+                double b = intercept(
+                    slot, [&](int f) { return satelliteAt(o, f); }, t);
+                if (std::isfinite(b) && (o.hp < best || (o.hp == best && t < ticks))) {
+                    best = o.hp;
+                    ticks = t;
+                    a = b;
+                }
+            }
+        return a;
+    }
+    void fireWeapon(int slot) {
+        auto &use = slot == 1 ? plan.first : plan.second;
+        if (!use.kind || !enemy.seen) return;
+        auto &w = weapon(slot);
+        int cost = slot == 1 ? spec.cost1 : spec.cost2;
+        if (use.kind == 2) {
+            if (!inRange(slot, use.fraction) || energy < cost + use.reserve ||
+                velocity.dot(unit(w.offset)) > w.speed)
+                return;
+        } else if (use.kind == 1) {
+            double a = use.satellites ? satelliteShot(slot) : NAN;
+            bool on = false;
+            if (std::isfinite(a))
+                on = aimGun(slot, a, use.tolerance);
+            else if (use.aim)
+                point(aimError(slot));
+            if (!on && !(pointing(slot, use.tolerance) && inRange(slot, use.fraction))) return;
+            if (use.reserve > 0 && energy - cost < use.reserve) return;
+        } else if (use.kind == 3) {
+            bool protect = name == Yehat || name == Utwig;
+            if ((protect ? charge : energy) < cost + use.reserve) return;
+            bool danger = protect && slot == 2 ? needShield(use.seconds, use.onLoss)
+                                               : threat(use.seconds) || (use.onLoss && dropped());
+            if (!danger && name == Arilou && (foe == Orz || foe == Thraddash || foe == Melnorme) &&
+                x[87] > 0)
+                danger = unseenDanger();
+            if (!danger) return;
+        } else
+            return;
+        if (use.kind <= 2 && !fireGate(enemy.r, enemy.angle, use.share)) return;
+        (slot == 1 ? a1 : a2)(true);
+    }
+    bool canShield() const { return charge >= spec.cost2 || (shield && x[38] > 0); }
+    void resume();
+    void rule(Rule r);
+    void evadeThreats();
+
+    int ready(int slot) const { return max(0, rounded(x[34 + slot * 2] * 24) - 1); }
+    bool turnTurret(double a) {
+        double d = wrap(a - turret);
+        if (abs(d) <= 11.25 + 1e-6) return true;
+        if (yaw || a1 || a2.set) return false;
+        yaw.force(d > 0 ? 1 : -1);
+        a2.force(true);
+        a1.force(false);
+        return false;
+    }
+    bool heldWeapon() const { return name == Chenjesu || name == KohrAh || name == Melnorme; }
+    const ViewObject *heldShot() const {
+        if (!heldWeapon() || !held1) return nullptr;
+        double best = 20;
+        const ViewObject *out = nullptr;
+        for (int i = 0; i < allies; i++) {
+            auto &o = friendly[i];
+            if (name == Melnorme) {
+                if (o.v.length() < 1 && (!out || o.r < out->r)) out = &o;
+                continue;
+            }
+            double s = (o.v + velocity).length();
+            if (s > best && o.damage > (name == Chenjesu ? shots[Shard - Bolt].damage : 0)) {
+                out = &o;
+                best = s;
+            }
+        }
+        return out;
+    }
+    double heldValue(const ViewObject *o) const {
+        if (!o || !enemy.seen) return 0;
+        if (name == Melnorme) return max(0., o->damage) * (inRange() && pointing() ? 1 : .5);
+        Vec p = o->p - enemy.p, v = o->v - enemy.v;
+        if (v.sq() <= 1e-9) return 0;
+        double closest = -p.dot(v) / v.sq();
+        if (closest <= 0 || closest > 72) return 0;
+        double r = shotReach[foe];
+        return max(0., o->damage) * std::clamp((2 * r - (p + v * closest).length()) / r, 0., 1.);
+    }
+    bool song() const { return foe >= 0 && x[78] * 50 > 1 && !psychicImmune[foe]; }
+    bool risky() const {
+        return hp < 20 &&
+               (foe == Ilwrath || foe == KohrAh || foe == Orz || foe == Shofixti || foe == Umgah ||
+                foe == ZoqFotPik) &&
+               enemy.seen && x[84] * 200 >= spec.top;
+    }
+    int unseen(ViewObject *shots) const {
+        if (!enemy.seen || foe < 0) return 0;
+        auto &w = weapons[2 * (x[114] ? int(Bolt) : foe)];
+        int delay = rounded(x[621] * 10);
+        if (w.kind != 1 || w.tracking || w.speed <= 0 || w.damage <= 0 || !delay || enemy.r > w.range + 45)
+            return 0;
+        int timer = rounded(x[87] * 24), period = hulls[foe].wait1 + 1;
+        int ages[2] = {0, delay}, n = 1;
+        if (timer) {
+            int age = max(0, period - timer);
+            if (age >= delay) return 0;
+            ages[0] = age + 1;
+        } else {
+            if (enemy.closing <= 0 || x[79] * 50 < hulls[foe].cost1) return 0;
+            if (period < delay) n = 2;
+        }
+        double nose = mod(deg(atan2(x[93], x[94])), 360) - heading;
+        if (foe == Orz) nose += bearing({x[120], x[119]});
+        Vec drift = (enemy.v + velocity) * w.inherit - velocity;
+        int used = 0;
+        for (int g = 0; g < (foe == Pkunk ? 3 : 1); g++) {
+            Vec u = unit(nose + (foe == Pkunk ? (g == 2 ? 270 : 90 * g) : w.offset));
+            for (int k = 0; k < n; k++) {
+                int age = ages[k];
+                if (w.life <= age) continue;
+                double travel = age * w.speed, speed = w.speed;
+                if (w.curve && age) {
+                    travel = 0;
+                    for (int i = 0; i < age; i++)
+                        travel += spitCurve[i];
+                    speed = spitCurve[age - 1];
+                }
+                ViewObject &o = shots[used++];
+                o.slot = 0;
+                o.seen = o.expires = true;
+                o.hp = INFINITY;
+                o.drain = 0;
+                o.damage = w.damage;
+                o.life = (w.life - age) / 24 * 24;
+                o.p = enemy.p + (drift - enemy.v) * age + u * travel;
+                o.v = u * speed + drift;
+                o.angle = bearing(o.p);
+                o.r = max(o.p.length(), 1e-6);
+                o.closing = -o.p.dot(o.v) / o.r;
+                o.lateral = (o.p.x * o.v.y - o.p.y * o.v.x) / o.r;
+            }
+        }
+        return used;
+    }
+    bool unseenDanger() const {
+        ViewObject shots[6];
+        int n = unseen(shots);
+        for (int i = 0; i < n; i++)
+            if (prediction::soon(shots[i], foe, shotReach[name], {}, 2)) return true;
+        return false;
+    }
+    bool mayEvade() const {
+        if (yaw.set) return false;
+        if (name == Syreen) return !(song() && energy >= spec.cost2 && !risky());
+        if (name != Utwig || !canShield()) return true;
+        return (foe == Chenjesu || foe == Melnorme || foe == Vux) && x[257] > .5;
+    }
+    Vec burn(double ticks) const;
+    bool worth(const ViewObject &o) const;
+    static double killDistance(double crew) {
+        double needed = ceil(crew - 1e-6);
+        if (needed <= 1) return gloryRange;
+        double scale = 1 - (needed - 1) / gloryPower;
+        return scale < 0 ? -INFINITY : gloryRange * scale;
+    }
+    double interceptSeconds(double reach) const {
+        if (enemy.r <= reach) return 0;
+        double closing = spec.top + (enemy.closing - velocity.dot(unit(enemy.angle)));
+        return closing > 0 ? (enemy.r - reach) / (closing * 24) : INFINITY;
     }
 
-    // Only straight, inertial, one-damage bolts can threaten this hull.
-    struct Track {
-        Vec path[16];
-        int end;
-    };
-    struct Result {
-        int hits = 0;
-        double pass = INFINITY;
-    };
-    int dodge() {
-        if (claimed || !x[153]) return -2;
-        bool gravity = planet.r <= 1320;
-        Vec centre = gravity ? planet.p : Vec{1e8, 0};
-        Track tracks[8];
-        int n = 0, span = 0;
-        for (int j = 0; j < 8 && x[153 + j * 13]; j++) {
-            ViewObject o(x + 153 + j * 13);
-            if (o.life <= 0 || o.v.sq() <= 1e-9) continue;
-            double t = -o.p.dot(o.v) / o.v.sq();
-            if (t < 0 ? o.r > 312 : t > o.life || (o.p + o.v * t).length() > 312) continue;
-            span = max(span, max(1, int(ceil(t))) + 4);
-            Track &track = tracks[n++];
-            Vec p = o.p, v = o.v + velocity;
-            track.end = rounded(o.life);
-            if (track.end >= 12) throw std::overflow_error("threat life");
-            track.path[0] = p;
-            for (int i = 1; i <= track.end; i++) {
-                if (gravity) {
-                    Vec q = p - centre;
-                    v = v + pull(q, q.length());
-                    p = p + v;
-                } else
-                    p = o.p + v * i;
-                track.path[i] = p;
-            }
-        }
-        if (!n) return -2;
-        auto judge = [&](int delay, bool heldThrust, double a = 0.) {
-            Vec path[16]{};
-            Forecast f(*this, {}, centre);
-            for (int i = 0; i < span; i++) {
-                double error = i < delay ? 0 : wrap(a - f.nose);
-                f.advance(i, error, i < delay ? heldThrust : abs(error) <= 90);
-                path[i + 1] = f.p;
-            }
-            Result r;
-            for (int j = 0; j < n; j++) {
-                auto &obj = tracks[j];
-                Vec prev = obj.path[0];
-                double closest = prev.length();
-                for (int i = 1; i <= min(span, obj.end); i++) {
-                    Vec pos = obj.path[i] - path[i], step = pos - prev;
-                    double t = step.sq() ? std::clamp(-prev.dot(step) / step.sq(), 0., 1.) : 0;
-                    closest = min(closest, (prev + step * t).length());
-                    prev = pos;
-                }
-                if (closest <= 62)
-                    r.hits++;
-                else
-                    r.pass = min(r.pass, closest - 62);
-            }
-            return r;
-        };
-        bool active = mem.evade != -2;
-        Result base = judge(span, x[57] != 0);
-        if (!active && !base.hits) return -2;
-        Result coast = x[57] ? judge(span, false) : base;
-        if (!base.hits && !coast.hits && min(base.pass, coast.pass) >= 30) return -2;
-        double choices[9] = {-135, -90, -45, 0, 45, 90, 135, 180};
-        int count = 8;
-        if (mem.evade >= 0) {
-            choices[count++] = wrap(mem.evade - heading);
-            std::sort(choices, choices + count);
-        }
-        int best = coast.hits, ticks = 0, choice = -1;
-        double angle = 0;
-        for (int i = 0; i < count; i++) {
-            double a = choices[i];
-            int absolute = rounded(mod(heading + a, 360)), t = frames(a), hits = judge(0, false, a).hits;
-            if (hits < best ||
-                (hits == best && choice != mem.evade && (absolute == mem.evade || t < ticks))) {
-                best = hits;
-                ticks = t;
-                choice = absolute;
-                angle = a;
-            }
-        }
-        if (!active) {
-            if (best >= base.hits) return -2;
-            for (int k = 0; k < count; k++)
-                if (judge(6, x[57] != 0, choices[k]).hits <= best) return -2;
-        }
-        if (choice == -1)
-            claimed = true;
-        else
-            steer(angle, abs(angle) <= 90);
-        return choice;
-    }
-    double side(int &sign, int offset) const {
-        if (!sign) sign = abs(wrap(enemy.angle + offset)) <= abs(wrap(enemy.angle - offset)) ? 1 : -1;
-        return wrap(enemy.angle + sign * offset);
-    }
-    void standoff() {
-        double a = side(mem.away, 135);
-        double span = (frames(a) / 24. + .5) * 24;
-        mem.accel = .9 * mem.accel + (mem.previous ? .1 * (enemy.closing - mem.closing) : 0);
-        mem.closing = enemy.closing;
-        mem.previous = true;
-        double reach = enemy.r - (max(0., mem.closing) * span + .5 * max(0., mem.accel) * span * span);
-        if (mem.closing > 0 && reach <= 1300)
-            mem.running = true;
-        else if (enemy.r > 2054 || (mem.closing < 0 && reach > 1300))
-            mem.running = false;
-        if (!mem.running && enemy.r > 2808) {
-            double drift = x[136] * 200;
-            if (abs(drift) > .15 * 24) mem.far = drift > 0 ? 1 : -1;
-            steer(side(mem.far, 45), enemy.closing < 15);
-        } else {
-            mem.far = 0;
-            if (mem.running)
-                steer(a);
-            else
-                steer(enemy.angle, false);
-        }
-    }
     int decide() {
-        avoid();
-        mem.evade = dodge();
-        if (!enemy.seen) {
-            mem.away = mem.far = 0;
-            return mask();
+        avoidPlanet();
+        if (plan.evade && mayEvade()) evadeThreats();
+        if (enemy.seen) {
+            resume();
+            for (int i = plan.earlyBegin; i < plan.earlyEnd; i++)
+                rule(rules[i]);
+            if (!movement) {
+                if (recharging()) {
+                    double r = enemyReach() + 195;
+                    keepRange(mem.recharge, Recharge, r, r + 200, plan.offset);
+                } else
+                    holdBand();
+            }
+            for (int i = plan.lateBegin; i < plan.lateEnd; i++)
+                rule(rules[i]);
+            if (name == Yehat) {
+                fireWeapon(2);
+                if (a2 && charge < spec.cost1 + spec.cost2) a1.force(false);
+                fireWeapon(1);
+            } else {
+                fireWeapon(1);
+                fireWeapon(2);
+            }
+            keepMoving();
+            if (plan.confusion && mem.confused && boost &&
+                (!std::isfinite(target) || abs(wrap(target)) > 45))
+                boost.force(false);
+        } else if (name == Mycon) {
+            for (int i = plan.earlyBegin; i < plan.earlyEnd; i++)
+                rule(rules[i]);
         }
-        // A replacement hull is visible 13 ticks before it can be targeted.
-        // Incoming bolts are still independent point-defence targets.
-        special = enemy.r <= 400 && x[76 + 31] > .5;
-        for (int k = 0; k < 8 && x[153 + 13 * k]; k++) {
-            ViewObject o(x + 153 + 13 * k);
-            special |= o.r <= 400 && (o.closing > 0 || o.r <= 200);
+        skirt();
+        if (name == Utwig) {
+            if (!canShield()) {
+                if (a2 && foe == Chmmr && inRange() && pointing()) a1(true);
+                a2.force(false);
+            } else if (shield && std::nearbyint(energy * 1e5) / 1e5 < spec.cost2)
+                a2.force(true);
+            if (a2) a1.force(false);
         }
-        double cost = 9 + (special && rounded(x[38] * 24) <= 1 ? 4 : 0);
-        if (x[28] * 50 >= cost && x[36] <= 0 && enemy.r >= 400 && enemy.r <= 4122 && velocity.x < 30) {
-            steer(enemy.angle, false);
-            fire = abs(wrap(enemy.angle)) <= 30;
-        }
-        if (planet.r > 1020 && speed < 24 && abs(wrap(planet.angle - enemy.angle)) >= 120) {
-            double a = wrap(planet.angle + 45), b = wrap(planet.angle - 45);
-            steer(abs(wrap(a - enemy.angle)) >= abs(wrap(b - enemy.angle)) ? a : b);
-        }
-        standoff();
+        std::copy_n(sides, Keys, mem.side);
+        mem.crew = hp;
+        mem.bypass = x[633] * 50;
+        turning = yaw;
+        thrust = boost;
+        fire = a1;
+        special = a2;
         return mask();
     }
 };
+} // namespace coded

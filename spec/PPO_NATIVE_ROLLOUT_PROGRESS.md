@@ -478,3 +478,22 @@ trajectory, state, applied control and logit checks with one to three
 lanes, dispatch fallback and cancellation. The two-worker mixed retry
 matched all 2,793 samples, learner statistics, weights and optimizer
 state. These checks give no timing estimate.
+
+
+### Coded controller and first 12 hulls
+
+Generate the effective Python behaviour for each ordered pair, including
+the hidden-opponent case. Use a fresh local plan with ordered control
+claims, per-life memory and tap learning retained across replacements.
+Added common intercept, band, recharge, gravity, threat and projectile
+predictions. The controller only reads its delayed observation. The DLL
+and dispatch use the same list of supported Coded opponents.
+
+All 300 traced fights for Earthling, Spathi, Yehat, Utwig, KzerZa,
+Arilou, Chmmr, Pkunk, Slylandro, Syreen, Druuge and ZoqFotPik passed.
+Each flew against all 25 trainees for 240 frames in cell 0. Of 72,000
+frames, 69,434 produced samples and 78 ended lives. Maximum state and
+observation errors were under 1.14e-13 and 2.78e-17 respectively.
+Applied controls, logits and fight hashes matched. The roster checker
+now accepts `--opponents` and rejects accidentally testing Python scripts
+against themselves on this path.

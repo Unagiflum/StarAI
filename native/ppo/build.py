@@ -25,7 +25,7 @@ def tables(assets, out):
     from src.training import contracts as schema
     from src.training.baseline import arena
     from src.training.ppo import reflection
-    from src.training.ppo.native import PROJECTILES, SHIPS
+    from src.training.ppo.native import CODED, PROJECTILES, SHIPS
     from src.training.harm import harm_profile_for_name
 
     ships = {name: arena.new_arena_battle(arena.ArenaMatch(name, "Yehat", 0))[0].player1
@@ -222,6 +222,80 @@ def tables(assets, out):
     code.append(f"constexpr double retroSpeed = {definitions['UmgahA2'].backup_speed * const.SPEED_SCALE};")
     code.append(f"constexpr double shieldLife = {definitions['YehatA2'].life_time};")
     code.append(f"constexpr double plasmaPeriod = {definitions['MyconA1'].frame_delay};")
+    # Resolve Python's pair overrides once, including the no-visible-foe
+    # rules. Keep the order of specials and of weapon claims intact.
+    from src.training.baseline import behaviours as behaviour
+    from src.training.baseline.threats import enemy_weapon_for
+    import math
+
+    def literal(v):
+        if v is None:
+            return "-1"
+        if isinstance(v, bool):
+            return str(int(v))
+        return "INFINITY" if math.isinf(v) else repr(v)
+
+    def record(*values):
+        return row(map(literal, values))
+
+    def band(v):
+        if v is None:
+            return "{}"
+        return record(True, v.near, v.far, v.outside_reach_margin, v.min_width, v.reach_cap,
+                      v.approach_speed, behaviour.BAND_INSIDE_POSTURES.index(v.inside),
+                      v.run_offset, v.back_off, v.intercept)
+
+    def weapon_use(v):
+        if v is None:
+            return "{}"
+        return record(1 + behaviour.FIRE_KINDS.index(v.kind), v.range_fraction, v.reserve,
+                      v.aim, v.satellites, v.tolerance, v.threat_seconds, v.on_crew_loss, v.fire_share)
+
+    rules = []
+    plans = []
+    def action_range(keys):
+        start = len(rules)
+        rules.extend(keys)
+        return start, len(rules)
+
+    for name in SHIPS:
+        for foe in (*SHIPS, None):
+            b = behaviour.ship_behaviour(name, foe)
+            early = action_range(b.specials + ((b.form_switch,) if b.form_switch else ()))
+            late = action_range(b.late_specials)
+            flags = [b.evade, b.evade_headings, b.shoot_down, b.run_from_threats, b.dodge_unseen,
+                     b.keep_moving, b.keep_moving_takes_aim, b.coast_above_top_speed, b.confusion_aware,
+                     b.planet_horizon_frames, *early, *late, b.recharge_battery, b.recharge_resume,
+                     b.recharge_run_offset, b.satellite_band_above, behaviour.REENGAGE_AFTER.get((name, foe))]
+            plans.append(row([*map(literal, flags), band(b.band), band(b.satellite_band),
+                              weapon_use(b.weapon_use(1)), weapon_use(b.weapon_use(2))]))
+    code.append("enum class Rule {" + ",".join(sorted(set(rules))) + "};")
+    array("Rule", "rules", ["Rule::" + name for name in rules])
+    array("Behaviour", "plans", plans)
+    weapons = []
+    for name, form, _ in variants[:-1]:
+        for slot in (1, 2):
+            w = ship_specs.weapon_spec(name, slot, form)
+            category = {"projectile": 1, "laser": 2, "area": 3, "special_object": 4}.get(w.kind, 0)
+            weapons.append(record(category, w.range, w.speed, w.parent_velocity, w.tracking, w.damage,
+                                  w.inertial, w.life_frames, w.turn_wait, bool(w.speeds), w.auto_aims, w.gun_directions[0]))
+    array("Weapon", "weapons", weapons)
+    array("bool", "psychicImmune", [int(bool(getattr(SHIP_DEFINITIONS[n], "immune_to_psychic", False)))
+                                   for n in SHIPS])
+    array("bool", "nativeCoded", [int(n in CODED) for n in SHIPS])
+    code.append(f"constexpr double gloryPower = {definitions['ShofixtiA2'].damage[0]};")
+    code.append(f"constexpr double tongueWidth = {definitions['ZoqFotPikA2'].area_width or 10};")
+    tracks = []
+    for name, form, _ in variants[:-1]:
+        for group in ("enemy_a1", "enemy_non_a1"):
+            gun = enemy_weapon_for(name, group, form)
+            vulnerable = bool(gun and gun.kind in ("projectile", "special_object")
+                              and definitions[gun.ability_name].laser_vulnerable)
+            tracks.append(record(gun.turn_wait + 1, gun.inertial, vulnerable) if gun else "{}")
+    array("Tracking", "tracking", tracks)
+    code.append(f"constexpr double fighterRange = {definitions['KzerZaA2Laser'].range};")
+    code.append(f"constexpr double orbitRadius = {engine.SATELLITE_ORBIT};")
+    code.append(f"constexpr double orbitStep = {engine.SATELLITE_TURN_RADIANS};")
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
 
 

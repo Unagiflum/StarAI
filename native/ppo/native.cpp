@@ -1,6 +1,7 @@
 #include <memory>
 #include "policy.hpp"
-#include "coded.hpp"
+#include "original.hpp"
+#include "rules.hpp"
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
@@ -31,14 +32,14 @@ static bool valid(const Job &j) {
 }
 
 static bool internal(const Job &j) {
-    return j.mode != 1 || (j.kinds[0] == Yehat && j.kinds[1] == Earthling);
+    return j.mode != 1 || nativeCoded[j.kinds[1]];
 }
 
 struct Fight {
     World w;
     Recorder rec;
     Random rng;
-    Memory memory;
+    coded::Memory memory;
     OriginalMemory original;
 
     explicit Fight(Job &j) : w(j) {
@@ -62,7 +63,7 @@ struct Fight {
                 observe(w, k, rec.history[k], raw);
                 if (k && j.mode) {
                     picks[k] = j.mode == 2 ? Original(raw, j.kinds[1], rng, original).decide()
-                                           : Coded(raw, memory).decide();
+                                           : coded::Controller(raw, j.kinds[1], memory).decide();
                 } else {
                     standardize(j.pilot[k], raw, row);
                     int idx =
@@ -88,7 +89,9 @@ struct Fight {
         w.step(picks);
         rec.score(w, before);
         if (before[1].id != w.ships[1].id) {
+            double tap = memory.tap;
             memory = {};
+            memory.tap = tap;
             original = {};
         }
         w.snapshot();
