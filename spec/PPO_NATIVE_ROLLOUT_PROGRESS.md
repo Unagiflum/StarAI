@@ -105,8 +105,16 @@ per second. Four later sprite tests failed and one raised an error. The test now
 the asset cache and restores display settings in cleanup. All 33 native
 and resource tests passed together after this change. Forcing Python
 through `STARAI_PPO_NATIVE=0` passed the ten library-independent tests
-and skipped only the differential test. The two AI bundle input lists
-were checked at source level. No packaged application has been built.
+and skipped only the differential test. The final release DLL passed the 108-fight matrix again, repeated the
+40 eligible checkpoint fights exactly, and passed the mixed learner test
+under the CPU-only environment. All 2,517 source tests passed in the
+main environment. The two AI bundle input lists were checked at source
+level. No packaged application has been built.
+
+Implementation commits are `ba37b561` (scope), `2e623893` (standalone
+engine), `7b99dfd3` (scheduling) and `2e77b0e1` (coverage and checks).
+The local, ignored release DLL has SHA-256
+`064ab88e20384330ef04667ccf16b99a8513845eddb85e6d24e01bb42c19c758`.
 
 ## 4. Paired benchmark prepared, awaiting a new pause
 
