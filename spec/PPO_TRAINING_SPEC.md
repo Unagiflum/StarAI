@@ -1432,6 +1432,11 @@ worker must match its parent. A change during a batch invalidates it.
 Torch and the learner device remain separate resume requirements because
 fight workers use NumPy alone.
 
+[Incremental native rollouts](PPO_NATIVE_ROLLOUT_SPEC.md) apply these
+same requirements to optional C++ generation of eligible PPO fights.
+The effective implementation and DLL identity are part of live consistency
+checking. They do not change version 4 resume compatibility.
+
 ### D21. Reflection during copying, PPO and play
 
 2026-12-17. After the [fleet audit](SHIP_MECHANICS_AND_DEFENSE_SPEC.md#reflection-audit),

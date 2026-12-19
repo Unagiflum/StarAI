@@ -1,0 +1,57 @@
+# Incremental native fight generation
+
+2026-12-19 · Follow-up to the [isolated experiment](TRAINING_PERFORMANCE_CPP_RESULTS.md).
+[Progress](PPO_NATIVE_ROLLOUT_PROGRESS.md) records checkpoints and validation.
+
+## Scope and authority
+
+Integrate an optional Windows x64 CPU implementation of PPO training fights
+with the existing CPU and CUDA trainers. Keep [PPO D1–D21](PPO_TRAINING_SPEC.md),
+the Python battle rules, controller information and event attribution as
+the reference. No changes to the AI training objective, save format,
+user workflow, application dependencies or live gameplay. The 4.53× result
+applied to one homogeneous private batch. Measure the mixed case separately.
+
+## Phases
+
+1. Establish a standalone build and production interface independent of
+   private experiments. Generate masks and constants from current compact
+   assets and schemas. Fail closed to Python for an absent, stale or
+   incompatible accelerator. Validate identity in the parent and workers.
+   Use a single general DLL. Never compile during training or tests.
+2. Dispatch eligible ordinary RolloutJob fights directly into native
+   buffers. Keep unsupported jobs in the Python process pool. Share the
+   configured CPU budget, preserve the 300-job plan, each job's seed,
+   output order, learner and league inputs. Allow concurrent completion
+   and forward progress counts. On pause or error cancel both paths,
+   drain in-flight jobs and discard the unfinished step. Preserve the
+   existing checkpoint, retry and live change detection rules.
+3. Initial expansion targets neural fights among Yehat, Earthling, Supox,
+   Spathi and Druuge. Include Earthling Coded and Original only against
+   a training Yehat. Authorize individual combinations only after
+   differential checks. Preserve delays, reflection and unmarked pilots,
+   weighted damage, quiet time, bootstrap, strength cells and replacement.
+   Keep the Python path for other cases including copies and evaluation.
+   Exercise real mixed source batches with isolated data. Compare ordered
+   outputs, pause, resumption, and learner behavior before measuring speed.
+4. After explicit training pause confirmation, run paired end-to-end
+   mixed trials against optimized Python, including setup, dispatch,
+   transfers and ordered Fight delivery. Release training immediately
+   afterwards. Use current private fixtures and report coverage and
+   uncertainty. Decide on further investment from that evidence.
+5. Future work subject to a separate decision includes the remaining
+   hulls, other scripted opponents, broader training paths, inference
+   batching and shared gameplay. Packaged verification runs only on
+   the separately authorized packaging schedule.
+
+## Compatibility and verification
+
+A missing compiler or accelerator must leave a working Python trainer.
+Only the two AI distributions may include a compatible prebuilt accelerator.
+Keep the plain game free of the trainer. Never load a DLL from a pilot or
+user data directory. Verify the binary, schema, combat data and numerical
+dependencies. A change during a batch invalidates the batch. Preserve
+the learner's existing version 4 resume checks. Choose the implementation
+before dispatch and do not silently replace a failed result partway through
+an update. Keep the source build and test data separate from user pilots,
+the packaging tree and the running application.
