@@ -2,16 +2,15 @@
 
 2026-12-19 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-Starting at `5c62e43e` with a clean tree. The packaged application was
-active. Development uses source files, private fixtures and isolated test
-roots. No packaging or performance tests are authorized by the earlier
-window. Ask for a new training pause and wait for confirmation before any
-benchmark or warmup. Notify the user immediately at the end of a window.
+**Phases 1–4 complete.** The [mixed CUDA benchmark](#4-mixed-cuda-benchmark)
+saved 5.31 seconds per iteration at 13.3% fight coverage. The training
+pause has ended. No application was packaged.
 
-The first milestone is an optional general backend, mixed scheduling
-and an initial set of hulls. Defer a larger port until mixed results
-have been reviewed. Gameplay and saved pilots remain Python-owned.
-
+Work started at `5c62e43e` with the packaged application active.
+Development used source files, private fixtures and isolated test roots.
+Gameplay and saved pilots remain Python-owned. Request a fresh pause
+and wait for confirmation before any future benchmark or warmup. Notify
+the user immediately at the end of a window.
 
 ## 1. Standalone accelerator and compatibility
 
@@ -29,7 +28,6 @@ An isolated first check matched complete Python Fight hashes in three
 Packaging and timing have not run. Next connect the scheduler and expand
 the matrix with intermediate comparisons.
 
-
 ## 2. Mixed dispatch
 
 `FightPool.fly` routes only eligible RolloutJob instances to local threads.
@@ -43,7 +41,6 @@ The 154 PPO source tests passed, including nine new dispatch, manifest and
 parity checks. Existing worker fingerprint agreement, resume, pause and
 history tests ran with a compatible optional DLL present. No performance
 trials or application packaging.
-
 
 ## 3. Initial coverage and differential checks
 
@@ -99,15 +96,16 @@ do not establish equality for every seed or every future combat edit.
 Regenerate the accelerator and repeat differential checks after changing
 simulation behavior.
 
-
 The new compact playback test initially left the suite at 24 video frames
-per second. Four later sprite tests failed and one raised an error. The test now isolates
-the asset cache and restores display settings in cleanup. All 33 native
-and resource tests passed together after this change. Forcing Python
+per second. Four later sprite tests failed and one raised an error. The test
+now isolates the asset cache and restores display settings in cleanup.
+All 33 native and resource tests passed together after this change.
+Forcing Python
 through `STARAI_PPO_NATIVE=0` passed the ten library-independent tests
-and skipped only the differential test. The final release DLL passed the 108-fight matrix again, repeated the
-40 eligible checkpoint fights exactly, and passed the mixed learner test
-under the CPU-only environment. All 2,517 source tests passed in the
+and skipped only the differential test. The final release DLL passed the
+108-fight matrix again, repeated the 40 eligible checkpoint fights
+exactly, and passed the mixed learner test under the CPU-only
+environment. All 2,517 source tests passed in the
 main environment. The two AI bundle input lists were checked at source
 level. No packaged application has been built.
 
@@ -116,35 +114,99 @@ engine), `7b99dfd3` (scheduling) and `2e77b0e1` (coverage and checks).
 The local, ignored release DLL has SHA-256
 `064ab88e20384330ef04667ccf16b99a8513845eddb85e6d24e01bb42c19c758`.
 
-## 4. Paired benchmark prepared, awaiting a new pause
+## 4. Mixed CUDA benchmark
 
-No performance measurement, profiler or warmup has run for this integration.
-The packaged trainer was active. Ask the user to pause training and confirm
-before using the command below. The previous confirmation has expired.
-When the run finishes or stops, immediately notify the user that training
-can resume. No application build is involved.
+**19 December 2026 · revision `20db86d4` · private run `cpp-3244fc846aeb`**
+
+The user confirmed that training had stopped and the app had exited.
+All five pairs completed. The user was notified immediately that training
+could resume. Any future measurements require another confirmed pause.
+
+The hybrid trainer saved **5.31 seconds per iteration** on this populated
+Yehat plan. Elapsed time fell 10.2% and throughput rose 11.3%. Every
+measured pair favored hybrid generation. The time saved per iteration
+ranged from 4.63 to 6.24 seconds.
+
+| Mean elapsed time | Python | Hybrid | Speedup | Paired 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| 40 eligible fights dispatched separately | 7.530 s | 1.689 s | 4.458× | 4.386–4.530× |
+| All 300 fights through ordered delivery | 46.516 s | 41.160 s | 1.130× | 1.116–1.145× |
+| CUDA learner update | 5.557 s | 5.595 s | 0.993× | 0.981–1.005× |
+| Full iteration including save | 52.174 s | 46.861 s | 1.113× | 1.103–1.125× |
+
+The 40-fight subset ran again after the full iteration. Its time is
+excluded from the iteration and cannot be subtracted directly from
+the mixed dispatch because tasks share workers. The full dispatch covers
+job selection for native execution, packing, RNG initialization, combat,
+inference, observations, rewards, sample generation, transfers, scheduling
+and delivery. The complete iteration also covers policy export, opponent
+selection, league scores, the optimizer update and checkpoint publication.
+This run excludes copying, evaluation and startup. It measures the source
+trainer with a CUDA learner. CPU-only training speed remains unmeasured
+for this integration.
+
+### Coverage and equality
+
+- One private 300-fight plan, 1,200 ticks per fight, 360,000 total ticks,
+  seeds 141730–141732, all four strength cells and all 25 opponents.
+  The restored iteration index was 3, the first policy update after
+  critic warmup. Each arm delivered 343,815 samples and 768 lives.
+- Of 150 neural, 116 Coded and 34 Original opponents, 35 neural, four
+  Coded and one Original ran in C++. The other 260 ran in Python.
+  Of these, 240 faced hulls outside the five and 20 used unported
+  scripted opponents within the five.
+- All 300 ordered Fight hashes, league scores, update statistics and
+  learner hashes agreed exactly in all 12 runs including warmups.
+  This includes policy, teacher, critic and both optimizer states.
+  The separate subsets matched their corresponding full-batch rows.
+  The repeats measure timing variation on one workload. They do not
+  increase the number of unique matchups or seeds.
+
+### Paired observations
+
+Each timing cell gives Python / hybrid in seconds, independent of run order.
+
+| Pair | First | Eligible 40 | All 300 | Iteration |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Python | 7.485 / 1.724 | 45.893 / 41.094 | 51.563 / 46.681 |
+| 2 | Hybrid | 7.599 / 1.730 | 47.682 / 41.361 | 53.427 / 47.191 |
+| 3 | Python | 7.455 / 1.665 | 47.043 / 41.010 | 52.621 / 46.730 |
+| 4 | Hybrid | 7.549 / 1.671 | 46.395 / 41.368 | 52.068 / 47.135 |
+| 5 | Python | 7.563 / 1.656 | 45.567 / 40.967 | 51.194 / 46.568 |
+
+The [runner](../work/ppo/native_rollout_benchmark.py) restored private
+checkpoint `a327ebac7c01` into a fresh ignored directory before each arm
+and verified the plan and learner inputs. The arms shared one warmed
+24-worker pool on all 24 logical processors, single-threaded worker BLAS
+and eight learner threads. Only the scheduler's accelerator was disabled
+for Python. Checkpoint restoration, comparison hashes and one warmup pair
+were excluded. No measured pairs were discarded. Ratios divide summed
+Python seconds by summed hybrid seconds. Intervals use 10,000 whole-pair
+bootstrap resamples with seed 131700 and describe this machine and plan.
+
+The ignored directory `work/measurements/ppo/performance/cpp-3244fc846aeb`
+contains `setup.json`, `trials.jsonl` and `summary.json`. The trial file
+SHA-256 is `bb8b0c7105ed2d85b2c3137795123ccac7702e705caf9380f4e8ddc75b1bd7c9`.
+
+Reproduce only after confirming a fresh pause and verifying the private
+checkpoint and release DLL are available.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
 ```
 
-This reuses a private post-critic checkpoint from the earlier experiment,
-restored into a fresh ignored directory for each arm. Require the same
-Yehat policy, scores, snapshots, RNGs, 300 opponents and seeds before
-each iteration. Use one process pool across arms with the configured
-logical CPU count, single-threaded worker BLAS and eight learner threads.
-Switch only the scheduler's accelerator off for the Python control.
-Exclude one warmup pair, alternate the remaining pairs, compare all
-ordered Fight hashes, league scores, update statistics and learner hashes.
-Report separately the eligible 40-job subset, all 300 jobs through ordered
-delivery, learning, and the complete CUDA iteration including save. The
-subset is a separate dispatch after each iteration. Restoration, equality
-checks and hashing are outside the timed intervals. The paired interval
-uses 10,000 bootstrap resamples. Retain the raw trials under the printed
-private output directory. The 4.53× experimental ratio does not estimate
-the speedup of a mixed iteration.
+## Recommendation
 
-The earlier CUDA control took about 54 seconds per iteration. Plan for
-roughly 12–15 minutes including the warmup pair, subset checks and setup.
-Revisit further roster coverage after these measurements. Keep gameplay,
-more controller ports and packaging verification separate.
+Keep the optional accelerator. The eligible subset fell short of the
+5× target in every pair, but the measured iteration saving is useful
+for this learner. Coverage is now the main constraint. A learner outside
+the five hulls currently uses Python for every fight. With equal iterations
+per hull, even a wholly neural league would have at most 25 of 625
+ordered hull pairs covered (4%). The observed 10.2% time saving should
+not be projected across the roster.
+
+If expanding, prioritize additional hulls whose weapons and flight
+mechanics reuse this implementation, verify them against Python, and
+repeat mixed trials across several learners. Defer a roster-wide rewrite,
+shared gameplay engine and further specialization pending that evidence.
+Packaged verification remains on the separate packaging schedule.
