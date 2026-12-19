@@ -350,3 +350,12 @@ Dogi steering, shield-independent drains, turn delays and elastic impacts.
 Matched Python's one resolved projectile contact per special object in a
 collision phase. All 258 targeted comparisons passed (103,200 frames,
 100,151 samples, 95 life ends).
+
+
+### Kzer-Za
+
+Twenty-three hulls. Added formation steering, transit around the planet,
+laser readiness, return flight and launched crew losses. Corrected tied
+observation slots, omitted lasers and continuous angles during launch.
+All 270 focused cases passed (124,200 frames, 118,555 samples,
+163 life ends).

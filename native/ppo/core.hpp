@@ -80,6 +80,7 @@ enum Kind {
     Slylandro,
     Melnorme,
     Chenjesu,
+    KzerZa,
     Bolt,
     Nuke,
     Seed,
@@ -95,6 +96,7 @@ enum Kind {
     Limpet,
     Charge, Confuse,
     Crystal, Shard, Dogi,
+    Fusion, Fighter,
     Shield,
     Laser,
     Rock,
@@ -106,7 +108,8 @@ enum Kind {
     AutoLaser, Warp,
     TwinLaser,
     VuxLaser,
-    Lightning, Harvest
+    Lightning, Harvest,
+    FighterLaser
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -193,6 +196,10 @@ struct Body {
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     int fade, fadeDirection, reborn, hideAt, returnAt;
+    double course;
+    int index, formation, launchTimer, weaponTimer, offStation, avoiding;
+    int deployed, lostBy;
+    bool returning, jitterAngle, jitterDistance, recovered;
     int turnTimer, level, releaseTick, confused, forcedTurn;
     bool charging, removalRecorded;
     bool cloaked, reversing, alt;
@@ -220,13 +227,13 @@ struct Body {
     }
     bool ship() const { return kind < Bolt; }
     bool permanent() const { return kind == Saw || kind == Crystal || kind == Dogi; }
-    bool special() const { return kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
+    bool special() const { return kind == Fighter || kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == Shard || kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    bool secondary() const { return kind == FighterLaser || kind == Shard || kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
     int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : (kind == Plasma || kind == Charge) ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
@@ -247,6 +254,7 @@ struct Body {
     Vec size() const {
         if (kind == Slylandro) return testing ? probeCandidates[frame%16] : probeSizes[frame];
         if (alt) return blazing() ? blazerSize : ywingSize;
+        if (kind == FighterLaser) return {};
         if (kind == Crew) return {6,6};
         if (kind == Cone) return {346,346};
         if (kind == Spit) return spitSizes[frame];
