@@ -102,7 +102,9 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
             x[25] = cos(a);
         }
     }
-    x[31] = !s.entry;
+    x[31] = s.trackable();
+    x[41] = s.fadeDirection != 0;
+    x[42] = s.fadeDirection;
     for (int k = 0; k < 5; k++)
         x[32 + k] = bool(s.held & (1 << k));
     x[40] = w.shielded(s);
@@ -138,7 +140,27 @@ inline void omitted(double *x, const Body &s, const Slot &z) {
     const Body &o = *z.o;
     Vec v = o.v - s.v;
     double reach = s.radius() + o.radius(), outside = z.sq - reach * reach, t = 0;
-    if (outside > 0) {
+    if (o.kind == Spit || o.kind == Nuke) {
+        if (!o.v.sq()) return;
+        Vec direction = o.v / o.v.length(), d = z.d;
+        for (int i = 0; ; ++i) {
+            if (i >= o.ttl-1) return;
+            t = i;
+            outside = d.sq() - reach * reach;
+            if (outside <= 0) break;
+            double speed = o.kind == Spit ? 96 - 8*((10-o.ttl+i)/3) : min(80, 40+4*(60-o.ttl+i));
+            v = direction * speed - s.v;
+            double closing = -d.dot(v), disc = closing * closing - v.sq() * outside;
+            if (closing > 0 && disc >= 0) {
+                double dt = outside / (closing + sqrt(disc));
+                if (dt <= 1) {
+                    t += dt;
+                    break;
+                }
+            }
+            d = d + v;
+        }
+    } else if (outside > 0) {
         double closing = -z.d.dot(v), discriminant = closing * closing - v.sq() * outside;
         if (closing <= 0 || discriminant < 0) return;
         t = outside / (closing + sqrt(discriminant));
@@ -237,16 +259,17 @@ inline void observe(World &w, int side, History &history, double *x) {
 
 inline int attempt(const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
-    bool nuke = shot.kind == Nuke;
+    bool nuke = shot.kind == Nuke, spit = shot.kind == Spit;
     double speed = shot.homing() ? max(v.length(), double(shots[shot.kind - Bolt].speed)) : 0;
-    int life = shot.kind == Saw ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke);
+    int life = shot.kind == Saw ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke || spit);
     for (int i = 0; i < life; ++i) {
         Vec start = target.p + target.v * i, end = target.p + target.v * (i + 1);
-        if (shot.homing()) {
+        if ((shot.homing() && target.trackable()) || nuke || spit) {
             Vec d = delta(p, start);
             double heading = deg(atan2(v.x, -v.y));
             double diff = angleDiff(deg(atan2(d.x, -d.y)) - heading);
-            double rate = 4 * turn / shot.cooldown();
+            double rate = shot.homing() && target.trackable() ? 4 * turn / shot.cooldown() : 0;
+            if (spit) speed = 96 - 8 * ((10 - shot.ttl + i) / 3);
             double change = std::clamp(diff, -rate, rate);
             if (nuke) {
                 speed = min(80, 40 + 4 * (60 - shot.ttl + i));

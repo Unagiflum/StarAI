@@ -35,12 +35,23 @@ def tables(assets, out):
         ship, slot = name[:-2], name[-2:]
         cls = getattr(import_module(f"src.Objects.Ships.{ship}.{slot}.{name}"), name)
         bodies.append(cls(ships[ship]))
+    from src.Objects.Ships.ZoqFotPik.A2.ZoqFotPikA2 import ZoqFotPikA2
+    parent = ships["ZoqFotPik"]
+    tongue = ZoqFotPikA2(parent)
+    masks_by_age, lengths = [], []
+    for age in range(tongue._duration):
+        for heading in range(64):
+            parent.heading = heading
+            parent.rotation = heading * const.TURN_ANGLE
+            tongue._sync_to_parent(age)
+            masks_by_age.append(tongue.get_collision_mask())
+        lengths.append(tongue.current_length)
     blocks = [b.masks for b in bodies] + [assets.asteroid().masks]
     planets = []
     for item in Planet._planet_data.values():
         assert (item['Diameter'], item['Gravity']) == (300, 1.0)
         planets.append(assets.image(item['Image'], (300, 300), with_mask=True).mask)
-    blocks.append(planets)
+    blocks.extend([planets, masks_by_age])
     code = ['// Generated from compact assets and schemas 15/1.']
     assert (schema.OBSERVATION_SCHEMA_VERSION, schema.OBSERVATION_INPUT_SIZE,
             schema.ACTION_SCHEMA_VERSION, const.SHIP_DIRECTIONS) == (15, 682, 1, 64)
@@ -52,7 +63,7 @@ def tables(assets, out):
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
     assert all(len(b.masks) == 64 or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
-    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET")
+    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE")
     for label, block in zip(labels, blocks, strict=True):
         label += "_MASK"
         code.append(f'constexpr int {label} = {len(masks)}, {label}_COUNT = {len(block)};')
@@ -84,6 +95,7 @@ def tables(assets, out):
 
     array("int", "firstMask", [f"{name}_MASK" for name in (*SHIPS, *PROJECTILES)])
     array("Vec", "sizes", [row(b.size) for b in bodies])
+    array("int", "extension", lengths)
     hulls = []
     for name in SHIPS:
         spec = ship_specs.ship_spec(name)
@@ -102,6 +114,10 @@ def tables(assets, out):
         array("double", name + "Gap",
               [gap - mask_projection_bounds(b.masks[0 if a.omnidirectional else i], angle)[0]
                for i, angle in enumerate(angles)])
+        if name == "ZoqFotPikA1":
+            array("double", "spitLaunch",
+                  [gap - mask_projection_bounds(m, angle)[0] for m in b.masks for angle in angles])
+            array("Vec", "spitSizes", [row(v) for v in b.sizes])
         data = (a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
                 round((a.gun_directions or (0,))[0] / const.TURN_ANGLE), len(guns), a.omnidirectional, a.frames,
                 max(1, round(a.frame_delay)), a.inertia, name.endswith("A2"), a.tracking, a.hit_parent, a.hit_self,
@@ -113,7 +129,8 @@ def tables(assets, out):
     cannon = ABILITY_DEFINITIONS["DruugeA1"]
     code.append(f"constexpr int furnaceGain = {ABILITY_DEFINITIONS['DruugeA2'].energy_gain};")
     code.append(f"constexpr double recoilMax = {cannon.max_recoil}, recoilStep = {cannon.recoil_increment};")
-    for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun")):
+    for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun"),
+                              ("ZoqFotPik", "A2", "tongueGun")):
         w, h = ships[ship].sprites[0].get_size()
         x, y = ABILITY_DEFINITIONS[ship + slot].gun_locations[0]
         code.append(f"constexpr int {label} = {len(guns)};")

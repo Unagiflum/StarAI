@@ -47,7 +47,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->kind == Laser || b->kind == Glory) ++events;
+                if (b->shot() || b->kind == Laser || b->kind == Glory || b->kind == Tongue) ++events;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -75,7 +75,7 @@ struct World {
             s.p = s.prev = rng.position();
             bool ok = true;
             for (auto other : objects)
-                if (!other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
+                if ((!other->ship() || other->hp) && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
                     ok = false;
                     break;
                 }
@@ -182,6 +182,11 @@ struct World {
             }
         }
     }
+    void mount(Body &b, Body &s, int age) {
+        b.heading = s.heading;
+        b.frame = age;
+        b.p = (gun(s, tongueGun) + forward[s.heading] * (extension[age] / 2.)).wrapped();
+    }
     void launch(Body &s, int k, int offset = 0) {
         Body &p = create(k, s.side);
         p.owner = s.id;
@@ -196,7 +201,11 @@ struct World {
             return;
         }
         ++events;
-        if (k == Glory) {
+        if (k == Tongue) {
+            p.hp = 1;
+            p.ttl = 10;
+            mount(p, s, 0);
+        } else if (k == Glory) {
             p.hp = 100;
             p.ttl = 1;
             p.p = gun(s, gloryGun);
@@ -219,7 +228,9 @@ struct World {
             p.ttl = shot.life;
             p.heading = (s.heading + shot.direction + 64) % 64;
             Vec d = forward[p.heading];
-            p.p = (gun(s, shot.gun + offset) + d * shot.gap[p.heading]).wrapped();
+            if (k == Spit) p.frame = rng.pick(16);
+            double gap = k == Spit ? spitLaunch[p.frame * 64 + p.heading] : shot.gap[p.heading];
+            p.p = (gun(s, shot.gun + offset) + d * gap).wrapped();
             p.v = d * shot.speed + s.v * shot.inherit;
             p.rotation = p.heading;
             if (shot.omni) p.heading = 0;
@@ -228,7 +239,7 @@ struct World {
     }
     bool defend(Body &s, Body &enemy) {
         Group targets;
-        if (enemy.active() && delta(s.p, enemy.p).length() <= 400) targets.add(enemy);
+        if (enemy.trackable() && delta(s.p, enemy.p).length() <= 400) targets.add(enemy);
         for (int group = 0; group < 3; group++) {
             int start = targets.count;
             for (int t = -expiredCount; t < objects.count; t++) {
@@ -285,6 +296,18 @@ struct World {
                 b->removed = true;
             } else --s.counter;
         }
+    }
+    Vec predict(const Body &b, int frames) const {
+        Vec v = b.v + b.impulse, p = b.p;
+        for (int i = 0; i < frames; ++i) {
+            v = limited(v + gravity(p), 200);
+            p = (p + v).wrapped();
+        }
+        return p;
+    }
+    void reveal(Body &s) {
+        s.fadeDirection = s.fade ? -1 : 0;
+        s.cloaked = false;
     }
     void input(int side, int mask) {
         Body &s = ships[side], &enemy = ships[1 - side];
@@ -361,12 +384,35 @@ struct World {
             s.regen = 0;
             s.a1 = h.wait1 + 1;
             events += 1 + (h.cost1 != 0);
+            if (s.kind == Ilwrath) {
+                if (s.cloaked && enemy.trackable()) {
+                    Vec d = delta(predict(s, 4), predict(enemy, 4));
+                    s.heading = int(mod(deg(atan2(d.x,-d.y)),360)/turn+.5) % 64;
+                }
+                reveal(s);
+            }
             int k = primary[s.kind];
             for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
-        if (!(mask & 16) || s.a2 || s.energy < h.cost2) return;
+        if (!(mask & 16) || s.a2) return;
+        if (s.kind == Ilwrath) {
+            if (previous & 16) return;
+            if (s.fade || s.fadeDirection > 0) {
+                reveal(s);
+                ++events;
+                return;
+            }
+        }
+        if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Ilwrath:
+            s.fadeDirection = 1;
+            break;
+        case ZoqFotPik:
+            for (auto b : objects) if (b->kind == Tongue && b->owner == s.id) return;
+            launch(s, Tongue);
+            break;
         case Shofixti:
             if (previous & 16) return;
             launch(s, Glory);
@@ -409,14 +455,14 @@ struct World {
         }
         s.regen = 0;
         s.energy -= h.cost2;
-        s.a2 = s.kind == Utwig ? 0 : h.wait2 + (s.kind != Yehat);
+        s.a2 = (s.kind == Utwig || s.kind == Ilwrath) ? 0 : h.wait2 + (s.kind != Yehat);
         events += 2;
     }
     void track(Body &b) {
         b.accrue();
         b.heading = b.rotation;
         Body &enemy = ships[2 - b.side];
-        if (enemy.active()) {
+        if (enemy.trackable()) {
             Vec d = delta(b.p, enemy.p);
             int goal = rounded(mod(deg(atan2(d.x, -d.y)), 360) / turn);
             int diff = (goal - b.heading + 96) % 64 - 32;
@@ -430,10 +476,10 @@ struct World {
         }
         if (b.kind == Nuke)
             b.v = forward[b.heading] * min(80, 40 + 4 * (60 - b.ttl));
-        else if (enemy.active())
+        else if (enemy.trackable())
             b.v = forward[b.heading] * shots[b.kind - Bolt].speed;
         b.rotation = b.heading;
-        if (!enemy.active() && shots[b.kind - Bolt].omni) b.heading = 0;
+        if (!enemy.trackable() && shots[b.kind - Bolt].omni) b.heading = 0;
     }
     void steerSaw(Body &b) {
         if (b.counter > 0) {
@@ -447,7 +493,7 @@ struct World {
             else {
                 auto &enemy = ships[2-b.side];
                 Vec d = delta(b.p, enemy.p);
-                if (enemy.active() && d.norm() <= 896) {
+                if (enemy.trackable() && d.norm() <= 896) {
                     double angle = rad(mod(deg(atan2(d.x, -d.y)), 360));
                     b.v = Vec{sin(angle), -cos(angle)} * 8;
                     b.a1 = 4;
@@ -464,6 +510,25 @@ struct World {
             Body &b = *p;
             if (b.entry || b.removed || b.kind == Planet || (b.ship() && !b.hp)) continue;
             b.prev = b.p;
+            if (b.kind == Ilwrath && b.fadeDirection) {
+                b.fade += b.fadeDirection;
+                if (!b.fade || b.fade >= 5) {
+                    b.fadeDirection = 0;
+                    b.cloaked = b.fade == 5;
+                }
+            }
+            if (b.kind == Tongue) {
+                if (b.frame >= 9) b.removed = true;
+                else mount(b, ships[b.side-1], b.frame + 1);
+                continue;
+            }
+            if (b.kind == Spit) {
+                int age = 10 - b.ttl;
+                if (age && !(age % 3)) {
+                    if (age == 3) b.rotation = (b.rotation + rng.pick(3) + 63) % 64;
+                    b.v = forward[b.rotation] * (96 - 8 * (age / 3));
+                }
+            }
             if (b.kind == Glory) {
                 b.p = gun(ships[b.side - 1], gloryGun);
                 continue;
@@ -497,7 +562,7 @@ struct World {
             if (b.shot() && b.kind != Saw) {
                 b.removed = --b.ttl <= 0;
                 auto &spec = shots[b.kind - Bolt];
-                if (spec.frames > 1 && b.kind != Plasma && --b.animationTimer <= 0) {
+                if (spec.frames > 1 && b.kind != Spit && b.kind != Plasma && --b.animationTimer <= 0) {
                     b.frame = min(b.frame + 1, spec.frames - 1);
                     b.animationTimer = spec.frameWait;
                 }
@@ -568,19 +633,29 @@ struct World {
         for (auto b : objects)
             if (b->shot() && !b->ttl) expired[expiredCount++] = *b;
         Body &planet = *objects.items[0];
-        for (auto a : objects) if (a->kind == Glory) {
+        for (auto b : objects)
+            if (b->ship() && b->active()) hulls.add(*b);
+        for (auto a : objects) if (!a->removed && (a->kind == Glory || a->kind == Tongue)) {
             for (auto b : objects) {
                 if (b->removed || b->entry) continue;
                 double dist = delta(a->p, b->p).length();
-                if (dist > gloryRange) continue;
-                int hit = 1 + int(18 * (1. - dist / gloryRange));
+                int hit;
+                if (a->kind == Tongue) {
+                    if ((b->side == a->side) || !(b->ship() || b->shot() || b->kind == Rock || b->kind == Planet || b->kind == Tongue)) continue;
+                    if (!overlap(*a, *b, a->p, b->p)) continue;
+                    hit = a->damage();
+                    a->removed = true;
+                } else {
+                    if (dist > gloryRange) continue;
+                    hit = 1 + int(18 * (1. - dist / gloryRange));
+                }
                 if (b->ship()) damage(*b, hit, a->side);
-                if (b->kind == Rock || (b->shot() && b->hurt(hit))) b->removed = true;
+                if (b->kind == Rock || ((b->shot() || b->kind == Tongue) && b->hurt(hit))) b->removed = true;
+                if (a->removed) break;
             }
         }
         for (auto o : objects) {
             if (o->removed || o->entry || (o->ship() && !o->hp)) continue;
-            if (o->ship()) hulls.add(*o);
             if (o->kind == Rock) rocks.add(*o);
             if (o->shot()) shots.add(*o);
             if (o->kind == Laser) {
@@ -728,7 +803,7 @@ struct World {
                           o.entry,
                           o.kind == Rock ? o.sprite : 0,
                           o.spin,
-                          o.ship() && !o.entry,
+                          o.ship() && o.trackable(),
                           o.homing() || o.kind == Laser};
             for (int k : info)
                 *dst++ = k;

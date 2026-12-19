@@ -254,3 +254,14 @@ comparisons, 215 passed exactly and one had a signed-zero difference in
 observations. Matched Python's parent velocity term even for a zero
 coefficient. All 12 Shofixti vs Thraddash mode/cell checks then passed
 byte for byte. The test tool checks equal infinities explicitly.
+
+
+### Cloaking and mounted area weapons
+
+Twelve hulls. Added auto-facing on uncloaking, tracking rules, random
+shot variants and spread, and compact tongue masks generated for each age
+and direction. All 132 short comparisons passed. A longer 264-case check
+with a different seed exposed six Zoq-Fot-Pik differences. Adjusted
+coasting predictions for variable-speed omitted attacks, planet blocking
+and the solid contact list at the start of a lethal frame. The targeted
+138-case repeat passed all 82,800 frames and 80,548 samples.
