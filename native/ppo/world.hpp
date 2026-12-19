@@ -30,6 +30,8 @@ struct World {
     int expiredCount = 0;
     Hit hits[capacity];
     int hitCount = 0;
+    double satelliteHarm[2]{};
+    bool satelliteHit[2]{}, satelliteRam[2]{};
 
     Body &create(int kind, int side = 0) {
         for (auto &b : pool)
@@ -46,11 +48,11 @@ struct World {
     }
     void crewLoss(Body &b) {
         if (b.recovered) return;
-        auto &s = ships[b.side-1];
+        auto &s = ships[b.side - 1];
         --s.deployed;
         b.recovered = true;
         if (hitCount == capacity) throw std::overflow_error("unit losses");
-        hits[hitCount++] = {b.side,b.lostBy,1,false};
+        hits[hitCount++] = {b.side, b.lostBy, 1, false};
         ++events;
     }
     void prune() {
@@ -58,7 +60,11 @@ struct World {
         for (auto b : objects) {
             if (b->removed) {
                 if (b->launchedCrew()) crewLoss(*b);
-                if (b->kind == FighterLaser || b->shot() || b->special() || b->kind == Harvest || b->kind == Lightning || b->kind == VuxLaser || b->kind == TwinLaser || b->kind == AutoLaser || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) events += !b->removalRecorded;
+                if (b->kind == AvatarBeam || b->kind == Zap || b->kind == FighterLaser || b->shot() ||
+                    b->special() || b->kind == Harvest || b->kind == Lightning || b->kind == VuxLaser ||
+                    b->kind == TwinLaser || b->kind == AutoLaser || b->kind == Song || b->kind == Laser ||
+                    b->kind == Glory || b->kind == Tongue || b->kind == Cone)
+                    events += !b->removalRecorded;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -74,22 +80,24 @@ struct World {
         for (auto other : objects)
             if (other != &s && !other->removed &&
                 ((other->ship() && other->hp) || other->kind == Rock || other->kind == Planet ||
-                 other->shot() || other->special()) && overlap(s, *other, p, other->p)) return false;
+                 other->shot() || other->special()) &&
+                overlap(s, *other, p, other->p))
+                return false;
         return true;
     }
     void closeStart(bool first, bool second) {
         if (job.kinds[0] != Vux && job.kinds[1] != Vux) return;
-        Body prior[] = {ships[0],ships[1]};
-        for (int i=0; i<2; ++i) {
-            auto &s = ships[i], &other = ships[1-i];
-            if (!(i ? second : first) || s.kind != Vux || !other.hp || rng.uniform() >= 1./3) continue;
-            double phase = rng.uniform() * (2*pi);
-            for (int dist=500; dist<=5675 && !s.close; dist+=25) {
-                int samples = max(32,int(ceil(2*pi*dist/50)));
-                for (int k=0; k<samples; ++k) {
-                    double a = phase + k*2*pi/samples;
-                    Vec p = (other.p + Vec{sin(a),-cos(a)} * dist).wrapped();
-                    if (clearSpawn(s,p)) {
+        Body prior[] = {ships[0], ships[1]};
+        for (int i = 0; i < 2; ++i) {
+            auto &s = ships[i], &other = ships[1 - i];
+            if (!(i ? second : first) || s.kind != Vux || !other.hp || rng.uniform() >= 1. / 3) continue;
+            double phase = rng.uniform() * (2 * pi);
+            for (int dist = 500; dist <= 5675 && !s.close; dist += 25) {
+                int samples = max(32, int(ceil(2 * pi * dist / 50)));
+                for (int k = 0; k < samples; ++k) {
+                    double a = phase + k * 2 * pi / samples;
+                    Vec p = (other.p + Vec{sin(a), -cos(a)} * dist).wrapped();
+                    if (clearSpawn(s, p)) {
                         s.p = s.prev = p;
                         s.close = true;
                         break;
@@ -97,26 +105,28 @@ struct World {
                 }
             }
         }
-        for (auto &s : ships) if ((s.side == 1 ? first : second) && s.close) {
-            Vec d = delta(s.p,ships[2-s.side].p);
-            s.heading = 4 * (rounded(mod(deg(atan2(d.x,-d.y)),360)/22.5) % 16);
-        }
-        for (auto &s : ships) if ((s.side == 1 ? first : second) && s.close && !clearSpawn(s,s.p)) {
-            ships[0] = prior[0];
-            ships[1] = prior[1];
-            return;
-        }
+        for (auto &s : ships)
+            if ((s.side == 1 ? first : second) && s.close) {
+                Vec d = delta(s.p, ships[2 - s.side].p);
+                s.heading = 4 * (rounded(mod(deg(atan2(d.x, -d.y)), 360) / 22.5) % 16);
+            }
+        for (auto &s : ships)
+            if ((s.side == 1 ? first : second) && s.close && !clearSpawn(s, s.p)) {
+                ships[0] = prior[0];
+                ships[1] = prior[1];
+                return;
+            }
     }
     void attach(Body &s) {
         if (s.blazing()) return;
         ++events;
         ++s.limpets[s.alt];
         ++s.attached;
-        auto m = masks[ALPHA_MASK + (s.alt ? Bolt + (s.kind==Mmrnmrhm) : s.kind)];
+        auto m = masks[ALPHA_MASK + (s.alt ? Bolt + (s.kind == Mmrnmrhm) : s.kind)];
         // Decorative attachment placement still uses battle RNG in headless play.
-        for (int t=0; t<50; ++t) {
+        for (int t = 0; t < 50; ++t) {
             int x = rng.pick(m.w), y = rng.pick(m.h);
-            if (window(m,x,y) & 1) break;
+            if (window(m, x, y) & 1) break;
         }
     }
     void spawn(int i, int heading) {
@@ -133,10 +143,10 @@ struct World {
         s.spend = s.cooldown();
         for (int attempt = 0; attempt < 1000; attempt++) {
             s.p = s.prev = rng.position();
-            if (clearSpawn(s,s.p)) {
+            if (clearSpawn(s, s.p)) {
                 if (s.kind == Slylandro && tick) {
-                    s.spinDir = 2*rng.pick(2)-1;
-                    s.v = forward[heading]*s.top();
+                    s.spinDir = 2 * rng.pick(2) - 1;
+                    s.v = forward[heading] * s.top();
                 }
                 objects.add(s);
                 return;
@@ -196,7 +206,8 @@ struct World {
             bool ok = true;
             if (t / 1000 % 2 == 0)
                 for (auto b : objects) {
-                    if (b == &r || b->removed || b->entry || b->kind == Planet || b->shield())
+                    if (b == &r || b->removed || b->entry || b->kind == Planet || b->shield() ||
+                        b->kind == Pulse || b->boarded || (b->ship() && !b->hp))
                         continue;
                     if (t >= 2000 && !b->ship()) continue;
                     if (delta(p, b->p).sq() < 90000) {
@@ -221,8 +232,11 @@ struct World {
         int h = rng.pick(64), h2 = rng.pick(64);
         spawn(0, h);
         spawn(1, h2);
-        for (auto &s : ships) if (s.kind == Slylandro) s.spinDir = 2*rng.pick(2)-1;
-        closeStart(true,true);
+        for (auto &s : ships)
+            if (s.kind == Slylandro) s.spinDir = 2 * rng.pick(2) - 1;
+        for (auto &s : ships)
+            if (s.kind == Chmmr) orbiters(s);
+        closeStart(true, true);
         for (auto &s : ships) {
             if (s.close) continue;
             double speed = sqrt(rng.uniform()) * s.top(), a = rng.uniform() * (2 * pi);
@@ -233,11 +247,14 @@ struct World {
         if (quick.uniform() < .2) {
             Body *selected[2];
             int count = 0;
-            for (auto &b : ships) if (b.inertial() && b.top() < 72 && !b.close) selected[count++] = &b;
+            for (auto &b : ships)
+                if (b.inertial() && b.top() < 72 && !b.close) selected[count++] = &b;
             if (!count) return;
             auto &s = *selected[quick.pick(count)];
             double lo = min(72., 1.10 * s.top()), hi = min(72., 1.75 * s.top());
-            double speed = s.kind == Druuge ? recoilMax : s.kind == Thraddash ? 72. : lo + (hi - lo) * quick.uniform(),
+            double speed = s.kind == Druuge      ? recoilMax
+                           : s.kind == Thraddash ? 72.
+                                                 : lo + (hi - lo) * quick.uniform(),
                    v = s.v.length();
             if (v)
                 s.v = s.v * speed / v;
@@ -247,10 +264,73 @@ struct World {
             }
         }
     }
+    static Vec orbit(const Body &s, double phase) {
+        double angle = 2 * pi * (phase / 64);
+        return (s.p + Vec{sin(angle), -cos(angle)} * 256).wrapped();
+    }
+    void orbiters(Body &s) {
+        int side = s.side - 1;
+        if (!job.deployments[side] || deployment[side] > job.frames / 35 + 1)
+            throw std::runtime_error("satellite stream");
+        for (int i = 0; i < (job.hp[side] == hulls[Chmmr].hp ? 3 : 1); ++i) {
+            auto &b = create(Satellite, s.side);
+            b.owner = s.id;
+            b.hp = 10;
+            b.spinDir = job.deployments[side][deployment[side]];
+            b.course = i * 64. / 3;
+            b.p = b.prev = orbit(s, b.course);
+            b.counter = -2;
+            ++events;
+        }
+    }
+    void orbitStep(Body &b) {
+        auto &s = ships[b.side - 1], &target = ships[2 - b.side];
+        b.course = mod(b.course + b.spinDir, 64);
+        b.frame = (b.frame + b.spinDir + 8) % 8;
+        Vec d = delta(b.p, orbit(s, b.course));
+        double length = d.length();
+        if (length) b.p = (b.p + d / length * min(80., length)).wrapped();
+        if (b.weaponTimer) {
+            --b.weaponTimer;
+            return;
+        }
+        Body *aim = nullptr;
+        double nearest = 0.;
+        auto consider = [&](Body &o) {
+            if (!o.hp || (o.removed && o.ttl) || o.teleport) return;
+            double r = delta(b.p, o.p).length();
+            if (r > 256 || (aim && (o.hp > aim->hp || (o.hp == aim->hp && r >= nearest)))) return;
+            aim = &o;
+            nearest = r;
+        };
+        if (target.trackable()) consider(target);
+        for (auto other : objects)
+            if (other->side != s.side && (other->shot() || other->kind == Satellite) &&
+                other->kind != Confuse)
+                consider(*other);
+        if (!aim) return;
+        auto &beam = create(Zap, b.side);
+        beam.owner = b.owner;
+        beam.index = b.id;
+        beam.target = aim->id;
+        beam.p = beam.prev = b.p;
+        beam.hp = beam.ttl = 1;
+        b.weaponTimer = 2;
+        ++events;
+    }
+    void hurtSatellite(Body &b, int amount, int source) {
+        int loss = min(amount, b.hp);
+        if (loss <= 0 || b.removed) return;
+        b.removed = b.hurt(loss);
+        ++events;
+        if (ships[b.side - 1].hp && (b.side == 1 || source == 1))
+            satelliteHarm[b.side - 1] += loss / 120. + (b.removed ? 1. / 6 : 0.);
+        if (source && source != b.side) satelliteHit[source - 1] = true;
+    }
     void positionCone(Body &p, Body &s) {
         p.heading = s.heading;
         Vec d = forward[s.heading], a = anchors[p.frame];
-        p.p = (gun(s, coneGun) - Vec{-d.y*a.x - d.x*a.y, d.x*a.x - d.y*a.y}).wrapped();
+        p.p = (gun(s, coneGun) - Vec{-d.y * a.x - d.x * a.y, d.x * a.x - d.y * a.y}).wrapped();
     }
     void mount(Body &b, Body &s, int age) {
         b.heading = s.heading;
@@ -258,8 +338,8 @@ struct World {
         b.p = (gun(s, tongueGun) + forward[s.heading] * (extension[age] / 2.)).wrapped();
     }
     void placeCharge(Body &p, Body &s, bool reset) {
-        auto &spec = shots[Charge-Bolt];
-        p.p = (gun(s,spec.gun) + forward[s.heading]*chargeDistance).wrapped();
+        auto &spec = shots[Charge - Bolt];
+        p.p = (gun(s, spec.gun) + forward[s.heading] * chargeDistance).wrapped();
         p.rotation = s.heading;
         p.v = s.v;
         if (reset) {
@@ -270,6 +350,18 @@ struct World {
             p.hp = p.power = spec.hp;
             p.animationTimer = 2;
             p.frame = p.counter = p.level = 0;
+        }
+    }
+    void recoverCharge(Body *b) {
+        if (!b->charging || !b->removed) return;
+        auto &s = ships[b->side - 1];
+        int cost = s.stats().cost1;
+        if (s.hp && s.energy >= cost) {
+            s.energy -= cost;
+            s.regen = 0;
+            events += 1 + !b->removalRecorded;
+            b->removalRecorded = true;
+            placeCharge(*b, s, true);
         }
     }
     void launch(Body &s, int k, int offset = 0) {
@@ -286,8 +378,19 @@ struct World {
             return;
         }
         ++events;
+        if (k == AvatarBeam || k == Tractor) {
+            p.p = p.prev = gun(s, avatarGun);
+            p.hp = k == Tractor ? 100 : 1;
+            p.ttl = 1;
+            if (k == AvatarBeam) {
+                p.heading = s.heading;
+                p.course = rng.uniform() * 600;
+            } else
+                --events;
+            return;
+        }
         if (k == Charge) {
-            placeCharge(p,s,true);
+            placeCharge(p, s, true);
             return;
         }
         if (k == Lightning || k == Harvest) {
@@ -298,29 +401,29 @@ struct World {
         } else if (k == VuxLaser) {
             p.hp = p.ttl = 1;
             p.heading = s.heading;
-            p.p = gun(s,vuxGun);
+            p.p = gun(s, vuxGun);
             return;
         } else if (k == TwinLaser) {
             p.hp = p.ttl = 1;
             p.heading = s.heading;
             p.target = twinGun + offset;
-            p.p = gun(s,p.target);
+            p.p = gun(s, p.target);
             return;
         } else if (k == AutoLaser) {
             p.hp = p.ttl = 1;
-            p.p = gun(s,autoGun);
+            p.p = gun(s, autoGun);
             return;
         } else if (k == Song) {
             p.hp = 100;
             p.ttl = 2;
-            p.p = gun(s,songGun);
-            p.spinDir = 2*rng.pick(2)-1;
+            p.p = gun(s, songGun);
+            p.spinDir = 2 * rng.pick(2) - 1;
             return;
         } else if (k == Cone) {
             p.hp = 100;
             p.ttl = 1;
             p.frame = s.frame++ % 3;
-            positionCone(p,s);
+            positionCone(p, s);
         } else if (k == Tongue) {
             p.hp = 1;
             p.ttl = 10;
@@ -355,15 +458,15 @@ struct World {
                 p.launchTimer = p.weaponTimer = 7;
                 p.jitterAngle = !rng.pick(2);
                 p.jitterDistance = !rng.pick(2);
-                p.spinDir = rng.pick(2)*2-1;
+                p.spinDir = rng.pick(2) * 2 - 1;
             }
             if (k == Howitzer) direction = s.turret;
-            if (k == Dogi || k == Marine) p.spinDir = 2*rng.pick(2)-1;
+            if (k == Dogi || k == Marine) p.spinDir = 2 * rng.pick(2) - 1;
             if (k == Bubble) p.animationTimer = 0;
             p.heading = (s.heading + direction + 64) % 64;
-            if (k == Limpet && ships[2-s.side].trackable()) {
-                Vec v = delta(gun(s,shot.gun),ships[2-s.side].p);
-                p.heading = rounded(mod(deg(atan2(v.x,-v.y)),360)/turn)%64;
+            if (k == Limpet && ships[2 - s.side].trackable()) {
+                Vec v = delta(gun(s, shot.gun), ships[2 - s.side].p);
+                p.heading = rounded(mod(deg(atan2(v.x, -v.y)), 360) / turn) % 64;
             }
             Vec d = forward[p.heading];
             if (k == Spit) p.frame = rng.pick(16);
@@ -371,12 +474,13 @@ struct World {
             if (k == Howitzer) {
                 Body turret = s;
                 turret.heading = p.heading;
-                p.p = (gun(turret,shot.gun)+d*gap).wrapped();
-            } else p.p = (gun(s, shot.gun + offset) + d * gap).wrapped();
+                p.p = (gun(turret, shot.gun) + d * gap).wrapped();
+            } else
+                p.p = (gun(s, shot.gun + offset) + d * gap).wrapped();
             p.v = d * shot.speed + s.v * shot.inherit;
             p.rotation = p.heading;
             if (k == Marine) p.v = {};
-            if (k == Fighter) p.course = p.heading*turn;
+            if (k == Fighter) p.course = p.heading * turn;
             if (shot.omni) p.heading = 0;
         }
         p.prev = p.p;
@@ -388,9 +492,11 @@ struct World {
             int start = targets.count;
             for (int t = -expiredCount; t < objects.count; t++) {
                 auto b = t < 0 ? &expired[t + expiredCount] : objects.items[t];
-                if (b->boarded || b->kind == Confuse || b->born == tick || tick <= s.born + 1 || ((b->kind == Rock || b->kind == Crew) && b->born == tick - 1))
+                if (b->boarded || b->kind == Confuse || b->born == tick || tick <= s.born + 1 ||
+                    ((b->kind == Rock || b->kind == Crew) && b->born == tick - 1))
                     continue;
-                if (group == 2 ? b->kind != Rock : ((!b->shot() && !b->special()) || (s.side == b->side) != bool(group)))
+                if (group == 2 ? b->kind != Rock
+                               : ((!b->shot() && !b->special()) || (s.side == b->side) != bool(group)))
                     continue;
                 if (group == 1 && (b->owner != s.id || 60 - b->ttl < 24)) continue;
                 double dist = delta(s.p, b->p).length();
@@ -413,7 +519,7 @@ struct World {
     void accelerate(Body &s, double top, double increment, double offset) {
         double a = rad(s.heading * turn + offset);
         if (!s.inertial()) {
-            s.impulse = s.impulse + Vec{sin(a),-cos(a)} * top;
+            s.impulse = s.impulse + Vec{sin(a), -cos(a)} * top;
             return;
         }
         Vec v = s.v + Vec{sin(a), -cos(a)} * increment;
@@ -442,14 +548,15 @@ struct World {
             if (!held || !s.counter) {
                 s.counter = 0;
                 b->removed = true;
-            } else --s.counter;
+            } else
+                --s.counter;
         }
     }
     Vec predict(const Body &b, int frames) const {
         if (b.kind == Slylandro) {
-            Vec v = (b.drift.sq() ? b.drift : b.v)+b.impulse;
-            int h = v.sq() ? rounded(mod(deg(atan2(v.x,-v.y)),360)/turn)%64 : b.heading;
-            return (b.p + forward[h]*b.stats().top*frames).wrapped();
+            Vec v = (b.drift.sq() ? b.drift : b.v) + b.impulse;
+            int h = v.sq() ? rounded(mod(deg(atan2(v.x, -v.y)), 360) / turn) % 64 : b.heading;
+            return (b.p + forward[h] * b.stats().top * frames).wrapped();
         }
         if (!b.inertial()) return (b.p + (b.drift.sq() ? b.drift : b.impulse)).wrapped();
         Vec v = b.v + b.impulse, p = b.p;
@@ -467,14 +574,15 @@ struct World {
         for (auto o : objects) {
             if (o == &s || (o->ship() && !o->hp) ||
                 (!o->ship() && o->kind != Planet && !(o->kind == Dogi && o->born < tick) &&
-                 !(o->kind == Rock && o->born < tick - 1 && tick > s.born + 1))) continue;
+                 !(o->kind == Rock && o->born < tick - 1 && tick > s.born + 1)))
+                continue;
             if (overlap(s, *o, position, o->p)) return true;
         }
         return false;
     }
     void teleport(Body &s) {
         s.v = s.impulse = s.drift = {};
-        for (int i=0; i<100; ++i) {
+        for (int i = 0; i < 100; ++i) {
             s.destination = rng.position();
             if (!blocked(s, s.destination)) break;
         }
@@ -496,7 +604,8 @@ struct World {
         auto h = s.stats();
         Body *charge = nullptr;
         if (s.kind == Melnorme)
-            for (auto p : objects) if (p->owner == s.id && p->charging) charge = p;
+            for (auto p : objects)
+                if (p->owner == s.id && p->charging) charge = p;
         if (s.kind == Utwig) drain(s, !s.confused && (mask & 16));
         if (s.teleport) {
             s.pressed |= mask & ~s.held;
@@ -505,7 +614,7 @@ struct World {
         }
         int buffered = s.pressed;
         s.pressed = 0;
-        if (s.kind == Slylandro && (mask&1) && !(s.held&1)) s.heading = (s.heading+32)%64;
+        if (s.kind == Slylandro && (mask & 1) && !(s.held & 1)) s.heading = (s.heading + 32) % 64;
         bool strafe = !s.confused && s.kind == Supox && (mask & 16);
         if (s.a1) --s.a1;
         if (s.a2) --s.a2;
@@ -530,7 +639,8 @@ struct World {
         }
         if (!s.inertial()) {
             if (!s.thrust && !(mask & 1)) s.v = {};
-            if (s.kind == Arilou && !s.confused && ((mask|buffered) & 16) && !s.a2 && s.energy >= h.cost2) {
+            if (s.kind == Arilou && !s.confused && ((mask | buffered) & 16) && !s.a2 &&
+                s.energy >= h.cost2) {
                 s.held = mask;
                 teleport(s);
                 return;
@@ -543,7 +653,7 @@ struct World {
             for (int i = 0; i < steps; i++) {
                 int old = s.heading;
                 s.heading = (s.heading + k + 64) % 64;
-                if (blocked(s,s.p)) {
+                if (blocked(s, s.p)) {
                     s.heading = old;
                     break;
                 }
@@ -564,7 +674,8 @@ struct World {
         if (charge && !(mask & 8)) {
             charge->charging = false;
             charge->releaseTick = tick;
-            charge->v = forward[charge->rotation]*shots[Charge-Bolt].speed + s.v*shots[Charge-Bolt].inherit;
+            charge->v =
+                forward[charge->rotation] * shots[Charge - Bolt].speed + s.v * shots[Charge - Bolt].inherit;
             ++events;
         }
         if (s.kind == KohrAh && !(mask & 8) && (previous & 8)) {
@@ -576,7 +687,8 @@ struct World {
                 }
             events += released;
         }
-        if (s.kind == Slylandro) s.v = forward[s.heading]*h.top;
+        if (s.kind == Slylandro)
+            s.v = forward[s.heading] * h.top;
         else if (!s.thrust && (s.blazing() || (mask & 1) || (strafe && (mask & 6)))) {
             s.thrust = h.thrustWait + 1;
             double offset = 0;
@@ -599,15 +711,16 @@ struct World {
                     ++events;
                 }
             } else if ((mask & 6) && !s.a2) {
-                s.turret = (s.turret + (mask & 2 ? 60 : 4))%64;
-                s.a2 = h.wait2+1;
+                s.turret = (s.turret + (mask & 2 ? 60 : 4)) % 64;
+                s.a2 = h.wait2 + 1;
                 s.regen = 0;
                 ++events;
             }
             return;
         }
         bool guarding = s.kind == Utwig && (shielded(s) || (!s.confused && (mask & 16) && s.energy));
-        if (((mask|buffered) & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !charge && !(s.kind == Chenjesu && s.counter) && !(s.kind == KohrAh && (previous & 8))) {
+        if (((mask | buffered) & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !charge &&
+            !(s.kind == Chenjesu && s.counter) && !(s.kind == KohrAh && (previous & 8))) {
             if (s.kind == KohrAh) {
                 int count = 0;
                 Body *oldest = nullptr;
@@ -624,19 +737,28 @@ struct World {
             if (s.kind == Ilwrath) {
                 if (s.cloaked && enemy.trackable()) {
                     Vec d = delta(predict(s, 4), predict(enemy, 4));
-                    s.heading = int(mod(deg(atan2(d.x,-d.y)),360)/turn+.5) % 64;
+                    s.heading = int(mod(deg(atan2(d.x, -d.y)), 360) / turn + .5) % 64;
                 }
                 reveal(s);
             }
             if (s.kind == Chenjesu) s.counter = 1;
             int k = primary[s.kind];
             if (s.kind == Mmrnmrhm) {
-                for (int i=0; i<2; ++i) launch(s,s.alt ? Missile : TwinLaser,i);
-            } else if (s.kind == Slylandro) launch(s,Lightning);
-            else if (s.kind == Arilou) launch(s,AutoLaser);
-            else if (s.kind == Vux) launch(s,VuxLaser);
-            else if (s.kind == Umgah) launch(s,Cone);
-            else for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
+                for (int i = 0; i < 2; ++i)
+                    launch(s, s.alt ? Missile : TwinLaser, i);
+            } else if (s.kind == Chmmr)
+                launch(s, AvatarBeam);
+            else if (s.kind == Slylandro)
+                launch(s, Lightning);
+            else if (s.kind == Arilou)
+                launch(s, AutoLaser);
+            else if (s.kind == Vux)
+                launch(s, VuxLaser);
+            else if (s.kind == Umgah)
+                launch(s, Cone);
+            else
+                for (int i = 0; i < shots[k - Bolt].guns; i++)
+                    launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
         if (!(mask & 16) || s.a2 || s.confused) return;
@@ -650,29 +772,35 @@ struct World {
         }
         if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Chmmr:
+            launch(s, Tractor);
+            break;
         case KzerZa: {
             if (s.hp <= 1) return;
-            if (!s.formation) s.formation = 2*rng.pick(2)-1;
-            int n = min(2,s.hp-1);
-            for (int i=0; i<n; ++i) launch(s,Fighter,s.formation<0 ? 1-i : i);
+            if (!s.formation) s.formation = 2 * rng.pick(2) - 1;
+            int n = min(2, s.hp - 1);
+            for (int i = 0; i < n; ++i)
+                launch(s, Fighter, s.formation < 0 ? 1 - i : i);
             s.hp -= n;
             s.deployed += n;
             break;
         }
         case Chenjesu: {
             int count = 0;
-            for (auto b : objects) count += b->kind == Dogi && b->owner == s.id;
+            for (auto b : objects)
+                count += b->kind == Dogi && b->owner == s.id;
             if (count >= 4) return;
-            launch(s,Dogi);
+            launch(s, Dogi);
             break;
         }
         case Melnorme:
-            launch(s,Confuse);
+            launch(s, Confuse);
             break;
         case Slylandro:
             for (auto b : objects) {
-                if (b->kind == Rock && b->born < tick-1 && tick > s.born+1 && delta(s.p,b->p).length() <= 312) {
-                    launch(s,Harvest);
+                if (b->kind == Rock && b->born < tick - 1 && tick > s.born + 1 &&
+                    delta(s.p, b->p).length() <= 312) {
+                    launch(s, Harvest);
                     events += 1 + (s.energy != h.energy);
                     s.energy = h.energy;
                     s.regen = 0;
@@ -682,16 +810,18 @@ struct World {
             }
             return;
         case Vux:
-            launch(s,Limpet);
+            launch(s, Limpet);
             break;
         case Mmrnmrhm:
         case Androsynth:
             s.alt = !s.alt;
-            if (blocked(s,s.p)) s.alt = !s.alt;
+            if (blocked(s, s.p))
+                s.alt = !s.alt;
             else if (s.blazing()) {
                 s.thrust = 0;
                 s.v = s.drift = forward[s.heading] * s.v.length();
-            } else s.a1 = 0;
+            } else
+                s.a1 = 0;
             if (s.kind == Androsynth) {
                 s.regen = 0;
                 s.a2 = 1;
@@ -700,7 +830,7 @@ struct World {
             }
             break;
         case Syreen:
-            launch(s,Song);
+            launch(s, Song);
             break;
         case Umgah:
             if (s.thrust) return;
@@ -716,7 +846,8 @@ struct World {
             s.fadeDirection = 1;
             break;
         case ZoqFotPik:
-            for (auto b : objects) if (b->kind == Tongue && b->owner == s.id) return;
+            for (auto b : objects)
+                if (b->kind == Tongue && b->owner == s.id) return;
             launch(s, Tongue);
             break;
         case Shofixti:
@@ -726,7 +857,8 @@ struct World {
             ++events;
             return;
         case KohrAh:
-            for (int i = 0; i < 16; ++i) launch(s, Gas, i);
+            for (int i = 0; i < 16; ++i)
+                launch(s, Gas, i);
             break;
         case Utwig:
             if (shielded(s)) return;
@@ -792,16 +924,17 @@ struct World {
             --b.counter;
             return;
         }
-        Body &enemy = ships[2-b.side];
-        if (!enemy.trackable()) b.rotation = rng.pick(64);
+        Body &enemy = ships[2 - b.side];
+        if (!enemy.trackable())
+            b.rotation = rng.pick(64);
         else {
             Vec d = delta(b.p, enemy.p);
-            int target = int((mod(deg(atan2(d.x,-d.y)),360)+turn*.5)/turn) % 64;
-            int diff = (target - b.rotation + 64)%64;
-            int side = diff == 0 || diff == 32 ? 2*rng.pick(2)-1 : diff<32 ? 1 : -1;
-            b.rotation = (b.rotation + side*((diff != 0)+rng.pick(32))+64)%64;
+            int target = int((mod(deg(atan2(d.x, -d.y)), 360) + turn * .5) / turn) % 64;
+            int diff = (target - b.rotation + 64) % 64;
+            int side = diff == 0 || diff == 32 ? 2 * rng.pick(2) - 1 : diff < 32 ? 1 : -1;
+            b.rotation = (b.rotation + side * ((diff != 0) + rng.pick(32)) + 64) % 64;
         }
-        b.v = forward[b.rotation] * shots[Bubble-Bolt].speed;
+        b.v = forward[b.rotation] * shots[Bubble - Bolt].speed;
         b.counter = b.cooldown();
     }
     void steerSaw(Body &b) {
@@ -812,15 +945,17 @@ struct World {
                 b.counter = -1;
             }
         } else if (b.counter < 0) {
-            if (b.a1) --b.a1;
+            if (b.a1)
+                --b.a1;
             else {
-                auto &enemy = ships[2-b.side];
+                auto &enemy = ships[2 - b.side];
                 Vec d = delta(b.p, enemy.p);
                 if (enemy.trackable() && d.norm() <= 896) {
                     double angle = rad(mod(deg(atan2(d.x, -d.y)), 360));
                     b.v = Vec{sin(angle), -cos(angle)} * 8;
                     b.a1 = 4;
-                } else b.v = {};
+                } else
+                    b.v = {};
             }
         }
         if (b.animationTimer-- <= 0) {
@@ -829,15 +964,15 @@ struct World {
         }
     }
     void sing(Body &a, Body &target) {
-        Vec d = delta(target.p,a.p);
+        Vec d = delta(target.p, a.p);
         double dist = d.length();
         if (target.kind == Slylandro || a.side == target.side || dist > 832 || target.hp <= 1) return;
-        int count = min(target.hp - 1, 1 + int(8 * (1 - dist/832)));
+        int count = min(target.hp - 1, 1 + int(8 * (1 - dist / 832)));
         damage(target, count, a.side, true);
-        double base = mod(deg(atan2(d.x,-d.y)),360);
+        double base = mod(deg(atan2(d.x, -d.y)), 360);
         for (int i = 0; i < count; ++i) {
-            double dir = rad(mod(base + (i%2 ? 1 : -1) * a.spinDir * ((i+1)/2) * 25, 360));
-            Vec f{sin(dir),-cos(dir)};
+            double dir = rad(mod(base + (i % 2 ? 1 : -1) * a.spinDir * ((i + 1) / 2) * 25, 360));
+            Vec f{sin(dir), -cos(dir)};
             Body &crew = create(Crew, a.side);
             crew.owner = a.owner;
             crew.target = target.id;
@@ -850,18 +985,19 @@ struct World {
         }
     }
     void moveCrew(Body &b) {
-        Body &parent = ships[b.side-1], &origin = ships[2-b.side];
-        Body *seek = parent.id == b.owner && parent.hp ? &parent :
-                     origin.id == b.target && origin.hp && !origin.cloaked ? &origin : nullptr;
+        Body &parent = ships[b.side - 1], &origin = ships[2 - b.side];
+        Body *seek = parent.id == b.owner && parent.hp                       ? &parent
+                     : origin.id == b.target && origin.hp && !origin.cloaked ? &origin
+                                                                             : nullptr;
         Vec v{};
         if (seek) {
             Vec d = delta(b.p, seek->p);
-            int heading = rounded(mod(deg(atan2(d.x, -d.y)),360)/45) % 8;
+            int heading = rounded(mod(deg(atan2(d.x, -d.y)), 360) / 45) % 8;
             v = forward[heading * 8] * 5;
         }
         Vec base = limited(v + (b.drift + gravity(b.p)), 200);
         b.drift = base - v;
-        b.v = limited(base + b.impulse,200);
+        b.v = limited(base + b.impulse, 200);
         b.impulse = {};
         b.p = (b.p + b.v).wrapped();
         b.removed = --b.ttl <= 0;
@@ -869,7 +1005,7 @@ struct World {
     // Lightning refreshes its full polyline before the collision pass.
     Vec arcs[2][10];
     void lightning(Body &b) {
-        auto &s = ships[b.side-1], &enemy = ships[2-b.side];
+        auto &s = ships[b.side - 1], &enemy = ships[2 - b.side];
         b.p = s.p;
         if (b.born == tick) return;
         if (--b.counter <= 0) {
@@ -877,69 +1013,71 @@ struct World {
             return;
         }
         rng.pick(4);
-        b.frame = min(b.counter,17-b.counter)+1;
-        Vec *path = arcs[b.side-1];
+        b.frame = min(b.counter, 17 - b.counter) + 1;
+        Vec *path = arcs[b.side - 1];
         path[0] = b.p;
-        int heading = rounded(s.heading/4.)%16;
-        for (int i=0;i<b.frame;++i) {
-            if (!enemy.trackable()) heading = rng.pick(16);
+        int heading = rounded(s.heading / 4.) % 16;
+        for (int i = 0; i < b.frame; ++i) {
+            if (!enemy.trackable())
+                heading = rng.pick(16);
             else if (i) {
-                Vec d = delta(path[i],enemy.p);
-                int goal = rounded(mod(deg(atan2(d.x,-d.y)),360)/22.5)%16;
-                int diff = (goal-heading+24)%16-8;
-                int adjust = diff == -8 ? 3*(2*rng.pick(2)-1) :
-                         abs(diff)>1 ? std::clamp(diff,-3,3) : 2*rng.pick(2)-1;
-                heading = (heading+adjust+16)%16;
+                Vec d = delta(path[i], enemy.p);
+                int goal = rounded(mod(deg(atan2(d.x, -d.y)), 360) / 22.5) % 16;
+                int diff = (goal - heading + 24) % 16 - 8;
+                int adjust = diff == -8      ? 3 * (2 * rng.pick(2) - 1)
+                             : abs(diff) > 1 ? std::clamp(diff, -3, 3)
+                                             : 2 * rng.pick(2) - 1;
+                heading = (heading + adjust + 16) % 16;
             }
-            path[i+1] = (path[i] + forward[heading*4] * ((4+rng.pick(32))*4)).wrapped();
+            path[i + 1] = (path[i] + forward[heading * 4] * ((4 + rng.pick(32)) * 4)).wrapped();
         }
     }
     void driveProbe(Body &s) {
         Vec v = (s.drift.sq() ? s.drift : s.v) + s.impulse;
         double top = s.stats().top;
-        if (v.sq() && (v-forward[s.heading]*top).length()>1e-6)
-            s.heading = rounded(mod(deg(atan2(v.x,-v.y)),360)/turn)%64;
+        if (v.sq() && (v - forward[s.heading] * top).length() > 1e-6)
+            s.heading = rounded(mod(deg(atan2(v.x, -v.y)), 360) / turn) % 64;
         s.impulse = s.drift = {};
-        s.v = forward[s.heading]*top;
-        s.p = (s.p+s.v).wrapped();
+        s.v = forward[s.heading] * top;
+        s.p = (s.p + s.v).wrapped();
         int old = s.frame;
-        s.frame = (old+s.spinDir+32)%32;
+        s.frame = (old + s.spinDir + 32) % 32;
         s.testing = true;
-        if (blocked(s,s.p)) s.frame = old;
+        if (blocked(s, s.p)) s.frame = old;
         s.testing = false;
     }
     // A marine estimates contact by coasting toward the planet. It only
     // predicts interception when the coast would actually reach the surface.
-    bool avoidPlanet(Body &b,Body *target) {
+    bool avoidPlanet(Body &b, Body *target) {
         Vec p = b.p, v = b.v;
-        if (delta(p,centre).length() > 1020 + 45*v.length()) return false;
+        if (delta(p, centre).length() > 1020 + 45 * v.length()) return false;
         int impact = 0;
-        for (;impact<45;++impact) {
-            Vec d = delta(p,centre);
+        for (; impact < 45; ++impact) {
+            Vec d = delta(p, centre);
             double r = d.length();
             if (r < 166) break;
-            if (r < 1020) v = v+d/r;
-            p = (p + limited(v,200)).wrapped();
+            if (r < 1020) v = v + d / r;
+            p = (p + limited(v, 200)).wrapped();
         }
         if (impact == 45) return false;
         if (!target) return true;
         p = b.p;
         v = b.v;
-        for (int i=0;i<=impact;++i) {
-            Vec d = delta(p,predict(*target,i+1));
+        for (int i = 0; i <= impact; ++i) {
+            Vec d = delta(p, predict(*target, i + 1));
             double r = d.length();
-            if (r < (16+target->size().x)*.5) return false;
-            v = v+d/r*8;
+            if (r < (16 + target->size().x) * .5) return false;
+            v = v + d / r * 8;
             double speed = v.length();
-            if (speed>32) v = v*32/speed;
-            v = v+gravity(p);
-            p = (p+v).wrapped();
+            if (speed > 32) v = v * 32 / speed;
+            v = v + gravity(p);
+            p = (p + v).wrapped();
         }
         return true;
     }
     void moveMarine(Body &b) {
         b.lostBy = 0;
-        auto &s = ships[b.side-1], &enemy = ships[2-b.side];
+        auto &s = ships[b.side - 1], &enemy = ships[2 - b.side];
         if (b.boarded) {
             if (!enemy.hp || enemy.id != b.target) {
                 b.boarded = false;
@@ -952,9 +1090,10 @@ struct World {
             if (!enemy.teleport && !--b.counter) {
                 b.counter = 12;
                 int roll = rng.pick(256);
-                if (roll < 16) b.removed = true;
+                if (roll < 16)
+                    b.removed = true;
                 else if (roll < 144) {
-                    damage(enemy,1,b.side,true);
+                    damage(enemy, 1, b.side, true);
                     if (!enemy.hp) {
                         b.boarded = false;
                         b.counter = 0;
@@ -964,72 +1103,77 @@ struct World {
             }
             return;
         }
-        if (b.offStation) --b.offStation;
+        if (b.offStation)
+            --b.offStation;
         else {
             if (!enemy.trackable()) b.returning = true;
             Body &target = b.returning ? s : enemy;
             Vec d;
-            if (avoidPlanet(b,b.returning ? nullptr : &target)) {
-                d = delta(b.p,centre);
+            if (avoidPlanet(b, b.returning ? nullptr : &target)) {
+                d = delta(b.p, centre);
                 double speed = b.v.length();
-                if (speed < 4) d = d*(-1)/d.length();
+                if (speed < 4)
+                    d = d * (-1) / d.length();
                 else {
-                    double cross = -b.v.y*d.x+b.v.x*d.y;
-                    bool left = abs(cross)<=1e-9 ? b.spinDir<0 : cross<0;
-                    d = Vec{-b.v.y,b.v.x}*(left ? 1 : -1)/speed;
+                    double cross = -b.v.y * d.x + b.v.x * d.y;
+                    bool left = abs(cross) <= 1e-9 ? b.spinDir < 0 : cross < 0;
+                    d = Vec{-b.v.y, b.v.x} * (left ? 1 : -1) / speed;
                 }
             } else {
-                int lead = max(1,int(delta(b.p,target.p).length()/64));
-                d = delta(b.p,(target.p + target.v*lead).wrapped());
+                int lead = max(1, int(delta(b.p, target.p).length() / 64));
+                d = delta(b.p, (target.p + target.v * lead).wrapped());
             }
             if (d.sq()) {
-                int goal = (rounded(deg(atan2(d.x,-d.y))/turn)+64)%64;
-                int diff = (goal-b.rotation+96)%64-32;
-                if (abs(diff)>2) {
-                    if (diff == -32) diff = 32*b.spinDir;
-                    b.rotation = (b.rotation+64+std::clamp(diff,-4,4))%64;
+                int goal = (rounded(deg(atan2(d.x, -d.y)) / turn) + 64) % 64;
+                int diff = (goal - b.rotation + 96) % 64 - 32;
+                if (abs(diff) > 2) {
+                    if (diff == -32) diff = 32 * b.spinDir;
+                    b.rotation = (b.rotation + 64 + std::clamp(diff, -4, 4)) % 64;
                 } else {
                     b.rotation = goal;
-                    accelerate(b,32,8,b.rotation*turn);
+                    accelerate(b, 32, 8, b.rotation * turn);
                 }
             }
         }
-        b.v = b.v+b.impulse;
+        b.v = b.v + b.impulse;
         b.impulse = {};
         fly(b);
     }
-    void marineBounce(Body &b,Vec normal) {
-        normal = normal.sq() ? normal/normal.length() : Vec{1,0};
-        b.v = b.v-normal*(2*b.v.dot(normal));
+    void marineBounce(Body &b, Vec normal) {
+        normal = normal.sq() ? normal / normal.length() : Vec{1, 0};
+        b.v = b.v - normal * (2 * b.v.dot(normal));
         b.p = b.prev;
         b.offStation = 5;
     }
     void steerDogi(Body &b) {
         if (b.born != tick && !b.counter) {
-            auto &target = ships[2-b.side];
-            Vec d = delta(b.p,target.p);
-            double a = b.rotation*turn;
-            if (!target.trackable()) a = rng.uniform()*360;
+            auto &target = ships[2 - b.side];
+            Vec d = delta(b.p, target.p);
+            double a = b.rotation * turn;
+            if (!target.trackable())
+                a = rng.uniform() * 360;
             else if (d.sq()) {
-                double radial = mod(deg(atan2(-d.x,d.y)),360);
-                double offset = mod(radial-target.heading*turn+180,360)-180;
+                double radial = mod(deg(atan2(-d.x, d.y)), 360);
+                double offset = mod(radial - target.heading * turn + 180, 360) - 180;
                 if (abs(offset) <= 33.75)
-                    a = mod(radial + 90*(abs(offset)<4.5e-8 ? b.spinDir : offset<0 ? -1 : 1),360);
-                else a = mod(deg(atan2(d.x,-d.y)),360);
+                    a = mod(radial + 90 * (abs(offset) < 4.5e-8 ? b.spinDir : offset < 0 ? -1 : 1), 360);
+                else
+                    a = mod(deg(atan2(d.x, -d.y)), 360);
             }
-            b.rotation = rounded(a/turn)%64;
-            b.v = forward[b.rotation]*32;
-        } else if (b.counter) --b.counter;
-        b.p = (b.p+b.v).wrapped();
+            b.rotation = rounded(a / turn) % 64;
+            b.v = forward[b.rotation] * 32;
+        } else if (b.counter)
+            --b.counter;
+        b.p = (b.p + b.v).wrapped();
     }
     void fragment(Body &crystal) {
-        for (int i=0;i<64;i+=8) {
-            auto &p = create(Shard,crystal.side);
+        for (int i = 0; i < 64; i += 8) {
+            auto &p = create(Shard, crystal.side);
             p.owner = crystal.owner;
-            p.hp = shots[Shard-Bolt].hp;
-            p.ttl = shots[Shard-Bolt].life;
+            p.hp = shots[Shard - Bolt].hp;
+            p.ttl = shots[Shard - Bolt].life;
             p.p = p.prev = crystal.p;
-            p.v = forward[i]*shots[Shard-Bolt].speed;
+            p.v = forward[i] * shots[Shard - Bolt].speed;
             ++events;
         }
         crystal.removed = true;
@@ -1038,7 +1182,7 @@ struct World {
         for (auto p : objects) {
             Body &b = *p;
             if (b.entry || b.removed || b.kind == Planet || (b.ship() && !b.hp)) continue;
-            b.prev = b.p;
+            if (b.kind != Pulse) b.prev = b.p;
             if (b.kind == Ilwrath && b.fadeDirection) {
                 b.fade += b.fadeDirection;
                 if (!b.fade || b.fade >= 5) {
@@ -1055,7 +1199,7 @@ struct World {
                 continue;
             }
             if (b.kind == Harvest) {
-                b.p = ships[b.side-1].p;
+                b.p = ships[b.side - 1].p;
                 b.removed = b.born < tick;
                 continue;
             }
@@ -1065,6 +1209,36 @@ struct World {
                 continue;
             }
             if (b.confused && !--b.confused) b.forcedTurn = 0;
+            if (b.kind == Satellite) {
+                orbitStep(b);
+                continue;
+            }
+            if (b.kind == Zap) {
+                b.removed = --b.ttl < 0;
+                continue;
+            }
+            if (b.kind == AvatarBeam) {
+                if (--b.ttl < 0)
+                    b.removed = true;
+                else {
+                    auto &spark = create(Pulse);
+                    spark.counter = 16;
+                    spark.prev = spark.p = (b.p + forward[b.heading] * b.course).wrapped();
+                    b.target = spark.id;
+                }
+                continue;
+            }
+            if (b.kind == Tractor) {
+                auto &s = ships[b.side - 1], &enemy = ships[2 - b.side];
+                b.p = gun(s, avatarGun);
+                b.removed = --b.ttl < 0;
+                if (!b.removed && enemy.trackable() && enemy.inertial()) {
+                    Vec d = delta(enemy.p, (s.p + forward[s.heading] * 272).wrapped());
+                    if (d.length() >= 1e-9)
+                        enemy.impulse = enemy.impulse + d / d.length() * (12. / enemy.mass());
+                }
+                continue;
+            }
             if (b.kind == Marine) {
                 moveMarine(b);
                 continue;
@@ -1078,9 +1252,9 @@ struct World {
                     b.removed = true;
                     continue;
                 }
-                if (b.launchTimer && !b.avoiding) launchTracking(b,ships[2-b.side],rng);
-                if (fighterStep(b,ships[b.side-1],ships[2-b.side],rng)) {
-                    auto &laser = create(FighterLaser,b.side);
+                if (b.launchTimer && !b.avoiding) launchTracking(b, ships[2 - b.side], rng);
+                if (fighterStep(b, ships[b.side - 1], ships[2 - b.side], rng)) {
+                    auto &laser = create(FighterLaser, b.side);
                     laser.owner = b.owner;
                     laser.target = b.id;
                     laser.hp = 1;
@@ -1096,7 +1270,7 @@ struct World {
             if (b.kind == Charge) {
                 if (b.charging) {
                     b.hp = b.power;
-                    placeCharge(b,ships[b.side-1],false);
+                    placeCharge(b, ships[b.side - 1], false);
                     if (++b.counter >= chargePeriod && b.level < chargeMax) {
                         ++b.level;
                         b.counter = b.frame = 0;
@@ -1108,15 +1282,17 @@ struct World {
                     b.removed = --b.ttl <= 0;
                 }
                 if (--b.animationTimer <= 0) {
-                    b.frame = (b.frame + 1)%shots[Charge-Bolt].frames;
+                    b.frame = (b.frame + 1) % shots[Charge - Bolt].frames;
                     b.animationTimer = 1;
                 }
                 continue;
             }
             if (b.kind == Warp) {
-                auto &s = ships[b.side-1];
-                if (!s.teleport) b.removed = true;
-                else if (s.teleport <= 2) b.prev = b.p = s.p;
+                auto &s = ships[b.side - 1];
+                if (!s.teleport)
+                    b.removed = true;
+                else if (s.teleport <= 2)
+                    b.prev = b.p = s.p;
                 continue;
             }
             if (b.kind == VuxLaser) {
@@ -1124,30 +1300,33 @@ struct World {
                 continue;
             }
             if (b.kind == TwinLaser) {
-                auto &s = ships[b.side-1];
+                auto &s = ships[b.side - 1];
                 fly(b);
                 b.heading = s.heading;
-                b.p = gun(s,b.target);
+                b.p = gun(s, b.target);
                 b.removed = --b.ttl < 0;
                 continue;
             }
             if (b.kind == AutoLaser) {
-                b.p = gun(ships[b.side-1], autoGun);
+                b.p = gun(ships[b.side - 1], autoGun);
                 b.removed = --b.ttl < 0;
                 continue;
             }
             if (!b.inertial()) {
-                if (b.drift.sq()) b.v = b.drift;
-                else if (b.impulse.sq()) b.v = b.impulse;
-                else if (!b.thrust && !(b.held & 1)) b.v = {};
+                if (b.drift.sq())
+                    b.v = b.drift;
+                else if (b.impulse.sq())
+                    b.v = b.impulse;
+                else if (!b.thrust && !(b.held & 1))
+                    b.v = {};
                 b.drift = b.impulse = {};
                 b.v = b.v + Vec{};
                 b.p = (b.p + b.v).wrapped();
-                b.v = limited(b.v,200);
+                b.v = limited(b.v, 200);
                 continue;
             }
             if (b.kind == Pulse) {
-                b.removed = tick >= b.born + 7;
+                b.removed = tick >= b.born + (b.counter ? b.counter : 7);
                 continue;
             }
             if (b.kind == Crew) {
@@ -1155,18 +1334,26 @@ struct World {
                 continue;
             }
             if (b.kind == Song) {
-                b.p = gun(ships[b.side-1],songGun);
+                if (b.born == tick) {
+                    auto &pulse = create(Pulse);
+                    pulse.p = pulse.prev = b.prev;
+                }
+                b.p = gun(ships[b.side - 1], songGun);
                 b.removed = --b.ttl <= 0;
                 continue;
             }
             if (b.kind == Cone) {
-                if (b.born != tick) b.removed = true;
-                else positionCone(b, ships[b.side - 1]);
+                if (b.born != tick)
+                    b.removed = true;
+                else
+                    positionCone(b, ships[b.side - 1]);
                 continue;
             }
             if (b.kind == Tongue) {
-                if (b.frame >= 9) b.removed = true;
-                else mount(b, ships[b.side-1], b.frame + 1);
+                if (b.frame >= 9)
+                    b.removed = true;
+                else
+                    mount(b, ships[b.side - 1], b.frame + 1);
                 continue;
             }
             if (b.kind == Spit) {
@@ -1194,29 +1381,37 @@ struct World {
                 continue;
             }
             if (b.kind == Plasma) {
-                if (b.power > b.hp) b.ttl = min(b.ttl, b.hp * 13);
-                else b.hp = max(1, (b.ttl * 10 + 142) / 143);
+                if (b.power > b.hp)
+                    b.ttl = min(b.ttl, b.hp * 13);
+                else
+                    b.hp = max(1, (b.ttl * 10 + 142) / 143);
                 b.power = b.hp;
                 b.frame = std::clamp(11 - (b.ttl + 12) / 13, 0, 10);
             }
-            if (b.kind == Bubble) driftBubble(b);
-            else if (b.homing()) track(b);
+            if (b.kind == Bubble)
+                driftBubble(b);
+            else if (b.homing())
+                track(b);
             if (b.ship() || b.shot()) {
                 b.v = b.v + b.impulse;
                 b.impulse = {};
             }
-            if (b.reversing || (b.shot() && !shots[b.kind - Bolt].inertia)) b.p = (b.p + b.v).wrapped();
-            else fly(b);
+            if (b.reversing || (b.shot() && !shots[b.kind - Bolt].inertia))
+                b.p = (b.p + b.v).wrapped();
+            else
+                fly(b);
             if (b.shot() && !b.permanent()) {
                 b.removed = --b.ttl <= 0;
                 auto &spec = shots[b.kind - Bolt];
                 if (b.kind == Bubble) {
-                    if (b.animationTimer) --b.animationTimer;
+                    if (b.animationTimer)
+                        --b.animationTimer;
                     else {
                         b.frame ^= 1;
                         b.animationTimer = rng.pick(4);
                     }
-                } else if (spec.frames > 1 && b.kind != Spit && b.kind != Plasma && --b.animationTimer <= 0) {
+                } else if (spec.frames > 1 && b.kind != Spit && b.kind != Plasma &&
+                           --b.animationTimer <= 0) {
                     b.frame = min(b.frame + 1, spec.frames - 1);
                     b.animationTimer = spec.frameWait;
                 }
@@ -1243,6 +1438,14 @@ struct World {
         if (loss) events += 1 + (s.hp == 0);
         if (hitCount == capacity) throw std::overflow_error("hits");
         hits[hitCount++] = {s.side, source, loss, s.hp == 0};
+        if (!s.hp && s.kind == Chmmr && (s.side == 1 || source == 1)) {
+            // Weak starts add only the first orbiter to the world. The
+            // Python ship still retains all three for its death ledger.
+            if (job.hp[s.side - 1] < hulls[Chmmr].hp) satelliteHarm[s.side - 1] += .5;
+            for (auto b : objects)
+                if (b->kind == Satellite && b->owner == s.id && !b->removed)
+                    satelliteHarm[s.side - 1] += b->hp / 120. + 1. / 6;
+        }
         if (!s.hp && s.deployed)
             for (auto b : objects)
                 if (b->owner == s.id && b->launchedCrew() && !b->recovered) {
@@ -1264,10 +1467,12 @@ struct World {
         Vec d = delta(b.p, a.p);
         double len = d.length(), depth = a.radius() + b.radius() - len;
         if (a.kind == Fighter) {
-            Vec n = impact.length() ? impact/impact.length() : Vec{1,0};
-            for (int moved=0; moved<=ceil((a.size().length()+b.size().length())*.5)+1 && overlap(a,b,a.p,b.p);moved+=2)
-                a.p = (a.p+n*2).wrapped();
-            a.p = (a.p+n).wrapped();
+            Vec n = impact.length() ? impact / impact.length() : Vec{1, 0};
+            for (int moved = 0;
+                 moved <= ceil((a.size().length() + b.size().length()) * .5) + 1 && overlap(a, b, a.p, b.p);
+                 moved += 2)
+                a.p = (a.p + n * 2).wrapped();
+            a.p = (a.p + n).wrapped();
             a.avoiding = 2;
             return;
         }
@@ -1277,15 +1482,16 @@ struct World {
                 len = d.length();
             }
             recoverDogi(a);
-            if (b.kind == Dogi) recoverDogi(b);
+            if (b.kind == Dogi)
+                recoverDogi(b);
             else if (b.ship()) {
                 if (b.blazing()) a.removed = a.hurt(3);
-                b.thrust = max(4,b.thrust);
-                b.turnTimer = max(2,b.turnTimer);
+                b.thrust = max(4, b.thrust);
+                b.turnTimer = max(2, b.turnTimer);
                 if (a.side != b.side) {
                     events += 1 + (b.energy > 0);
                     b.regen = 0;
-                    b.energy = max(0,b.energy-10);
+                    b.energy = max(0, b.energy - 10);
                 }
             }
         }
@@ -1301,8 +1507,10 @@ struct World {
                 if (!a.inertial() && !a.planetContact) a.drift = a.v;
                 if (a.ship() && !a.planetContact) damage(a, max(1, a.hp / 4), 0);
             }
-            if (a.kind == Dogi) a.removed = a.hurt(1);
-            else a.planetContact = true;
+            if (a.kind == Dogi)
+                a.removed = a.hurt(1);
+            else
+                a.planetContact = true;
             for (int i = 0;
                  i <= ceil((a.size().length() + b.size().length()) * .5) + 1 && overlap(a, b, a.p, b.p);
                  i += 2)
@@ -1317,39 +1525,45 @@ struct World {
             if (a.reversing) a.v = {};
             if (b.reversing) b.v = {};
         }
-        for (auto s : {&a,&b}) if (s->kind == Slylandro && a.kind != Dogi) {
-            if (s->v.sq()) s->heading = rounded(mod(deg(atan2(s->v.x,-s->v.y)),360)/turn)%64;
-            s->v = forward[s->heading]*s->stats().top;
-        }
+        for (auto s : {&a, &b})
+            if (s->kind == Slylandro && a.kind != Dogi) {
+                if (s->v.sq()) s->heading = rounded(mod(deg(atan2(s->v.x, -s->v.y)), 360) / turn) % 64;
+                s->v = forward[s->heading] * s->stats().top;
+            }
         if (a.blazing()) {
-            if (b.ship()) damage(b,3,a.side);
+            if (b.ship()) damage(b, 3, a.side);
             if (b.kind == Rock) b.removed = true;
         }
-        if (b.blazing() && a.ship()) damage(a,3,b.side);
+        if (b.blazing() && a.ship()) damage(a, 3, b.side);
         if (depth > 0) {
             a.p = (a.p + n * (depth * (k / (m + k)))).wrapped();
             b.p = (b.p - n * (depth * (m / (m + k)))).wrapped();
         }
     }
     void ray(Body &laser, int direction, double reach, int width, int power) {
-        auto &s = ships[laser.side-1];
-        Vec f = forward[direction], g = delta(s.p,laser.p);
-        double across = g.x*f.y - g.y*f.x;
-        Vec tip = laser.p + f * (sqrt(max(0., reach*reach - across*across)) - g.dot(f));
+        auto &s = ships[laser.side - 1];
+        Vec f = forward[direction], g = delta(s.p, laser.p);
+        double across = g.x * f.y - g.y * f.x;
+        Vec tip = laser.p + f * (sqrt(max(0., reach * reach - across * across)) - g.dot(f));
         if (laser.kind == TwinLaser) tip = s.p + f * reach;
-        cast(laser,laser.p,delta(laser.p,tip),width,power);
+        cast(laser, laser.p, delta(laser.p, tip), width, power);
     }
     int cast(Body &laser, Vec start, Vec segment, int width, int power) {
-        auto &s = ships[laser.side-1];
+        auto &s = ships[laser.side - 1];
         Body *target = nullptr;
         double first = INFINITY;
         for (auto b : objects) {
-            if (b->removed || b->boarded || b->entry || b->teleport || (laser.kind == Lightning && b->side == s.side)) continue;
-            bool eligible = b->ship() ? b->hp && b->side != s.side :
-                (b->shot() && !b->special()) || b->kind == Dogi || b->kind == Marine || b->kind == Planet || b->kind == Rock || b->kind == Cone ||
-                b->kind == Tongue || (b->special() && !b->shot() && b->kind != Crew);
+            if (b->removed || b->boarded || b->entry || b->teleport ||
+                (laser.kind == Lightning && b->side == s.side))
+                continue;
+            if (b->kind == Satellite && b->side == s.side && laser.kind == AvatarBeam) continue;
+            bool eligible = b->ship()
+                                ? b->hp && b->side != s.side
+                                : (b->shot() && !b->special()) || b->kind == Dogi || b->kind == Marine ||
+                                      b->kind == Planet || b->kind == Rock || b->kind == Cone ||
+                                      b->kind == Tongue || (b->special() && !b->shot() && b->kind != Crew);
             if (!eligible) continue;
-            double distance = beam(start,segment,*b,width);
+            double distance = beam(start, segment, *b, width);
             if (distance < first) {
                 first = distance;
                 target = b;
@@ -1357,12 +1571,26 @@ struct World {
         }
         int hit = 0;
         for (auto b : objects)
-            if (b->special() && b->kind != Dogi && b->kind != Marine && b->kind != Confuse && b->id != laser.target && !b->removed && (laser.kind != Lightning || b->side != s.side) && beam(start,segment,*b,width) < first) { b->removed = true; b->lostBy = s.side; hit = 1; }
+            if (b->special() && b->kind != Satellite && b->kind != Dogi && b->kind != Marine &&
+                b->kind != Confuse && b->id != laser.target && !b->removed &&
+                (laser.kind != Lightning || b->side != s.side) && beam(start, segment, *b, width) < first) {
+                b->removed = true;
+                b->lostBy = s.side;
+                hit = 1;
+            }
         if (target) {
             if (target->kind == Marine) target->lostBy = s.side;
-            if (target->ship()) damage(*target,power,s.side);
+            if (laser.kind == AvatarBeam && laser.course > first)
+                for (auto spark : objects)
+                    if (spark->id == laser.target)
+                        spark->p = (start + forward[laser.heading] * first).wrapped();
+            if (target->kind == Satellite)
+                hurtSatellite(*target, power, s.side);
+            else if (target->ship())
+                damage(*target, power, s.side);
             else if (target->kind != Planet && (target->kind == Rock || target->hurt(power)))
                 target->removed = true;
+            recoverCharge(target);
         }
         return target ? 2 : hit;
     }
@@ -1374,89 +1602,140 @@ struct World {
         Body &planet = *objects.items[0];
         for (auto b : objects)
             if (b->ship() && b->active() && !b->teleport) hulls.add(*b);
-        for (auto b : objects) if (b->special() && !b->boarded && !b->removed) units.add(*b);
-        for (auto a : objects) if (!a->removed && (a->kind == Harvest || a->kind == Song || a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
-            for (auto b : objects) {
-                if (b->removed || b->boarded || b->entry || b->teleport || b->kind == Confuse) continue;
-                if (a->kind == Harvest) {
-                    if (b->kind == Rock && delta(b->p,a->p).length() <= 312) b->removed = true;
-                    continue;
+        for (auto b : objects)
+            if (b->special() && !b->boarded && !b->removed) units.add(*b);
+        for (auto a : objects)
+            if (!a->removed && (a->kind == Harvest || a->kind == Song || a->kind == Glory ||
+                                a->kind == Tongue || a->kind == Cone)) {
+                for (auto b : objects) {
+                    if (b->removed || b->boarded || b->entry || b->teleport || b->kind == Confuse) continue;
+                    if (a->kind == Harvest) {
+                        if (b->kind == Rock && delta(b->p, a->p).length() <= 312) b->removed = true;
+                        continue;
+                    }
+                    if (a->kind == Song) {
+                        if (b->ship()) sing(*a, *b);
+                        continue;
+                    }
+                    double dist = delta(a->p, b->p).length();
+                    int hit;
+                    if (a->kind == Tongue || a->kind == Cone) {
+                        if ((b->side == a->side) ||
+                            !(b->ship() || b->shot() || b->special() || b->kind == Rock ||
+                              b->kind == Planet || b->kind == Tongue))
+                            continue;
+                        if (!overlap(*a, *b, a->p, b->p)) continue;
+                        hit = a->damage();
+                        a->removed = a->kind == Tongue && !b->special();
+                    } else {
+                        if (dist > gloryRange) continue;
+                        hit = 1 + int(18 * (1. - dist / gloryRange));
+                    }
+                    if (b->kind == Satellite) {
+                        hurtSatellite(*b, hit, a->side);
+                        continue;
+                    }
+                    if (b->ship()) damage(*b, hit, a->side);
+                    if (b->launchedCrew()) b->lostBy = a->side;
+                    if (b->kind == Rock ||
+                        ((b->shot() || b->special() || b->kind == Tongue) && b->hurt(hit)))
+                        b->removed = true;
+                    if (a->removed) break;
                 }
-                if (a->kind == Song) {
-                    if (b->ship()) sing(*a,*b);
-                    continue;
-                }
-                double dist = delta(a->p, b->p).length();
-                int hit;
-                if (a->kind == Tongue || a->kind == Cone) {
-                    if ((b->side == a->side) || !(b->ship() || b->shot() || b->special() || b->kind == Rock || b->kind == Planet || b->kind == Tongue)) continue;
-                    if (!overlap(*a, *b, a->p, b->p)) continue;
-                    hit = a->damage();
-                    a->removed = a->kind == Tongue && !b->special();
-                } else {
-                    if (dist > gloryRange) continue;
-                    hit = 1 + int(18 * (1. - dist / gloryRange));
-                }
-                if (b->ship()) damage(*b, hit, a->side);
-                if (b->launchedCrew()) b->lostBy = a->side;
-                if (b->kind == Rock || ((b->shot() || b->special() || b->kind == Tongue) && b->hurt(hit))) b->removed = true;
-                if (a->removed) break;
             }
-        }
         for (auto o : objects) {
             if (o->removed || o->entry || (o->ship() && !o->hp)) continue;
             if (o->kind == Rock) rocks.add(*o);
             if (o->shot() && !o->special()) shots.add(*o);
+            if (o->kind == AvatarBeam) {
+                o->p = gun(ships[o->side - 1], avatarGun);
+                Vec end = o->p + forward[o->heading] * 600;
+                cast(*o, o->p, delta(o->p, end), 6, 2);
+            }
+            if (o->kind == Zap) {
+                Body *target = nullptr;
+                for (auto b : objects) {
+                    if (b->id == o->index) o->p = b->p;
+                    if (b->id == o->target) target = b;
+                }
+                if (!target || target->removed || target->entry || target->teleport || target->boarded)
+                    continue;
+                if (!std::isfinite(beam(o->p, delta(o->p, target->p), *target))) continue;
+                if (target->ship())
+                    damage(*target, 1, o->side);
+                else if (target->kind == Satellite)
+                    hurtSatellite(*target, 1, o->side);
+                else if (target->hurt(1)) {
+                    target->lostBy = o->side;
+                    target->removed = true;
+                    recoverCharge(target);
+                }
+            }
             if (o->kind == FighterLaser) {
-                Vec d = delta(o->p,ships[2-o->side].p);
-                double a = rad(rounded(mod(deg(atan2(d.x,-d.y)),360)/turn)*turn);
-                Vec end = (o->p + Vec{sin(a),-cos(a)}*176).wrapped();
-                cast(*o,o->p,delta(o->p,end),2,1);
+                Vec d = delta(o->p, ships[2 - o->side].p);
+                double a = rad(rounded(mod(deg(atan2(d.x, -d.y)), 360) / turn) * turn);
+                Vec end = (o->p + Vec{sin(a), -cos(a)} * 176).wrapped();
+                cast(*o, o->p, delta(o->p, end), 2, 1);
             }
             if (o->kind == Lightning) {
-                Vec *path = arcs[o->side-1];
-                for (int i=0;i<o->frame;++i) {
-                    int hit = cast(*o,path[i],delta(path[i],path[i+1]),6,1);
+                Vec *path = arcs[o->side - 1];
+                for (int i = 0; i < o->frame; ++i) {
+                    int hit = cast(*o, path[i], delta(path[i], path[i + 1]), 6, 1);
                     if (!hit) continue;
-                    o->counter = min(o->counter,i);
-                    auto &s = ships[o->side-1];
-                    s.a1 = min(s.a1, o->counter+1);
+                    o->counter = min(o->counter, i);
+                    auto &s = ships[o->side - 1];
+                    s.a1 = min(s.a1, o->counter + 1);
                     if (hit == 2) break;
                 }
             }
             if (o->kind == VuxLaser) {
-                o->p = gun(ships[o->side-1],vuxGun);
-                ray(*o,o->heading,648,6,1);
+                o->p = gun(ships[o->side - 1], vuxGun);
+                ray(*o, o->heading, 648, 6, 1);
             }
-            if (o->kind == TwinLaser) ray(*o,o->heading,580,6,1);
+            if (o->kind == TwinLaser) ray(*o, o->heading, 580, 6, 1);
             if (o->kind == AutoLaser) {
-                auto &s = ships[o->side-1], &enemy = ships[2-o->side];
-                o->p = gun(s,autoGun);
-                Vec d = delta(o->p,enemy.p);
-                int h = enemy.trackable() ? (rounded(atan2(d.x,-d.y)/(2*pi)*64)+64)%64 : s.heading;
-                ray(*o,h,436,6,1);
+                auto &s = ships[o->side - 1], &enemy = ships[2 - o->side];
+                o->p = gun(s, autoGun);
+                Vec d = delta(o->p, enemy.p);
+                int h =
+                    enemy.trackable() ? (rounded(atan2(d.x, -d.y) / (2 * pi) * 64) + 64) % 64 : s.heading;
+                ray(*o, h, 436, 6, 1);
             }
             if (o->kind == Laser) {
                 o->p = gun(ships[o->side - 1], laserGun);
                 for (int i = -expiredCount; i < objects.count; ++i) {
                     auto target = i < 0 ? &expired[i + expiredCount] : objects.items[i];
-                    if (target->id != o->target || target->teleport || target->entry || (target->ship() && !target->hp)) continue;
+                    if (target->id != o->target || target->teleport || target->entry ||
+                        (target->ship() && !target->hp))
+                        continue;
                     Vec start = ships[o->side - 1].p, d = delta(start, target->p);
                     double closest = beam(start, d, *target);
                     for (auto b : objects) {
-                        if ((b->kind != Cone && b->kind != Tongue && b->kind != Marine && b->kind != Dogi) || b == target || b->removed || b->boarded) continue;
-                        double distance = beam(start,d,*b);
+                        if ((b->kind != Cone && b->kind != Tongue && b->kind != Satellite &&
+                             b->kind != Marine && b->kind != Dogi) ||
+                            b == target || b->removed || b->boarded)
+                            continue;
+                        double distance = beam(start, d, *b);
                         if (distance < closest) {
                             target = b;
                             closest = distance;
                         }
                     }
                     for (auto b : units)
-                        if (b != target && b->kind != Dogi && b->kind != Marine && b->kind != Confuse && !b->removed && beam(start,d,*b) < closest) {b->removed = true; b->lostBy = o->side;}
+                        if (b != target && b->kind != Satellite && b->kind != Dogi && b->kind != Marine &&
+                            b->kind != Confuse && !b->removed && beam(start, d, *b) < closest) {
+                            b->removed = true;
+                            b->lostBy = o->side;
+                        }
                     if (std::isfinite(closest)) {
                         if (target->launchedCrew()) target->lostBy = o->side;
-                        if (target->ship()) damage(*target, 1, o->side);
-                        else if (target->kind != Confuse && (target->kind == Rock || target->hurt(1))) target->removed = true;
+                        if (target->kind == Satellite)
+                            hurtSatellite(*target, 1, o->side);
+                        else if (target->ship())
+                            damage(*target, 1, o->side);
+                        else if (target->kind != Confuse && (target->kind == Rock || target->hurt(1)))
+                            target->removed = true;
+                        recoverCharge(target);
                     }
                     break;
                 }
@@ -1479,7 +1758,9 @@ struct World {
             Body &a = *shots.items[i];
             for (int j = i + 1; !a.removed && j < shots.count; j++) {
                 Body &b = *shots.items[j];
-                if (b.removed || (a.side == b.side && (a.kind != b.kind || !::shots[a.kind - Bolt].hitSelf))) continue;
+                if (b.removed ||
+                    (a.side == b.side && (a.kind != b.kind || !::shots[a.kind - Bolt].hitSelf)))
+                    continue;
                 if (sweep(a, b, false)) {
 
                     if (a.charging || b.charging) {
@@ -1500,7 +1781,8 @@ struct World {
         }
         for (auto a : shots)
             for (auto s : hulls)
-                if (!a->removed && s->hp && (a->side != s->side || (::shots[a->kind - Bolt].hitParent && s->id == a->owner)) &&
+                if (!a->removed && s->hp &&
+                    (a->side != s->side || (::shots[a->kind - Bolt].hitParent && s->id == a->owner)) &&
                     sweep(*a, *s, false)) {
                     damage(*s, a->damage(), a->side);
                     a->removed = true;
@@ -1518,18 +1800,20 @@ struct World {
                 a->removed = true;
             }
         for (int i = 0; i < units.count; ++i)
-            for (int j = i+1; j < units.count; ++j) {
+            for (int j = i + 1; j < units.count; ++j) {
                 Body &a = *units.items[i], &b = *units.items[j];
-                if (a.removed || b.removed || a.kind == Confuse || b.kind == Confuse) continue;
+                if (a.removed || b.removed || a.kind == Satellite || b.kind == Satellite ||
+                    a.kind == Confuse || b.kind == Confuse)
+                    continue;
                 if (a.kind == Marine || b.kind == Marine) {
                     Body &m = a.kind == Marine ? a : b, &other = a.kind == Marine ? b : a;
-                    if (other.kind == Marine || !sweep(a,b,false)) continue;
+                    if (other.kind == Marine || !sweep(a, b, false)) continue;
                     if (other.kind == Dogi) {
-                        Vec d = delta(other.p,m.p);
-                        Vec n = d.sq() ? d/d.length() : Vec{1,0};
-                        if (m.v.dot(n)<0) m.v = m.v-n*(2*m.v.dot(n));
-                        for (int moved=0;moved<64 && overlap(m,other,m.p,other.p);moved+=2)
-                            m.p = (m.p+n*2).wrapped();
+                        Vec d = delta(other.p, m.p);
+                        Vec n = d.sq() ? d / d.length() : Vec{1, 0};
+                        if (m.v.dot(n) < 0) m.v = m.v - n * (2 * m.v.dot(n));
+                        for (int moved = 0; moved < 64 && overlap(m, other, m.p, other.p); moved += 2)
+                            m.p = (m.p + n * 2).wrapped();
                         recoverDogi(other);
                     } else {
                         other.lostBy = m.side;
@@ -1538,20 +1822,26 @@ struct World {
                     continue;
                 }
                 if ((a.kind == Fighter || b.kind == Fighter) && a.kind != Dogi && b.kind != Dogi) continue;
-                if ((a.kind == Crew || a.kind == Dogi) && b.kind == a.kind) solid(a,b);
+                if ((a.kind == Crew || a.kind == Dogi) && b.kind == a.kind)
+                    solid(a, b);
                 else if (a.kind == Dogi || b.kind == Dogi) {
-                    if (sweep(a,b,false)) {
+                    if (sweep(a, b, false)) {
                         auto &other = a.kind == Dogi ? b : a;
                         other.lostBy = a.kind == Dogi ? a.side : b.side;
                         other.removed = true;
                     }
-                }
-                else if (sweep(a,b,false)) a.removed = b.removed = true;
+                } else if (sweep(a, b, false))
+                    a.removed = b.removed = true;
             }
         for (auto b : units)
             for (auto p : shots)
-                if (!b->removed && !p->removed && sweep(*b,*p,false)) {
-                    if (b->kind == Dogi || b->kind == Marine) {
+                if (!b->removed && !p->removed && sweep(*b, *p, false)) {
+                    if (b->kind == Satellite) {
+                        if (b->side == p->side) continue;
+                        hurtSatellite(*b, p->damage(), p->side);
+                        p->removed = true;
+                        break;
+                    } else if (b->kind == Dogi || b->kind == Marine) {
                         b->lostBy = p->side;
                         b->removed = b->hurt(p->damage());
                         p->removed = true;
@@ -1568,23 +1858,36 @@ struct World {
                 }
         for (auto b : units)
             for (auto s : hulls)
-                if (!b->removed && s->hp && b->kind == Dogi) solid(*b,*s);
-                else if (!b->removed && s->hp && b->kind == Marine) {
+                if (!b->removed && s->hp && b->kind == Dogi)
+                    solid(*b, *s);
+                else if (b->kind == Satellite) {
+                    if (b->removed || b->side == s->side || !s->blazing() || !sweep(*b, *s, false))
+                        continue;
+                    if (b->counter < tick - 1) hurtSatellite(*b, 3, s->side);
+                    b->counter = tick;
+                    Vec n = delta(b->p, s->p);
+                    n = n.sq() ? n / n.length() : Vec{1, 0};
+                    if (s->v.dot(n) < 0) s->drift = s->v = s->v - n * (2 * s->v.dot(n));
+                    for (int k = 0; k < 180 && overlap(*s, *b, s->p, b->p); k += 2)
+                        s->p = (s->p + n * 2).wrapped();
+                } else if (!b->removed && s->hp && b->kind == Marine) {
                     Vec impact;
-                    if ((s->side == b->side) != b->returning || !sweep(*b,*s,false,&impact)) continue;
+                    if ((s->side == b->side) != b->returning || !sweep(*b, *s, false, &impact)) continue;
                     if (b->returning) {
-                        s->hp = min(s->hp+1,s->stats().hp);
+                        s->hp = min(s->hp + 1, s->stats().hp);
                         --s->deployed;
                         b->recovered = b->removed = true;
-                    } else if (shielded(*s)) marineBounce(*b,impact);
+                    } else if (shielded(*s))
+                        marineBounce(*b, impact);
                     else {
                         if (s->blazing()) {
                             b->removed = true;
                             b->lostBy = s->side;
                             break;
                         }
-                        damage(*s,1,b->side,true);
-                        if (!s->hp) b->returning = true;
+                        damage(*s, 1, b->side, true);
+                        if (!s->hp)
+                            b->returning = true;
                         else {
                             b->boarded = true;
                             b->target = s->id;
@@ -1595,63 +1898,70 @@ struct World {
                         }
                     }
                     break;
-                }
-                else if (!b->removed && s->hp && b->kind == Fighter && (b->side != s->side || b->returning) && sweep(*b,*s,false)) {
+                } else if (!b->removed && s->hp && b->kind == Fighter &&
+                           (b->side != s->side || b->returning) && sweep(*b, *s, false)) {
                     if (b->side == s->side) {
-                        s->hp = min(s->hp+1,s->stats().hp);
+                        s->hp = min(s->hp + 1, s->stats().hp);
                         --s->deployed;
                         b->recovered = true;
-                    } else b->lostBy = s->side;
+                    } else
+                        b->lostBy = s->side;
                     b->removed = true;
-                }
-                else if (!b->removed && s->hp && (b->kind == Crew || s->side != b->side) && sweep(*b,*s,false)) {
+                } else if (!b->removed && s->hp && (b->kind == Crew || s->side != b->side) &&
+                           sweep(*b, *s, false)) {
                     if (b->kind == Confuse) {
                         s->confused = confusionFrames;
-                        s->forcedTurn = rng.pick(2)*2-1;
+                        s->forcedTurn = rng.pick(2) * 2 - 1;
                         ++events;
-                    } else if (b->kind == Limpet) attach(*s);
-                    else if (s->kind != Slylandro && !s->blazing() && s->hp < ::hulls[s->kind].hp) damage(*s, -1, 0);
+                    } else if (b->kind == Limpet)
+                        attach(*s);
+                    else if (s->kind != Slylandro && !s->blazing() && s->hp < ::hulls[s->kind].hp)
+                        damage(*s, -1, 0);
                     b->removed = true;
                 }
         for (auto b : units) {
-            if (b->kind == Confuse || b->boarded) continue;
+            if (b->kind == Satellite || b->kind == Confuse || b->boarded) continue;
             if (b->kind == Marine) {
                 Vec impact;
-                for (auto r : rocks) if (!b->removed && !r->removed && sweep(*b,*r,false,&impact)) {
-                    marineBounce(*b,impact);
-                    break;
-                }
-                if (!b->removed && sweep(*b,planet,false)) {
+                for (auto r : rocks)
+                    if (!b->removed && !r->removed && sweep(*b, *r, false, &impact)) {
+                        marineBounce(*b, impact);
+                        break;
+                    }
+                if (!b->removed && sweep(*b, planet, false)) {
                     b->removed = true;
                     b->lostBy = 0;
                 }
                 continue;
             }
             if (b->kind == Dogi) {
-                for (auto r : rocks) if (!b->removed && !r->removed) solid(*b,*r);
-                if (!b->removed) solid(*b,planet);
+                for (auto r : rocks)
+                    if (!b->removed && !r->removed) solid(*b, *r);
+                if (!b->removed) solid(*b, planet);
                 continue;
             }
             for (auto r : rocks)
-                if (!b->removed && !r->removed && sweep(*b,*r,false)) b->removed = true;
-            if (!b->removed && b->kind == Fighter) solid(*b,planet);
-            else if (!b->removed && sweep(*b,planet,false)) b->removed = true;
+                if (!b->removed && !r->removed && sweep(*b, *r, false)) b->removed = true;
+            if (!b->removed && b->kind == Fighter)
+                solid(*b, planet);
+            else if (!b->removed && sweep(*b, planet, false))
+                b->removed = true;
         }
-        for (auto b : objects) if (b->removed && b->charging) {
-            auto &s = ships[b->side-1];
-            int cost = s.stats().cost1;
-            if (s.hp && s.energy >= cost) {
-                s.energy -= cost;
-                s.regen = 0;
-                events += 1 + !b->removalRecorded;
-                b->removalRecorded = true;
-                placeCharge(*b,s,true);
+        for (auto b : objects)
+            if (b->charging && b->removed) recoverCharge(b);
+        // A laser whose parent unit is already gone lives through its own
+        // remaining frames even when the carrier dies.
+        for (auto b : objects)
+            if ((b->kind == Satellite || b->kind == Fighter) && b->removed)
+                for (auto beam : objects)
+                    if ((beam->kind == Zap && beam->index == b->id) ||
+                        (beam->kind == FighterLaser && beam->target == b->id))
+                        beam->owner = 0;
+        for (auto &s : ships)
+            if (s.reversing) {
+                s.v = s.impulse = {};
+                s.reversing = false;
             }
-        }
-        for (auto &s : ships) if (s.reversing) {
-            s.v = s.impulse = {};
-            s.reversing = false;
-        }
         for (auto r : objects)
             pending += r->kind == Rock && r->removed;
         if (ships[0].entry <= 14 && ships[1].entry <= 14)
@@ -1665,7 +1975,8 @@ struct World {
     }
     void explosions(Body &s) {
         int count = std::clamp(int(s.radius() * 2 / 35) + 3, 4, 9);
-        for (int i = 0; i < count * 3; ++i) rng.uniform();
+        for (int i = 0; i < count * 3; ++i)
+            rng.uniform();
         s.hideAt = tick + 3 * (count - 1);
     }
     bool reentryClear(const Body &s, Vec p) const {
@@ -1675,7 +1986,8 @@ struct World {
             double dist = delta(p, b->p).length();
             if ((b->kind == Rock && dist < b->radius() + s.radius()) ||
                 ((b->shot() || b->special()) && b->side != s.side && dist < 1000) ||
-                (b->ship() && b->hp && dist < 2000)) return false;
+                (b->ship() && b->hp && dist < 2000))
+                return false;
         }
         return true;
     }
@@ -1701,50 +2013,52 @@ struct World {
         bool found = false;
         for (int t = 0; t < 1000 && !found; ++t) {
             for (int i = 0; i < 2; ++i)
-                if (ready & (1<<i)) pos[i] = rng.position();
+                if (ready & (1 << i)) pos[i] = rng.position();
             found = delta(pos[0], pos[1]).length() >= 2000;
             for (int i = 0; i < 2 && found; ++i)
-                if (ready & (1<<i)) found = reentryClear(ships[i], pos[i]);
+                if (ready & (1 << i)) found = reentryClear(ships[i], pos[i]);
         }
         if (!found) throw std::runtime_error("rebirth placement");
-        for (int i = 0; i < 2; i++) if (ready & (1<<i)) {
-            Body &s = ships[i], old = s;
-            s = {};
-            s.kind = Pkunk;
-            s.id = old.id;
-            s.quiet = old.quiet;
-            s.side = i+1;
-            s.reborn = old.reborn;
-            s.born = tick;
-            s.p = s.prev = pos[i];
-            s.heading = rng.pick(64);
-            s.hp = hulls[Pkunk].hp;
-            s.energy = s.maxEnergy();
-            s.credits = 4;
-            s.spend = s.cooldown();
-            s.entry = 36;
-            objects.add(s);
-            ++events;
-        }
+        for (int i = 0; i < 2; i++)
+            if (ready & (1 << i)) {
+                Body &s = ships[i], old = s;
+                s = {};
+                s.kind = Pkunk;
+                s.id = old.id;
+                s.quiet = old.quiet;
+                s.side = i + 1;
+                s.reborn = old.reborn;
+                s.born = tick;
+                s.p = s.prev = pos[i];
+                s.heading = rng.pick(64);
+                s.hp = hulls[Pkunk].hp;
+                s.energy = s.maxEnergy();
+                s.credits = 4;
+                s.spend = s.cooldown();
+                s.entry = 36;
+                objects.add(s);
+                ++events;
+            }
     }
     void aftermath() {
         bool dead[2]{};
         for (int i = 0; i < 2; ++i) {
             auto &s = ships[i];
             if (s.hp || s.returnAt) continue;
-            auto &enemy = ships[1-i];
+            auto &enemy = ships[1 - i];
             enemy.confused = enemy.forcedTurn = 0;
-            for (auto b : objects) if (b->owner == enemy.id && b->kind == Marine && !b->boarded)
-                b->returning = true;
-            for (auto b : objects) if (b->owner == enemy.id && b->kind == Fighter && !b->launchTimer) {
-                b->returning = true;
-                b->offStation = 0;
-            }
+            for (auto b : objects)
+                if (b->owner == enemy.id && b->kind == Marine && !b->boarded) b->returning = true;
+            for (auto b : objects)
+                if (b->owner == enemy.id && b->kind == Fighter && !b->launchTimer) {
+                    b->returning = true;
+                    b->offStation = 0;
+                }
             if (s.kind == Pkunk) {
                 ++events;
-                if (!job.rebirths[i] || deployment[i] > job.frames/35 + 1)
+                if (!job.deployments[i] || deployment[i] > job.frames / 35 + 1)
                     throw std::runtime_error("rebirth stream");
-                if (s.reborn < job.rebirths[i][deployment[i]]) {
+                if (s.reborn < job.deployments[i][deployment[i]]) {
                     ++s.reborn;
                     explosions(s);
                     s.returnAt = s.hideAt + 48;
@@ -1765,7 +2079,7 @@ struct World {
             for (auto &s : ships)
                 if (dead[s.side - 1]) {
                     explosions(s);
-                    ++deployment[s.side-1];
+                    ++deployment[s.side - 1];
                     for (auto o : objects)
                         if (o == &s || (o->owner == s.id && o->kind != Crew)) o->removed = true;
                 }
@@ -1780,7 +2094,7 @@ struct World {
                     } else
                         ships[i].entry = 36;
                 }
-            closeStart(dead[0],dead[1]);
+            closeStart(dead[0], dead[1]);
         } else if (wait && tick >= wait) {
             wait = 0;
             ships[1].absent = false;
@@ -1789,7 +2103,7 @@ struct World {
         }
         if (ships[0].returnAt || ships[1].returnAt) rebirth();
         for (auto &s : ships)
-            if (s.entry) --s.entry;
+            if (s.entry && !--s.entry && s.kind == Chmmr) orbiters(s);
     }
     void snapshot() {
         if (!job.trace) return;
@@ -1833,22 +2147,21 @@ struct World {
     void step(const int *controls) {
         ++tick;
         hitCount = 0;
+        satelliteHarm[0] = satelliteHarm[1] = 0;
+        satelliteHit[0] = satelliteHit[1] = false;
         input(0, controls[0]);
         input(1, controls[1]);
         expiredCount = 0;
         update();
         for (auto b : spawns) {
-            if (ships[b->side-1].id == b->owner) {
+            if (ships[b->side - 1].id == b->owner) {
                 b->born = tick;
                 objects.add(*b);
                 ++events;
-            } else b->id = 0;
+            } else
+                b->id = 0;
         }
         spawns.count = 0;
-        for (auto b : objects) if (b->kind == Song && b->born == tick) {
-            auto &pulse = create(Pulse);
-            pulse.p = pulse.prev = b->prev;
-        }
         collide();
         aftermath();
     }

@@ -23,9 +23,9 @@ API void control_free(Control *c) {
 }
 
 static bool valid(const Job &j) {
-    return gemm && gemv && j.frames > 0 && j.frames <= 7200 && j.seeds && j.rows && j.actions &&
-           j.ends && j.rewards && j.kinds[0] >= 0 && j.kinds[0] < Bolt && j.kinds[1] >= 0 &&
-           j.kinds[1] < Bolt && j.mode >= 0 && j.mode <= 2 && j.pilot[0].weights && j.pilot[0].rng &&
+    return gemm && gemv && j.frames > 0 && j.frames <= 7200 && j.seeds && j.rows && j.actions && j.ends &&
+           j.rewards && j.kinds[0] >= 0 && j.kinds[0] < Bolt && j.kinds[1] >= 0 && j.kinds[1] < Bolt &&
+           j.mode >= 0 && j.mode <= 2 && j.pilot[0].weights && j.pilot[0].rng &&
            (j.mode || (j.pilot[1].weights && j.pilot[1].rng));
 }
 
@@ -56,18 +56,26 @@ struct Fight {
                     picks[k] = j.mode == 2 ? View(raw).original(rng) : Coded(raw, memory).decide();
                 } else {
                     standardize(j.pilot[k], raw, row);
-                    int idx = neural(j.pilot[k], row, j.logits ? j.logits + 24 * (w.tick * 2 + k) : nullptr);
+                    int idx =
+                        neural(j.pilot[k], row, j.logits ? j.logits + 24 * (w.tick * 2 + k) : nullptr);
                     picks[k] = actions[idx];
                     if (!k) rec.save(j, row, idx);
                 }
             }
             // Guard only the controls. PPO learns from the original policy index.
             if (before[k].kind == Shofixti &&
-                (!before[1-k].active() || before[1-k].teleport || delta(gun(before[k], gloryGun), before[1-k].p).length() > gloryRange))
+                (!before[1 - k].active() || before[1 - k].teleport ||
+                 delta(gun(before[k], gloryGun), before[1 - k].p).length() > gloryRange))
                 picks[k] &= ~16;
             if (before[k].kind == Druuge && before[k].energy >= hulls[Druuge].cost1) picks[k] &= ~16;
         }
         if (j.applied) std::copy_n(picks, 2, j.applied + w.tick * 2);
+        for (int i = 0; i < 2; ++i) {
+            w.satelliteRam[i] = false;
+            if (before[i].blazing() && before[1 - i].kind == Chmmr)
+                for (auto b : w.objects)
+                    if (b->kind == Satellite && ramming(before[i], *b)) w.satelliteRam[i] = true;
+        }
         w.step(picks);
         rec.score(w, before);
         if (before[1].id != w.ships[1].id) memory = {};

@@ -68,50 +68,77 @@ enum Kind {
     Supox,
     Spathi,
     Druuge,
-    Thraddash, Mycon, Utwig,
-    Shofixti, KohrAh,
-    Ilwrath, ZoqFotPik,
+    Thraddash,
+    Mycon,
+    Utwig,
+    Shofixti,
+    KohrAh,
+    Ilwrath,
+    ZoqFotPik,
     Pkunk,
     Umgah,
     Syreen,
     Arilou,
-    Androsynth, Mmrnmrhm,
+    Androsynth,
+    Mmrnmrhm,
     Vux,
     Slylandro,
     Melnorme,
     Chenjesu,
     KzerZa,
     Orz,
+    Chmmr,
     Bolt,
     Nuke,
     Seed,
     Dart,
     Butt,
     Shell,
-    Cannon, Flame, Plasma, Volley,
-    ScoutBolt, Saw, Gas,
-    Fire, Spit,
+    Cannon,
+    Flame,
+    Plasma,
+    Volley,
+    ScoutBolt,
+    Saw,
+    Gas,
+    Fire,
+    Spit,
     Burst,
     SyreenBolt,
-    Bubble, Missile,
+    Bubble,
+    Missile,
     Limpet,
-    Charge, Confuse,
-    Crystal, Shard, Dogi,
-    Fusion, Fighter,
-    Howitzer, Marine,
+    Charge,
+    Confuse,
+    Crystal,
+    Shard,
+    Dogi,
+    Fusion,
+    Fighter,
+    Howitzer,
+    Marine,
     Shield,
     Laser,
     Rock,
-    Planet, UtwigShield,
+    Planet,
+    UtwigShield,
     Glory,
     Tongue,
     Cone,
-    Song, Crew, Pulse,
-    AutoLaser, Warp,
+    Song,
+    Crew,
+    Pulse,
+    AutoLaser,
+    Warp,
     TwinLaser,
     VuxLaser,
-    Lightning, Harvest,
-    FighterLaser
+    Lightning,
+    Harvest,
+    FighterLaser,
+    AvatarBeam,
+    Tractor,
+    Satellite,
+    Zap
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -174,7 +201,7 @@ struct Job {
     int frames, kinds[2], hp[2], delay[2], mode, watchOpponent, quietLimit;
     double quietRate, dealt, taken;
     const u32 *seeds;
-    const int *rebirths[2];
+    const int *deployments[2];
     Pilot pilot[2];
     // All buffers owned by the caller. Trace fields can be null.
     double *trace, *raw;
@@ -220,36 +247,56 @@ struct Body {
         Hull h = alt ? (blazing() ? blazerStats : ywingStats) : hulls[kind];
         int n = limpets[alt];
         if (!n) return h;
-        h.turnWait = min(255,h.turnWait+n);
-        h.thrustWait = min(255,h.thrustWait+n);
+        h.turnWait = min(255, h.turnWait + n);
+        h.thrustWait = min(255, h.thrustWait + n);
         if (h.acceleration > 4) {
-            int value = max(4,h.acceleration-n);
+            int value = max(4, h.acceleration - n);
             h.top = h.top * value / h.acceleration;
             h.acceleration = value;
-        } else h.top = 2*h.acceleration;
+        } else
+            h.top = 2 * h.acceleration;
         return h;
     }
     bool ship() const { return kind < Bolt; }
-    bool launchedCrew() const {return kind == Marine || kind == Fighter;}
-    bool permanent() const { return kind == Marine || kind == Saw || kind == Crystal || kind == Dogi; }
-    bool special() const { return launchedCrew() || kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
+    bool launchedCrew() const { return kind == Marine || kind == Fighter; }
+    bool permanent() const {
+        return kind == Satellite || kind == Marine || kind == Saw || kind == Crystal || kind == Dogi;
+    }
+    bool special() const {
+        return kind == Satellite || launchedCrew() || kind == Dogi || kind == Crew || kind == Limpet ||
+               kind == Confuse;
+    }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == FighterLaser || kind == Shard || kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
-    int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : (kind == Plasma || kind == Charge) ? power : shot() ? shots[kind - Bolt].damage : 1; }
+    bool secondary() const {
+        return kind == Satellite || kind == Tractor || kind == Zap || kind == FighterLaser ||
+               kind == Shard || kind == Harvest || kind == Warp || kind == Song || kind == Tongue ||
+               kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary);
+    }
+    int damage() const {
+        return kind == AvatarBeam                                       ? 2
+               : (kind == Warp || kind == Satellite || kind == Tractor) ? 0
+               : kind == Song                                           ? 8
+               : kind == Crew                                           ? 0
+               : kind == Tongue                                         ? 12
+               : (kind == Plasma || kind == Charge)                     ? power
+               : shot()                                                 ? shots[kind - Bolt].damage
+                                                                        : 1;
+    }
     int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
     double mass() const { return ship() ? stats().mass : kind == Dogi ? 4 : 3; }
     int mask() const {
-        if (kind == Slylandro) return Slylandro_MASK + frame%16;
+        if (kind == Slylandro) return Slylandro_MASK + frame % 16;
         if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
+        if (kind == Satellite) return SATELLITE_MASK + frame;
         if (kind == Marine) return OrzA3_MASK + returning;
         if (kind == Crew) return CREW_MASK;
-        if (kind == Charge) return MelnormeA1_MASK + level * shots[Charge-Bolt].frames + frame;
+        if (kind == Charge) return MelnormeA1_MASK + level * shots[Charge - Bolt].frames + frame;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;
         if (kind == Tongue) return TONGUE_MASK + frame * 64 + heading;
         if (kind == Planet) return PLANET_MASK + sprite;
@@ -258,11 +305,13 @@ struct Body {
         return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
-        if (kind == Slylandro) return testing ? probeCandidates[frame%16] : probeSizes[frame];
+        if (kind == Slylandro) return testing ? probeCandidates[frame % 16] : probeSizes[frame];
         if (alt) return blazing() ? blazerSize : ywingSize;
-        if (kind == FighterLaser) return {};
-        if (kind == Crew) return {6,6};
-        if (kind == Cone) return {346,346};
+        if (kind == FighterLaser || kind == Zap || kind == Tractor) return {};
+        if (kind == Satellite) return {56, 56};
+        if (kind == AvatarBeam) return {86, 86};
+        if (kind == Crew) return {6, 6};
+        if (kind == Cone) return {346, 346};
         if (kind == Spit) return spitSizes[frame];
         if (kind == Rock || kind == Tongue) {
             auto m = masks[mask()];
@@ -328,8 +377,9 @@ inline double front(int index, Vec d) {
             u64 bitsHere = window(m, offset, y);
             if (!bitsHere) continue;
             int i = d.x > 0 ? 63 : 0;
-            while (!(bitsHere & (u64(1) << i))) i += d.x > 0 ? -1 : 1;
-            out = max(out, (offset+i - (m.w-1)*.5) * d.x + (y - (m.h-1)*.5) * d.y);
+            while (!(bitsHere & (u64(1) << i)))
+                i += d.x > 0 ? -1 : 1;
+            out = max(out, (offset + i - (m.w - 1) * .5) * d.x + (y - (m.h - 1) * .5) * d.y);
         }
     return out;
 }
@@ -352,7 +402,7 @@ inline bool overlap(const Body &a, const Body &b, Vec pa, Vec pb, bool spinning 
     return pixels(i, j, rounded(-d.x + m.w * .5 - n.w * .5), rounded(-d.y + m.h * .5 - n.h * .5));
 }
 inline bool sweep(Body &a, Body &b, bool solid, Vec *impact = nullptr) {
-    if (impact) *impact = delta(b.p,a.p);
+    if (impact) *impact = delta(b.p, a.p);
     Vec va = delta(a.prev, a.p), vb = delta(b.prev, b.p), v = va - vb;
     Vec d = delta(a.prev, b.prev);
     // Conservative toroidal bound before testing the exact discrete samples.
@@ -366,7 +416,7 @@ inline bool sweep(Body &a, Body &b, bool solid, Vec *impact = nullptr) {
         double r = double(i) / n;
         Vec x = (a.prev + va * r).wrapped(), y = (b.prev + vb * r).wrapped();
         if (overlap(a, b, x, y)) {
-            if (impact) *impact = delta(y,x);
+            if (impact) *impact = delta(y, x);
             if (b.reversing && a.shot() && !a.special()) b.p = y;
             if (solid) {
                 a.p = x;
@@ -384,30 +434,31 @@ inline double beam(Vec start, Vec d, Body &target, int width = 4) {
     auto &m = masks[target.mask()];
     Vec centreOffset = delta(start, target.p);
     double reach = target.radius() + width * .5;
-    double t = std::clamp(centreOffset.dot(d) / d.sq(),0.,1.);
-    if ((centreOffset - d*t).sq() > reach*reach) return INFINITY;
+    double t = std::clamp(centreOffset.dot(d) / d.sq(), 0., 1.);
+    if ((centreOffset - d * t).sq() > reach * reach) return INFINITY;
     Vec corner = start + centreOffset - Vec{m.w * .5, m.h * .5}, n = {d.y / length, -d.x / length};
     int steps = max(1, int(length));
     double enter = 0., leave = 1.;
     auto clip = [&](double v, double low, double high) {
         if (!v) return low <= 0 && high >= 0;
         double l = low / v, h = high / v;
-        enter = max(enter,min(l,h));
-        leave = min(leave,max(l,h));
+        enter = max(enter, min(l, h));
+        leave = min(leave, max(l, h));
         return enter <= leave;
     };
-    Vec lo = corner-start, pad{abs(n.x)*width*.5, abs(n.y)*width*.5};
-    if (!clip(d.x,lo.x-pad.x,lo.x+m.w+pad.x) || !clip(d.y,lo.y-pad.y,lo.y+m.h+pad.y))
+    Vec lo = corner - start, pad{abs(n.x) * width * .5, abs(n.y) * width * .5};
+    if (!clip(d.x, lo.x - pad.x, lo.x + m.w + pad.x) || !clip(d.y, lo.y - pad.y, lo.y + m.h + pad.y))
         return INFINITY;
     int last = int(floor(leave * steps + 1e-12));
-    for (int i = int(ceil(enter*steps - 1e-12)); i <= last; ++i) {
+    for (int i = int(ceil(enter * steps - 1e-12)); i <= last; ++i) {
         Vec p = start + d * (double(i) / steps);
         for (int j = 0; j < width; ++j) {
-            int idx = (j % 2) ? (width-1-j)/2 : (width+j)/2;
-            double offset = width == 1 ? 0. : double(idx) / (width-1) * width - width * .5;
+            int idx = (j % 2) ? (width - 1 - j) / 2 : (width + j) / 2;
+            double offset = width == 1 ? 0. : double(idx) / (width - 1) * width - width * .5;
             Vec q = p + n * offset - corner;
             int x = int(q.x), y = int(q.y);
-            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1)) return (q+corner-start).length();
+            if (x >= 0 && y >= 0 && x < m.w && y < m.h && (window(m, x, y) & 1))
+                return (q + corner - start).length();
         }
     }
     return INFINITY;

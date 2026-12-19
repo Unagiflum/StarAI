@@ -12,6 +12,7 @@ inline Vec rightOf(Vec d) {
 }
 
 struct History {
+    int satellites = 0, satelliteHP = 0;
     int maxLimpets = 0, crew = 0, gap = 0, active = 0, n = 0, recent[8]{};
     bool awaiting = false, disarmed = false;
     void update(double *x) {
@@ -20,18 +21,24 @@ struct History {
             if (crew && !current && !x[662]) awaiting = true;
             crew = 0;
         } else if (x[107]) {
-            int count = rounded(x[115]*64);
+            int count = rounded(x[115] * 64);
+            int orbiters = rounded(x[124] * 3), hp = 0;
+            for (int i = 0; i < orbiters; ++i)
+                hp += rounded(x[269 + i * 13] * 50);
             bool lost = x[type_index[Utwig]] && !x[79] && !x[116] && !x[672];
             if (crew || awaiting) {
                 ++active;
-                if (awaiting || current < crew || count > maxLimpets || (lost && !disarmed)) {
+                if (awaiting || current < crew || count > maxLimpets || (lost && !disarmed) ||
+                    orbiters < satellites || (orbiters == satellites && hp < satelliteHP)) {
                     gap = 0;
                     recent[n++ % 8] = active;
                     awaiting = false;
                 } else
                     ++gap;
             }
-            maxLimpets = crew ? max(count,maxLimpets) : count;
+            satellites = orbiters;
+            satelliteHP = hp;
+            maxLimpets = crew ? max(count, maxLimpets) : count;
             crew = crew ? min(crew, current) : current;
             disarmed = lost;
         }
@@ -55,7 +62,7 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     if (distance - s.v.length() * frames > 1020) return;
     double reach = s.stats().planetReach;
     Vec p = {-d.dot(f), -d.dot(right)}, v = {s.v.dot(f), s.v.dot(right)};
-    if (s.kind == Slylandro) v = {double(s.top()),0};
+    if (s.kind == Slylandro) v = {double(s.top()), 0};
     double closest = p.length();
     Vec a = !s.inertial() ? Vec{} : pull(p, closest);
     for (int t = 0; t < frames; t++) {
@@ -73,7 +80,8 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     out[1] = std::clamp(1 - (closest - reach) / 300, 0., 1.);
 }
 
-inline void shipFields(World &w, double *x, double *ready, const Body &s, const Body *other, int delay = 0) {
+inline void shipFields(World &w, double *x, double *ready, const Body &s, const Body *other,
+                       int delay = 0) {
     const Hull &h = s.stats();
     Vec f = forward[s.heading], r = rightOf(f);
     x[0] = h.hp / 50.;
@@ -91,12 +99,13 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[12] = h.wait2 / 24.;
     x[13] = (s.kind == Utwig ? s.counter : s.a2) / 24.;
     if (s.kind == Orz) {
-        x[14] = 12./24.;
-        x[15] = s.a3/24.;
+        x[14] = 12. / 24.;
+        x[15] = s.a3 / 24.;
         x[43] = forward[s.turret].x;
         x[44] = -forward[s.turret].y;
         for (auto b : w.objects)
-            if (b->kind == Marine && b->owner == s.id && b->boarded && other && b->target == other->id) x[46] += 1./8.;
+            if (b->kind == Marine && b->owner == s.id && b->boarded && other && b->target == other->id)
+                x[46] += 1. / 8.;
     }
     x[16] = s.regen / 24.;
     x[17] = f.x;
@@ -128,8 +137,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
             if (b->kind == Dogi && b->owner == s.id && w.tick - b->born >= delay) x[49] += .25;
     if (s.kind == KohrAh)
         for (auto b : w.objects)
-            if (b->kind == Saw && b->owner == s.id && w.tick - b->born >= delay)
-                x[50] += 1./8;
+            if (b->kind == Saw && b->owner == s.id && w.tick - b->born >= delay) x[50] += 1. / 8;
     int cd = s.cooldown();
     Body next = s;
     next.adjustPeriod(cd);
@@ -140,7 +148,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     ready[1] = (max(1, (needed + 3) / 4) - 1) / 24.;
     if (s.turnTimer > 1) {
         ready[0] = 0;
-        ready[1] = max(ready[1],(s.turnTimer-1)/24.);
+        ready[1] = max(ready[1], (s.turnTimer - 1) / 24.);
     }
     ready[2] = s.credits / 4.;
     ready[3] = double(progress) / cd;
@@ -159,6 +167,8 @@ struct Slot {
         // A fighter and its laser can occupy the same point. Name comes before position.
         if (o->kind != b.o->kind && (o->kind == FighterLaser || b.o->kind == FighterLaser))
             return o->kind == Fighter;
+        if (o->kind != b.o->kind && (o->kind == Zap || b.o->kind == Zap)) return b.o->kind == Zap;
+        if (o->kind != b.o->kind && (o->kind == Tractor || b.o->kind == Tractor)) return o->kind == Tractor;
         return o->p.x == b.o->p.x ? o->p.y < b.o->p.y : o->p.x < b.o->p.x;
     }
 };
@@ -166,10 +176,12 @@ inline void omitted(World &w, double *x, const Body &s, const Slot &z) {
     // Nearest predicted contact among the omitted enemy primary shots.
     const Body &o = *z.o;
     if (o.kind == Marine && (o.boarded || o.returning)) return;
-    if (o.kind == Fighter) {
-        double delay = laserDelay(o,w.ships[o.side-1],s);
-        if (delay && (!x[677] || delay<x[677])) {
-            double a = rad(worldAngle(z.d)-s.heading*turn);
+    if (o.kind == Tractor) return;
+    if (o.kind == Fighter || o.kind == Satellite) {
+        double delay =
+            o.kind == Satellite ? (1. + o.weaponTimer) / 24 : laserDelay(o, w.ships[o.side - 1], s);
+        if (delay && (!x[677] || delay < x[677])) {
+            double a = rad(worldAngle(z.d) - s.heading * turn);
             x[677] = delay;
             x[678] = sin(a);
             x[679] = cos(a);
@@ -181,12 +193,13 @@ inline void omitted(World &w, double *x, const Body &s, const Slot &z) {
     if (o.kind == Spit || o.kind == Nuke) {
         if (!o.v.sq()) return;
         Vec direction = o.v / o.v.length(), d = z.d;
-        for (int i = 0; ; ++i) {
-            if (i >= o.ttl-1) return;
+        for (int i = 0;; ++i) {
+            if (i >= o.ttl - 1) return;
             t = i;
             outside = d.sq() - reach * reach;
             if (outside <= 0) break;
-            double speed = o.kind == Spit ? 96 - 8*((10-o.ttl+i)/3) : min(80, 40+4*(60-o.ttl+i));
+            double speed =
+                o.kind == Spit ? 96 - 8 * ((10 - o.ttl + i) / 3) : min(80, 40 + 4 * (60 - o.ttl + i));
             v = direction * speed - s.v;
             double closing = -d.dot(v), disc = closing * closing - v.sq() * outside;
             if (closing > 0 && disc >= 0) {
@@ -234,19 +247,24 @@ inline void observe(World &w, int side, History &history, double *x) {
             g = 1;
         else if (b->kind == Rock)
             g = 6;
-        else if (b->kind == Crew) g = 7;
+        else if (b->kind == Crew)
+            g = 7;
         else if (!b->ship()) {
             bool mine = b->side == s.side;
             if (!mine && !b->shield() && !b->boarded && w.tick - b->born < delay) continue;
+            if (b->kind == Satellite && (mine || visible)) x[(mine ? 25 : 76) + 48] += 1. / 3.;
             if (b->launchedCrew() && !b->boarded && (mine || visible)) {
-                if (b->kind == Fighter) x[(mine ? 25 : 76)+47] += 1./25.;
-                else x[(mine ? 25 : 76)+45] += 1./8.;
-                x[(mine ? 655 : 666)+(b->returning ? 10 : 9)] += 1./8.;
+                if (b->kind == Fighter)
+                    x[(mine ? 25 : 76) + 47] += 1. / 25.;
+                else
+                    x[(mine ? 25 : 76) + 45] += 1. / 8.;
+                x[(mine ? 655 : 666) + (b->returning ? 10 : 9)] += 1. / 8.;
             }
             if (b->charging && (mine || visible))
-                x[mine ? 660 : 671] = min(1.,(1.+b->level*chargePeriod+b->counter)/(1.+chargeMax*chargePeriod));
+                x[mine ? 660 : 671] =
+                    min(1., (1. + b->level * chargePeriod + b->counter) / (1. + chargeMax * chargePeriod));
             g = (mine ? 4 : 2) + b->secondary();
-            if (g <= 3) extra[g-2].add(*b);
+            if (g <= 3) extra[g - 2].add(*b);
         }
         Vec offset = delta(s.p, b->p);
         Slot item{b, offset, offset.sq()};
@@ -261,16 +279,17 @@ inline void observe(World &w, int side, History &history, double *x) {
         }
         slots[g][k] = item;
     }
-    for (int g : {2, 3}) if (extra[g-2].count > 8)
-        for (auto o : extra[g-2]) {
-            bool shown = false;
-            for (auto &z : slots[g])
-                shown |= z.o == o;
-            if (!shown) {
-                Vec d = delta(s.p, o->p);
-                omitted(w, x, s, {o, d, d.sq()});
+    for (int g : {2, 3})
+        if (extra[g - 2].count > 8)
+            for (auto o : extra[g - 2]) {
+                bool shown = false;
+                for (auto &z : slots[g])
+                    shown |= z.o == o;
+                if (!shown) {
+                    Vec d = delta(s.p, o->p);
+                    omitted(w, x, s, {o, d, d.sq()});
+                }
             }
-        }
     double *dst = x + 127;
     for (int g = 0; g < 8; dst += 13 * sizes[g++]) {
         for (int i = 0; i < used[g]; i++) {
@@ -278,14 +297,15 @@ inline void observe(World &w, int side, History &history, double *x) {
             Body &o = *z.o;
             double *p = dst + i * 13, dist = z.d.length(),
                    angle = rad(mod(worldAngle(z.d) - s.heading * turn, 360));
-            Vec rel = o.v - s.v;
+            Vec rel = (o.kind == Satellite ? delta(o.prev, o.p) : o.v) - s.v;
+            if (o.kind == Satellite && g == 3) x[634 + i] = (1. + o.weaponTimer) / 24;
             if (o.kind == Marine) {
-                if (g==3 && !o.returning && !o.boarded) x[634+i] = 1./24.;
-                x[(g==3 ? 642 : 650)+i] = o.returning;
+                if (g == 3 && !o.returning && !o.boarded) x[634 + i] = 1. / 24.;
+                x[(g == 3 ? 642 : 650) + i] = o.returning;
             }
             if (o.kind == Fighter) {
-                if (g==3) x[634+i] = laserDelay(o,w.ships[o.side-1],s);
-                x[(g==3 ? 642 : 650)+i] = o.returning;
+                if (g == 3) x[634 + i] = laserDelay(o, w.ships[o.side - 1], s);
+                x[(g == 3 ? 642 : 650) + i] = o.returning;
             }
             p[0] = 1;
             p[1] = !o.permanent() && !o.ship() && o.kind != Planet && o.kind != Rock;
@@ -305,10 +325,10 @@ inline void observe(World &w, int side, History &history, double *x) {
             p[12] = o.hp / 50.;
         }
     }
-    x[627] = double(s.confused)/confusionFrames;
+    x[627] = double(s.confused) / confusionFrames;
     x[628] = s.forcedTurn;
     if (visible) {
-        x[630] = double(enemy.confused)/confusionFrames;
+        x[630] = double(enemy.confused) / confusionFrames;
         x[631] = enemy.forcedTurn;
     }
     if (s.kind == Pkunk) x[629] = std::ldexp(.7, -s.reborn);
@@ -322,12 +342,12 @@ inline void observe(World &w, int side, History &history, double *x) {
 }
 
 inline bool ramming(const Body &s, const Body &target) {
-    Vec d = delta(s.p,target.p), v = (s.v-target.v)*12;
-    double t = v.sq() ? std::clamp(d.dot(v)/v.sq(),0.,1.) : 0.;
-    return (d-v*t).length() <= s.radius()+target.radius();
+    Vec d = delta(s.p, target.p), v = (s.v - target.v) * 12;
+    double t = v.sq() ? std::clamp(d.dot(v) / v.sq(), 0., 1.) : 0.;
+    return (d - v * t).length() <= s.radius() + target.radius();
 }
 
-inline int attempt(const Body &shot, const Body &target) {
+inline int attempt(World &w, const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
     bool nuke = shot.kind == Nuke, spit = shot.kind == Spit;
     double speed = shot.homing() ? max(v.length(), double(shots[shot.kind - Bolt].speed)) : 0;
@@ -351,6 +371,17 @@ inline int attempt(const Body &shot, const Body &target) {
         Vec d = delta(start, p), step = (d + (v - (end - start))) - d;
         double t = step.sq() ? std::clamp(-d.dot(step) / step.sq(), 0., 1.) : 0.;
         if ((d + step * t).length() <= shot.radius() + target.radius()) return i + 1;
+        if (target.kind == Chmmr)
+            for (auto b : w.objects)
+                if (b->kind == Satellite && b->owner == target.id) {
+                    auto path = [&](int k) {
+                        double angle = 2 * pi * (mod(b->course + k * b->spinDir, 64) / 64);
+                        return target.p + target.v * k + Vec{sin(angle), -cos(angle)} * 256;
+                    };
+                    Vec a = path(i), r = delta(a, p), m = (r + (v - (path(i + 1) - a))) - r;
+                    double u = m.sq() ? std::clamp(-r.dot(m) / m.sq(), 0., 1.) : 0.;
+                    if ((r + m * u).length() <= shot.radius() + b->radius()) return i + 1;
+                }
         p = p + v;
     }
     return 0;
@@ -392,8 +423,8 @@ struct Recorder {
     void score(World &w, const Body *before) {
         Job &j = w.job;
         bool active = before[0].active() && before[1].active();
-        bool pressed[2]{};
-        double step[2] = {};
+        bool pressed[2]{w.satelliteHit[0], w.satelliteHit[1]};
+        double step[2] = {w.satelliteHarm[0], w.satelliteHarm[1]};
         int crew = before[1].hp + before[1].deployed;
         int starting = before[1].reborn ? hulls[before[1].kind].hp : j.hp[1];
         for (int k = 0; k < w.hitCount; k++) {
@@ -413,12 +444,14 @@ struct Recorder {
                     credit[i] = h.source == 1 ? before[0].id : 0;
                     amount += h.source == 1;
                 }
-                for (int i = lost; i < old; ++i) amount -= credit[i] == before[0].id;
+                for (int i = lost; i < old; ++i)
+                    amount -= credit[i] == before[0].id;
             }
-            step[target] += scale_harm[kind] * .5 * amount / normalCrew[kind];
+            step[target] += scale_harm[kind] * (kind == Chmmr ? .25 : .5) * amount / normalCrew[kind];
             if (h.kill && (!target || h.source == 1))
-                step[target] += max(0., scale_harm[kind] * (disarmed[target] ? .5 : 1.) -
-                    baseValue[kind]*.5*(1-std::ldexp(1.,-limpetCount[target])));
+                step[target] +=
+                    max(0., scale_harm[kind] * (disarmed[target] || kind == Chmmr ? .5 : 1.) -
+                                baseValue[kind] * .5 * (1 - std::ldexp(1., -limpetCount[target])));
         }
         for (int i = 0; i < 2; ++i) {
             auto &s = w.ships[i];
@@ -427,35 +460,38 @@ struct Recorder {
                 disarmed[i] = false;
                 continue;
             }
-            for (int k=before[i].attached; k<s.attached; ++k) {
-                step[i] += std::ldexp(.25*baseValue[s.kind],-limpetCount[i]++);
-                pressed[1-i] = true;
+            for (int k = before[i].attached; k < s.attached; ++k) {
+                step[i] += std::ldexp(.25 * baseValue[s.kind], -limpetCount[i]++);
+                pressed[1 - i] = true;
             }
             if (s.kind == Mycon && s.hp > before[i].hp) pressed[i] = true;
             if (s.kind == Utwig) {
-                if (s.energy < before[i].energy) pressed[1-i] = true;
+                if (s.energy < before[i].energy) pressed[1 - i] = true;
                 if (!disarmed[i] && !s.energy && !w.shielded(s) && !s.absorbed) {
                     disarmed[i] = true;
                     step[i] += .5 * scale_harm[s.kind];
-                    pressed[1-i] = true;
+                    pressed[1 - i] = true;
                 }
             }
         }
         if (active)
             for (auto shot : w.objects)
-                if ((shot->born == w.tick || shot->releaseTick == w.tick) && shot->shot() && !shot->charging && shot->kind != Confuse && shot->kind != Dogi) {
+                if ((shot->born == w.tick || shot->releaseTick == w.tick) && shot->shot() &&
+                    !shot->charging && shot->kind != Confuse && shot->kind != Dogi) {
                     int i = shot->side - 1;
                     if (i && !j.watchOpponent) continue;
                     const Body &next = w.ships[1 - i];
                     Body target = next.id == before[1 - i].id ? next : before[1 - i];
-                    int t = shot->launchedCrew() ? (target.trackable() ? 72 : 0) : attempt(*shot, target);
+                    int t =
+                        shot->launchedCrew() ? (target.trackable() ? 72 : 0) : attempt(w, *shot, target);
                     if (t) until[i] = max(until[i], w.tick + t);
                 }
         double penalty = 0;
         for (int i = 0; i < 2; i++) {
             auto &s = w.ships[i];
             if (active && (!i || j.watchOpponent)) {
-                if (before[i].blazing() && ramming(before[i],before[1-i])) pressed[i] = true;
+                if (before[i].blazing() && (w.satelliteRam[i] || ramming(before[i], before[1 - i])))
+                    pressed[i] = true;
                 int value = pressed[i] || w.tick <= until[i] ? 0 : before[i].quiet + 1;
                 if (!i && value > j.quietLimit) penalty = j.quietRate;
                 s.quiet = value;

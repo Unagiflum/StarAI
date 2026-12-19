@@ -11,42 +11,25 @@ from src.training.baseline import arena
 from src.training.ppo import rollout
 from . import native_manifest as manifest
 
-SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon", "Utwig",
-         "Shofixti", "KohrAh",
-         "Ilwrath", "ZoqFotPik",
-         "Pkunk",
-         "Umgah",
-         "Syreen",
-         "Arilou",
-         "Androsynth", "Mmrnmrhm",
-         "Vux",
-         "Slylandro",
-         "Melnorme",
-         "Chenjesu",
-         "KzerZa",
-         "Orz")
-PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
-               "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1",
-               "ShofixtiA1", "KohrAhA1", "KohrAhA2",
-               "IlwrathA1", "ZoqFotPikA1",
-               "PkunkA1",
-               "SyreenA1",
-               "AndrosynthA1", "MmrnmrhmYWingA1",
-               "VuxA2",
-               "MelnormeA1", "MelnormeA2",
-               "ChenjesuA1", "ChenjesuA1Shard", "ChenjesuA2",
-               "KzerZaA1", "KzerZaA2",
-               "OrzA1", "OrzA3")
-KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2",
-         "ShofixtiA2",
-         "ZoqFotPikA2",
-         "UmgahA1",
-         "SyreenA2", "SyreenCrew", "BattleEffect",
-         "ArilouA1", "ArilouA2",
-         "MmrnmrhmXFormA1",
-         "VuxA1",
-         "SlylandroA1", "SlylandroA2",
-         "KzerZaA2Laser")
+# These ranges match Kind in native/ppo/core.hpp and index the generated tables.
+SHIPS = (
+    "Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon", "Utwig", "Shofixti",
+    "KohrAh", "Ilwrath", "ZoqFotPik", "Pkunk", "Umgah", "Syreen", "Arilou", "Androsynth",
+    "Mmrnmrhm", "Vux", "Slylandro", "Melnorme", "Chenjesu", "KzerZa", "Orz", "Chmmr",
+)
+PROJECTILES = (
+    "YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1", "ThraddashA1",
+    "ThraddashA2", "MyconA1", "UtwigA1", "ShofixtiA1", "KohrAhA1", "KohrAhA2", "IlwrathA1",
+    "ZoqFotPikA1", "PkunkA1", "SyreenA1", "AndrosynthA1", "MmrnmrhmYWingA1", "VuxA2", "MelnormeA1",
+    "MelnormeA2", "ChenjesuA1", "ChenjesuA1Shard", "ChenjesuA2", "KzerZaA1", "KzerZaA2", "OrzA1",
+    "OrzA3",
+)
+KINDS = (
+    *SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2", "ShofixtiA2",
+    "ZoqFotPikA2", "UmgahA1", "SyreenA2", "SyreenCrew", "BattleEffect", "ArilouA1", "ArilouA2",
+    "MmrnmrhmXFormA1", "VuxA1", "SlylandroA1", "SlylandroA2", "KzerZaA2Laser", "ChmmrA1",
+    "ChmmrA2", "ChmmrSatellite", "ChmmrSatelliteLaser",
+)
 CAPACITY = 160
 STRIDE = 8 + 26 * CAPACITY  # optional diagnostic trace
 
@@ -60,7 +43,7 @@ class Pilot(ct.Structure):
 class Job(ct.Structure):
     _fields_ = [('frames', I), ('kinds', I*2), ('hp', I*2), ('delay', I*2),
                 ('mode', I), ('watchOpponent', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
-                ('seeds', P), ('rebirths', P*2), ('pilot', Pilot*2),
+                ('seeds', P), ('deployments', P*2), ('pilot', Pilot*2),
                 *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
                 ('samples', I), ('bootstrap', I), ('quietCost', D)]
 
@@ -148,8 +131,16 @@ class Owner:
         desc.seeds = self.seeds.ctypes.data
         # Like ArenaSimulation, use independent streams for each deployment.
         # A permanent replacement must complete entry before it can die again.
-        self.rebirths = []
+        self.deployments = []
         for side, name in enumerate((m.ship, m.opponent)):
+            if name == "Chmmr":
+                directions = np.asarray([
+                    random.Random(f"{key}|{side + 1}|{life}").choice((-1, 1))
+                    for life in range(j.frames // 35 + 2)
+                ], dtype=np.int32)
+                self.deployments.append(directions)
+                desc.deployments[side] = directions.ctypes.data
+                continue
             if name != "Pkunk":
                 continue
             ship = SHIP_DEFINITIONS[name]
@@ -160,8 +151,8 @@ class Owner:
                     if draw >= ship.initial_rebirth_chance * ship.rebirth_chance_decay**attempt:
                         break
                     counts[life] += 1
-            self.rebirths.append(counts)
-            desc.rebirths[side] = counts.ctypes.data
+            self.deployments.append(counts)
+            desc.deployments[side] = counts.ctypes.data
 
         def allocate(name, shape, dtype):
             array = np.zeros(shape, dtype)

@@ -369,3 +369,20 @@ damage. Corrected post-boarding timers, attribution after nonlethal hits,
 point defence blockers and attacks during the gap before reentry.
 All 282 focused cases passed (132,540 frames, 124,218 samples,
 241 life ends).
+
+
+### Chmmr
+
+All 25 hulls now have native ordinary rollout code. Satellite deployment
+uses a separate per-life random stream, with one satellite for a weak
+start. Added laser interception, tractor forces, orbital prediction,
+visible progress and settlement of satellite rewards on death. Matched
+same-frame target selection, held-shot recovery between hits, initial
+ramming state, laser lifetime and spark effects. Updated the mixed
+dispatch tests to use challenge starts as a real Python fallback.
+
+The 470-frame run matched 293/294. Excluding non-colliding effects from
+asteroid spawn avoidance fixed the remaining Yehat case. The repeat
+passed 12/12 through 620 frames over all four strength cells and all
+three controller modes. The 11 targeted native integration tests passed.
+The standalone DLL is rebuilt. Full roster verification is next.

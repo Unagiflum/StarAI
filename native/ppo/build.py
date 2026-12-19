@@ -77,6 +77,7 @@ def tables(assets, out):
                    [SyreenCrew(ships["Syreen"]).get_collision_mask()]])
     for name, form, _, _ in forms:
         blocks.append(assets.ship_form(name, form).masks)
+    blocks.append(list(ships["Chmmr"].satellites[0].masks))
     alpha = [s.base_sprites[0] for s in ships.values()]
     alpha.extend(assets.ship_form(name, form).sprites[0] for name, form, _, _ in forms)
     blocks.append([pygame.mask.from_surface(sprite, threshold=200) for sprite in alpha])
@@ -91,7 +92,7 @@ def tables(assets, out):
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
     assert all(len(b.masks) == 64 or b.name == "Slylandro" or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
-    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW", "BLAZER", "YWING", "ALPHA")
+    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW", "BLAZER", "YWING", "SATELLITE", "ALPHA")
     for label, block in zip(labels, blocks, strict=True):
         label += "_MASK"
         code.append(f'constexpr int {label} = {len(masks)}, {label}_COUNT = {len(block)};')
@@ -181,7 +182,7 @@ def tables(assets, out):
     for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun"),
                               ("ZoqFotPik", "A2", "tongueGun"), ("Umgah", "A1", "coneGun"),
                               ("Syreen", "A2", "songGun"), ("Arilou", "A1", "autoGun"),
-                              ("Vux", "A1", "vuxGun")):
+                              ("Chmmr", "A1", "avatarGun"), ("Vux", "A1", "vuxGun")):
         w, h = ships[ship].sprites[0].get_size()
         x, y = ABILITY_DEFINITIONS[ship + slot].gun_locations[0]
         code.append(f"constexpr int {label} = {len(guns)};")

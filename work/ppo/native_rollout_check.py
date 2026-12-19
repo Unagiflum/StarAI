@@ -106,6 +106,7 @@ def saved_plan(root, dll, name):
 def mixed(root):
     """Real Python workers, native calls, cancellation, retry and one CPU update."""
     import torch
+    from src.training.baseline import arena
     from src.training.ppo import learner, native, rollout, trainer
     from .native_combat import fixtures
     from .performance_inputs import fixture_pilot
@@ -121,6 +122,8 @@ def mixed(root):
             fixture_pilot(name).save(path)
         jobs.insert(1, replace(jobs[0], match=replace(jobs[0].match, opponent=name),
                                opponent=rollout.Opponent(str(path))))
+    starts = (arena.ChallengeStart(1., .5), arena.ChallengeStart(1., 1.))
+    jobs.insert(1, replace(jobs[0], match=replace(jobs[0].match, challenge_starts=starts)))
     with trainer.open_pool(2) as pool:
         if pool.accelerator is None:
             raise RuntimeError("Missing accelerator")

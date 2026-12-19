@@ -25,7 +25,7 @@ class SelectionTests(unittest.TestCase):
         j = job()
         self.assertTrue(native.eligible(j))
         self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
-        self.assertFalse(native.eligible(job(opponent="Chmmr")))
+        self.assertTrue(native.eligible(job(opponent="Chmmr")))
         self.assertFalse(native.eligible(replace(j, frames=7201)))
         self.assertFalse(native.eligible(rollout.CopyJob(j.match)))
         self.assertFalse(native.eligible(rollout.EvaluationJob(j.match, "me")))
@@ -34,6 +34,9 @@ class SelectionTests(unittest.TestCase):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
 
     def test_each_pair_and_the_builtin_scripted_matchup(self):
+        from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+
+        self.assertCountEqual(native.SHIPS, SHIP_TYPE_CATALOG_ORDER)
         for ship in native.SHIPS:
             for enemy in native.SHIPS:
                 j = replace(job(), match=arena.ArenaMatch(ship, enemy, 42))
@@ -102,7 +105,12 @@ class DispatchTests(unittest.TestCase):
         self.pool = self.enterContext(trainer.FightPool(ThreadPoolExecutor(2), 2, threading.Event(), self.dll))
         self.enterContext(mock.patch.object(identity, "require_current"))
         self.enterContext(mock.patch.object(native, "packed", return_value=object()))
-        self.jobs = [job(), job(2, "Chmmr"), job(3), job(4, "Chmmr")]
+        def challenge(seed):
+            j = job(seed, "Chmmr")
+            starts = (arena.ChallengeStart(1., .5), arena.ChallengeStart(1., 1.))
+            return replace(j, match=replace(j.match, challenge_starts=starts))
+
+        self.jobs = [job(), challenge(2), job(3), challenge(4)]
 
     def fly(self, py, cpp, abort=lambda: False, each=None):
         with mock.patch.object(trainer, "rollout", py), mock.patch.object(native.Batch, "fight", cpp):
