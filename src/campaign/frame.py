@@ -52,6 +52,10 @@ def escort_rect(index):
     return slot
 
 
+def fuel_text(fuel):
+    return f"FUEL  {fuel / 100:.2f}"
+
+
 def storage_bays(panel, capacity, load):
     """DrawStorageBays fills each installed bay from the bottom in quarters."""
     count = capacity // STORAGE_BAY_CAPACITY
@@ -359,7 +363,7 @@ class CampaignFrame:
         for text, y, color, size in (
                 ("CAPTAIN", 21, ICE, 37), (state.captain_name, 53, LILAC, 44),
                 (state.flagship_name, 94, (255, 160, 55), 44),
-                (f"FUEL  {state.fuel / 100:.2f}", 146, (255, 97, 80), 38),
+                (fuel_text(state.fuel), 146, (255, 97, 80), 38),
                 ("CREW", 451, (91, 244, 110), 32), (str(state.crew), 474, (91, 244, 110), 35)):
             label(panel, text, (126, y), size, color, 232)
         label(panel, day.strftime("%b %d %Y").upper(), DATE.center, 28, (113, 255, 126), DATE.w - 6, center_ink=True)

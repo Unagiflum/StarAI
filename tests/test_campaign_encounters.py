@@ -752,6 +752,30 @@ class SolEncounterTests(Isolated):
             for x in (area.left, area.right - 1):
                 self.assertEqual(view.canvas.get_at((x, area.centery)), pygame.Color("black"))
 
+    def test_outfit_fuel_button_keeps_its_target_and_shows_live_fuel(self):
+        self.state.fuel = 5932
+        self.state.resource_units = 14
+        view = Mock(canvas=pygame.Surface((1344, 1008)), buttons={}, mouse=(0, 0))
+        view.controls.ticks.return_value = 0
+        game = SimpleNamespace(view=view)
+        outfit = Outfit(self.state)
+        outfit.diagram = Mock()
+        with patch("src.campaign.workshop.label") as label:
+            outfit.draw(game, None)
+            target = view.buttons["Fuel gauge"].copy()
+            self.assertEqual(label.call_args.args[1], "FUEL  59.32")
+            self.assertNotEqual(view.canvas.get_at(target.center), pygame.Color("black"))
+            self.assertNotEqual(view.canvas.get_at(target.midtop), view.canvas.get_at(target.center))
+            view.mouse = target.center
+            outfit.draw(game, None)
+            self.assertEqual(view.canvas.get_at(target.midtop)[:3], frame.WHITE)
+            outfit.handle(None, outfit.hit(view.mouse, view))
+            outfit.handle("up")
+            outfit.draw(game, None)
+            self.assertEqual(view.buttons["Fuel gauge"], target)
+            self.assertEqual(view.canvas.get_at(target.midtop)[:3], frame.GOLD)
+            self.assertEqual(label.call_args.args[1], "FUEL  60.00")
+
     def test_fuel_limit_trades_round_once_to_nearest_ru(self):
         s = self.state
         outfit = Outfit(s)

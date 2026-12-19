@@ -5,10 +5,10 @@ from functools import cached_property
 import pygame
 
 from src import const
-from src.UI import menu_keys
+from src.UI import menu_keys, ui
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import FUEL_RESERVE, FUEL_TANK_CAPACITY, MOUNTS, MOUNT_NAMES, PRICES
-from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, PANEL, STATUS, WHITE, value_size
+from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, PANEL, STATUS, WHITE, fuel_text, label, value_size
 from .media import load_png
 from .starmap import FIELD
 from .starbase import FUEL_COST, SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
@@ -31,6 +31,8 @@ LIST_ROWS = 5
 ADJUSTMENTS = (("Buy", UP, 1, "↑"), ("Sell", DOWN, -1, "↓"),
                ("Buy bar", RIGHT, 10, "→"), ("Sell bar", LEFT, -10, "←"))
 FUEL_GAUGE = pygame.Rect(STATUS.x + 12, STATUS.y + 127, STATUS.w - 24, 38)
+# Keep the full click target, but stop the bevel above the first row of escorts.
+FUEL_FACE = pygame.Rect(FUEL_GAUGE.topleft, (FUEL_GAUGE.w, 29))
 CREW_GAUGE = pygame.Rect(STATUS.x + 64, STATUS.y + 460, STATUS.w - 128, 30)
 
 
@@ -177,8 +179,14 @@ class Workshop:
                 pygame.draw.rect(view.canvas, ICE, rect, 2)
         if "Fuel" in self.menu:
             view.buttons["Fuel gauge"] = FUEL_GAUGE
-            if self.mode == "fuel" or FUEL_GAUGE.collidepoint(view.mouse):
-                pygame.draw.rect(view.canvas, highlight if self.mode == "fuel" else ICE, FUEL_GAUGE, 3)
+            active = self.mode == "fuel"
+            hover = FUEL_GAUGE.collidepoint(view.mouse)
+            fill = (117, 23, 36) if hover and not active else (82, 10, 22)
+            ui.draw_embossed(view.canvas, FUEL_FACE, fill, 3, pressed=active)
+            if active or hover:
+                pygame.draw.rect(view.canvas, highlight if active else WHITE, FUEL_FACE, 2)
+            label(view.canvas, fuel_text(self.state.fuel), FUEL_FACE.center, 38,
+                  (255, 128, 111), FUEL_FACE.w - 14, center_ink=True)
         view.canvas.fill(INK, PANEL)
         if self.mode == "menu":
             self.menu_panel(view)

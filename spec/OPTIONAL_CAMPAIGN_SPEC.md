@@ -469,7 +469,9 @@ also show the shared ship grid and escort placement.
   symbols vertically. If L is unassigned, show `[L]` on List and Preview
   and use L to toggle between them. Choosing a row returns to the picture
   without buying. Back cancels the list to the original preview.
-  Selecting Fuel or clicking its reading highlights the fuel gauge.
+  Only in Outfit, show the status panel's fuel reading as a raised
+  button with red text and a visible hover border. Selecting Fuel or
+  clicking the reading highlights the button while trading.
   Show the fuel level in the installed tanks. Up and Down change one
   unit. Right and Page Up buy up to ten units. Left and Page Down
   sell up to ten. Use `Fuel: 20 RU` as the title. Align the four action
@@ -2031,3 +2033,15 @@ input, fleet, audio and UI. Scripted mouse events at 800×500 and
 ship bays, building, cancelling SCRAP and backing through nested
 menus. Checked the nucleus stays separate from the rings at both
 panel heights.
+
+### 2026-12-18. Outfit fuel button
+
+Gave the clickable fuel reading a raised dark red face in Outfit.
+The border turns white on hover and pulses gold during fuel trades.
+The button keeps its original click area. Its visible face ends above
+the first escort row. Other screens keep the plain status reading.
+
+**Verification.** 205 campaign tests passed. Checked the idle, hovered
+and active button with one and twelve escorts at 800×500 and 1536×960.
+Compared the escort area and the Shipyard panel with the original
+status display and verified that a top-off updates 59.32 to 60.00.
