@@ -40,7 +40,7 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | 1 | Isolated fixtures, masks, Python traces and first-difference tool | Implemented, see record |
 | 2 | Native fight replay with recorded actions | Implemented, see record |
 | 3 | Observations, rewards and learner-compatible samples | Implemented, see record |
-| 4 | Live neural, Coded and Original decisions and native workers | Pending |
+| 4 | Live neural, Coded and Original decisions and native workers | Implemented, see record |
 | 5 | General and matchup-specific release builds and parity checks | Pending |
 | 6 | Paired timing, profiling and PPO controls | Pending separate pause confirmation |
 | 7 | Findings, projection and roster feasibility | Pending |
@@ -114,6 +114,28 @@ taken arrays matched. A CPU PPO update agreed exactly on statistics,
 network and optimizer state for 1,370 trainable samples and five lives.
 Reproduce with `check-update <build-id> general`. No timing. Next implement
 live inference, Earthling scripts and the batch scheduler.
+
+## Phase 4 · Live opponents and scheduling
+
+On top of `52d42db6`, linked NumPy's native random distribution library
+and resolved both ILP64 OpenBLAS entry points with one thread. The installed
+NumPy import library references python315.lib at link time. No Python
+calls are made during decisions or stepping. Both PCG64 states are owned
+by the adapter for the duration of a batch. The Coded and Original ports
+are restricted to Earthling facing Yehat. Reversed neural jobs exercise
+runtime hull selection.
+
+All eight scripted sequences matched on recorded views. Across the
+12 live cases every compared logit, applied control and checked world
+field matched. Additional seed 131720 matched Fight digests for Original
+at 7,200 ticks and the other two at 1,200. Checked unmarked and greedy
+pilots, two-worker completion, pre-cancelled discard and reordered retry,
+and a short reversed neural fight. The checks compare the world fields
+listed in `fixtures.STATE`, event counts and downstream credit. They do
+not establish identity of every internal event payload, transient
+collision or controller variable. Before timing, rerun `grid ID` for
+both final builds, prepare fitted inputs and verify the runner. No
+pause requested and no measurements taken.
 
 ## Update after each phase
 

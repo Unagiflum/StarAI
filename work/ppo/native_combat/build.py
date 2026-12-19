@@ -13,7 +13,11 @@ def compile_dll(run, specialized=False):
     flags = '/nologo /std:c++17 /O2 /GL /MD /EHsc /DNDEBUG /fp:strict /W3 /LD /I.'
     if specialized:
         flags += ' /DSPECIALIZED'
-    command = f'cl {flags} "{HERE / "native.cpp"}" /link /LTCG /OUT:{name}.dll'
+    import sys
+    import numpy
+    base = Path(numpy.__file__).parent
+    libs = f'"{base / "random/lib/npyrandom.lib"}" "{base / "_core/lib/npymath.lib"}"'
+    command = f'cl {flags} "{HERE / "native.cpp"}" {libs} /link /LIBPATH:"{Path(sys.base_prefix)/"libs"}" /LTCG /OUT:{name}.dll'
     script = run / (name+'.cmd')
     script.write_text(f'@call "{vc}"\n@if errorlevel 1 exit /b 1\n{command}\n')
     p = subprocess.run([str(script)], cwd=run, capture_output=True, text=True, errors='replace')

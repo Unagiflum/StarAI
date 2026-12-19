@@ -1,5 +1,6 @@
 """C ABI and owners. Pointers are borrowed only for the duration of a call."""
 import ctypes as ct
+from pathlib import Path
 import random
 from functools import lru_cache
 import numpy as np
@@ -27,16 +28,33 @@ def library(path):
     if dll.version() != ct.sizeof(Job)*(-1 if path.stem=='pair' else 1):
         raise RuntimeError('Unexpected combat library ABI')
     dll.batch.argtypes = [ct.POINTER(Job), I, I]
+    dll.generate.argtypes = [ct.POINTER(Job), I, I, P]
+    dll.fixed_script.argtypes = [ct.POINTER(Job)]
+    dll.control_new.restype = P
+    for fn in (dll.cancel, dll.completed, dll.control_free):
+        fn.argtypes = [P]
+    dll.cancel.restype = dll.control_free.restype = None
     dll.begin_replay.argtypes = [ct.POINTER(Job)]
     dll.begin_replay.restype = P
     dll.advance.argtypes = [P,I]
     dll.end_replay.argtypes = [P]
     dll.end_replay.restype = None
+    blas = ct.CDLL(str(next((Path(np.__file__).parent.parent/'numpy.libs').glob('*openblas*.dll'))))
+    if blas.scipy_openblas_get_num_threads64_() != 1:
+        raise RuntimeError("Use one BLAS thread")
+    dll.blas = blas
+    dll.bind.argtypes = [P,P]
+    dll.bind.restype = None
+    dll.bind(blas.scipy_cblas_sgemm64_,blas.scipy_cblas_sgemv64_)
     return dll
 
 
 @lru_cache(8)
 def packed(path):
+    from . import OUTPUT
+    file = Path(path)
+    if file.resolve() != file or not file.is_relative_to(OUTPUT) or not file.relative_to(OUTPUT).parts[0].startswith('cpp-'):
+        raise ValueError('Private weights only')
     w = rollout.load_pilot(path)
     params = [w.mean, w.scale, *(v.ravel() for layer in w.layers for v in layer)]
     if [a.shape for a,b in w.layers] != [(512,682),(512,512),(24,512)]:
@@ -100,7 +118,11 @@ class Owner:
             weights, symmetric = packed(path)
             p = desc.pilot[i]
             p.weights, p.symmetry, p.greedy = weights.ctypes.data, symmetric, i and j.opponent.greedy
-            self.hold.append(weights)
+            seed = rollout.stable_seed('pilot', ('opponent',key) if i else key)
+            rng = np.random.default_rng(seed)
+            assert type(rng.bit_generator) is np.random.PCG64
+            p.rng = rng.bit_generator.ctypes.bit_generator
+            self.hold.extend((rng,weights))
 
     def fight(self):
         result = self.desc.result
@@ -109,3 +131,51 @@ class Owner:
                              result[11], self.rows[n] if result[12] else None,
                              self.loss[:n] if self.desc.loss else None,
                              self.weighted[:n] if self.desc.weighted else None)
+
+
+class Control:
+    def __init__(self, dll):
+        self.dll = dll
+        self.ptr = dll.control_new()
+        if not self.ptr:
+            raise MemoryError()
+
+    def cancel(self):
+        self.dll.cancel(self.ptr)
+
+    def completed(self):
+        return self.dll.completed(self.ptr)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.dll.control_free(self.ptr)
+        self.ptr = None
+
+
+def generate(dll, jobs, workers, *, tapes=None, samples=True, control=None):
+    desc = (Job*len(jobs))()
+    owners = [Owner(job, d, tapes[i] if tapes is not None else None, samples=samples)
+              for i,(job,d) in enumerate(zip(jobs,desc))]
+    if control is None:
+        status = dll.batch(desc,len(jobs),workers)
+    else:
+        status = dll.generate(desc,len(jobs),workers,control.ptr)
+    if status == 1:
+        raise InterruptedError('Batch abandoned')
+    if status:
+        raise RuntimeError('Native combat failed')
+    if samples:
+        return [o.fight() for o in owners]
+    return [tuple(d.result[:8]) for d in desc]
+
+
+@lru_cache(2)
+def worker_dll(path):
+    return library(path)
+
+
+def one_fight(item):
+    path,job = item
+    return generate(worker_dll(path), [job], 1)[0]

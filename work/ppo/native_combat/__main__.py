@@ -8,6 +8,13 @@ def main():
         assets = compact()
         from .fixtures import self_test
         self_test(run, assets)
+    elif sys.argv[1] == 'grid':
+        from . import directory
+        run = start()
+        compact()
+        from .check import grid
+        print(run.name,flush=True)
+        grid(run,[directory(sys.argv[2])/(name+'.dll') for name in ('general','pair')])
     elif sys.argv[1] == 'check-update':
         from . import directory
         run = start()
