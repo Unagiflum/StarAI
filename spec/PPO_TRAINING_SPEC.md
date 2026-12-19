@@ -505,6 +505,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   Time and Remaining. The headings are bright yellow on a dark band.
   Keep tooltips brief. Explain units, paired values, timing and restrictions
   where relevant. Buttons and highlights already signal clickability.
+  - **Training tooltips (implemented 2026-12-19).** Explain what a score
+    or setting means and omit obvious control instructions. Give Damage
+    and vs. Coded separate explanations so players can distinguish how
+    the game selects the User-Trained pilot from how the latest version
+    compares with the coded pilot. Explain the shared opponents and random
+    seeds. Use the same reward and pacing explanations for fleet and ship
+    settings. Explain exploiter timing, critic warmup and penalty decay
+    on their respective sliders.
   - Display units (2026-12-16). To make a full kill easy to interpret,
     show damage equal to harm divided by 1.5. Tell players in the relevant
     tooltips that 1.00 damage equals a kill of a fully healthy 30-point ship.
@@ -698,6 +706,10 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     alphabetically or lowest first. Reverse when already ascending. Keep
     ties at displayed precision stable and blanks last within each group
     in either direction. Exploiter and Total stay below the ships.
+    From 2026-12-19, sort `-0.00` before `+0.00` in ascending order and
+    reverse them in descending order because their displayed signs differ.
+    Use the same distinction for direction arrows. Equal displayed values
+    with the same sign stay tied, and both zeros keep their neutral colour.
   - Show an up or down triangle for the current ascending or descending
     order, both when neither direction is clear. Centre the triangle
     within its allotted width and draw it at 8× resolution for smooth

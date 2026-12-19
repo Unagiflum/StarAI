@@ -39,9 +39,8 @@ import pygame
 import src.const as const
 from src.frame_timing import PresentationClock
 from src.Menus import pilot_exploiters, pilot_pacing
-from src.Menus.pilot_pacing import PACE_PAST_FIGHT_WARNING, draw_box
+from src.Menus.pilot_pacing import DAMAGE_UNIT, PACE_PAST_FIGHT_WARNING, draw_box
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
-from src.training.harm import harm_profile_for_name
 from src.training.ppo import pilot_files
 from src.training.ppo.display import damage
 from src.training.ppo.damage_rewards import DamageRewards
@@ -124,7 +123,6 @@ ENDLESS_LABEL = "Endless"
 RUN_WHEEL_SECONDS = 0.5
 HARM_SEPARATOR = " | "
 HARM_HEADING = "Damage | vs. Coded"
-DAMAGE_UNIT = "1.00 damage equals a kill of a fully healthy 30-point ship."
 HEADERS = (
     ("ship", "Ship"), ("state", "State"), ("run", "Run Iterations"), ("iterations", "Ship Iterations"),
     ("dealt", HARM_HEADING), ("panel", "Net vs. Pool"), ("pace", "Pace"),
@@ -160,47 +158,51 @@ COLUMN_GAP = 1.5
 SMALLEST_TABLE_FONT = 6
 # Headings that need explaining; the rest speak for themselves.
 HEADER_TOOLTIPS = {
-    "ship": "Number indicates run order. Drag to reorder.",
-    "run": "Iterations completed / planned this run. The total includes exploiters.",
-    "iterations": "Lifetime iterations or iterations since Clear History / target at the end of this run.",
+    "ship": "Numbers show training order.",
+    "run": "Progress toward this run's target. The total includes exploiter training.",
+    "iterations": (
+        "The count carries over between runs. The target includes this run's iterations. "
+        "Clear History resets the count and keeps the pilot."
+    ),
     "dealt": (
-        "Mean damage dealt per deployment | trainee minus coded.\n"
-        "Selection uses the highest mean on identical starts.\n"
+        "The version with the highest mean damage dealt per deployment becomes the User-Trained pilot. "
+        "All versions face the same opponents with the same random seeds.\n"
+        f"{DAMAGE_UNIT}"
+    ),
+    "difference": (
+        "The latest version's mean damage per deployment minus the coded pilot's mean on the same tests.\n"
         f"{DAMAGE_UNIT}"
     ),
     # {every}: the iterations between panels at the turn length set.
     "panel": (
-        "Average damage dealt minus damage taken per fight against the newer half of the pool. "
-        "Measured on the first turn, every {every} iterations and the last turn of a run.\n"
+        "Mean damage dealt minus damage taken per fight against the newer half of the pool of saved pilots. "
+        "Measured on the first turn, every {every} iterations and on the last turn of a run.\n"
         f"{DAMAGE_UNIT}"
     ),
-    "pace": "90th percentile of each fight's longest gap in pressure, in seconds. Coded pilot in parentheses.",
+    "pace": (
+        "In 90% of test fights, the pilot went no longer than this without pressuring the opponent. "
+        "The time in parentheses is the coded pilot's 90th percentile."
+    ),
 }
-FIGHT_LENGTH_TOOLTIP = "Time limit for PPO fights, checks and panels. Final tests get twice as long."
-PACE_LIMIT_TOOLTIP = "Seconds without pressure before the quiet cost starts. Off disables the cost."
-QUIET_COST_TOOLTIP = (
-    "{cost:.2f} damage per 10 s past the pace limit.\n"
-    "At standard scoring, {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
-    f"{DAMAGE_UNIT}"
-)
-TURN_TOOLTIP = "Iterations per ship before each end-of-turn check."
-RUN_TOOLTIP = "Iterations per ship this run, in whole turns. Endless removes the target."
+FIGHT_LENGTH_TOOLTIP = "Time limit per training or evaluation fight. Final tests allow twice as long."
+TURN_TOOLTIP = "Iterations per ship before evaluating its pilot and moving to the next ship."
+RUN_TOOLTIP = "Training iterations per ship, in whole turns. Endless runs have no iteration target."
 
-SHIP_LOCKED_TOOLTIP = "Number indicates run order. Clear Schedule to change the order."
+SHIP_LOCKED_TOOLTIP = "Numbers show training order. Sorting only changes the view."
 EXPLOITER_TOOLTIP_FORMAT = (
-    "{iterations} iterations against current pilots before joining the pool. "
-    "First phase at {first} iterations per ship, then every {interval}. "
-    "Waiting counts all ships' iterations until then."
+    "Each ship's exploiter trains for {iterations} iterations to find weaknesses in current pilots, "
+    "then joins the opponent pool. Phases start after {first} main iterations per ship, then every {interval}, "
+    "rounded up to whole turns. Waiting counts iterations left across all ships until the next phase."
 )
 EXPLOITER_TOOLTIP = EXPLOITER_TOOLTIP_FORMAT.format(**vars(ExploiterSettings()))
 FOUND_TOOLTIP = (
-    "Latest exploiter's gain over coded in net damage per fight (± 95% margin). "
-    "Best shows the opponent with the largest gain.\n"
+    "The latest exploiter's gain over the coded pilot in mean net damage per fight "
+    "(± 95% margin of error). Best shows the opponent with the largest gain.\n"
     f"{DAMAGE_UNIT}"
 )
-LOCKED_TOOLTIP = "Pause and clear the schedule to edit."
+LOCKED_TOOLTIP = "Locked until the run finishes or you clear the schedule."
 # The run's length can change while it is under way.
-RUN_LENGTH_TOOLTIP = "Run length in whole turns. Current minimum is {shortest} iterations per ship."
+RUN_LENGTH_TOOLTIP = "This run must include at least {shortest} iterations per ship, in whole turns."
 # A clear exploiter result starts halfway to its full colour.
 RESULT_CLEAR_SHARE = 0.5
 STATUS_PLACEHOLDER = "The training log's latest line shows here."
@@ -231,8 +233,13 @@ def _background():
 def sorted_ships(order, values, *, reverse=False):
     """Sort one group stably, with blanks last in either direction."""
 
+    def key(ship):
+        value = values[ship]
+        # Rounded scores retain the displayed sign, but -0.0 compares equal to +0.0.
+        return value, math.copysign(1, value) if value == 0 else 0
+
     known = [ship for ship in order if ship in values]
-    known.sort(key=values.__getitem__, reverse=reverse)
+    known.sort(key=key, reverse=reverse)
     known.extend(ship for ship in order if ship not in values)
     return known
 
@@ -266,7 +273,7 @@ def pace_details(progress) -> str:
 
     lines = []
     if progress.pace_longest:
-        lines.append("Mean longest quiet spell per fight, pilot (coded)")
+        lines.append("Average of each fight's longest gap in pressure, trainee (coded)")
         for row in progress.pace_longest:
             name, mine = row[0], float(row[1])
             theirs = row[2] if len(row) > 2 else None
@@ -278,24 +285,11 @@ def pace_details(progress) -> str:
             lines.append("Pace limit off")
         return "\n".join(lines)
     if progress.pace_quieter:
-        lines.append(f"Fights over {float(limit):.0f} s without pressure, pilot (coded)")
+        lines.append(f"Fights with over {float(limit):.0f} s without pressure, trainee (coded)")
         for row in progress.pace_quieter:
             name, mine, theirs, count = row[0], row[1], row[2], row[3]
             lines.append(f"  {name} {mine}/{count} ({theirs})")
     return "\n".join(lines)
-
-
-def crew_shares(cost: float) -> tuple[tuple[float, str], tuple[float, str]]:
-    """The quiet cost ``cost`` as a share of what losing a ship's whole crew
-    costs it (``harm``): the lowest and the highest, each with its ship."""
-
-    shares = []
-    for ship in SHIP_TYPE_CATALOG_ORDER:
-        profile = harm_profile_for_name(ship)
-        full = profile.crew_damage(profile.normal_crew) if profile is not None else 0.0
-        if full > 0:
-            shares.append((float(cost) / full, ship))
-    return min(shares), max(shares)
 
 
 def latest_log_line(path) -> str | None:
@@ -396,6 +390,7 @@ def dealt_details(progress) -> str:
         lines.append(f"Coded {damage(progress.coded_mean):.2f}")
     if not selected and progress.playable_mean is not None:
         lines.append(f"Selected {damage(progress.playable_mean):.2f}{at(progress.playable_iteration)}")
+    lines.append("A deployment ends when the ship is lost for good or time runs out.")
     lines.append(DAMAGE_UNIT)
     return "\n".join(lines)
 
@@ -1288,8 +1283,6 @@ class TrainingScreen:
     def _sorting(self, values):
         """Show both triangles for mixed order or indistinguishable directions."""
 
-        if len(set(values.values())) < 2:
-            return 0
         # With ticks interleaved, the screen still shows one continuous
         # list. Once grouped, each section has its own ordering.
         count = sum(self.included.values())
@@ -1965,9 +1958,7 @@ class TrainingScreen:
             anchor = anchor.union(self.taken_slider.rect)
             ui.draw_tooltip(self.screen, self.small, text, mouse, anchor, max_width=width, above=True)
         for column, text in HEADER_TOOLTIPS.items():
-            if column == "dealt":
-                anchor = self._result_rect(-1, "dealt")
-            elif column in SORTABLE:
+            if column in SORTABLE:
                 anchor = self._sort_button_rect(column)
             else:
                 anchor = self._header_rect(column)
@@ -2047,26 +2038,14 @@ class TrainingScreen:
         if slider is self.run_slider and self.schedule.in_run:
             return RUN_LENGTH_TOOLTIP.format(shortest=self.schedule.shortest_run), slider.rect, 420
 
-        if slider is self.taken_slider:
-            text = "Multiplier on damage taken during training, including death."
-        elif slider is self.exponent_slider:
-            text = "Ship cost scaling for training damage dealt and taken. 0.00 is equal value, 1.00 is full cost."
-        elif slider is self.fight_slider:
+        if slider is self.fight_slider:
             text = FIGHT_LENGTH_TOOLTIP
-        elif slider is self.pace_slider:
-            text = PACE_LIMIT_TOOLTIP
-            if self._pace_past_fight():
-                text += "\n" + PACE_PAST_FIGHT_WARNING
-        elif slider is self.cost_slider:
-            cost = float(slider.value)
-            (low, low_ship), (high, high_ship) = crew_shares(cost)
-            text = QUIET_COST_TOOLTIP.format(
-                cost=damage(cost), low=low, low_ship=low_ship, high=high, high_ship=high_ship
-            )
-            if self.pace_off:
-                text += "\nPace limit off. No penalty applies."
-        else:
+        elif slider in (self.turn_slider, self.run_slider):
             text = TURN_TOOLTIP if slider is self.turn_slider else RUN_TOOLTIP
+        else:
+            text = pilot_pacing.setting_tooltip(self, slider)
+            if slider is self.pace_slider and self._pace_past_fight():
+                text += "\n" + PACE_PAST_FIGHT_WARNING
         if self.locked:
             text += "\n" + LOCKED_TOOLTIP
         return text, slider.rect, 420

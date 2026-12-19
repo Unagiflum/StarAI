@@ -14,7 +14,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 
 import src.const as const
-from src.Menus import train_pilots
+from src.Menus import pilot_pacing, train_pilots
 from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 from src.training.ppo import service
 from src.training.ppo import session as training_session
@@ -303,6 +303,27 @@ class TrainingScreenTests(unittest.TestCase):
         _, keys = screen._table_data(screen._plan())
         for column in ("dealt", "difference", "time"):
             self.assertEqual(screen._sorting(keys[column]), 0)
+
+    def test_signed_zero_sorts_by_sign_and_keeps_equal_displayed_scores_stable(self):
+        ships = ("Vux", "Orz", "Yehat", "Arilou")
+        save_schedule(Schedule(ships=ships).start_run({}))
+        screen = train_pilots.TrainingScreen(self.surface)
+        for ship, value in zip(ships, (0.004, -0.001, 0.0, -0.004)):
+            screen.progress[ship] = replace(
+                screen.progress[ship], dealt_mean=1.0, dealt_difference=value, panel={"pool_newer": value},
+            )
+        for column in ("difference", "panel"):
+            with self.subTest(column=column):
+                self.click(screen, screen._clock_rect().center)
+                button = screen._sort_button_rect(column)
+                _, keys = screen._table_data(screen._plan())
+                self.assertEqual(screen._sorting(keys[column]), 0)
+                self.click(screen, button.center)
+                self.assertEqual(screen.order[:4], ["Orz", "Arilou", "Vux", "Yehat"])
+                self.assertEqual(screen._sorting(keys[column]), 1)
+                self.click(screen, button.center)
+                self.assertEqual(screen.order[:4], ["Vux", "Yehat", "Orz", "Arilou"])
+                self.assertEqual(screen._sorting(keys[column]), -1)
 
     def test_sort_triangles_are_smooth_centred_and_mirrored(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -895,6 +916,26 @@ class TrainingScreenTests(unittest.TestCase):
             label = screen.font.size(f"{slider.label}: {slider.format_value()}")[0]
             room = (screen.pace_off_box.left if slider is screen.pace_slider else slider.rect.right) - slider.line_rect.x
             self.assertLess(label, room, slider.label)
+
+    def test_fleet_and_ship_sliders_explain_the_same_training_rules(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        self.click(screen, screen._ship_button_rect(0).center)
+        dialog = screen.dialog
+        for name, details in (
+            ("taken_slider", ("damage dealt", "damage taken", "multiplier", "Lower values")),
+            ("exponent_slider", ("damaged ship", "0.00", "1.00")),
+            ("pace_slider", ("pressure", "Quiet Cost")),
+            ("cost_slider", ("training reward", "damage per 10 s")),
+        ):
+            with self.subTest(name=name):
+                text = screen._strip_tooltip(getattr(screen, name).rect.center)[0]
+                for detail in details:
+                    self.assertIn(detail, text)
+                pos = getattr(dialog, name).rect.center
+                with mock.patch.object(pygame.mouse, "get_pos", return_value=pos), \
+                        mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
+                    dialog.draw(self.surface)
+                self.assertEqual(draw.call_args.args[2], text)
 
     def test_damage_sliders_set_hundredths_and_one_override_controls_both(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -1836,7 +1877,15 @@ class TrainingScreenTests(unittest.TestCase):
         with mock.patch.object(pygame.mouse, "get_pos", return_value=slider.rect.center), \
                 mock.patch.object(train_pilots.ui, "draw_tooltip") as tooltip:
             screen.draw()
-        self.assertIn("first 3 iterations are warmup", tooltip.call_args.args[2])
+        self.assertIn("first 3 iterations train only the critic", tooltip.call_args.args[2])
+        half_life = dialog.sliders["half_life"]
+        for value, interval in ((7, "every 7 iterations"), (1, "every iteration")):
+            half_life.value = value
+            with mock.patch.object(pygame.mouse, "get_pos", return_value=half_life.rect.center), \
+                    mock.patch.object(train_pilots.ui, "draw_tooltip") as tooltip:
+                screen.draw()
+            self.assertIn(f"halves {interval}", tooltip.call_args.args[2])
+            self.assertIn("coded pilot", tooltip.call_args.args[2])
         self.drag(screen, slider.get_handle_rect().center, slider.line_rect.bottomright)
         self.assertIn("21.9%", dialog._preview_lines()[0])
         self.assertEqual(load_schedule().exploiter_settings.iterations, 14)
@@ -1968,7 +2017,7 @@ class TrainingScreenTests(unittest.TestCase):
         screen = train_pilots.TrainingScreen(self.surface)
         self.assertEqual(warnings(screen), (None, None))
         self.assertEqual(tooltip(screen, screen.fight_slider), train_pilots.FIGHT_LENGTH_TOOLTIP)
-        self.assertEqual(tooltip(screen, screen.pace_slider), train_pilots.PACE_LIMIT_TOOLTIP)
+        self.assertEqual(tooltip(screen, screen.pace_slider), pilot_pacing.PACE_LIMIT_TOOLTIP)
 
         screen.fight_slider.value = 35
         self.assertEqual(warnings(screen), (None, None))
@@ -1977,7 +2026,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(warnings(screen), (None, red))
         self.assertEqual(
             tooltip(screen, screen.pace_slider),
-            f"{train_pilots.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
+            f"{pilot_pacing.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}",
         )
         # Off, the limit never applies anyway.
         self.click(screen, screen.pace_off_rect.center)
@@ -1992,7 +2041,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(screen.pace_slider._label_color(), (177, 50, 50))
         self.assertEqual(
             tooltip(screen, screen.pace_slider),
-            f"{train_pilots.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}\n{train_pilots.LOCKED_TOOLTIP}",
+            f"{pilot_pacing.PACE_LIMIT_TOOLTIP}\n{train_pilots.PACE_PAST_FIGHT_WARNING}\n{train_pilots.LOCKED_TOOLTIP}",
         )
 
     def test_run_iterations_move_in_whole_turns_and_keep_the_length_asked_for(self):
@@ -2020,9 +2069,10 @@ class TrainingScreenTests(unittest.TestCase):
         screen._back()
         self.assertEqual(load_schedule().run_iterations, 10)
 
-    def test_headings_explain_only_what_needs_it_and_the_ships_only_what_can_be_done(self):
+    def test_headings_explain_training_results_without_control_instructions(self):
         def shown(screen, column):
-            with mock.patch("pygame.mouse.get_pos", return_value=screen._header_rect(column).center), \
+            rect = screen._sort_button_rect(column) if column in train_pilots.SORTABLE else screen._header_rect(column)
+            with mock.patch("pygame.mouse.get_pos", return_value=rect.center), \
                     mock.patch.object(train_pilots.ui, "draw_tooltip") as draw:
                 screen.draw()
             return [call.args[2] for call in draw.call_args_list]
@@ -2031,20 +2081,24 @@ class TrainingScreenTests(unittest.TestCase):
         for column in ("state", "time", "remaining"):
             self.assertEqual(shown(screen, column), [], column)
         self.assertIn("this run", shown(screen, "run")[0])
-        self.assertIn("Lifetime", shown(screen, "iterations")[0])
-        self.assertEqual(shown(screen, "dealt"), [
-            "Mean damage dealt per deployment | trainee minus coded.\n"
-            "Selection uses the highest mean on identical starts.\n"
-            "1.00 damage equals a kill of a fully healthy 30-point ship."
-        ])
+        self.assertIn("Clear History", shown(screen, "iterations")[0])
+        [dealt] = shown(screen, "dealt")
+        for detail in ("highest mean damage dealt per deployment", "User-Trained", "same random seeds",
+                       train_pilots.DAMAGE_UNIT):
+            self.assertIn(detail, dealt)
+        [difference] = shown(screen, "difference")
+        for detail in ("latest version", "minus the coded pilot", train_pilots.DAMAGE_UNIT):
+            self.assertIn(detail, difference)
         self.assertIn("damage dealt minus damage taken", shown(screen, "panel")[0])
         self.assertIn(train_pilots.DAMAGE_UNIT, shown(screen, "panel")[0])
         self.assertIn(train_pilots.DAMAGE_UNIT, train_pilots.FOUND_TOOLTIP)
         self.assertIn("90th percentile", shown(screen, "pace")[0])
-        self.assertIn("per ship", screen._strip_tooltip(screen.turn_slider.rect.center)[0])
+        turn = screen._strip_tooltip(screen.turn_slider.rect.center)[0]
+        for detail in ("per ship", "evaluating", "next ship"):
+            self.assertIn(detail, turn)
         self.assertIn("Endless", screen._strip_tooltip(screen.run_slider.rect.center)[0])
         for tooltip in train_pilots.HEADER_TOOLTIPS.values():
-            self.assertNotRegex(tooltip.lower(), r"\b(click|hover|red|green)\b")
+            self.assertNotRegex(tooltip.lower(), r"\b(click|hover|drag|red|green)\b")
         self.assertEqual(shown(screen, "ship"), [train_pilots.HEADER_TOOLTIPS["ship"]])
         save_schedule(Schedule(ships=("Vux",)).start_run({"Vux": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
@@ -2173,9 +2227,10 @@ class TrainingScreenTests(unittest.TestCase):
         for detail in ("Latest 0.75 (iteration 30)", "+0.05 vs. coded", "Selected 0.83 (iteration 20)", "Coded 0.70"):
             self.assertIn(detail, message)
         selected = replace(progress, playable_iteration=30, playable_mean=1.12)
-        self.assertEqual(train_pilots.dealt_details(selected).splitlines(),
-                         ["Latest and selected 0.75 (iteration 30)  |  +0.05 vs. coded", "Coded 0.70",
-                          train_pilots.DAMAGE_UNIT])
+        details = train_pilots.dealt_details(selected).splitlines()
+        self.assertEqual(details[:2], ["Latest and selected 0.75 (iteration 30)  |  +0.05 vs. coded", "Coded 0.70"])
+        self.assertIn("deployment ends", details[2])
+        self.assertEqual(details[-1], train_pilots.DAMAGE_UNIT)
         self.click(screen, target)
         screen.draw()
         chart = screen.chart

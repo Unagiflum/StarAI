@@ -2,6 +2,8 @@
 
 import pygame
 
+from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
+from src.training.harm import harm_profile_for_name
 from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.display import HARM_PER_DAMAGE, damage
 from src.training.ppo.pace import COST_RANGE, DEFAULT_COST_PER_10_SECONDS, LIMIT_SECONDS_RANGE, PaceRule
@@ -14,6 +16,55 @@ OFF_LABEL = "Off"
 OVERRIDE_LABEL = "Override Default Pacing Settings"
 DAMAGE_OVERRIDE_LABEL = "Override Default Damage Rewards"
 PACE_PAST_FIGHT_WARNING = "The fight ends before any quiet cost applies."
+DAMAGE_UNIT = "1.00 damage = destroying a full-health 30-point ship."
+TAKEN_TOOLTIP = (
+    "Training adds damage dealt to the reward and subtracts damage taken × this multiplier. "
+    "Lower values reduce the penalty for damage and ship loss."
+)
+EXPONENT_TOOLTIP = (
+    "Scales damage dealt and taken during training by the damaged ship's cost. "
+    "At 0.00, cost has no effect. At 1.00, doubling the cost doubles the weight."
+)
+PACE_LIMIT_TOOLTIP = (
+    "Quiet Cost starts after this many seconds without pressure. "
+    "Hits, shots on target and imminent rams count as pressure. Off disables the penalty."
+)
+QUIET_COST_TOOLTIP = (
+    "Past the pace limit, the training reward drops at a rate of {cost:.2f} damage per 10 s.\n"
+    "At standard scoring, that's worth {low:.0%} ({low_ship}) to {high:.0%} ({high_ship}) of a full crew.\n"
+    f"{DAMAGE_UNIT}"
+)
+
+
+def crew_shares(cost: float) -> tuple[tuple[float, str], tuple[float, str]]:
+    """Quiet cost as a share of the damage from losing a full crew, lowest and highest."""
+
+    shares = []
+    for ship in SHIP_TYPE_CATALOG_ORDER:
+        profile = harm_profile_for_name(ship)
+        full = profile.crew_damage(profile.normal_crew) if profile is not None else 0.0
+        if full > 0:
+            shares.append((float(cost) / full, ship))
+    return min(shares), max(shares)
+
+
+def setting_tooltip(controls, slider):
+    """Explain the same settings for the fleet and individual ships."""
+
+    if slider is controls.taken_slider:
+        return TAKEN_TOOLTIP
+    if slider is controls.exponent_slider:
+        return EXPONENT_TOOLTIP
+    if slider is controls.pace_slider:
+        return PACE_LIMIT_TOOLTIP
+    cost = float(slider.value)
+    (low, low_ship), (high, high_ship) = crew_shares(cost)
+    text = QUIET_COST_TOOLTIP.format(
+        cost=damage(cost), low=low, low_ship=low_ship, high=high, high_ship=high_ship
+    )
+    if controls.pace_off:
+        text += "\nPace limit off. No penalty applies."
+    return text
 
 
 def _cost_values(current):
@@ -238,3 +289,7 @@ class ShipSettingsDialog:
         self.confirm_button.draw(surface, self.font, mouse)
         self.cancel_button.draw(surface, self.font, mouse)
         self.focus.draw(surface, self._controls(), mouse)
+        for slider in (self.taken_slider, self.exponent_slider, self.pace_slider, self.cost_slider):
+            if slider.rect.collidepoint(mouse):
+                ui.draw_tooltip(surface, self.font, setting_tooltip(self, slider), mouse, slider.rect)
+                break
