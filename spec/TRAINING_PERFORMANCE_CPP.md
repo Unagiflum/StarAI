@@ -1,6 +1,10 @@
 # Native C++ combat for PPO
 
-**Approved through benchmark preparation · 2026-12-19 · Python source `ad3c7afc`**
+**Benchmark complete · 2026-12-19 · Python source `ad3c7afc`**
+
+[Measured results and decision](TRAINING_PERFORMANCE_CPP_RESULTS.md)
+show **4.53×** complete generation speed and **94.7×** recorded combat
+speed on 24 logical processors. The original protocol follows.
 
 Can a complete native fight generator deliver **5× as many fights per
 second** to the existing PPO learner on the same CPU budget? Measure a
@@ -368,4 +372,4 @@ Keep uncovered work at Python speed.
 The last trial used 100 fights of 20 seconds per iteration and 22 workers.
 The first two used 300 fights of 50 seconds before D21. These are
 conditional estimates from different workloads. Replace them with
-current measurements for the report. No C++ speedup has been measured.
+current measurements for the report. See the linked results for the measured comparison.

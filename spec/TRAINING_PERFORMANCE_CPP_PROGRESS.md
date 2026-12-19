@@ -1,6 +1,6 @@
 # Native C++ combat investigation progress
 
-**2026-12-19 · Window complete · Training can resume**
+**2026-12-19 · Investigation complete · Training released**
 
 Read the [phased plan](TRAINING_PERFORMANCE_CPP.md) and
 [repository instructions](../AGENTS.md) before continuing. This is a
@@ -9,9 +9,11 @@ Python remains the reference for combat and training.
 
 ## Next session
 
-**The grouped benchmark has finished.** The user was notified that
-training can resume. See phase 6 for the measured revision, run ID
-and the one Coded opponent discrepancy.
+**The grouped benchmark and analysis are complete.** The user was
+notified that training can resume. Read the
+[measured results and decision](TRAINING_PERFORMANCE_CPP_RESULTS.md)
+first. Phase 6 identifies the measured revision and the separate
+untimed Coded fix. Phase 7 gives offline reproduction steps.
 
 **Before any benchmarking, ask the user to pause training and wait for
 explicit confirmation.** Group measurements, warmups and profiling into
@@ -42,8 +44,8 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | 3 | Observations, rewards and learner-compatible samples | Implemented, see record |
 | 4 | Live neural, Coded and Original decisions and native workers | Implemented, see record |
 | 5 | General and matchup-specific release builds and parity checks | Implemented, see record |
-| 6 | Paired timing, profiling and PPO controls | Implemented, see record |
-| 7 | Findings, projection and roster feasibility | Pending |
+| 6 | Paired timing, profiling and PPO controls | Complete, window closed |
+| 7 | Findings, projection and roster feasibility | Report published |
 
 ## Phase 0 record
 
@@ -196,12 +198,11 @@ Python import. The Python adapter supplies the native BLAS addresses.
   Empty has 224 Coded and 76 Original. The window uses 36 empty jobs
   as a secondary comparison. A private CPU ShipTraining session reproduced
   the first plan's 12 selected jobs. No held-out fights have been timed.
-- The timed control flow has deliberately never been run. Verified
+- At the end of phase 5 no timed code had run. Verified
   module loading, 79 fresh-process arms, five repetitions of the main
   comparisons, reference data paths and the required pause argument.
   Warmups, the held-out checks, real post-warmup iteration controls
-  and profiling remain in phase 6. No speedup estimate from this prototype
-  exists yet.
+  and profiling were reserved for phase 6.
 
 ### Reproduction without timing
 
@@ -302,6 +303,25 @@ panel and does not independently validate a new seed range.
 .\.venv\Scripts\python.exe -B -m work.ppo.native_combat edges e51521d1b262
 .\.venv\Scripts\python.exe -B -m work.ppo.native_combat check-outputs e51521d1b262 7b3b369a3fbe a327ebac7c01
 ```
+
+## Phase 7 · Analysis and decision
+
+Published [the benchmark report](TRAINING_PERFORMANCE_CPP_RESULTS.md).
+The [offline summarizer](../work/ppo/native_combat/results.py) regenerated
+the 30 paired comparisons from all 79 completed arms in
+`cpp-a327ebac7c01`. The resulting `cpp-5c65b8390d8c/analysis.json`
+includes setup, disagreement counts, paired ratios and queue projections.
+Regenerate without timing from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_combat.results a327ebac7c01
+```
+
+The measured 4.53× primary result falls below the 5× target. Both
+corrected binaries passed regression tests at `e13aca0e` without
+retiming. The priority for a possible next study is batched inference,
+then a second matchup with independent units. Keep the prototype
+isolated. No production migration or further timing has been scheduled.
 
 ## Update after each phase
 
