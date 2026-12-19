@@ -23,7 +23,7 @@ struct World {
     int tick = 0, sequence = 0, events = 0, wait = 0, pending = 0;
     int deployment[2]{};
     Body ships[2]{}, pool[capacity]{};
-    Group objects;
+    Group objects, spawns;
     // Point defence uses the previous tracking lists. Natural expiry removes
     // a projectile from the world but leaves the last tracked object alive.
     Body expired[capacity];
@@ -48,7 +48,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
+                if (b->shot() || b->special() || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -76,7 +76,7 @@ struct World {
             s.p = s.prev = rng.position();
             bool ok = true;
             for (auto other : objects)
-                if ((!other->ship() || other->hp) && other->kind != Cone && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
+                if ((!other->ship() || other->hp) && other->kind != Pulse && other->kind != Song && other->kind != Cone && other->kind != Tongue && !other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
                     ok = false;
                     break;
                 }
@@ -207,7 +207,13 @@ struct World {
             return;
         }
         ++events;
-        if (k == Cone) {
+        if (k == Song) {
+            p.hp = 100;
+            p.ttl = 2;
+            p.p = gun(s,songGun);
+            p.spinDir = 2*rng.pick(2)-1;
+            return;
+        } else if (k == Cone) {
             p.hp = 100;
             p.ttl = 1;
             p.frame = s.frame++ % 3;
@@ -256,9 +262,9 @@ struct World {
             int start = targets.count;
             for (int t = -expiredCount; t < objects.count; t++) {
                 auto b = t < 0 ? &expired[t + expiredCount] : objects.items[t];
-                if (b->born == tick || tick <= s.born + 1 || (b->kind == Rock && b->born == tick - 1))
+                if (b->born == tick || tick <= s.born + 1 || ((b->kind == Rock || b->kind == Crew) && b->born == tick - 1))
                     continue;
-                if (group == 2 ? b->kind != Rock : (!b->shot() || (s.side == b->side) != bool(group)))
+                if (group == 2 ? b->kind != Rock : ((!b->shot() && !b->special()) || (s.side == b->side) != bool(group)))
                     continue;
                 if (group == 1 && (b->owner != s.id || 60 - b->ttl < 24)) continue;
                 double dist = delta(s.p, b->p).length();
@@ -419,6 +425,9 @@ struct World {
         }
         if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Syreen:
+            launch(s,Song);
+            break;
         case Umgah:
             if (s.thrust) return;
             s.v = forward[s.heading] * (-160.);
@@ -528,6 +537,44 @@ struct World {
             b.animationTimer = 1;
         }
     }
+    void sing(Body &a, Body &target) {
+        Vec d = delta(target.p,a.p);
+        double dist = d.length();
+        if (a.side == target.side || dist > 832 || target.hp <= 1) return;
+        int count = min(target.hp - 1, 1 + int(8 * (1 - dist/832)));
+        damage(target, count, a.side, true);
+        double base = mod(deg(atan2(d.x,-d.y)),360);
+        for (int i = 0; i < count; ++i) {
+            double dir = rad(mod(base + (i%2 ? 1 : -1) * a.spinDir * ((i+1)/2) * 25, 360));
+            Vec f{sin(dir),-cos(dir)};
+            Body &crew = create(Crew, a.side);
+            crew.owner = a.owner;
+            crew.target = target.id;
+            crew.hp = 1;
+            crew.ttl = 300;
+            crew.p = (target.p + f * (front(target.mask(), f) + front(CREW_MASK, f * -1) + 3)).wrapped();
+            crew.prev = crew.p;
+            --objects.count;
+            spawns.add(crew);
+        }
+    }
+    void moveCrew(Body &b) {
+        Body &parent = ships[b.side-1], &origin = ships[2-b.side];
+        Body *seek = parent.id == b.owner && parent.hp ? &parent :
+                     origin.id == b.target && origin.hp && !origin.cloaked ? &origin : nullptr;
+        Vec v{};
+        if (seek) {
+            Vec d = delta(b.p, seek->p);
+            int heading = rounded(mod(deg(atan2(d.x, -d.y)),360)/45) % 8;
+            v = forward[heading * 8] * 5;
+        }
+        Vec base = limited(v + (b.drift + gravity(b.p)), 200);
+        b.drift = base - v;
+        b.v = limited(base + b.impulse,200);
+        b.impulse = {};
+        b.p = (b.p + b.v).wrapped();
+        b.removed = --b.ttl <= 0;
+    }
     void update() {
         for (auto p : objects) {
             Body &b = *p;
@@ -539,6 +586,19 @@ struct World {
                     b.fadeDirection = 0;
                     b.cloaked = b.fade == 5;
                 }
+            }
+            if (b.kind == Pulse) {
+                b.removed = tick >= b.born + 7;
+                continue;
+            }
+            if (b.kind == Crew) {
+                moveCrew(b);
+                continue;
+            }
+            if (b.kind == Song) {
+                b.p = gun(ships[b.side-1],songGun);
+                b.removed = --b.ttl <= 0;
+                continue;
             }
             if (b.kind == Cone) {
                 if (b.born != tick) b.removed = true;
@@ -608,9 +668,10 @@ struct World {
             }
         }
     }
-    void damage(Body &s, int amount, int source) {
+    void damage(Body &s, int amount, int source, bool bypass = false) {
         if (!s.hp) return;
-        int loss = shielded(s) ? 0 : min(amount, s.hp);
+        int loss = !bypass && amount > 0 && shielded(s) ? 0 : min(amount, s.hp);
+        if (bypass) s.bypass += loss;
         if (!loss && s.kind == Utwig && source && amount > 0) s.absorbed += amount;
         s.hp -= loss;
         if (loss) events += 1 + (s.hp == 0);
@@ -618,7 +679,7 @@ struct World {
         hits[hitCount++] = {s.side, source, loss, s.hp == 0};
     }
     void solid(Body &a, Body &b) {
-        if (!sweep(a, b, true)) {
+        if (!sweep(a, b, !a.special())) {
             if (b.kind == Planet && a.planetContact && delta(a.p, b.p).length() > a.radius() + 154)
                 a.planetContact = false;
             return;
@@ -658,29 +719,34 @@ struct World {
         }
     }
     void collide() {
-        Group hulls, rocks, shots;
+        Group hulls, rocks, shots, units;
         expiredCount = 0;
         for (auto b : objects)
-            if (b->shot() && !b->ttl) expired[expiredCount++] = *b;
+            if ((b->shot() || b->special()) && !b->ttl) expired[expiredCount++] = *b;
         Body &planet = *objects.items[0];
         for (auto b : objects)
             if (b->ship() && b->active()) hulls.add(*b);
-        for (auto a : objects) if (!a->removed && (a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
+        for (auto b : objects) if (b->special() && !b->removed) units.add(*b);
+        for (auto a : objects) if (!a->removed && (a->kind == Song || a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
             for (auto b : objects) {
                 if (b->removed || b->entry) continue;
+                if (a->kind == Song) {
+                    if (b->ship()) sing(*a,*b);
+                    continue;
+                }
                 double dist = delta(a->p, b->p).length();
                 int hit;
                 if (a->kind == Tongue || a->kind == Cone) {
-                    if ((b->side == a->side) || !(b->ship() || b->shot() || b->kind == Rock || b->kind == Planet || b->kind == Tongue)) continue;
+                    if ((b->side == a->side) || !(b->ship() || b->shot() || b->special() || b->kind == Rock || b->kind == Planet || b->kind == Tongue)) continue;
                     if (!overlap(*a, *b, a->p, b->p)) continue;
                     hit = a->damage();
-                    a->removed = a->kind == Tongue;
+                    a->removed = a->kind == Tongue && b->kind != Crew;
                 } else {
                     if (dist > gloryRange) continue;
                     hit = 1 + int(18 * (1. - dist / gloryRange));
                 }
                 if (b->ship()) damage(*b, hit, a->side);
-                if (b->kind == Rock || ((b->shot() || b->kind == Tongue) && b->hurt(hit))) b->removed = true;
+                if (b->kind == Rock || ((b->shot() || b->special() || b->kind == Tongue) && b->hurt(hit))) b->removed = true;
                 if (a->removed) break;
             }
         }
@@ -696,13 +762,15 @@ struct World {
                     Vec start = ships[o->side - 1].p, d = delta(start, target->p);
                     double closest = beam(start, d, *target);
                     for (auto b : objects) {
-                        if ((b->kind != Cone && b->kind != Tongue) || b->side == o->side || b->removed) continue;
+                        if ((b->kind != Cone && b->kind != Tongue) || b == target || b->removed) continue;
                         double distance = beam(start,d,*b);
                         if (distance < closest) {
                             target = b;
                             closest = distance;
                         }
                     }
+                    for (auto b : units)
+                        if (b != target && !b->removed && beam(start,d,*b) < closest) b->removed = true;
                     if (std::isfinite(closest)) {
                         if (target->ship()) damage(*target, 1, o->side);
                         else if (target->kind == Rock || target->hurt(1)) target->removed = true;
@@ -761,6 +829,25 @@ struct World {
             if (!a->removed && sweep(*a, planet, false)) {
                 a->removed = true;
             }
+        for (int i = 0; i < units.count; ++i)
+            for (int j = i+1; j < units.count; ++j) {
+                Body &a = *units.items[i], &b = *units.items[j];
+                if (!a.removed && !b.removed) solid(a,b);
+            }
+        for (auto b : units)
+            for (auto p : shots)
+                if (!b->removed && !p->removed && sweep(*b,*p,false)) b->removed = true;
+        for (auto b : units)
+            for (auto s : hulls)
+                if (!b->removed && s->hp && sweep(*b,*s,false)) {
+                    if (s->hp < ::hulls[s->kind].hp) damage(*s, -1, 0);
+                    b->removed = true;
+                }
+        for (auto b : units) {
+            for (auto r : rocks)
+                if (!b->removed && !r->removed && sweep(*b,*r,false)) b->removed = true;
+            if (!b->removed && sweep(*b,planet,false)) b->removed = true;
+        }
         for (auto &s : ships) if (s.reversing) {
             s.v = s.impulse = {};
             s.reversing = false;
@@ -785,7 +872,7 @@ struct World {
             if (b->kind == Planet || b->shield()) continue;
             double dist = delta(p, b->p).length();
             if ((b->kind == Rock && dist < b->radius() + s.radius()) ||
-                (b->shot() && b->side != s.side && dist < 1000) ||
+                ((b->shot() || b->special()) && b->side != s.side && dist < 1000) ||
                 (b->ship() && b->hp && dist < 2000)) return false;
         }
         return true;
@@ -870,7 +957,7 @@ struct World {
                     explosions(s);
                     ++deployment[s.side-1];
                     for (auto o : objects)
-                        if (o == &s || o->owner == s.id) o->removed = true;
+                        if (o == &s || (o->owner == s.id && o->kind != Crew)) o->removed = true;
                 }
             prune();
             for (int i = 0; i < 2; i++)
@@ -940,6 +1027,18 @@ struct World {
         input(1, controls[1]);
         expiredCount = 0;
         update();
+        for (auto b : spawns) {
+            if (ships[b->side-1].id == b->owner) {
+                b->born = tick;
+                objects.add(*b);
+                ++events;
+            } else b->id = 0;
+        }
+        spawns.count = 0;
+        for (auto b : objects) if (b->kind == Song && b->born == tick) {
+            auto &pulse = create(Pulse);
+            pulse.p = pulse.prev = b->prev;
+        }
         collide();
         aftermath();
     }

@@ -73,6 +73,7 @@ enum Kind {
     Ilwrath, ZoqFotPik,
     Pkunk,
     Umgah,
+    Syreen,
     Bolt,
     Nuke,
     Seed,
@@ -83,13 +84,15 @@ enum Kind {
     ScoutBolt, Saw, Gas,
     Fire, Spit,
     Burst,
+    SyreenBolt,
     Shield,
     Laser,
     Rock,
     Planet, UtwigShield,
     Glory,
     Tongue,
-    Cone
+    Cone,
+    Song, Crew, Pulse
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -167,7 +170,8 @@ struct Job {
 
 struct Body {
     int kind, side, born, id;
-    Vec p, v, prev, impulse;
+    Vec p, v, prev, impulse, drift;
+    int bypass;
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
@@ -181,18 +185,20 @@ struct Body {
         return hp <= 0;
     }
     bool ship() const { return kind < Bolt; }
+    bool special() const { return kind == Crew; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
-    int damage() const { return kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
+    bool secondary() const { return kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    int damage() const { return kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? hulls[kind].turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
     double mass() const { return ship() ? hulls[kind].mass : 3; }
     int mask() const {
+        if (kind == Crew) return CREW_MASK;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;
         if (kind == Tongue) return TONGUE_MASK + frame * 64 + heading;
         if (kind == Planet) return PLANET_MASK + sprite;
@@ -201,6 +207,7 @@ struct Body {
         return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
+        if (kind == Crew) return {6,6};
         if (kind == Cone) return {346,346};
         if (kind == Spit) return spitSizes[frame];
         if (kind == Rock || kind == Tongue) {
@@ -250,6 +257,20 @@ inline u64 window(const Mask &m, int x, int y) {
     int shift = x & 63;
     return shift ? (p[0] >> shift) | (p[1] << (64 - shift)) : p[0];
 }
+// Extreme projection of the opaque pixel centres, matching launch_geometry.
+inline double front(int index, Vec d) {
+    auto &m = masks[index];
+    double out = -INFINITY;
+    for (int y = 0; y < m.h; ++y)
+        for (int offset = 0; offset < m.w; offset += 64) {
+            u64 bitsHere = window(m, offset, y);
+            if (!bitsHere) continue;
+            int i = d.x > 0 ? 63 : 0;
+            while (!(bitsHere & (u64(1) << i))) i += d.x > 0 ? -1 : 1;
+            out = max(out, (offset+i - (m.w-1)*.5) * d.x + (y - (m.h-1)*.5) * d.y);
+        }
+    return out;
+}
 inline bool pixels(int ia, int ib, int dx, int dy) {
     auto &a = masks[ia], &b = masks[ib];
     int start = max(0, dx), end = min(a.w, b.w + dx);
@@ -282,7 +303,7 @@ inline bool sweep(Body &a, Body &b, bool solid) {
         double r = double(i) / n;
         Vec x = (a.prev + va * r).wrapped(), y = (b.prev + vb * r).wrapped();
         if (overlap(a, b, x, y)) {
-            if (b.reversing) b.p = y;
+            if (b.reversing && a.shot()) b.p = y;
             if (solid) {
                 a.p = x;
                 if (b.kind != Planet) b.p = y;

@@ -286,3 +286,13 @@ mask, and explicit point defence considers area blockers. The 162-case
 run passed except for signed zero in three Umgah–Thraddash sample
 buffers. Applying even a zero physics impulse to stationary shots, as
 Python does, fixed those. The 12-case four-cell repeat passed.
+
+
+### Syreen
+
+Fifteen hulls. Added shield-bypassing nonlethal crew loss, mask-based
+ejection, delayed spawns, tracking, pickup and return credit. Included
+the headless pulse in the object trace. Fixed pickup pressure on the same
+tick as damage, point defence tracking age, and reverse movement on crew
+contact. All 174 Syreen checks passed, covering 83,520 frames, 79,326
+samples and 124 life ends.

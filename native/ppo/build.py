@@ -53,7 +53,9 @@ def tables(assets, out):
         planets.append(assets.image(item['Image'], (300, 300), with_mask=True).mask)
     from src.Objects.Ships.Umgah.A1.UmgahA1 import UmgahA1
     cone = UmgahA1(ships['Umgah'])
-    blocks.extend([planets, masks_by_age, [m for frame in cone.masks for m in frame]])
+    from src.Objects.Ships.Syreen.A2.SyreenCrew import SyreenCrew
+    blocks.extend([planets, masks_by_age, [m for frame in cone.masks for m in frame],
+                   [SyreenCrew(ships["Syreen"]).get_collision_mask()]])
     code = ['// Generated from compact assets and schemas 15/1.']
     assert (schema.OBSERVATION_SCHEMA_VERSION, schema.OBSERVATION_INPUT_SIZE,
             schema.ACTION_SCHEMA_VERSION, const.SHIP_DIRECTIONS) == (15, 682, 1, 64)
@@ -65,7 +67,7 @@ def tables(assets, out):
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
     assert all(len(b.masks) == 64 or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
-    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE")
+    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW")
     for label, block in zip(labels, blocks, strict=True):
         label += "_MASK"
         code.append(f'constexpr int {label} = {len(masks)}, {label}_COUNT = {len(block)};')
@@ -88,6 +90,7 @@ def tables(assets, out):
     array('int', 'signs', reflection.SIGNS.astype(int))
     array('int', 'opposite', reflection.ACTIONS)
     array('int', 'type_index', [schema.SHIP_TYPE_CATALOG_ORDER.index(x) for x in SHIPS])
+    array('double', 'normalCrew', [harm_profile_for_name(x).normal_crew for x in SHIPS])
     array('double', 'scale_harm', [harm_profile_for_name(x).scale * harm_profile_for_name(x).life_factor for x in SHIPS])
     angles = [i*const.TURN_ANGLE for i in range(64)]
     array('Vec', 'forward', ['{%r,%r}' % direction_vector(a) for a in angles])
@@ -103,7 +106,7 @@ def tables(assets, out):
     for name in SHIPS:
         spec = ship_specs.ship_spec(name)
         h = SHIP_DEFINITIONS[name]
-        assert h.start_hp == h.max_hp and h.inertia
+        assert h.inertia
         hulls.append(row([h.max_hp, h.max_energy, h.energy_regen, h.energy_wait, h.max_thrust,
                           h.thrust_increment, h.thrust_wait, h.turn_wait, h.a1_cost, h.a1_wait,
                           h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec), h.start_energy,
@@ -134,7 +137,8 @@ def tables(assets, out):
     code.append(f"constexpr int furnaceGain = {ABILITY_DEFINITIONS['DruugeA2'].energy_gain};")
     code.append(f"constexpr double recoilMax = {cannon.max_recoil}, recoilStep = {cannon.recoil_increment};")
     for ship, slot, label in (("Earthling", "A2", "laserGun"), ("Shofixti", "A2", "gloryGun"),
-                              ("ZoqFotPik", "A2", "tongueGun"), ("Umgah", "A1", "coneGun")):
+                              ("ZoqFotPik", "A2", "tongueGun"), ("Umgah", "A1", "coneGun"),
+                              ("Syreen", "A2", "songGun")):
         w, h = ships[ship].sprites[0].get_size()
         x, y = ABILITY_DEFINITIONS[ship + slot].gun_locations[0]
         code.append(f"constexpr int {label} = {len(guns)};")

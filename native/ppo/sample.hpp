@@ -185,17 +185,18 @@ inline void observe(World &w, int side, History &history, double *x) {
         shipFields(w, x + 76, x + 666, enemy, &s, delay);
     }
     Vec f = forward[s.heading], r = rightOf(f);
-    constexpr int sizes[] = {1, 1, 8, 8, 5, 5, 5};
-    Slot slots[7][8];
-    int used[7]{};
+    constexpr int sizes[] = {1, 1, 8, 8, 5, 5, 5, 5};
+    Slot slots[8][8];
+    int used[8]{};
     Group extra[2];
     for (auto b : w.objects) {
-        if (b == &s || b->kind == Shield || (b == &enemy && !visible)) continue;
+        if (b == &s || b->kind == Pulse || b->kind == Shield || (b == &enemy && !visible)) continue;
         int g = 0;
         if (b->kind == Planet)
             g = 1;
         else if (b->kind == Rock)
             g = 6;
+        else if (b->kind == Crew) g = 7;
         else if (!b->ship()) {
             bool mine = b->side == s.side;
             if (!mine && !b->shield() && w.tick - b->born < delay) continue;
@@ -226,7 +227,7 @@ inline void observe(World &w, int side, History &history, double *x) {
             }
         }
     double *dst = x + 127;
-    for (int g = 0; g < 7; dst += 13 * sizes[g++]) {
+    for (int g = 0; g < 8; dst += 13 * sizes[g++]) {
         for (int i = 0; i < used[g]; i++) {
             auto &z = slots[g][i];
             Body &o = *z.o;
@@ -246,12 +247,13 @@ inline void observe(World &w, int side, History &history, double *x) {
                 p[8] = -rel.dot(u) / 200;
                 p[9] = rel.dot(rightOf(u)) / 200;
             }
-            p[10] = (p[1] || o.kind == Saw) && !o.shield() ? -o.damage() / 10. : -0.;
+            p[10] = o.kind == Crew ? .1 : (p[1] || o.kind == Saw) && !o.shield() ? -o.damage() / 10. : -0.;
             p[12] = o.hp / 50.;
         }
     }
     if (s.kind == Pkunk) x[629] = std::ldexp(.7, -s.reborn);
     if (visible && enemy.kind == Pkunk) x[632] = std::ldexp(.7, -enemy.reborn);
+    x[633] = s.bypass / 50.;
     x[621] = delay / 10.;
     x[622] = min(2., s.quiet / 360.);
     planetFeatures(x + 623, s, f, r);
@@ -331,6 +333,7 @@ struct Recorder {
             auto h = w.hits[k];
             int target = h.victim - 1;
             if (h.source == 2 - target) pressed[1 - target] = true;
+            if (h.amount < 0 && !h.source) pressed[target] = true;
             int kind = before[target].kind;
             int amount = h.amount;
             if (target) {
@@ -345,7 +348,7 @@ struct Recorder {
                 }
                 for (int i = lost; i < old; ++i) amount -= credit[i] == before[0].id;
             }
-            step[target] += scale_harm[kind] * .5 * amount / hulls[kind].hp;
+            step[target] += scale_harm[kind] * .5 * amount / normalCrew[kind];
             if (h.kill && (!target || h.source == 1))
                 step[target] += scale_harm[kind] * (disarmed[target] ? .5 : 1.);
         }
@@ -355,7 +358,7 @@ struct Recorder {
                 disarmed[i] = false;
                 continue;
             }
-            if (s.hp > before[i].hp) pressed[i] = true;
+            if (s.kind == Mycon && s.hp > before[i].hp) pressed[i] = true;
             if (s.kind == Utwig) {
                 if (s.energy < before[i].energy) pressed[1-i] = true;
                 if (!disarmed[i] && !s.energy && !w.shielded(s) && !s.absorbed) {
