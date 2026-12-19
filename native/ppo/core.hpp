@@ -77,6 +77,7 @@ enum Kind {
     Arilou,
     Androsynth, Mmrnmrhm,
     Vux,
+    Slylandro,
     Bolt,
     Nuke,
     Seed,
@@ -100,7 +101,8 @@ enum Kind {
     Song, Crew, Pulse,
     AutoLaser, Warp,
     TwinLaser,
-    VuxLaser
+    VuxLaser,
+    Lightning, Harvest
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -179,7 +181,7 @@ struct Job {
 struct Body {
     int kind, side, born, id;
     Vec p, v, prev, impulse, drift;
-    bool close;
+    bool testing, close;
     int limpets[2], attached;
     int bypass, teleport, pressed, creditPeriod;
     Vec destination;
@@ -196,7 +198,7 @@ struct Body {
         return hp <= 0;
     }
     bool blazing() const { return alt && kind == Androsynth; }
-    bool inertial() const { return kind != Arilou && !blazing(); }
+    bool inertial() const { return kind != Arilou && kind != Slylandro && !blazing(); }
     Hull stats() const {
         Hull h = alt ? (blazing() ? blazerStats : ywingStats) : hulls[kind];
         int n = limpets[alt];
@@ -217,13 +219,14 @@ struct Body {
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    bool secondary() const { return kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
     int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
     double mass() const { return ship() ? stats().mass : 3; }
     int mask() const {
+        if (kind == Slylandro) return Slylandro_MASK + frame%16;
         if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
         if (kind == Crew) return CREW_MASK;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;
@@ -234,6 +237,7 @@ struct Body {
         return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
+        if (kind == Slylandro) return testing ? probeCandidates[frame%16] : probeSizes[frame];
         if (alt) return blazing() ? blazerSize : ywingSize;
         if (kind == Crew) return {6,6};
         if (kind == Cone) return {346,346};

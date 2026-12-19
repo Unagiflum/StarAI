@@ -324,3 +324,12 @@ select attachment points on the compact alpha masks. The longer run
 matched 221/222. Tightening the mask scan to Python's segment/box
 interval fixed the remaining grazing hit. All 12 Spathi vs Vux mode
 and strength cases passed the repeat.
+
+
+### Slylandro
+
+Twenty hulls. Added the spinning probe, direction reversal, lightning
+arcs and asteroid harvesting. Fixed the segment endpoint after hitting a
+limpet. All 234 targeted fights passed across both directions, both
+strength extremes and all three controller modes (98,280 frames,
+92,466 samples, 165 life ends).

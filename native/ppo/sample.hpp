@@ -55,6 +55,7 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     if (distance - s.v.length() * frames > 1020) return;
     double reach = s.stats().planetReach;
     Vec p = {-d.dot(f), -d.dot(right)}, v = {s.v.dot(f), s.v.dot(right)};
+    if (s.kind == Slylandro) v = {double(s.top()),0};
     double closest = p.length();
     Vec a = !s.inertial() ? Vec{} : pull(p, closest);
     for (int t = 0; t < frames; t++) {

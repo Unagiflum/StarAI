@@ -72,7 +72,7 @@ def tables(assets, out):
 
     assert const.FPS == 24 and const.ARENA_SIZE == 8000 and const.MAX_GRAV_WHIP == 72
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
-    assert all(len(b.masks) == 64 or b.omnidirectional for b in bodies) and len(planets) > 0
+    assert all(len(b.masks) == 64 or b.name == "Slylandro" or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
     labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW", "BLAZER", "YWING", "ALPHA")
     for label, block in zip(labels, blocks, strict=True):
@@ -109,12 +109,14 @@ def tables(assets, out):
     array("int", "firstMask", [f"{name}_MASK" for name in (*SHIPS, *PROJECTILES)])
     array("Vec", "sizes", [row(b.size) for b in bodies])
     array("int", "extension", lengths)
+    array("Vec", "probeSizes", [row(p) for p in ships['Slylandro']._hull_sizes])
+    array("Vec", "probeCandidates", [row(p) for p in ships['Slylandro']._candidate_sizes])
     array("Vec", "anchors", [row(p) for p in cone.anchor_offsets])
     hulls = []
     for name in SHIPS:
         spec = ship_specs.ship_spec(name)
         h = SHIP_DEFINITIONS[name]
-        assert h.inertia or name == "Arilou"
+        assert h.inertia or name in ("Arilou", "Slylandro")
         hulls.append(row([h.max_hp, h.max_energy, h.energy_regen, h.energy_wait, h.max_thrust,
                           h.thrust_increment, h.thrust_wait, h.turn_wait, h.a1_cost, h.a1_wait,
                           h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec), h.start_energy,
