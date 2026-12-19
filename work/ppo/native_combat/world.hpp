@@ -49,7 +49,12 @@ struct World {
         return false;
     }
     void spawn(int i,int heading) {
-        Body &s=ships[i]; s={}; s.kind=job.first^i;
+        Body &s=ships[i]; s={};
+#ifdef SPECIALIZED
+        s.kind=i;
+#else
+        s.kind=job.first^i;
+#endif
         s.id=++sequence; s.side=i+1; s.born=tick; s.heading=heading;
         s.hp=job.hp[i]; s.energy=s.maxEnergy(); s.credits=4;s.spend=s.cooldown();
         for(int attempt=0;attempt<1000;attempt++){
@@ -180,13 +185,14 @@ struct World {
         if(s.a1)--s.a1;
         if(s.a2)--s.a2;
         if(s.thrust)--s.thrust;
-        s.accrue();
+        int period=y?3:2, energy=y?10:18, top=y?30:24;
+        s.accrue(period);
         if(++s.regen>(y?6:8)){
-            if(s.energy<s.maxEnergy()){s.energy=min(s.maxEnergy(),s.energy+(y?2:1));++events;}
+            if(s.energy<energy){s.energy=min(energy,s.energy+(y?2:1));++events;}
             s.regen=0;
         }
         if(mask&6){
-            int k=(mask&2)?-1:1,c=s.cooldown();
+            int k=(mask&2)?-1:1,c=period;
             int steps=min(s.spend/c,(s.held&mask&6)?s.credits:1);
             for(int i=0;i<steps;i++){
                 int old=s.heading;s.heading=(s.heading+k+64)%64;
@@ -207,7 +213,7 @@ struct World {
             Vec v=s.v+forward[s.heading]*acc;
             double speed=sqrt(std::pow(v.x,2.)+std::pow(v.y,2.));
             if(speed>72)v=v*(72/speed);
-            else if(speed>s.top() && delta(s.p,centre).norm()>1020)v=v*(s.top()/speed);
+            else if(speed>top && delta(s.p,centre).norm()>1020)v=v*(top/speed);
             s.v=s.v+limited(v-s.v,acc);
         }
         if(mask&8 && !s.a1 && s.energy>=(y?1:9)){

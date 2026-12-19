@@ -56,12 +56,12 @@ inline void planetFeatures(double *out,const Body &s,Vec f,Vec right){
     out[1]=std::clamp(1-(closest-reach)/300,0.,1.);
 }
 
-inline void shipFields(World &w, double *x, double *ready, const Body &s,const Body *other){
-    bool y=s.kind==Yehat;
+template<int fixed> inline void shipFields(World &w, double *x, double *ready, const Body &s,const Body *other){
+    bool y=(fixed<0?s.kind:fixed)==Yehat;
     Vec f=forward[s.heading],r=rightOf(f);
-    x[0]=(y?20:18)/50.; x[1]=s.maxEnergy()/50.;x[2]=s.hp/50.;x[3]=s.energy/50.;
+    x[0]=(y?20:18)/50.; x[1]=(y?10:18)/50.;x[2]=s.hp/50.;x[3]=s.energy/50.;
     x[4]=(y?2:4)/24.;x[5]=s.thrust/24.;x[6]=(y?2:1)/24.;
-    x[8]=s.top()/200.;x[9]=y?.6:.3;x[10]=y?0:10/24.;x[11]=s.a1/24.;
+    x[8]=(y?30:24)/200.;x[9]=y?.6:.3;x[10]=y?0:10/24.;x[11]=s.a1/24.;
     x[12]=(y?2:9)/24.;x[13]=s.a2/24.;x[16]=s.regen/24.;
     x[17]=f.x;x[18]=-f.y;x[19]=s.v.length()/200;
     x[20]=s.v.x/200;x[21]=s.v.y/200;x[22]=s.v.dot(f)/200;x[23]=s.v.dot(r)/200;
@@ -75,8 +75,8 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s,const B
     x[31]=!s.entry;
     for(int k=0;k<5;k++)x[32+k]=bool(s.held&(1<<k));
     x[40]=w.shielded(s);
-    Body next=s;next.accrue();
-    int cd=s.cooldown();
+    int cd=y?3:2;
+    Body next=s;next.accrue(cd);
     ready[0]=min(next.credits,next.spend/cd)/4.;
     ready[2]=s.credits/4.; ready[3]=double(s.progress)/cd;ready[4]=double(s.spend)/cd;
     ready[7]=s.entry/24.;
@@ -112,10 +112,20 @@ inline void observe(World &w,int side,History &history,double *x){
     bool original=side && w.job.mode==2;
     int delay=original?0:w.job.delay[side];
     bool visible=!enemy.absent && enemy.entry<=13;
-    shipFields(w,x+25,x+655,s,visible?&enemy:nullptr);
+#ifdef SPECIALIZED
+    if(!side)shipFields<Yehat>(w,x+25,x+655,s,visible?&enemy:nullptr);
+    else shipFields<Earthling>(w,x+25,x+655,s,visible?&enemy:nullptr);
+#else
+    shipFields<-1>(w,x+25,x+655,s,visible?&enemy:nullptr);
+#endif
     if(visible){
         x[type_index[enemy.kind]]=1;
-        shipFields(w,x+76,x+666,enemy,&s);
+#ifdef SPECIALIZED
+        if(!side)shipFields<Earthling>(w,x+76,x+666,enemy,&s);
+        else shipFields<Yehat>(w,x+76,x+666,enemy,&s);
+#else
+        shipFields<-1>(w,x+76,x+666,enemy,&s);
+#endif
     }
     Vec f=forward[s.heading],r=rightOf(f);
     constexpr int sizes[]={1,1,8,8,5,5,5};

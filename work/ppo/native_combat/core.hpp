@@ -133,8 +133,8 @@ struct Body {
         return sizes[kind];
     }
     double radius() const { auto s=size(); return max(s.x,s.y)/2; }
-    void accrue() {
-        int c=cooldown();
+    void accrue() { accrue(cooldown()); }
+    void accrue(int c) {
         if(spend<c) spend+=4;
         progress+=4; credits=min(4,credits+progress/c);
         progress=credits==4?0:progress%c;

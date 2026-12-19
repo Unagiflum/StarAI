@@ -1,6 +1,6 @@
 # Native C++ combat investigation progress
 
-**2026-12-19 · Implementation approved · No benchmarks yet**
+**2026-12-19 · Benchmark ready · Awaiting training pause**
 
 Read the [phased plan](TRAINING_PERFORMANCE_CPP.md) and
 [repository instructions](../AGENTS.md) before continuing. This is a
@@ -9,9 +9,9 @@ Python remains the reference for combat and training.
 
 ## Next session
 
-**Implementation requested through benchmark readiness.** No training
-pause has been requested or confirmed. Training can continue during
-development and ordinary correctness checks.
+**Phases 1–5 are complete for the isolated pair prototype.** A training
+pause has been requested. No confirmation received and no performance
+work started. See the phase 5 record for the frozen IDs and command.
 
 **Before any benchmarking, ask the user to pause training and wait for
 explicit confirmation.** Group measurements, warmups and profiling into
@@ -29,7 +29,7 @@ git diff --stat ad3c7afc -- src work/ppo spec/PPO_TRAINING_SPEC.md
 Get-Content -Encoding utf8 spec/TRAINING_PERFORMANCE_CPP.md
 ```
 
-Reconcile any intervening changes with the reference. See the latest phase record below for the next step. Keep generated files inside
+Reconcile intervening changes with the reference. Keep generated files inside
 the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 
 ## Phase status
@@ -41,7 +41,7 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | 2 | Native fight replay with recorded actions | Implemented, see record |
 | 3 | Observations, rewards and learner-compatible samples | Implemented, see record |
 | 4 | Live neural, Coded and Original decisions and native workers | Implemented, see record |
-| 5 | General and matchup-specific release builds and parity checks | Pending |
+| 5 | General and matchup-specific release builds and parity checks | Implemented, see record |
 | 6 | Paired timing, profiling and PPO controls | Pending separate pause confirmation |
 | 7 | Findings, projection and roster feasibility | Pending |
 
@@ -136,6 +136,124 @@ not establish identity of every internal event payload, transient
 collision or controller variable. Before timing, rerun `grid ID` for
 both final builds, prepare fitted inputs and verify the runner. No
 pause requested and no measurements taken.
+
+## Phase 5 · Ready for the grouped window
+
+Work continues from `56884df3`. No production files, packages, existing
+pilots, saves or build scripts changed. All identifiers below name local
+ignored directories under `work/measurements/ppo/performance/cpp-<id>`.
+The simulation source still matches `ad3c7afc`.
+
+| Local record | Contents |
+| --- | --- |
+| `9a0df734026e` | Release DLLs, packed tables, commands, MSVC logs, link maps, imports, disassembly and `checks/agreement.json` |
+| `7b3b369a3fbe` | Frozen pilot arrays, both pools, all 50 full 300-job plans, extracted panels, source, asset and stack identities. Manifest SHA-256 begins `84e3957f6dc1aee2` |
+| `3e150b53fb63` | Final `manifest.json` including runner, binaries, inputs and schedule. SHA-256 `e288aa96171422ffc4e0c557ef1a0076a85c4a395ba65b392235ed7754a7c33d` |
+| `a876460bcf39`, `fd7b541aa650`, `1d9db33fb485` | Native invariant driver, delivery checks and final specialized learner case |
+
+MSVC 14.29 x64, C++17, /O2 /GL /MD /DNDEBUG /fp:strict /LTCG.
+The general DLL is 1,222,144 bytes (`ef2476dfabbf733f`), the pair DLL
+1,225,728 bytes (`734675601dc97214`). The map contains one runtime
+input and ship-feature routine in general and separate constant-hull
+instances in pair. Pair rejects reversed jobs. The pair still shares the
+collision, observation sorting, script and neural machinery. Inspect the
+map and assembly before attributing any benefit to branch elimination.
+The compiler reported automatic vectorization in snapshot loops only.
+Matrix work uses the installed native BLAS. MSVC warns about mixing
+a boolean thrust bit and integer flags in Original's mask expression.
+The DLL import tables contain runtime and Windows libraries, with no
+Python import. The Python adapter supplies the native BLAS addresses.
+
+### Correctness before timing
+
+- Both releases passed 1,530 mask checks each. Replayed the same 12
+  development fights and one 7,200-tick Original fight, then ran them live.
+  Each build covered 21,600 ticks and 20,325 sample rows in each mode.
+  Delays covered 0 through 10. No unequal values or sign-of-zero changes
+  in the compared world columns, observed features, logits or Fight
+  arrays. All Fight hashes matched, including bootstrap eligibility.
+  Checked four more general-build live fights with the new fitted pilots
+  on seed 131750, distinct from confirmation. All four hashes matched.
+- The standalone driver checks 2,048 MT words, wrapping, rounding,
+  shield refresh and expiry, nuke acceleration, own-nuke grace,
+  simultaneous deaths, ownership cleanup, opponent absence, reveal,
+  empty recording and overflow. These are local invariants. The Python
+  differential checks cover complete trajectories, not every rare
+  transition independently. The native event representation retains
+  credit and counts, not full Python ledger payloads or a rendering log.
+- Verified both simulation arms and both minimal crossing paths against
+  Python, plus full generation through native threads and the existing
+  Python pool. Checked league updates, death on the horizon and the
+  next tick, cancellation after the first completed job, discard and
+  retry. Repeated the three-fight CPU learner comparison on the final
+  pair build. All 1,370 trainable samples and both optimizer states agreed.
+- Fitted one private mirrored copy per hull on Coded data, four cells
+  at seed 131730. The fits used 4,565 and 4,450 rows respectively.
+  These are matchup fixtures. Other hulls use deterministic private
+  synthetic snapshots. Both pools use fixed empty initial scores. Each
+  of 25 iterations from base 141700 draws the entire roster before
+  selection. Populated has 115 Coded, 45 Original and 140 neural jobs.
+  Empty has 224 Coded and 76 Original. The window uses 36 empty jobs
+  as a secondary comparison. A private CPU ShipTraining session reproduced
+  the first plan's 12 selected jobs. No held-out fights have been timed.
+- The timed control flow has deliberately never been run. Verified
+  module loading, 79 fresh-process arms, five repetitions of the main
+  comparisons, reference data paths and the required pause argument.
+  Warmups, the held-out checks, real post-warmup iteration controls
+  and profiling remain in phase 6. No speedup estimate from this prototype
+  exists yet.
+
+### Reproduction without timing
+
+Use the following PowerShell commands from the root. Build and prepare
+create new IDs if the local artifacts are unavailable. Use the new IDs
+in that case. Drop the printed `cpp-` prefix.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$module = 'work.ppo.native_combat'
+$build = '9a0df734026e'
+$panel = '7b3b369a3fbe'
+# If needed, regenerate using these two commands
+# & $python -B -m $module build
+# & $python -B -m $module prepare
+& $python -B -m $module edges $build
+& $python -B -m $module grid $build
+& $python -B -m $module check-update $build pair
+& $python -B -m $module smoke $build $panel
+& $python -B -m $module freeze $build $panel
+```
+
+### Next step after explicit confirmation only
+
+Allow roughly **45–90 minutes** for one window, based on the earlier
+Python study and the job counts. This is a planning allowance and may
+change with the machine and learner. The following command captures
+reference tapes, checks held-out delivery, measures release builds,
+runs serial and multicore comparisons and the private CPU and available
+CUDA iteration controls. The public CLI refuses to enter the window
+without the flag. User confirmation is required separately.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_combat window 9a0df734026e 7b3b369a3fbe --training-paused
+```
+
+Record the printed run ID. Notify the user as soon as the window stops,
+including early failure. Do the analysis afterwards. Keep initialization,
+per-job setup, tape conversion, delivery and step-only crossing costs
+distinct. The paired comparisons use fresh processes with alternating
+order. Each arm warms on a short panel. The single-core mask selects the
+lowest available logical processor, multicore uses the allowed mask
+(24 logical processors at preparation). Actual process masks, priority,
+QoS, peak working sets and worker coverage go in each arm log. The
+runner stores per-job comparison digests outside the timers. Inspect
+any changed jobs by rerunning `check.differential` on those inputs.
+Treat nonidentical traces as evidence to examine before interpreting
+a speed ratio. Report the three secondary repetitions separately.
+Use the saved CPU and CUDA queue traces for the 12-job projection and
+the protocol's whole-pair bootstrap. The iteration control includes
+normal saving with checks disabled. Account separately for the cost
+of periodic evaluation and building a full copy when interpreting PPO.
 
 ## Update after each phase
 
