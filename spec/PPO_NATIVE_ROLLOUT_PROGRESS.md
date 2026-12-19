@@ -28,3 +28,18 @@ An isolated first check matched complete Python Fight hashes in three
 180-frame Yehat–Earthling jobs covering neural, Coded and Original.
 Packaging and timing have not run. Next connect the scheduler and expand
 the matrix with intermediate comparisons.
+
+
+## 2. Mixed dispatch
+
+`FightPool.fly` routes only eligible RolloutJob instances to local threads.
+Both executors share the existing submission limit and result ordering.
+The thread pool is scoped to a batch. Policy snapshots are packed once per
+path in that batch. The learner's OpenBLAS thread count is restored on
+success, pause and failure. Both paths receive cancellation and are drained
+before release. Unsupported networks, evaluation and copying stay in Python.
+
+The 154 PPO source tests passed, including nine new dispatch, manifest and
+parity checks. Existing worker fingerprint agreement, resume, pause and
+history tests ran with a compatible optional DLL present. No performance
+trials or application packaging.

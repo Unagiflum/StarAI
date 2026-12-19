@@ -1,0 +1,159 @@
+"""No compiler needed. Only the short parity check needs the optional DLL."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields, replace
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from src.training.baseline import arena
+from src.training.ppo import identity, native, native_manifest, rollout, trainer
+
+
+def job(seed=1, opponent="Earthling"):
+    return rollout.RolloutJob(arena.ArenaMatch("Yehat", opponent, seed), "me", frames=96)
+
+
+class SelectionTests(unittest.TestCase):
+    def test_only_supported_ordinary_rollouts(self):
+        j = job()
+        self.assertTrue(native.eligible(j))
+        self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
+        self.assertFalse(native.eligible(job(opponent="Chmmr")))
+        self.assertFalse(native.eligible(replace(j, frames=7201)))
+        self.assertFalse(native.eligible(rollout.CopyJob(j.match)))
+        self.assertFalse(native.eligible(rollout.EvaluationJob(j.match, "me")))
+        for kw in (dict(entry=object()), dict(opponent_entry=object()), dict(variant="custom"),
+                   dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
+            self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
+
+    def test_unsupported_network_and_reuse_within_batch_only(self):
+        j = job()
+        with mock.patch.object(native, "packed", side_effect=[None, object()]) as pack:
+            self.assertEqual(native.Batch(None, [j, j]).indices, set())
+            self.assertEqual(native.Batch(None, [j, j]).indices, {0, 1})
+            self.assertEqual(pack.call_count, 2)
+        with mock.patch.object(rollout.PilotWeights, "load") as load:
+            load.return_value = rollout.PilotWeights(np.zeros(682), np.ones(682), ())
+            self.assertIsNone(native.packed("me"))
+
+    def test_incompatible_manifest_never_loads_code(self):
+        m = native_manifest
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(native, "library") as load:
+            root = Path(folder)
+            self.assertFalse(m.files(root, False))
+            path = root / m.MANIFEST
+            files = {m.MANIFEST: (path,), m.DLL: (root / m.DLL,), "openblas.dll": (root / "blas",)}
+            settings = {"abi": "abc", "numpy": "test"}
+            hashes = {m.DLL: "dll", "openblas.dll": "blas"}
+            info = dict(abi=m.ABI, code="code", assets="assets", python="abc", numpy="test", dependencies=hashes)
+            for key in info:
+                path.write_text(json.dumps({**info, key: "stale"}))
+                self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets"))
+            path.write_text("{")
+            self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets"))
+            load.assert_not_called()
+            path.write_text(json.dumps(info))
+            load.side_effect = OSError("missing import")
+            self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets"))
+            load.assert_called_once()
+
+    def test_only_ai_bundles_can_include_the_prebuilt_accelerator(self):
+        root = Path(__file__).resolve().parents[1]
+        for name in ("StarAI_CPUAI", "StarAI_Train", "StarAI"):
+            text = (root / f"{name}.spec").read_text(encoding="utf-8")
+            self.assertEqual("datas += bundle(project_root)" in text, name != "StarAI")
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.dll = mock.Mock()
+        self.dll.blas.scipy_openblas_get_num_threads64_.return_value = 8
+        self.pool = self.enterContext(trainer.FightPool(ThreadPoolExecutor(2), 2, threading.Event(), self.dll))
+        self.enterContext(mock.patch.object(identity, "require_current"))
+        self.enterContext(mock.patch.object(native, "packed", return_value=object()))
+        self.jobs = [job(), job(2, "Chmmr"), job(3), job(4, "Chmmr")]
+
+    def fly(self, py, cpp, abort=lambda: False, each=None):
+        with mock.patch.object(trainer, "rollout", py), mock.patch.object(native.Batch, "fight", cpp):
+            return self.pool.fly(py, self.jobs, abort, each)
+
+    def test_mixed_out_of_order_results_and_progress(self):
+        release = threading.Event()
+        counts = []
+
+        def cpp(batch, j):
+            if j.match.seed == 1:
+                self.assertTrue(release.wait(5))
+            return -j.match.seed
+
+        def progress(count):
+            if count == 1:
+                release.set()
+            counts.append(count)
+
+        self.assertEqual(self.fly(lambda j: j.match.seed, cpp, each=progress), [-1, 2, -3, 4])
+        self.assertEqual(counts, [1, 2, 3, 4])
+        self.assertEqual(self.dll.blas.scipy_openblas_set_num_threads64_.call_args_list,
+                         [mock.call(1), mock.call(8)])
+        self.dll.control_free.assert_called_once()
+        self.dll.cancel.assert_not_called()
+
+    def test_pause_limits_in_flight_work_and_drains_both_paths_before_retry(self):
+        started, stopped = [], []
+        event = threading.Event()
+        self.dll.cancel.side_effect = lambda _: event.set()
+
+        def wait_for_cancel(j, flag):
+            started.append(j.match.seed)
+            if flag.wait(5):
+                stopped.append(j.match.seed)
+
+        with self.assertRaises(trainer.Paused):
+            self.fly(lambda j: wait_for_cancel(j, self.pool.abandon), lambda b, j: wait_for_cancel(j, event),
+                     abort=lambda: len(started) == 2)
+        self.assertEqual(sorted(started), [1, 2])
+        self.assertEqual(sorted(stopped), [1, 2])
+        self.assertFalse(self.pool.abandon.is_set())
+        self.assertEqual(self.fly(lambda j: 0, lambda b, j: 1), [1, 0, 1, 0])
+
+    def test_native_failure_propagates_without_python_retry(self):
+        seen = []
+
+        def failing(batch, j):
+            raise ValueError("native failure")
+
+        with self.assertRaisesRegex(ValueError, "native failure"):
+            self.fly(lambda j: seen.append(j.match.seed), failing)
+        self.assertNotIn(1, seen)
+        self.dll.cancel.assert_called_once()
+        self.dll.control_free.assert_called_once()
+
+    def test_no_native_dispatch_for_other_callables(self):
+        self.assertEqual(self.pool.fly(lambda j: j.match.seed, self.jobs, lambda: False), [1, 2, 3, 4])
+        self.dll.control_new.assert_not_called()
+
+
+class ParityTests(unittest.TestCase):
+    def test_complete_fight(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from src.resources import HeadlessAssetManager
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()), \
+                mock.patch.object(rollout, "_LOADED", {}):
+            path = Path(folder) / "pilot.npz"
+            random_pilot(width=512).save(path)
+            j = replace(job(), pilot_path=str(path), record_taken=True)
+            batch = native.Batch(dll, [j])
+            self.assertEqual(batch.indices, {0})
+            with batch.running(1) as executor:
+                expected = rollout.rollout(j)
+                actual = executor.submit(batch.fight, j).result()
+            for f in fields(expected):
+                np.testing.assert_array_equal(getattr(actual, f.name), getattr(expected, f.name), f.name)

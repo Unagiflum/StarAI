@@ -310,7 +310,8 @@ class FightPool:
     manager, as the executor it wraps. ``fly`` lets a pause take effect
     within a fraction of a second."""
 
-    def __init__(self, executor, workers: int, abandon):
+    def __init__(self, executor, workers: int, abandon, accelerator=None):
+        self.accelerator = accelerator
         self.executor = executor
         self.workers = max(1, int(workers))
         # Set while the workers are to give up their fights
@@ -340,6 +341,17 @@ class FightPool:
         have stopped, ``Paused`` (or the failure) is raised."""
 
         jobs = list(jobs)
+        if self.accelerator is not None and function is rollout:
+            from .native import Batch
+            batch = Batch(self.accelerator, jobs)
+            if batch.indices:
+                with batch.running(min(self.workers, len(batch.indices))) as threads:
+                    return self._dispatch(function, jobs, should_abort, each, batch, threads)
+        return self._dispatch(function, jobs, should_abort, each)
+
+    def _dispatch(self, function, jobs, should_abort, each, batch=None, threads=None):
+        # One in-flight limit covers both executors. Keep submission order,
+        # count completions immediately and return rows in the plan's order.
         results: list = [None] * len(jobs)
         running: dict = {}
         started = finished = 0
@@ -347,7 +359,11 @@ class FightPool:
         try:
             while finished < len(jobs):
                 while started < len(jobs) and len(running) < self.workers:
-                    running[self.executor.submit(function, jobs[started])] = started
+                    if batch is not None and started in batch.indices:
+                        future = threads.submit(batch.fight, jobs[started])
+                    else:
+                        future = self.executor.submit(function, jobs[started])
+                    running[future] = started
                     started += 1
                 done, _waiting = wait(running, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
                 for future in done:
@@ -359,6 +375,8 @@ class FightPool:
                     raise Paused()
         except BaseException:
             self.abandon.set()
+            if batch is not None:
+                batch.cancel()
             # They stop within a few frames; a fight that ends meanwhile is
             # thrown away all the same.
             wait(running)
@@ -390,7 +408,7 @@ def open_pool(workers: int | None = None) -> FightPool:
         initializer=arena._worker_init,
         initargs=(arena.DEFAULT_PERCEPTION_DELAY, abandon, True, expected),
     )
-    return FightPool(executor, count, abandon)
+    return FightPool(executor, count, abandon, identity.rollout_library())
 
 
 def paired_difference(base: Sequence[float], other: Sequence[float]) -> tuple[float, float]:
