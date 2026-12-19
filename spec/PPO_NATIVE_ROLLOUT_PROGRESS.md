@@ -2,9 +2,10 @@
 
 2026-12-19 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**Phases 1–4 complete.** The [mixed CUDA benchmark](#4-mixed-cuda-benchmark)
-saved 5.31 seconds per iteration at 13.3% fight coverage. The training
-pause has ended. No application was packaged.
+**Phase 5 implemented.** All 25 hulls support ordinary PPO rollouts.
+See [roster verification](#roster-verification) for correctness results
+and the current DLL. The [mixed CUDA benchmark](#4-mixed-cuda-benchmark)
+measured the earlier five-hull version. No new timings or packaging.
 
 Work started at `5c62e43e` with the packaged application active.
 Development used source files, private fixtures and isolated test roots.
@@ -195,14 +196,13 @@ checkpoint and release DLL are available.
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
 ```
 
-## Recommendation
+## Recommendation after phase 4
 
 Keep the optional accelerator. The eligible subset fell short of the
 5× target in every pair, but the measured iteration saving is useful
-for this learner. Coverage is now the main constraint. A learner outside
-the five hulls currently uses Python for every fight. With equal iterations
-per hull, even a wholly neural league would have at most 25 of 625
-ordered hull pairs covered (4%). The observed 10.2% time saving should
+for this learner. At that checkpoint a learner outside the five hulls used
+Python for every fight. With equal iterations per hull, even a wholly
+neural league covered at most 25 of 625 ordered hull pairs (4%). The observed 10.2% time saving should
 not be projected across the roster.
 
 If expanding, prioritize additional hulls whose weapons and flight
@@ -386,3 +386,46 @@ asteroid spawn avoidance fixed the remaining Yehat case. The repeat
 passed 12/12 through 620 frames over all four strength cells and all
 three controller modes. The 11 targeted native integration tests passed.
 The standalone DLL is rebuilt. Full roster verification is next.
+
+
+### Roster verification
+
+The 480-frame differential check passed 3,750 of 3,750 cases. It covered
+all 625 ordered pairs including mirrors, each against neural, Coded and
+Original opponents with strong/strong and weak/weak starts. Seeds were
+131700 and 131703 respectively. All Fight hashes matched across
+1,800,000 frames, 1,713,947 samples and 2,466 life ends. Maximum absolute
+differences were 9.10e-13 or less in state and 3.34e-16 or less in raw
+observations. Actions and logits matched exactly. The trace comparison
+accepts identical infinite lifetimes and rejects unexpected nonfinite
+differences. Unsupported jobs now fail the roster check.
+
+A two-worker mixed batch accelerated 11 of 12 jobs. One challenge start
+used Python. Cancellation, retry, delivery order and all 2,793 samples
+matched the reference. The CPU learner produced identical statistics,
+weights and optimizer state. All 2,517 source tests passed.
+
+A separate forced-action fixture then exposed an exception when Earthling
+fired ten point-defence beams against Kohr-Ah (seed 7960). The observation
+keeps eight and queries the size of the remaining beams. Returning the
+same zero size as Python fixed the exception. After rebuilding, the
+eight-frame reproduction matched exactly, and all 11 native tests including
+this regression passed in both the GPU and CPU environments. The full
+suite and roster run preceded this last fix.
+
+The GPU environment loaded the release library. The training spec's
+bundle function selected both files in `.ppo-native`. The DLL SHA-256 is
+`8cdb344ddec103957faa5e7047772c5f1ccbEb996e64152cbb580f902feb6f59`.
+The application was left for the user to build. No performance tests ran.
+
+Reproduce the roster and mixed checks with a compatible local DLL.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_roster_check --all --trace --cells 0 3 --frames 480 --workers 17
+.\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_check mixed
+```
+
+Future coverage can add mixed strength starts across the whole matrix,
+more seeds and longer fights. Script decisions still use Python except
+for the two Earthling controllers against a training Yehat. Request a
+fresh confirmed pause before any new benchmark.

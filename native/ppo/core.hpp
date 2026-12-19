@@ -307,7 +307,7 @@ struct Body {
     Vec size() const {
         if (kind == Slylandro) return testing ? probeCandidates[frame % 16] : probeSizes[frame];
         if (alt) return blazing() ? blazerSize : ywingSize;
-        if (kind == FighterLaser || kind == Zap || kind == Tractor) return {};
+        if (kind == Laser || kind == FighterLaser || kind == Zap || kind == Tractor) return {};
         if (kind == Satellite) return {56, 56};
         if (kind == AvatarBeam) return {86, 86};
         if (kind == Crew) return {6, 6};

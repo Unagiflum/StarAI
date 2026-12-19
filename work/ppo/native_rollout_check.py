@@ -52,10 +52,13 @@ def matrix(root, dll, frames, seed, cells):
                 if not np.array_equal(actions, o.applied):
                     errors["action"] = np.argwhere(actions != o.applied)[0].tolist()
                 for name, x, y in (("raw", raw, o.raw), ("logits", logits, o.logits), ("state", trace, o.trace)):
-                    error = abs(x - y)
+                    with np.errstate(invalid="ignore"):
+                        error = abs(x - y)
+                        error[x == y] = 0
                     maximum[name] = max(maximum[name], float(error.max()))
-                    if not (error <= (1e-5 if name == "logits" else 1e-10)).all():
-                        pos = tuple(map(int, np.argwhere(error > 1e-10)[0]))
+                    bad = ~(error <= (1e-5 if name == "logits" else 1e-10))
+                    if bad.any():
+                        pos = tuple(map(int, np.argwhere(bad)[0]))
                         errors[name] = (pos, float(x[pos]), float(y[pos]))
                 if errors:
                     print("Mismatch", j.match.ship, j.match.opponent, j.match.seed, cell, o.desc.mode,

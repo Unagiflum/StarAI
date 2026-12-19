@@ -23,6 +23,7 @@ def compare(job, *, trace=True, verbose=False):
 
     dll = identity.rollout_library()
     errors = {}
+    maxima = {}
     batch = native.Batch(dll, [job])
     if not batch.indices:
         raise ValueError(f"Unsupported test {job}")
@@ -36,13 +37,16 @@ def compare(job, *, trace=True, verbose=False):
             result = owner.fight()
     if trace:
         with patch.multiple(fixtures, KINDS=native.KINDS, STRIDE=native.STRIDE,
-                                               MAX_OBJECTS=native.CAPACITY):
+                            MAX_OBJECTS=native.CAPACITY):
             expected, state, controls, raw, logits, _ = fixtures.reference(job)
         for name, x, y, tol in (("state", state, owner.trace, 1e-10), ("raw", raw, owner.raw, 1e-10),
                                  ("mask", controls, owner.applied, 0), ("logits", logits, owner.logits, 1e-5)):
             with np.errstate(invalid="ignore"):
-                bad = ~((x == y) | (abs(x - y) <= tol))
-            if bad.any():
+                difference = abs(x - y)
+                difference[x == y] = 0  # Infinite lifetime on non-expiring objects.
+            maxima[name] = float(difference.max())
+            if not maxima[name] <= tol:
+                bad = ~(difference <= tol)
                 pos = tuple(map(int, np.unravel_index(bad.argmax(), bad.shape)))
                 errors[name] = (pos, float(x[pos]), float(y[pos]))
         if verbose:
@@ -57,7 +61,7 @@ def compare(job, *, trace=True, verbose=False):
                     errors[f.name] = np.argwhere(a != b)[:1].tolist()
             elif not np.array_equal(a, b):
                 errors[f.name] = "shape or scalar"
-    return len(expected.actions), int(expected.ends.sum()), errors
+    return len(expected.actions), int(expected.ends.sum()), errors, maxima
 
 
 def check(item):
@@ -87,8 +91,7 @@ def jobs(root, protocol, names, modes, cells, frames, seed, pair=None):
                     match, str(directory / f"{ship}.npz"), choices[mode], frames=frames,
                     damage_rewards=rollout.DamageRewards(1.4, 0.25), record_taken=True,
                     pace=rollout.PaceRule(5, on=cell != 2))
-                if native.eligible(job):
-                    yield job, protocol == "trace"
+                yield job, protocol == "trace"
 
 
 def main():
@@ -110,15 +113,23 @@ def main():
     if not cases:
         raise ValueError("Empty selection")
     failures = samples = lives = 0
+    maxima = {}
     print(root.name, len(cases), "checks", flush=True)
     with ProcessPoolExecutor(max_workers=min(args.workers, len(cases)), initializer=initialize) as pool:
-        for (job, _), (n, ends, errors) in zip(cases, pool.map(check, cases), strict=True):
+        results = zip(cases, pool.map(check, cases), strict=True)
+        for i, ((job, _), (n, ends, errors, errors_max)) in enumerate(results, 1):
+            for field, value in errors_max.items():
+                maxima[field] = max(maxima.get(field, 0.), value)
             samples += n
             lives += ends
             if errors:
                 failures += 1
                 mode = 2 if job.opponent.original else int(job.opponent.pilot_path is None)
                 print(job.match.ship, job.match.opponent, job.match.seed, mode, errors, flush=True)
+            if i % 250 == 0:
+                print(i, "checked,", failures, "failures", flush=True)
+    if maxima:
+        print("Maximum absolute differences", maxima)
     print(len(cases), "fights", len(cases) * args.frames, "frames", samples, "samples", lives,
           "life ends", failures, "failures")
     if failures:

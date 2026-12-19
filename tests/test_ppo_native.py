@@ -202,6 +202,25 @@ class ParityTests(unittest.TestCase):
                 match = arena.ArenaMatch(ship, enemy, 131700 + i, ship_condition=arena.WEAK)
                 jobs.append(replace(jobs[0], match=match, opponent=rollout.Opponent(str(path)),
                                     damage_rewards=rollout.DamageRewards(1.4, 0.25)))
+            # Fire ten point-defence beams through a Kohr-Ah cloud. The
+            # observation includes eight and predicts contact for the rest.
+            def fixed_policy(name, actions):
+                pilot = random_pilot(width=512)
+                for weight, bias in pilot.layers:
+                    weight.fill(0)
+                    bias.fill(0)
+                pilot.layers[-1][1].fill(-100)
+                pilot.layers[-1][1][actions] = 0
+                file = Path(folder) / f"{name}.npz"
+                pilot.save(file)
+                return str(file)
+
+            jobs.append(rollout.RolloutJob(
+                arena.ArenaMatch("Earthling", "KohrAh", 7960),
+                fixed_policy("Earthling", [0, 12]),
+                rollout.Opponent(fixed_policy("KohrAh", [12])),
+                frames=8,
+            ))
             batch = native.Batch(dll, jobs)
             self.assertEqual(batch.indices, set(range(len(jobs))))
             with batch.running(1) as executor:
