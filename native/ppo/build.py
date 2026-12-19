@@ -32,7 +32,7 @@ def tables(assets, out):
              for name in SHIPS}
     bodies = list(ships.values())
     for name in PROJECTILES:
-        ship, slot = name[:-2], name[-2:]
+        ship, slot = ABILITY_DEFINITIONS[name].ship_name, name[-2:]
         cls = getattr(import_module(f"src.Objects.Ships.{ship}.{slot}.{name}"), name)
         bodies.append(cls(ships[ship]))
     from src.Objects.Ships.ZoqFotPik.A2.ZoqFotPikA2 import ZoqFotPikA2
@@ -47,6 +47,8 @@ def tables(assets, out):
             masks_by_age.append(tongue.get_collision_mask())
         lengths.append(tongue.current_length)
     blocks = [b.masks for b in bodies] + [assets.asteroid().masks]
+    forms = (("Androsynth", "A2", ship_specs.FORM_BLAZER, "blazer"),
+             ("Mmrnmrhm", "YWing", ship_specs.FORM_YWING, "ywing"))
     planets = []
     for item in Planet._planet_data.values():
         assert (item['Diameter'], item['Gravity']) == (300, 1.0)
@@ -56,6 +58,8 @@ def tables(assets, out):
     from src.Objects.Ships.Syreen.A2.SyreenCrew import SyreenCrew
     blocks.extend([planets, masks_by_age, [m for frame in cone.masks for m in frame],
                    [SyreenCrew(ships["Syreen"]).get_collision_mask()]])
+    for name, form, _, _ in forms:
+        blocks.append(assets.ship_form(name, form).masks)
     code = ['// Generated from compact assets and schemas 15/1.']
     assert (schema.OBSERVATION_SCHEMA_VERSION, schema.OBSERVATION_INPUT_SIZE,
             schema.ACTION_SCHEMA_VERSION, const.SHIP_DIRECTIONS) == (15, 682, 1, 64)
@@ -67,7 +71,7 @@ def tables(assets, out):
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
     assert all(len(b.masks) == 64 or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
-    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW")
+    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET", "TONGUE", "CONE", "CREW", "BLAZER", "YWING")
     for label, block in zip(labels, blocks, strict=True):
         label += "_MASK"
         code.append(f'constexpr int {label} = {len(masks)}, {label}_COUNT = {len(block)};')
@@ -112,6 +116,16 @@ def tables(assets, out):
                           h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec), h.start_energy,
                           spec.planet_reach + ship_specs.PLANET_RADIUS]))
     array("Hull", "hulls", hulls)
+    for name, form, flight, label in forms:
+        h = SHIP_DEFINITIONS[name]
+        a = h.forms[form]
+        spec = ship_specs.ship_spec(name, flight)
+        stats = row([h.max_hp, h.max_energy, a.energy_regen, a.energy_wait, a.max_thrust,
+                     a.thrust_increment, a.thrust_wait, a.turn_wait, a.a1_cost, a.a1_wait,
+                     h.a2_cost, h.a2_wait, a.mass or h.mass, engine.planet_horizon_frames(spec),
+                     h.start_energy, spec.planet_reach + ship_specs.PLANET_RADIUS])
+        code.append(f"constexpr Hull {label}Stats = {stats};")
+        code.append(f"constexpr Vec {label}Size = {row(assets.ship_form(name, form).size)};")
     array("int", "primary", [len(SHIPS) + PROJECTILES.index(name + "A1")
                              if name + "A1" in PROJECTILES else 0 for name in SHIPS])
     shots, guns = [], []
@@ -131,6 +145,8 @@ def tables(assets, out):
                 len(a.gun_locations or ()), a.parent_vel)
         shots.append(row([*map(int, data), name + "Gap"]))
         w, h = ships[a.ship_name].sprites[0].get_size()
+        if name == "MmrnmrhmYWingA1":
+            w, h = assets.ship_form(a.ship_name, "YWing").sprites[0].get_size()
         guns.extend(row((x - w//2, y - h//2)) for x, y in (a.gun_locations or ()))
     array("Shot", "shots", shots)
     cannon = ABILITY_DEFINITIONS["DruugeA1"]
@@ -145,6 +161,9 @@ def tables(assets, out):
         guns.append(row((x - w//2, y - h//2)))
     code.append(f"constexpr double projectileGap = {const.PROJ_GAP};")
     code.append(f"constexpr double gloryRange = {ABILITY_DEFINITIONS['ShofixtiA2'].range};")
+    code.append(f"constexpr int twinGun = {len(guns)};")
+    w, h = ships["Mmrnmrhm"].sprites[0].get_size()
+    guns.extend(row((x-w//2, y-h//2)) for x, y in ABILITY_DEFINITIONS["MmrnmrhmXFormA1"].gun_locations)
     array("Vec", "guns", guns)
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
 

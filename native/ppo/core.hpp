@@ -75,6 +75,7 @@ enum Kind {
     Umgah,
     Syreen,
     Arilou,
+    Androsynth, Mmrnmrhm,
     Bolt,
     Nuke,
     Seed,
@@ -86,6 +87,7 @@ enum Kind {
     Fire, Spit,
     Burst,
     SyreenBolt,
+    Bubble, Missile,
     Shield,
     Laser,
     Rock,
@@ -94,7 +96,8 @@ enum Kind {
     Tongue,
     Cone,
     Song, Crew, Pulse,
-    AutoLaser, Warp
+    AutoLaser, Warp,
+    TwinLaser
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
@@ -173,19 +176,24 @@ struct Job {
 struct Body {
     int kind, side, born, id;
     Vec p, v, prev, impulse, drift;
-    int bypass, teleport, pressed;
+    int bypass, teleport, pressed, creditPeriod;
     Vec destination;
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     int fade, fadeDirection, reborn, hideAt, returnAt;
-    bool cloaked, reversing;
+    bool cloaked, reversing, alt;
     bool removed, planetContact, absent;
     bool hurt(int amount) {
-        if (shot() && shots[kind - Bolt].frames > 1)
+        if (shot() && kind != Bubble && shots[kind - Bolt].frames > 1)
             animationTimer -= amount * shots[kind - Bolt].frameWait;
         hp -= amount;
         return hp <= 0;
+    }
+    bool blazing() const { return alt && kind == Androsynth; }
+    bool inertial() const { return kind != Arilou && !blazing(); }
+    const Hull &stats() const {
+        return alt ? (blazing() ? blazerStats : ywingStats) : hulls[kind];
     }
     bool ship() const { return kind < Bolt; }
     bool special() const { return kind == Crew; }
@@ -196,11 +204,12 @@ struct Body {
     bool shield() const { return kind == Shield || kind == UtwigShield; }
     bool secondary() const { return kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
     int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
-    int cooldown() const { return 1 + (ship() ? hulls[kind].turnWait : shots[kind - Bolt].turnWait); }
+    int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
-    double mass() const { return ship() ? hulls[kind].mass : 3; }
+    double mass() const { return ship() ? stats().mass : 3; }
     int mask() const {
+        if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
         if (kind == Crew) return CREW_MASK;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;
         if (kind == Tongue) return TONGUE_MASK + frame * 64 + heading;
@@ -210,6 +219,7 @@ struct Body {
         return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
+        if (alt) return blazing() ? blazerSize : ywingSize;
         if (kind == Crew) return {6,6};
         if (kind == Cone) return {346,346};
         if (kind == Spit) return spitSizes[frame];
@@ -227,7 +237,15 @@ struct Body {
         return max(s.x, s.y) / 2;
     }
     void accrue() { accrue(cooldown()); }
+    void adjustPeriod(int c) {
+        if (creditPeriod && creditPeriod != c) {
+            progress = 0;
+            spend = credits ? c : 0;
+        }
+        creditPeriod = c;
+    }
     void accrue(int c) {
+        adjustPeriod(c);
         if (spend < c) spend += 4;
         progress += 4;
         credits = min(4, credits + progress / c);

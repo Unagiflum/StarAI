@@ -49,16 +49,16 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
     double distance = d.length();
     out[2] = max(0., 1 - distance / 1020.);
     out[3] = s.hp ? -max(1, s.hp / 4) / 10. : 0.;
-    int frames = hulls[s.kind].horizon;
+    int frames = s.stats().horizon;
     if (distance - s.v.length() * frames > 1020) return;
-    double reach = hulls[s.kind].planetReach;
+    double reach = s.stats().planetReach;
     Vec p = {-d.dot(f), -d.dot(right)}, v = {s.v.dot(f), s.v.dot(right)};
     double closest = p.length();
-    Vec a = s.kind == Arilou ? Vec{} : pull(p, closest);
+    Vec a = !s.inertial() ? Vec{} : pull(p, closest);
     for (int t = 0; t < frames; t++) {
         p = p + (v + a * .5);
         double r = p.length();
-        Vec next = s.kind == Arilou ? Vec{} : pull(p, r);
+        Vec next = !s.inertial() ? Vec{} : pull(p, r);
         v = v + (a + next) * .5;
         a = next;
         double speed = v.length();
@@ -71,7 +71,7 @@ inline void planetFeatures(double *out, const Body &s, Vec f, Vec right) {
 }
 
 inline void shipFields(World &w, double *x, double *ready, const Body &s, const Body *other, int delay = 0) {
-    const Hull &h = hulls[s.kind];
+    const Hull &h = s.stats();
     Vec f = forward[s.heading], r = rightOf(f);
     x[0] = h.hp / 50.;
     x[1] = h.energy / 50.;
@@ -107,6 +107,8 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[42] = s.fadeDirection;
     for (int k = 0; k < 5; k++)
         x[32 + k] = bool(s.held & (1 << k));
+    x[37] = s.blazing();
+    x[38] = s.alt && s.kind == Mmrnmrhm;
     x[40] = w.shielded(s);
     if (s.kind == KohrAh)
         for (auto b : w.objects)
@@ -114,13 +116,15 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
                 x[50] += 1./8;
     int cd = s.cooldown();
     Body next = s;
+    next.adjustPeriod(cd);
+    int spend = next.spend, progress = next.progress;
     next.accrue(cd);
     ready[0] = min(next.credits, next.spend / cd) / 4.;
-    int needed = max(cd - s.spend, s.credits ? 0 : cd - s.progress);
+    int needed = max(cd - spend, s.credits ? 0 : cd - progress);
     ready[1] = (max(1, (needed + 3) / 4) - 1) / 24.;
     ready[2] = s.credits / 4.;
-    ready[3] = double(s.progress) / cd;
-    ready[4] = double(s.spend) / cd;
+    ready[3] = double(progress) / cd;
+    ready[4] = double(spend) / cd;
     ready[6] = s.absorbed / 50.;
     ready[7] = s.entry / 24.;
     ready[8] = s.teleport / 24.;
@@ -262,6 +266,12 @@ inline void observe(World &w, int side, History &history, double *x) {
     if (w.job.raw) std::copy_n(x, 682, w.job.raw + (w.tick * 2 + side) * 682);
 }
 
+inline bool ramming(const Body &s, const Body &target) {
+    Vec d = delta(s.p,target.p), v = (s.v-target.v)*12;
+    double t = v.sq() ? std::clamp(d.dot(v)/v.sq(),0.,1.) : 0.;
+    return (d-v*t).length() <= s.radius()+target.radius();
+}
+
 inline int attempt(const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
     bool nuke = shot.kind == Nuke, spit = shot.kind == Spit;
@@ -383,6 +393,7 @@ struct Recorder {
         for (int i = 0; i < 2; i++) {
             auto &s = w.ships[i];
             if (active && (!i || j.watchOpponent)) {
+                if (before[i].blazing() && ramming(before[i],before[1-i])) pressed[i] = true;
                 int value = pressed[i] || w.tick <= until[i] ? 0 : before[i].quiet + 1;
                 if (!i && value > j.quietLimit) penalty = j.quietRate;
                 s.quiet = value;

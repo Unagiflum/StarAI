@@ -17,19 +17,22 @@ SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon"
          "Pkunk",
          "Umgah",
          "Syreen",
-         "Arilou")
+         "Arilou",
+         "Androsynth", "Mmrnmrhm")
 PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
                "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1",
                "ShofixtiA1", "KohrAhA1", "KohrAhA2",
                "IlwrathA1", "ZoqFotPikA1",
                "PkunkA1",
-               "SyreenA1")
+               "SyreenA1",
+               "AndrosynthA1", "MmrnmrhmYWingA1")
 KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2",
          "ShofixtiA2",
          "ZoqFotPikA2",
          "UmgahA1",
          "SyreenA2", "SyreenCrew", "BattleEffect",
-         "ArilouA1", "ArilouA2")
+         "ArilouA1", "ArilouA2",
+         "MmrnmrhmXFormA1")
 CAPACITY = 160
 STRIDE = 8 + 26 * CAPACITY  # optional diagnostic trace
 

@@ -305,3 +305,12 @@ non-inertial movement and prediction, and a reusable finite laser ray.
 Fixed a grazing asteroid hit after the longer pass by matching Python's
 circular rejection before the mask samples. The affected 93 fights
 then passed (44,640 frames, 42,098 samples).
+
+
+### Androsynth and Mmrnmrhm
+
+Eighteen hulls. Exported alternate form assets and stats. Added Blazer
+movement and ramming, random bubble paths and animation, dual lasers,
+Y-Wing missiles and turn credit transitions. Fixed projectile animation
+after damage and the gravity component of laser velocity. All 408
+targeted runs passed (163,200 frames, 157,984 samples, 151 ends).
