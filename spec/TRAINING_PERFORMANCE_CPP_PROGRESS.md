@@ -38,7 +38,7 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | --- | --- | --- |
 | 0 | Architecture review, matchup, benchmark and correctness plan | Approved |
 | 1 | Isolated fixtures, masks, Python traces and first-difference tool | Implemented, see record |
-| 2 | Native fight replay with recorded actions | Pending |
+| 2 | Native fight replay with recorded actions | Implemented, see record |
 | 3 | Observations, rewards and learner-compatible samples | Pending |
 | 4 | Live neural, Coded and Original decisions and native workers | Pending |
 | 5 | General and matchup-specific release builds and parity checks | Pending |
@@ -82,6 +82,24 @@ and confirmed the exact field. Fixed a mask export error caught by bit
 counts. The private runner creates fresh cpp-prefixed directories.
 Next verify native mask overlaps and replay from the same seeded opening.
 Fitted confirmation inputs will be prepared with the final runner.
+
+## Phase 2 · Seeded combat
+
+Built the standalone combat library on top of `6f83a1e7`. Run
+`.\.venv\Scripts\python.exe -B -m work.ppo.native_combat build`
+then use the printed ID without its cpp- prefix in
+`python -B -m work.ppo.native_combat replay ID general 131700 0 0`.
+MSVC x64 C++17 /O2 /GL /fp:strict /LTCG. Verified 1,530 offset mask
+pairs against pygame. Replayed 12 full fights, seeds 131700–131702,
+cell index i mod 4 and mode i mod 3 across the ordered jobs. Zero
+absolute difference in the checked world fields across 14,400 ticks,
+including random cursor, event counts and replacements. Quiet clocks
+and sample arrays are phase 3. Reference arrays in private cpp-dev01,
+DLL `ad6fab3db55e216d` in cpp-a62ee86f626f. Fixed point defence at
+tick 1133 of the first job where the previous tracking list still
+contained an expired projectile. The implementation uses compact records
+and ordered pointers with lifetime IDs, with an explicit 64-body limit.
+The observed post-step peak was 24. No timing performed.
 
 ## Update after each phase
 

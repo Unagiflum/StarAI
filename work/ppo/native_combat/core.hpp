@@ -1,0 +1,221 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <atomic>
+#include <thread>
+#include <vector>
+
+#define API extern "C" __declspec(dllexport)
+using std::min;
+using std::max;
+using std::abs;
+using u32 = uint32_t;
+using u64 = uint64_t;
+constexpr int capacity = 64, stride = 8 + 26*capacity;
+constexpr double pi = 3.141592653589793, turn = 360./64;
+inline double rad(double a) { return a*(pi/180); }
+inline double deg(double a) { return a*(180/pi); }
+inline double mod(double a, double period) {
+    if (a>=0 && a<period) return a;
+    double v=std::fmod(a,period);
+    return v<0 ? v+period : v;
+}
+inline double axis(double d) { return d>4000 ? d-8000 : d< -4000 ? d+8000 : d; }
+inline int rounded(double v) { return int(std::nearbyint(v)); }
+struct Vec {
+    double x=0,y=0;
+    Vec operator+(Vec o) const { return {x+o.x,y+o.y}; }
+    Vec operator-(Vec o) const { return {x-o.x,y-o.y}; }
+    Vec operator*(double s) const { return {x*s,y*s}; }
+    Vec operator/(double s) const { return {x/s,y/s}; }
+    Vec wrapped() const { return {mod(x,8000),mod(y,8000)}; }
+    double dot(Vec o) const { return x*o.x+y*o.y; }
+    double sq() const { return dot(*this); }
+    double norm() const { return sqrt(sq()); }
+    double length() const {
+        // Compensate the squared sum and the square root for Python math.hypot.
+        double a=x*x,b=y*y;
+        if (a<b) std::swap(a,b);
+        double h=sqrt(a+b);
+        if (!h) return 0;
+        double err=std::fma(x,x,-x*x)+std::fma(y,y,-y*y);
+        return h+(((a-h*h)+b)+(err-std::fma(h,h,-h*h)))/(2*h);
+    }
+};
+inline Vec delta(Vec a,Vec b) { return {axis(b.x-a.x),axis(b.y-a.y)}; }
+constexpr Vec centre{4000,4000};
+struct Mask { int w,h,stride,index; };
+#include "tables.inc"
+
+enum Kind { Yehat, Earthling, Bolt, Nuke, Shield, Laser, Rock, Planet };
+
+// The adapter supplies initial states, never a tape of draws.
+struct Random {
+    u32 mt[624]; int idx;
+    void seed(const u32* p) { memcpy(mt,p,sizeof(mt)); idx=p[624]; }
+    u32 next() {
+        if(idx>=624) {
+            for(int i=0;i<624;i++){
+                u32 y=(mt[i]&0x80000000u)|(mt[(i+1)%624]&0x7fffffffu);
+                mt[i]=mt[(i+397)%624]^(y>>1)^((y&1)?0x9908b0dfu:0);
+            }
+            idx=0;
+        }
+        u32 y=mt[idx++];
+        y^=y>>11; y^=(y<<7)&0x9d2c5680u; y^=(y<<15)&0xefc60000u;
+        return y^(y>>18);
+    }
+    double uniform() {
+        auto a=next()>>5;
+        return (a*67108864.+(next()>>6))/9007199254740992.;
+    }
+    int pick(int n) {
+        int shift=32;
+        for(int i=n;i;i>>=1) --shift;
+        int k;
+        do { k=int(next()>>shift); } while(k>=n);
+        return k;
+    }
+    Vec position(){ return {double(pick(8001)),double(pick(8001))}; }
+};
+
+struct Pilot {
+    const float *weights;
+    void *rng;
+    int symmetry, greedy;
+};
+struct Job {
+    int frames, first, hp[2], delay[2], mode, quietLimit;
+    double quietRate, dealt, taken;
+    const u32 *seeds;
+    const int *controls;
+    Pilot pilot[2];
+    // All buffers owned by the caller. Trace fields can be null.
+    double *trace, *raw;
+    float *logits;
+    int *applied;
+    uint16_t *rows;
+    int64_t *actions;
+    float *rewards, *ends, *weighted, *loss;
+    double result[16];
+};
+
+struct Body {
+    int kind,side,born,id;
+    Vec p,v,prev;
+    int heading,hp,energy,ttl,credits,progress,spend,regen,a1,a2,thrust,entry;
+    int sprite,spin,spinDelay,spinDir,held,quiet,owner,target;
+    bool removed,planetContact,absent;
+    bool ship() const { return kind<=Earthling; }
+    bool shot() const { return kind==Bolt || kind==Nuke; }
+    bool active() const { return hp>0 && !absent && !entry && !removed; }
+    int damage() const { return kind==Nuke ? 4 : 1; }
+    int cooldown() const { return kind==Yehat?3:kind==Earthling?2:4; }
+    int top() const { return kind==Yehat?30:24; }
+    int maxEnergy() const { return kind==Yehat?10:18; }
+    int mask() const {
+        switch(kind) {
+            case Planet: return PLANET_MASK+sprite;
+            case Rock: return ROCK_MASK+sprite;
+            case Yehat: return Y_MASK+heading;
+            case Earthling: return E_MASK+heading;
+            case Bolt: return BOLT_MASK+heading;
+            default: return NUKE_MASK+heading;
+        }
+    }
+    Vec size() const {
+        if(kind==Rock) {auto m=masks[mask()];return {double(m.w),double(m.h)};}
+        constexpr Vec sizes[]={{76,49},{38,138},{18,18},{98,98},{115,115},{0,0},{0,0},{300,300}};
+        return sizes[kind];
+    }
+    double radius() const { auto s=size(); return max(s.x,s.y)/2; }
+    void accrue() {
+        int c=cooldown();
+        if(spend<c) spend+=4;
+        progress+=4; credits=min(4,credits+progress/c);
+        progress=credits==4?0:progress%c;
+    }
+};
+
+inline Vec gravity(Vec p) {
+    Vec d=delta(p,centre);
+    double r=d.norm();
+    return (r<150 || r>1020)?Vec{}:d/r;
+}
+inline Vec limited(Vec v,double top) {
+    double r=sqrt(std::pow(v.x,2.)+std::pow(v.y,2.));
+    return r>top?v*(top/r):v;
+}
+inline void fly(Body &b){
+    Vec a=gravity(b.p);
+    b.p=(b.p+(b.v+a*.5)).wrapped();
+    b.v=limited(b.v+(a+gravity(b.p))*.5,200);
+}
+inline Vec gun(const Body &s,int k){
+    Vec d=forward[s.heading], g=guns[k];
+    return Vec{s.p.x-d.y*g.x-d.x*g.y,s.p.y+d.x*g.x-d.y*g.y}.wrapped();
+}
+
+// Both bitmaps have one zero guard word per row. Iterate over just the intersection.
+inline u64 window(const Mask &m,int x,int y){
+    auto p=bits+m.index+m.stride*y+(x>>6);
+    int shift=x&63;
+    return shift ? (p[0]>>shift)|(p[1]<<(64-shift)) : p[0];
+}
+inline bool pixels(int ia,int ib,int dx,int dy) {
+    auto &a=masks[ia],&b=masks[ib];
+    int start=max(0,dx), end=min(a.w,b.w+dx);
+    if(start>=end) return false;
+    for(int y=max(0,dy);y<min(a.h,b.h+dy);++y)
+        for(int x=start;x<end;x+=64)
+            if(window(a,x,y)&window(b,x-dx,y-dy)) return true;
+    return false;
+}
+inline bool overlap(const Body &a,const Body &b,Vec pa,Vec pb,bool spinning=false){
+    Vec d=delta(pb,pa);
+    int i=a.mask(),j=b.mask();
+    auto &m=masks[i], &n=masks[j];
+    double r=spinning?(max(m.w,m.h)+max(n.w,n.h))*.5:(a.size().length()+b.size().length())*.5;
+    if(d.sq()>=r*r) return false;
+    return pixels(i,j,rounded(-d.x+m.w*.5-n.w*.5),rounded(-d.y+m.h*.5-n.h*.5));
+}
+inline bool sweep(Body &a, Body &b, bool solid) {
+    Vec va=delta(a.prev,a.p),vb=delta(b.prev,b.p),v=va-vb;
+    Vec d=delta(a.prev,b.prev);
+    // Conservative toroidal bound before testing the exact discrete samples.
+    double reach=(a.size().x+a.size().y+b.size().x+b.size().y)*.5;
+    if(abs(d.x)>reach+abs(v.x) || abs(d.y)>reach+abs(v.y)) return false;
+    double step=(solid || (a.kind!=Bolt && b.kind!=Bolt))?12.:6.;
+    int n=int(ceil(v.length()/step));
+    if (!n || (solid && n==1)) return overlap(a,b,a.p,b.p);
+    for(int i=1;i<=n;i++){
+        double r=double(i)/n;
+        Vec x=(a.prev+va*r).wrapped(), y=(b.prev+vb*r).wrapped();
+        if(overlap(a,b,x,y)) {
+            if(solid){ a.p=x; if(b.kind!=Planet)b.p=y; }
+            return true;
+        }
+    }
+    return !solid && overlap(a,b,a.p,b.p);
+}
+inline bool beam(Vec start,Body &target) {
+    Vec d=delta(start,target.p);
+    double length=d.length();
+    if(!length)return false;
+    auto &m=masks[target.mask()];
+    Vec corner=start+d-Vec{m.w*.5,m.h*.5}, n={d.y/length,-d.x/length};
+    int steps=max(1,int(length));
+    for(int i=0;i<=steps;++i) {
+        Vec p=start+d*(double(i)/steps);
+        for(int j:{2,1,0,3}){
+            Vec q=p+n*(j/3.*4-2)-corner;
+            int x=int(q.x),y=int(q.y);
+            if(x>=0 && y>=0 && x<m.w && y<m.h && (window(m,x,y)&1)) return true;
+        }
+    }
+    return false;
+}
