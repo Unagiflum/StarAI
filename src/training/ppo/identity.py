@@ -10,6 +10,7 @@ import platform
 import sys
 
 import src.const as const
+from . import native_manifest
 
 
 WORKER_THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -118,7 +119,13 @@ def _overrides():
 def _stamp():
     overrides = _overrides()
     dependencies = {**_dependencies(), **overrides}
-    if getattr(sys, "frozen", False):
+    frozen = getattr(sys, "frozen", False)
+    if sys.platform == "win32" and not overrides and os.environ.get("STARAI_PPO_NATIVE") != "0":
+        try:
+            dependencies.update(native_manifest.files(const.PROJECT_ROOT, frozen))
+        except OSError:
+            pass
+    if frozen:
         dependencies["executable"] = Path(sys.executable)
     files = {}
     for name, path in dependencies.items():
@@ -135,6 +142,21 @@ class Game:
     stamp: tuple
 
 
+def _accelerator(files, binaries, settings, code, assets):
+    manifest = native_manifest
+    if manifest.MANIFEST not in files:
+        return None
+    try:
+        info = json.loads(files[manifest.MANIFEST][0].read_text(encoding="utf-8"))
+        if not manifest.compatible(info, code, assets, binaries, settings, getattr(sys, "frozen", False)):
+            return None
+        blas, = (path for name, (path, *_) in files.items() if "openblas" in name.lower())
+        from .native import library
+        return library(files[manifest.DLL][0], blas, binaries[manifest.DLL])
+    except (ImportError, AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
 @cache
 def loaded() -> Game:
     # Take the stamp first so an edit during hashing also invalidates the run.
@@ -145,9 +167,22 @@ def loaded() -> Game:
     binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k != "executable"}
     overrides = {k: binaries.pop(k) for k in names}
     simulation = dict(settings, dependencies=binaries, overrides=overrides)
+    if _accelerator(files, binaries, settings, code, assets) is not None:
+        simulation["rollout"] = "hybrid"
     if any(files[name][0].suffix != ".py" for name in names):
         simulation["backend"] = "native"
     return Game(digest([code, assets, simulation]), assets, simulation, stamp)
+
+
+def rollout_library():
+    game = loaded()
+    if game.simulation.get("rollout") != "hybrid":
+        return None
+    files = game.stamp[1]
+    blas, = (path for name, (path, *_) in files.items() if "openblas" in name.lower())
+    dll = native_manifest.DLL
+    from .native import library
+    return library(files[dll][0], blas, game.simulation["dependencies"][dll])
 
 
 def game_fingerprint() -> str:

@@ -3,6 +3,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 from build_campaign_assets import campaign_datas
+from src.training.ppo.native_manifest import bundle
 
 
 project_root = Path(SPECPATH)
@@ -20,6 +21,7 @@ datas += [
     (str(project_root / "LICENSES"), "LICENSES"),
 ]
 datas += campaign_datas(project_root)
+datas += bundle(project_root)
 # The Default pilots (spec D12) and their manifest, which build.ps1 chooses
 # into pilots/release (src.training.release_pilots) before packaging.
 datas += [

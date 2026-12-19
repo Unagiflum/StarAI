@@ -33,15 +33,25 @@ For CPU AI use Torch 2.15.0+cpu from the PyTorch CPU index.
 
 ## Simulation and source training
 
-All three distributions use the Python simulation selected in
-[phase 23](spec/TRAINING_PERFORMANCE_INTEGRATION.md). None of the
-experimental extensions qualified for release. The optimized
+All three distributions use the Python gameplay simulation selected in
+[phase 23](spec/TRAINING_PERFORMANCE_INTEGRATION.md). The optimized
 observation reads and suppression of cosmetic effects
 in headless fights are part of the Python code. They have no runtime
 toggle. Neither building nor playing requires Cython, a compiler or
 `requirements-native.txt`. Those requirements serve only the private
 experiments in `work/ppo`. Keep their outputs outside `src`. The build
 stops if a Windows extension there shadows a Python module.
+
+The AI trainers can also use the optional [native rollout backend](spec/PPO_NATIVE_ROLLOUT_SPEC.md).
+To prepare it from the checkout with the Visual Studio x64 C++ tools installed,
+run `.\.venv\Scripts\python.exe -B -m native.ppo.build` before starting the
+trainer or packaging. This builds only the accelerator in the ignored
+`.ppo-native` directory. Rebuild after changing sources, assets or NumPy.
+The two AI specs include the prebuilt DLL and its manifest when available.
+The plain game excludes them. The trainer checks the game, assets, binary
+and numerical libraries at startup. Unavailable or incompatible builds
+leave training on Python. Set `STARAI_PPO_NATIVE=0` before launching to
+force Python. Restart after changing the accelerator or this setting.
 
 For a new source training run, open PowerShell in the repository root.
 This example gives one Yehat run its own data directory and restores the

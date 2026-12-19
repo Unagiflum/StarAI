@@ -1,0 +1,274 @@
+#pragma once
+#include "world.hpp"
+
+inline double worldAngle(Vec d){return d.x||d.y?mod(deg(atan2(d.x,-d.y)),360):0;}
+inline double angleDiff(double a){return mod(a+180,360)-180;}
+inline Vec rightOf(Vec d){return {-d.y,d.x};}
+
+struct History {
+    int crew=0,gap=0,active=0,n=0,recent[8]{};
+    bool awaiting=false;
+    void update(double *x){
+        int current=rounded(x[78]*50);
+        if(!current||x[662]||x[673]){
+            if(crew&&!current&&!x[662])awaiting=true;
+            crew=0;
+        }else if(x[107]){
+            if(crew||awaiting){
+                ++active;
+                if(awaiting||current<crew){
+                    gap=0;recent[n++%8]=active;awaiting=false;
+                }else ++gap;
+            }
+            crew=current;
+        }
+        int count=0;
+        for(int t:recent)count+=t>0 && active-t<360;
+        x[680]=min(1.,gap/720.);x[681]=count/8.;
+    }
+};
+
+inline Vec pull(Vec offset,double r){
+    return r>=150 && r<=1020 ? offset*(-1)/r:Vec{};
+}
+inline void planetFeatures(double *out,const Body &s,Vec f,Vec right){
+    Vec d=delta(s.p,centre);
+    double distance=d.length();
+    out[2]=max(0.,1-distance/1020.);
+    out[3]=-max(1,s.hp/4)/10.;
+    int frames=s.kind==Yehat?47:63;
+    if(distance-s.v.length()*frames>1020)return;
+    double reach=s.kind==Yehat?188:220;
+    Vec p={-d.dot(f),-d.dot(right)},v={s.v.dot(f),s.v.dot(right)};
+    double closest=p.length();
+    Vec a=pull(p,closest);
+    for(int t=0;t<frames;t++){
+        p=p+(v+a*.5);
+        double r=p.length();
+        Vec next=pull(p,r);
+        v=v+(a+next)*.5; a=next;
+        double speed=v.length();
+        if(speed>200)v=v*(200/speed);
+        closest=min(closest,r);
+        if(!out[0] && r<=reach+20)out[0]=1-double(t)/frames;
+        if(r<=150 || (r>1020 && p.dot(v)>0))break;
+    }
+    out[1]=std::clamp(1-(closest-reach)/300,0.,1.);
+}
+
+inline void shipFields(World &w, double *x, double *ready, const Body &s,const Body *other){
+    bool y=s.kind==Yehat;
+    Vec f=forward[s.heading],r=rightOf(f);
+    x[0]=(y?20:18)/50.; x[1]=(y?10:18)/50.;x[2]=s.hp/50.;x[3]=s.energy/50.;
+    x[4]=(y?2:4)/24.;x[5]=s.thrust/24.;x[6]=(y?2:1)/24.;
+    x[8]=(y?30:24)/200.;x[9]=y?.6:.3;x[10]=y?0:10/24.;x[11]=s.a1/24.;
+    x[12]=(y?2:9)/24.;x[13]=s.a2/24.;x[16]=s.regen/24.;
+    x[17]=f.x;x[18]=-f.y;x[19]=s.v.length()/200;
+    x[20]=s.v.x/200;x[21]=s.v.y/200;x[22]=s.v.dot(f)/200;x[23]=s.v.dot(r)/200;
+    if(other){
+        Vec d=delta(s.p,other->p);
+        if(d.x||d.y){
+            double a=rad(mod(worldAngle(d)-s.heading*turn,360));
+            x[24]=sin(a);x[25]=cos(a);
+        }
+    }
+    x[31]=!s.entry;
+    for(int k=0;k<5;k++)x[32+k]=bool(s.held&(1<<k));
+    x[40]=w.shielded(s);
+    int cd=y?3:2;
+    Body next=s;next.accrue(cd);
+    ready[0]=min(next.credits,next.spend/cd)/4.;
+    ready[2]=s.credits/4.; ready[3]=double(s.progress)/cd;ready[4]=double(s.spend)/cd;
+    ready[7]=s.entry/24.;
+}
+
+struct Slot {
+    Body *o; Vec d; double sq;
+    bool before(const Slot &b) const {
+        if(sq!=b.sq)return sq<b.sq;
+        // For this pairing each group has one type and player.
+        return o->p.x==b.o->p.x ? o->p.y<b.o->p.y : o->p.x<b.o->p.x;
+    }
+};
+inline void omitted(double *x,const Body &s,const Slot &z){
+    // Only paired Yehat guns can exceed eight simultaneous enemy A1s.
+    const Body &o=*z.o;
+    Vec v=o.v-s.v;
+    double reach=s.radius()+o.radius(),outside=z.sq-reach*reach,t=0;
+    if(outside>0){
+        double closing=-z.d.dot(v),discriminant=closing*closing-v.sq()*outside;
+        if(closing<=0 || discriminant<0)return;
+        t=outside/(closing+sqrt(discriminant));
+    }
+    double delay=(1+t)/24;
+    if(t>o.ttl || (x[677] && delay>=x[677]))return;
+    double a=rad(worldAngle(z.d)-s.heading*turn);
+    x[677]=delay;x[678]=sin(a);x[679]=cos(a);
+}
+
+inline void observe(World &w,int side,History &history,double *x){
+    std::fill_n(x,682,0.);
+    auto &s=w.ships[side], &enemy=w.ships[1-side];
+    bool original=side && w.job.mode==2;
+    int delay=original?0:w.job.delay[side];
+    bool visible=!enemy.absent && enemy.entry<=13;
+    shipFields(w,x+25,x+655,s,visible?&enemy:nullptr);
+    if(visible){
+        x[type_index[enemy.kind]]=1;
+        shipFields(w,x+76,x+666,enemy,&s);
+    }
+    Vec f=forward[s.heading],r=rightOf(f);
+    constexpr int sizes[]={1,1,8,8,5,5,5};
+    Slot slots[7][8];
+    int used[7]{};
+    Group extra;
+    for(auto b:w.objects){
+        if(b==&s || b->kind==Shield || (b==&enemy&&!visible))continue;
+        int g=0;
+        if(b->kind==Planet)g=1;
+        else if(b->kind==Rock)g=6;
+        else if(!b->ship()){
+            bool mine=b->side==s.side;
+            if(!mine && w.tick-b->born<delay)continue;
+            g=(mine?4:2)+(b->kind==Laser);
+            if(g==2)extra.add(*b);
+        }
+        Vec offset=delta(s.p,b->p);
+        Slot item{b,offset,offset.sq()};
+        int k=used[g];
+        if(k<sizes[g])++used[g];
+        else if(!item.before(slots[g][--k]))continue;
+        while(k && item.before(slots[g][k-1])){
+            slots[g][k]=slots[g][k-1];--k;
+        }
+        slots[g][k]=item;
+    }
+    if(extra.count>8)for(auto o:extra){
+        bool shown=false;
+        for(auto &z:slots[2])shown|=z.o==o;
+        if(!shown){Vec d=delta(s.p,o->p);omitted(x,s,{o,d,d.sq()});}
+    }
+    double *dst=x+127;
+    for(int g=0;g<7;dst+=13*sizes[g++]){
+        for(int i=0;i<used[g];i++){
+            auto &z=slots[g][i];
+            Body &o=*z.o;
+            double *p=dst+i*13,dist=z.d.length(),angle=rad(mod(worldAngle(z.d)-s.heading*turn,360));
+            Vec rel=o.v-s.v;
+            p[0]=1;p[1]=o.shot()||o.kind==Laser;p[2]=p[1]?o.ttl/24.:5;
+            p[3]=sin(angle);p[4]=cos(angle);p[5]=dist?min(5.,100/dist):5.;
+            p[6]=rel.dot(f)/200;p[7]=rel.dot(r)/200;
+            if(dist){
+                Vec u=z.d/dist;
+                p[8]=-rel.dot(u)/200;p[9]=rel.dot(rightOf(u))/200;
+            }
+            p[10]=p[1]?-o.damage()/10.:-0.;p[12]=o.hp/50.;
+        }
+    }
+    x[621]=delay/10.;x[622]=min(2.,s.quiet/360.);
+    planetFeatures(x+623,s,f,r);
+    if(!original)history.update(x);
+    if(w.job.raw)std::copy_n(x,682,w.job.raw+(w.tick*2+side)*682);
+}
+
+inline int attempt(const Body &shot,const Body &target){
+    Vec p=shot.p,v=shot.v;
+    bool nuke=shot.kind==Nuke;
+    for(int i=0;i<shot.ttl-int(nuke);++i){
+        Vec start=target.p+target.v*i,end=target.p+target.v*(i+1);
+        if(nuke){
+            Vec d=delta(p,start);
+            double heading=deg(atan2(v.x,-v.y));
+            double diff=angleDiff(deg(atan2(d.x,-d.y))-heading);
+            double a=rad(heading+rounded(std::clamp(diff,-turn,turn)/turn)*turn);
+            v=Vec{sin(a),-cos(a)}*min(80,40+4*(60-shot.ttl+i));
+        }
+        Vec d=delta(start,p),step=(d+(v-(end-start)))-d;
+        double t=step.sq()?std::clamp(-d.dot(step)/step.sq(),0.,1.):0.;
+        if((d+step*t).length()<=shot.radius()+target.radius())return i+1;
+        p=p+v;
+    }
+    return 0;
+}
+
+// Round a finite float32 value clipped to [-10, 10] to nearest-even binary16.
+inline uint16_t half(float x){
+    u32 u;memcpy(&u,&x,4);
+    u32 sign=(u>>16)&32768, exp=(u>>23)&255;
+    if(exp<102)return uint16_t(sign);
+    if(exp<=112){
+        u32 m=(u&0x7fffff)|0x800000,shift=126-exp;
+        return uint16_t(sign|((m+((1u<<(shift-1))-1)+((m>>shift)&1))>>shift));
+    }
+    u32 a=(u&0x7fffffff)-(112u<<23);
+    return uint16_t(sign|((a+4095+((a>>13)&1))>>13));
+}
+inline void standardize(const Pilot &p,const double *raw,float *row){
+    for(int i=0;i<682;i++)
+        row[i]=std::clamp((float(raw[i])-p.weights[i])/p.weights[682+i],-10.f,10.f);
+}
+
+struct Recorder {
+    int n=0,until[2]{};
+    double cost=0, harm[2]{};
+    History history[2];
+    void save(Job &j,const float *row,int index){
+        for(int i=0;i<682;i++)j.rows[n*682+i]=half(row[i]);
+        if(index>=0)j.actions[n++]=index;
+        else j.result[12]=1;
+    }
+    void score(World &w,const Body *before){
+        Job &j=w.job;
+        bool active=before[0].active()&&before[1].active();
+        bool pressed[2]{};
+        double step[2]={};
+        for(int k=0;k<w.hitCount;k++){
+            auto h=w.hits[k];
+            int target=h.victim-1;
+            if(h.source==2-target)pressed[1-target]=true;
+            if(target && h.source!=1)continue;
+            int kind=before[target].kind;
+            step[target]+=scale_harm[kind]*.5*h.amount/(kind==Yehat?20:18);
+            if(h.kill)step[target]+=scale_harm[kind];
+        }
+        for(int i=0;i<2;i++)harm[i]+=step[i];
+        if(active)for(auto shot:w.objects)if(shot->born==w.tick && shot->shot()){
+            int i=shot->side-1;
+            if(i && j.mode)continue;
+            const Body &next=w.ships[1-i];
+            Body target=next.id==before[1-i].id?next:before[1-i];
+            int t=attempt(*shot,target);
+            if(t)until[i]=max(until[i],w.tick+t);
+        }
+        double penalty=0;
+        for(int i=0;i<2;i++){
+            auto &s=w.ships[i];
+            if(active && (!i||!j.mode)){
+                int value=pressed[i] || w.tick<=until[i]?0:before[i].quiet+1;
+                if(!i && value>j.quietLimit)penalty=j.quietRate;
+                s.quiet=value;
+            }
+            if(s.id!=before[i].id){
+                history[i]={};until[i]=0;s.quiet=0;
+            }
+        }
+        if(n && !j.ends[n-1]){
+            cost+=penalty;
+            j.rewards[n-1]+=float(step[1]-step[0]-penalty);
+            if(j.weighted)j.weighted[n-1]+=float(j.dealt*step[1]-j.taken*step[0]-penalty);
+            if(j.loss)j.loss[n-1]+=float(step[0]);
+            if(before[0].id!=w.ships[0].id)j.ends[n-1]=1;
+        }
+    }
+    void finish(World &w){
+        auto &j=w.job;
+        j.result[10]=n;j.result[11]=cost;
+        j.result[13]=harm[1];j.result[14]=harm[0];
+        if(n&&!j.ends[n-1]){
+            double raw[682];float row[682];
+            observe(w,0,history[0],raw);
+            standardize(j.pilot[0],raw,row);
+            save(j,row,-1);
+        }
+    }
+};
