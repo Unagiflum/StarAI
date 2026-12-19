@@ -5,7 +5,8 @@ import pygame
 from src.training.ppo.damage_rewards import DamageRewards
 from src.training.ppo.display import HARM_PER_DAMAGE, damage
 from src.training.ppo.pace import COST_RANGE, DEFAULT_COST_PER_10_SECONDS, LIMIT_SECONDS_RANGE, PaceRule
-from src.UI import ui, ui_button, ui_slider
+from src.UI import menu_keys, ui, ui_button, ui_slider
+from src.UI.window_focus import WindowFocus
 from src.UI.confirm_dialog import PANEL_BORDER_COLOR, PANEL_COLOR, SCRIM_ALPHA
 
 
@@ -88,6 +89,7 @@ class ShipSettingsDialog:
         self.ship = ship
         self.on_apply = on_apply
         self.closed = False
+        self.focus = WindowFocus()
         self.default = plan.pace
         self.fight_seconds = plan.fight_seconds
         self.override = ship in plan.pace_overrides
@@ -168,34 +170,48 @@ class ShipSettingsDialog:
     def _cancel(self):
         self.closed = True
 
+    def _controls(self):
+        rects = {"damage": self.damage_rect}
+        if self.damage_override:
+            rects[self.taken_slider] = self.taken_slider.rect
+            rects[self.exponent_slider] = self.exponent_slider.rect
+        rects["override"] = self.override_rect
+        if self.override:
+            rects["off"] = self.pace_off_rect
+            if not self.pace_off:
+                rects[self.pace_slider] = self.pace_slider.rect
+                rects[self.cost_slider] = self.cost_slider.rect
+        rects[self.confirm_button] = self.confirm_button.rect
+        rects[self.cancel_button] = self.cancel_button.rect
+        return rects
+
     def handle_event(self, event, sounds=None):
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                self._cancel()
-            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                self._confirm()
+        if menu_keys.back_click(event) or event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            self._cancel()
             return
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self.damage_rect.collidepoint(event.pos):
-                if self.damage_override:
-                    self.damage_draft = self._damage()
-                self.damage_override = not self.damage_override
-                self._show_damage(self.damage_draft if self.damage_override else self.damage_default)
-                return
-            if self.override_rect.collidepoint(event.pos):
-                if self.override:
-                    self.draft = self._rule()
-                self.override = not self.override
-                self._show(self.draft if self.override else self.default)
-                return
-            if self.override and self.pace_off_rect.collidepoint(event.pos):
-                self.pace_off = not self.pace_off
-                self.pace_slider.enabled = self.cost_slider.enabled = not self.pace_off
-                return
-            self.confirm_button.handle_event(event, sounds)
-            self.cancel_button.handle_event(event, sounds)
-        for slider in (self.taken_slider, self.exponent_slider, self.pace_slider, self.cost_slider):
-            slider.handle_event(event, sounds)
+        target = self.focus.handle(event, self._controls(), sounds)
+        if target == "damage":
+            if self.damage_override:
+                self.damage_draft = self._damage()
+            self.damage_override = not self.damage_override
+            self._show_damage(self.damage_draft if self.damage_override else self.damage_default)
+        elif target == "override":
+            if self.override:
+                self.draft = self._rule()
+            self.override = not self.override
+            self._show(self.draft if self.override else self.default)
+        elif target == "off":
+            self.pace_off = not self.pace_off
+            self.pace_slider.enabled = self.cost_slider.enabled = not self.pace_off
+        elif target in (self.confirm_button, self.cancel_button):
+            if sounds:
+                sounds.play_sound(ui.SUCCESS_SOUND)
+            target.callback()
+        elif event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.focus.target is None:
+            self._confirm()
+        else:
+            for slider in (self.taken_slider, self.exponent_slider, self.pace_slider, self.cost_slider):
+                slider.handle_event(event, sounds)
 
     def draw(self, surface):
         mouse = pygame.mouse.get_pos()
@@ -221,3 +237,4 @@ class ShipSettingsDialog:
             surface.blit(text, (self.cost_slider.rect.left, self.cost_slider.rect.bottom + 3))
         self.confirm_button.draw(surface, self.font, mouse)
         self.cancel_button.draw(surface, self.font, mouse)
+        self.focus.draw(surface, self._controls(), mouse)

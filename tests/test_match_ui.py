@@ -229,9 +229,9 @@ class ResumeCountdownTests(unittest.TestCase):
         self.assertTrue(48 <= pixel[0] <= 50)
         self.assertTrue(58 <= pixel[1] <= 60)
         self.assertTrue(68 <= pixel[2] <= 70)
-        set_pos.assert_called_once_with((0, screen.get_height() - 1))
+        set_pos.assert_not_called()
 
-    def test_zero_step_countdown_still_moves_mouse_to_bottom_left(self):
+    def test_zero_step_countdown_leaves_mouse_in_place(self):
         screen = pygame.Surface((320, 180))
 
         with (
@@ -240,7 +240,7 @@ class ResumeCountdownTests(unittest.TestCase):
         ):
             show_battle_countdown(screen, steps=0, step_time=0.5)
 
-        set_pos.assert_called_once_with((0, screen.get_height() - 1))
+        set_pos.assert_not_called()
 
 
 class EndMatchDialogTests(unittest.TestCase):
@@ -260,7 +260,10 @@ class EndMatchDialogTests(unittest.TestCase):
             pos=self.dialog.cancel_button.rect.center,
         )
 
+        self.assertIsNone(self.dialog.handle_event(confirm))
+        self.assertEqual(self.dialog.focus, "confirm")
         self.assertIs(self.dialog.handle_event(confirm), True)
+        self.assertIsNone(self.dialog.handle_event(cancel))
         self.assertIs(self.dialog.handle_event(cancel), False)
         self.assertEqual(self.dialog.confirm_button.text, "Yes")
         self.assertEqual(self.dialog.cancel_button.text, "No")

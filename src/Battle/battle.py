@@ -1156,7 +1156,7 @@ def run(
                 frozen_battle_frame = screen.copy()
                 if not was_paused:
                     simulation.audio.pause()
-                quit_game(screen, menu_sound_manager)
+                quit_game(screen, menu_sound_manager, fixed_pointer=True)
                 # Still here: training runs and the player chose not to quit.
                 if not was_paused:
                     resume_countdown_pending = True

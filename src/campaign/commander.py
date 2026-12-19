@@ -208,6 +208,7 @@ class Transmission:
         self.state = state
         self.view = CampaignFrame(content, screen)
         self.skip_to_choices = False
+        self.playback = None
         self.group = []
         self.held = None
         actor = "commander" if speaker == "starbase" else speaker
@@ -343,14 +344,16 @@ class Transmission:
         else:
             controls = (("replay", "Replay", None), ("history", "History", None))
             for i, (key, rect, answer, first_line_y) in enumerate(answers):
-                active = i == self.selection
+                active = i == self.selection and self.playback not in ("history", "replay")
+                v.outline(rect, active)
                 v.buttons[key] = rect
                 color = WHITE if active else CYAN
                 pygame.draw.circle(v.canvas, color, (rect.x + 22, first_line_y), 5)
                 v.canvas.blit(tinted(answer, color), answer.get_rect(midleft=(rect.x + 43, rect.centery)))
         v.menu_title("Playback")
         for i, (key, text, shortcut) in enumerate(controls):
-            v.command_button(key, text, MENU_TOP + 39 * i, height=39, shortcut=shortcut)
+            selected = self.playback == key or (playing and not self.playback and key == "skip")
+            v.command_button(key, text, MENU_TOP + 39 * i, selected, height=39, shortcut=shortcut)
         self.present()
 
     def hit(self, event):
@@ -370,6 +373,7 @@ class Transmission:
                 pages[-1].append((row, (FIELD.x + 24, y)))
                 y += row.height + 12
         page = 0
+        focus = None
         while True:
             v = self.view
             v.begin(self.state)
@@ -378,13 +382,15 @@ class Transmission:
             for row, pos in pages[page]:
                 v.canvas.blit(tinted(row, (122, 255, 160)), pos)
             top = MENU_TOP
+            if focus is None:
+                focus = "next" if page + 1 < len(pages) else "back"
             if page:
-                v.command_button("prev", "Previous", top)
+                v.command_button("prev", "Previous", top, focus == "prev")
                 top += 44
             if page + 1 < len(pages):
-                v.command_button("next", "Next", top)
+                v.command_button("next", "Next", top, focus == "next")
                 top += 44
-            v.command_button("back", "Back", top)
+            v.command_button("back", "Back", top, focus == "back")
             v.text(f"{page + 1} / {len(pages)}", (PANEL.centerx, top + 74), 39, GOLD)
             self.present()
             for event in self.view.controls.events(self.sounds):
@@ -394,14 +400,21 @@ class Transmission:
                 command = self.keys.get(key, (None, None))[1]
                 click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                 action = self.hit(event) if click else None
+                if action and action != focus:
+                    focus = action
+                    continue
+                if command == menu_keys.SELECT:
+                    action = focus
                 if command == menu_keys.BACK or action == "back" or menu_keys.back_click(event):
                     return
                 if (command in (menu_keys.LEFT, menu_keys.UP) or key in (pygame.K_PAGEUP, pygame.K_KP9)
                         or action == "prev"):
                     page = max(0, page - 1)
-                elif (command in (menu_keys.SELECT, menu_keys.DOWN, menu_keys.RIGHT)
-                      or key in (pygame.K_PAGEDOWN, pygame.K_KP3) or click):
+                    focus = "prev" if page else None
+                elif (command in (menu_keys.DOWN, menu_keys.RIGHT)
+                      or key in (pygame.K_PAGEDOWN, pygame.K_KP3) or click or action == "next"):
                     page += 1
+                    focus = None
                     if page == len(pages):
                         return
 
@@ -412,6 +425,7 @@ class Transmission:
         if self.skip_to_choices and not choices:
             return None
         self.selection = 0
+        self.playback = None
         answers = self.answers(choices)
         index = len(self.group) - 1
         try:
@@ -439,31 +453,45 @@ class Transmission:
                 continue
             command = self.keys.get(key, (None, None))[1]
             click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
-            action = self.hit(event) if click or event.type == pygame.MOUSEMOTION else None
+            action = self.hit(event) if click else None
             if showing:
-                if command in (menu_keys.SELECT, menu_keys.BACK) or click and action == "skip":
+                selected = self.playback or "skip"
+                if action and action != selected:
+                    self.playback = action
+                    continue
+                if command == menu_keys.SELECT:
+                    action = selected
+                if command == menu_keys.BACK or menu_keys.back_click(event) or action == "skip":
+                    self.playback = None
                     return "skip"
                 if command in menu_keys.DIRECTIONS:
+                    self.playback = None
                     delta = -1 if command == menu_keys.LEFT else 1
                     if command in (menu_keys.LEFT, menu_keys.RIGHT):
                         self.held = key, delta, now + 350
-                elif click and self.view.frame.collidepoint(event.pos):
+                elif action in ("prev", "next") or click and self.view.frame.collidepoint(event.pos):
                     delta = -1 if action == "prev" else 1
                 continue
-            if command == menu_keys.LEFT or click and action == "replay":
+            if command == menu_keys.LEFT:
+                self.playback = None
                 return "replay"
-            if click and action == "history":
-                self.summary()
-                return 0
-            if command == menu_keys.SELECT:
-                return choices[self.selection]
-            if command in (menu_keys.UP, menu_keys.DOWN) or event.type == pygame.MOUSEWHEEL:
-                step = -event.y if event.type == pygame.MOUSEWHEEL else 1 if command == menu_keys.DOWN else -1
+            if command in (menu_keys.UP, menu_keys.DOWN):
+                self.playback = None
+                step = 1 if command == menu_keys.DOWN else -1
                 self.selection = (self.selection + step) % len(choices)
-            elif action in choices:
-                self.selection = choices.index(action)
-                if click:
-                    return action
+            elif command == menu_keys.SELECT or action is not None:
+                selected = self.playback or choices[self.selection]
+                if action is None or action == selected:
+                    self.playback = None
+                    if selected == "history":
+                        self.summary()
+                        return 0
+                    return selected
+                if action in choices:
+                    self.playback = None
+                    self.selection = choices.index(action)
+                elif action in ("history", "replay"):
+                    self.playback = action
         if self.held and now >= self.held[2]:
             key, delta, _ = self.held
             self.held = key, delta, now + 155
@@ -491,6 +519,8 @@ class Transmission:
                         if not choices:
                             return None
                         self.held = None
+                        if self.playback in ("prev", "next", "skip"):
+                            self.playback = None
                     line = recording.lines[recording.caption if showing else -1]
                     if line != previous:
                         subtitle = self.subtitle(line)

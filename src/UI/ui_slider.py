@@ -1,5 +1,5 @@
 import pygame
-from . import ui
+from . import menu_pointer, ui
 import src.const as Const
 
 
@@ -58,7 +58,6 @@ class Slider:
         self.dragging = False
         self.bg_color = (*bg_color, 255) if len(bg_color) == 3 else bg_color
         self.hover_color = (*hover_color, 255) if len(hover_color) == 3 else hover_color
-        self.is_hovered = False
         self.enabled = True
         if decimal_places is not None:
             self.decimal_places = decimal_places
@@ -124,28 +123,23 @@ class Slider:
                         sound_manager.play_sound(ui.MOVE_SOUND)
                     self.value = self.position_to_value(event.pos[0])
                     self.handle_x = self.value_to_position(self.value)
-            elif self.is_hovered:  # Mouse wheel
-                if event.button == 4:  # Scroll up
-                    if sound_manager:
-                        sound_manager.play_sound(ui.MOVE_SOUND)
-                    self.adjust_value(True)
-                elif event.button == 5:  # Scroll down
-                    if sound_manager:
-                        sound_manager.play_sound(ui.MOVE_SOUND)
-                    self.adjust_value(False)
-
-        elif event.type == pygame.MOUSEBUTTONUP:
+            elif event.button in (4, 5) and self.bg_rect.collidepoint(event.pos):
+                if sound_manager:
+                    sound_manager.play_sound(ui.MOVE_SOUND)
+                self.adjust_value(event.button == 4)
+        elif event.type == pygame.MOUSEWHEEL and event.y:
+            pos = event.pos if hasattr(event, "pos") else pygame.mouse.get_pos()
+            if self.bg_rect.collidepoint(pos):
+                if sound_manager:
+                    sound_manager.play_sound(ui.MOVE_SOUND)
+                for _ in range(abs(event.y)):
+                    self.adjust_value(event.y > 0)
+        elif event.type == pygame.WINDOWFOCUSLOST or event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self.dragging = False
-        elif event.type == pygame.MOUSEMOTION:
-            mouse_pos = event.pos
-            self.is_hovered = self.bg_rect.collidepoint(mouse_pos)
-
-            if self.dragging:
-                mouse_x = max(
-                    self.rect.x, min(self.rect.x + self.rect.width, event.pos[0])
-                )
-                self.value = self.position_to_value(mouse_x)
-                self.handle_x = self.value_to_position(self.value)
+        elif event.type == pygame.MOUSEMOTION and self.dragging:
+            mouse_x = max(self.rect.left, min(self.rect.right, event.pos[0]))
+            self.value = self.position_to_value(mouse_x)
+            self.handle_x = self.value_to_position(self.value)
 
     def get_handle_rect(self):
         return pygame.Rect(
@@ -155,13 +149,15 @@ class Slider:
             self.handle_radius * 2,
         )
 
-    def draw(self, surface, font):
+    def draw(self, surface, font, mouse_pos=None):
         # Create background surface with alpha
         bg_surface = pygame.Surface(self.bg_rect.size, pygame.SRCALPHA)
         if not self.enabled:
             bg_color = (*ui.DARK_GREY, 255)
         else:
-            bg_color = self.hover_color if self.is_hovered else self.bg_color
+            if mouse_pos is None:
+                mouse_pos = menu_pointer.position(surface)
+            bg_color = self.hover_color if self.bg_rect.collidepoint(mouse_pos) else self.bg_color
         pygame.draw.rect(bg_surface, bg_color, bg_surface.get_rect(), border_radius=5)
         surface.blit(bg_surface, self.bg_rect.topleft)
 

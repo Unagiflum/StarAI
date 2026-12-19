@@ -259,8 +259,8 @@ class CheckpointTests(unittest.TestCase):
             patch.object(pygame.display, "flip"),
             patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
             patch.object(pygame.event, "get", side_effect=[
-                [key(pygame.K_DOWN), key(pygame.K_RIGHT)], [click(2)], [key(pygame.K_ESCAPE)],
-                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)], [click(0)],
+                [key(pygame.K_DOWN), key(pygame.K_RIGHT)], [click(2), click(2)], [key(pygame.K_ESCAPE)],
+                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [key(pygame.K_PAGEDOWN)], [click(0)], [click(0)],
             ]),
         ):
             font.return_value.render.return_value = pygame.Surface((20, 10))
@@ -413,8 +413,9 @@ class CommanderTests(unittest.TestCase):
             for key, rect, image, _ in answers:
                 y = rect.centery - image.height // 2 + image.height // 6
                 color = commander.WHITE if key == 0 else commander.CYAN
-                for point in (rect.topleft, rect.center, (rect.right - 1, rect.bottom - 1)):
-                    self.assertEqual(tx.view.canvas.get_at(point)[:3], commander.BLUE)
+                edge = tx.view.highlight if key == 0 else commander.BLUE
+                self.assertEqual(tx.view.canvas.get_at(rect.topleft)[:3], edge)
+                self.assertEqual(tx.view.canvas.get_at(rect.center)[:3], commander.BLUE)
                 self.assertEqual(tx.view.canvas.get_at((rect.x + 22, y))[:3], color)
                 self.assertNotEqual(tx.view.canvas.get_at((rect.x + 22, rect.centery))[:3], color)
         tx.draw(tx.start, Mock(), subtitle, [])
@@ -432,7 +433,7 @@ class CommanderTests(unittest.TestCase):
         rect = tx.view.frame
         point = (rect.x + commander.PANEL.centerx * rect.w // tx.view.canvas.width,
                  rect.y + (commander.MENU_TOP + 58) * rect.h // tx.view.canvas.height)
-        events.extend([[pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point)],
+        events.extend([[pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point)] * 2,
                        key(pygame.K_ESCAPE), key(pygame.K_LEFT), key(pygame.K_SPACE), key(pygame.K_RETURN)])
         tx.exchange("ONE", (), False)
         tx.exchange("TWO", (), False)
@@ -440,6 +441,22 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in tx.dialogue.speech.call_args_list],
                          ["ONE", "THREE", "ONE", "TWO", "THREE", "ONE", "THREE"])
         self.assertFalse(tx.group)
+
+    def test_hover_and_wheel_do_not_select_or_commit_a_reply(self):
+        point = (400, 400)
+        left = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point)
+        tx = self.transmission([
+            [pygame.event.Event(pygame.MOUSEMOTION, pos=point), pygame.event.Event(pygame.MOUSEWHEEL, y=1)],
+            [left], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
+        ])
+        tx.selection = 0
+        tx.hit = Mock(return_value="second")
+        choices = ("first", "second")
+        self.assertEqual(tx.input(0, False, choices), 0)
+        self.assertEqual(tx.selection, 0)
+        self.assertEqual(tx.input(1, False, choices), 0)
+        self.assertEqual(tx.selection, 1)
+        self.assertEqual(tx.input(2, False, choices), "second")
 
     def test_history_requires_a_click_at_replies(self):
         back = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)

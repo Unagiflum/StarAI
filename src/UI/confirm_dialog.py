@@ -48,6 +48,7 @@ class ConfirmDialog:
         *,
         typed: str | None = None,
         player_keys: bool = False,
+        fixed_pointer: bool = True,
     ):
         self.message = message
         self.on_confirm = on_confirm
@@ -77,12 +78,15 @@ class ConfirmDialog:
             self.rect.centerx + 12, button_y, button_width, button_height, "Cancel",
             self.close, ui.MENU_BUTTON_COLOR, ui.MENU_BUTTON_COLOR_HI,
         )
-        self.focus = None
-        if player_keys and not typed:
-            self.focus = menu_keys.MenuFocus(
-                {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect},
-                "cancel",
-            )
+        self.player_keys = player_keys and not typed
+        keys = None if self.player_keys else {
+            pygame.K_LEFT: (1, menu_keys.LEFT), pygame.K_RIGHT: (1, menu_keys.RIGHT),
+            pygame.K_RETURN: (1, menu_keys.SELECT), pygame.K_KP_ENTER: (1, menu_keys.SELECT),
+        }
+        self.focus = menu_keys.MenuFocus(
+            {"cancel": self.cancel_button.rect}, "cancel", key_map=keys, fixed_pointer=fixed_pointer,
+        )
+        self._update_confirm()
         self.scrim = pygame.Surface(screen_rect.size, pygame.SRCALPHA)
         self.scrim.fill((0, 0, 0, SCRIM_ALPHA))
         if typed:
@@ -93,6 +97,14 @@ class ConfirmDialog:
     def can_confirm(self) -> bool:
         return self.typed is None or self.entry.strip().lower() == self.typed.lower()
 
+    def _update_confirm(self) -> None:
+        self.confirm_button.enabled = self.can_confirm
+        if self.confirm_button.enabled:
+            self.focus.rects["confirm"] = self.confirm_button.rect
+        else:
+            self.focus.rects.pop("confirm", None)
+            self.focus.focus = "cancel"
+
     def close(self) -> None:
         self.closed = True
 
@@ -102,37 +114,30 @@ class ConfirmDialog:
             self.on_confirm()
 
     def handle_event(self, event, sounds=None) -> None:
-        self.confirm_button.enabled = self.can_confirm
-        if self.focus is not None:
-            command = self.focus.handle(event, sounds)
-            if command is not None:
-                if command[0] == menu_keys.SELECT and command[1] == "confirm":
-                    if sounds:
-                        sounds.play_sound(ui.SUCCESS_SOUND)
-                    self._confirm()
-                else:
-                    if sounds:
-                        sounds.play_sound(ui.MOVE_SOUND)
-                    self.close()
-                return
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                self.close()
-            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and (
-                    self.focus is None or event.key not in self.focus.key_map):
-                self._confirm()
-            elif event.key == pygame.K_BACKSPACE and self.typed:
-                self.blink_start = pygame.time.get_ticks()
-                self.entry = self.entry[:-1]
-            return
-        if event.type == pygame.TEXTINPUT and self.typed:
+        if self.typed and event.type == pygame.TEXTINPUT:
             self.blink_start = pygame.time.get_ticks()
             self.entry = (self.entry + event.text)[:MAX_TYPED]
-            return
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            self.confirm_button.handle_event(event, sounds)
-            if not self.closed:
-                self.cancel_button.handle_event(event, sounds)
+            self._update_confirm()
+        if event.type == pygame.KEYDOWN:
+            if self.typed and event.key == pygame.K_BACKSPACE:
+                self.blink_start = pygame.time.get_ticks()
+                self.entry = self.entry[:-1]
+                self._update_confirm()
+            if not self.player_keys and event.key == pygame.K_TAB and self.can_confirm:
+                self.focus.focus = "confirm" if self.focus.focus == "cancel" else "cancel"
+                if sounds:
+                    sounds.play_sound(ui.MOVE_SOUND)
+                return
+        command = self.focus.handle(event, sounds)
+        if command is not None:
+            if command == (menu_keys.SELECT, "confirm"):
+                if sounds:
+                    sounds.play_sound(ui.SUCCESS_SOUND)
+                self._confirm()
+            else:
+                if sounds:
+                    sounds.play_sound(ui.MOVE_SOUND)
+                self.close()
 
     def draw(self, surface) -> None:
         surface.blit(self.scrim, (0, 0))
@@ -150,8 +155,6 @@ class ConfirmDialog:
             surface.blit(text, rect)
             if ui.caret_visible(self.blink_start):
                 surface.fill(ui.WHITE, (rect.right, rect.top, 2, rect.height))
-        self.confirm_button.enabled = self.can_confirm
         self.confirm_button.draw(surface, self.font)
         self.cancel_button.draw(surface, self.font)
-        if self.focus is not None:
-            self.focus.draw(surface)
+        self.focus.draw(surface)

@@ -153,15 +153,15 @@ class InputKeysPageTests(unittest.TestCase):
         written, sounds = self._run(
             [
                 _click(_binding_rect(1, 0)),
-                _click(_binding_rect(1, 1)),
+                _click(_binding_rect(1, 1)), _click(_binding_rect(1, 1)),
                 _key(pygame.K_j),
-                _click(SAVE),
+                _click(SAVE), _click(SAVE),
             ]
         )
 
         self.assertEqual(written[P1_RIGHT], pygame.K_j)
         self.assertEqual(written[P1_LEFT], const.DEFAULT_KEYS[P1_LEFT])
-        self.assertEqual(sounds, ["success"] * 4)
+        self.assertEqual(sounds, ["success", "move", "success", "success", "move", "success"])
 
     def test_escape_gives_up_and_f1_is_refused_while_waiting(self):
         written, sounds = self._run(
@@ -169,36 +169,36 @@ class InputKeysPageTests(unittest.TestCase):
                 _click(_binding_rect(1, 0)),
                 _key(pygame.K_F1),
                 _key(pygame.K_ESCAPE),
-                _click(SAVE),
+                _click(SAVE), _click(SAVE),
             ]
         )
 
         self.assertEqual(written[P1_LEFT], const.DEFAULT_KEYS[P1_LEFT])
-        self.assertEqual(sounds, ["success", "failure", "move", "success"])
+        self.assertEqual(sounds, ["success", "failure", "move", "move", "success"])
 
     def test_save_waits_until_no_key_is_shared(self):
         saved = dict(const.DEFAULT_KEYS)
         saved[P1_RIGHT] = saved[P1_LEFT]
         written, sounds = self._run(
             [
-                _click(SAVE),
+                _click(SAVE), _click(SAVE),
                 # Player 1's Right gets a key of its own.
-                _click(_binding_rect(1, 1)),
+                _click(_binding_rect(1, 1)), _click(_binding_rect(1, 1)),
                 _key(pygame.K_j),
-                _click(SAVE),
+                _click(SAVE), _click(SAVE),
             ],
             saved=saved,
         )
 
-        self.assertEqual(sounds, ["failure", "success", "success", "success"])
+        self.assertEqual(sounds, ["move", "failure", "move", "success", "success", "move", "success"])
         self.assertEqual(written[P1_RIGHT], pygame.K_j)
         self.assertEqual(written[P1_LEFT], const.DEFAULT_KEYS[P1_LEFT])
 
     def test_a_failed_save_keeps_the_page_open(self):
         with mock.patch.object(game_settings, "save_key_codes", return_value="disk full"):
-            _written, sounds = self._run([_click(SAVE), _click(CANCEL)])
+            _written, sounds = self._run([_click(SAVE), _click(SAVE), _click(CANCEL), _click(CANCEL)])
 
-        self.assertEqual(sounds, ["failure", "success"])
+        self.assertEqual(sounds, ["move", "failure", "move", "success"])
 
     def test_the_page_says_why_save_waits(self):
         saved = dict(const.DEFAULT_KEYS)
@@ -214,7 +214,7 @@ class InputKeysPageTests(unittest.TestCase):
             return recorder
 
         with mock.patch.object(game_settings.ui, "uqm_font", recording_font):
-            self._run([_click(CANCEL)], saved=saved)
+            self._run([_click(CANCEL), _click(CANCEL)], saved=saved)
 
         self.assertIn(CONFLICT_MESSAGE, rendered)
         self.assertIn("Player 1", rendered)

@@ -19,7 +19,7 @@ import pygame
 
 import src.const as const
 from src.configuration import GameSettingsRepository
-from src.UI import ui
+from src.UI import menu_pointer, ui
 
 UP = "up"
 DOWN = "down"
@@ -195,6 +195,46 @@ def draw_player_focuses(surface, focuses) -> None:
         draw_focus(surface, rect, border_radius, players)
 
 
+def target_at(rects, pos):
+    return next((name for name, rect in rects.items() if rect.collidepoint(pos)), None)
+
+
+def draw_hover(surface, rect, radius=0):
+    """Inset the hover outline so it leaves player rings intact."""
+    pygame.draw.rect(surface, ui.WHITE, rect.inflate(-2, -2), 1, border_radius=radius)
+
+
+class SharedButtons:
+    """Mouse focus on the common actions, independent of either player."""
+
+    def __init__(self, **buttons):
+        self.rects = {name: button.rect for name, button in buttons.items()}
+        self.focus = None
+
+    def click(self, event, sounds=None):
+        """Return whether the click belongs to this row and any action it activated."""
+        target = target_at(self.rects, event.pos)
+        if event.button != 1 or target is None:
+            self.focus = None
+            return target is not None, None
+        if target == self.focus:
+            self.focus = None
+            return True, target
+        self.focus = target
+        if sounds:
+            sounds.play_sound(ui.MOVE_SOUND)
+        return True, None
+
+    def draw(self, surface):
+        mouse = pygame.mouse.get_pos()
+        for name, rect in self.rects.items():
+            if self.focus == name:
+                # The outer border still belongs to the players, even when split.
+                pygame.draw.rect(surface, FOCUS_COLOR, rect.inflate(-2, -2), 3, border_radius=4)
+            elif rect.collidepoint(mouse):
+                draw_hover(surface, rect, 4)
+
+
 def last_input(event, previous):
     """Whether the keyboard or the mouse was used last, after ``event``:
     ship names show under the focus while the keyboard is in use, and
@@ -227,22 +267,34 @@ STEP_REPEAT_DELAY_SECONDS = 0.4
 STEP_REPEAT_INTERVAL_SECONDS = 0.08
 
 
+def draw_menu_focus(surface, rects, selected, border_radius=5):
+    """Keep the selection visible while pointing at another control."""
+    mouse = menu_pointer.position(surface)
+    for name, rect in rects.items():
+        if name == selected:
+            draw_focus(surface, rect, border_radius)
+        elif rect.collidepoint(mouse):
+            pygame.draw.rect(surface, ui.WHITE, rect, 2, border_radius=border_radius)
+
+
 class MenuFocus:
     """One focus that either player's keys move over a menu's controls,
     for the menus outside Play Game, which have no sides: Forward, Down,
     Left and Right move it, Action 1 uses what it is on and Action 2 goes
     back, as Escape does. On a slider (one of ``steppers``) Left and Right
-    step its value instead, again and again while held. It is drawn while
-    the keys are in use.
+    step its value instead, again and again while held. A visible click
+    moves this same focus or activates the selected control.
 
     ``rects`` maps each control's name to its rect; ``first`` is where the
     focus starts."""
 
-    def __init__(self, rects, first, *, steppers=(), key_map=None):
+    def __init__(self, rects, first, *, steppers=(), key_map=None, screen=None, fixed_pointer=False):
         self.rects = dict(rects)
         self.focus = first
         self.steppers = frozenset(steppers)
         self.key_map = menu_key_map() if key_map is None else key_map
+        self.pointer = menu_pointer.MenuPointer(screen)
+        self.fixed_pointer = fixed_pointer
         self.input_mode = MOUSE
         # The held key stepping a slider: (key, name, delta, seconds left
         # until its next step).
@@ -254,7 +306,26 @@ class MenuFocus:
         ``(SELECT, name)``, ``(BACK, name)``, ``(STEP, name, delta)`` with
         delta 1 or -1, or None."""
 
-        self.input_mode = last_input(event, self.input_mode)
+        self.pointer.anchor = self.rects[self.focus].center
+        command = menu_command(event, self.key_map)
+        keyboard = command is not None or event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+        consumed = not self.fixed_pointer and self.pointer.consume(event, keyboard=keyboard)
+        if not consumed or pygame.mouse.get_visible():
+            self.input_mode = last_input(event, self.input_mode)
+        if consumed:
+            return None
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._held = None
+            target = target_at(self.rects, event.pos)
+            if target == self.focus:
+                return (SELECT, target)
+            if target is not None:
+                self.focus = target
+                if sounds:
+                    sounds.play_sound(ui.MOVE_SOUND)
+            return None
+        if event.type == pygame.WINDOWFOCUSLOST:
+            self._held = None
         if back_click(event):
             self._held = None
             return (BACK, self.focus)
@@ -266,7 +337,6 @@ class MenuFocus:
             return None
         if event.key == pygame.K_ESCAPE:
             return (BACK, self.focus)
-        command = menu_command(event, self.key_map)
         if command is None:
             return None
         command = command[1]
@@ -306,11 +376,7 @@ class MenuFocus:
         self.key_map = menu_key_map(bindings)
 
     def draw(self, surface, border_radius=5):
-        """The focus's yellow border, while the keys are in use."""
-
-        rect = self.rects.get(self.focus)
-        if self.input_mode == KEYBOARD and rect is not None:
-            draw_focus(surface, rect, border_radius)
+        draw_menu_focus(surface, self.rects, self.focus, border_radius)
 
 
 def step_slider(slider, delta, sounds=None):

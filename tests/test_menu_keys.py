@@ -18,7 +18,7 @@ import src.const as const
 from src.configuration import GameSettingsRepository
 from src.Menus import pick_fleet, pick_ship
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-from src.UI import defeated_ship, menu_keys, ui, ui_box
+from src.UI import defeated_ship, menu_keys, ui, ui_box, ui_button
 from src.UI.match_dialog import EndMatchDialog, confirm_end_match
 from src.UI.menu_keys import (
     BACK,
@@ -81,6 +81,23 @@ P2 = {
     SELECT: pygame.K_RCTRL,
     BACK: pygame.K_RSHIFT,
 }
+
+
+class ButtonInputTests(unittest.TestCase):
+    def test_only_left_click_can_activate_buttons_and_checkboxes(self):
+        callback = mock.Mock()
+        button = ui_button.Button(10, 10, 120, 40, "Start", callback)
+        toggle = ui_button.ToggleButton(10, 10, 120, 40, "Toggle")
+        check = ui_button.Checkbox(10, 10, 120, 40, "Check")
+        for mouse_button in (2, 3, 4, 5, 1):
+            for control in (button, toggle, check):
+                control.handle_event(pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN, button=mouse_button, pos=control.rect.center,
+                ))
+            self.assertEqual(toggle.value, mouse_button == 1)
+            self.assertEqual(check.is_checked, mouse_button == 1)
+            self.assertEqual(callback.called, mouse_button == 1)
+        callback.assert_called_once()
 
 
 class MenuKeyTests(unittest.TestCase):
@@ -428,6 +445,20 @@ def _presses(*codes):
     return [_key(code) for code in codes]
 
 
+def _slot_click(player, index, button=1):
+    panels = ui_box.create_player_fleet_panels(
+        pick_fleet.FLEET_COLUMNS, pick_fleet.FLEET_TOP, ui.SELECTION_WIDTH,
+        ui.FLEET_HEIGHT, pick_fleet.FLEET_ICON_SIZE,
+    )
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=button, pos=panels[player].slot_rect(index).center)
+
+
+def _shared_click(left=True, button=1):
+    x = ui.ok_button_left if left else ui.can_button_left
+    rect = pygame.Rect(x, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height)
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=button, pos=rect.center)
+
+
 class FleetScreenKeyboardTests(unittest.TestCase):
     # Both players build their fleets at once, each with their own
     # overlays on their own half; and so on.
@@ -534,6 +565,59 @@ class FleetScreenKeyboardTests(unittest.TestCase):
         save.assert_not_called()
         self.assertEqual(heard, _expected_sounds(presses))
 
+    def test_click_focused_occupied_slot_replaces_and_right_click_only_removes_focused_slot(self):
+        # Make two ships on the left and one on the right, then replace the first.
+        events = [_slot_click(1, 0), *_presses(P1[SELECT], P1[SELECT], P1[RIGHT], P1[SELECT], P1[SELECT]),
+                  _slot_click(2, 0), *_presses(P2[SELECT], P2[SELECT])]
+        protected_click = len(events)
+        events += [
+            _slot_click(1, 0, 3),  # Slot 1 still has focus, so slot 0 is protected.
+            _slot_click(1, 0), _slot_click(1, 0), _key(P1[RIGHT]), _key(P1[SELECT]),
+            _slot_click(1, 1), _slot_click(1, 1, 3),
+            _shared_click(), _shared_click(),
+        ]
+        heard = []
+        with mock.patch("pygame.mouse.set_pos") as warp, mock.patch("pygame.mouse.set_visible") as visible:
+            save, _ = self._run(events, heard=heard)
+        self.assertNotIn(protected_click, [index for index, _ in heard])
+        warp.assert_not_called()
+        visible.assert_not_called()
+        save.assert_called_once()
+        left, right = save.call_args.args[:2]
+        self.assertEqual([ship[1] for ship in left.ships if ship], [list(SHIP_DEFINITIONS)[1]])
+        self.assertEqual(len([ship for ship in right.ships if ship]), 1)
+
+    def test_right_click_only_closes_its_players_overlay(self):
+        events = [_slot_click(1, 0), _key(P1[SELECT]), _slot_click(2, 0), _key(P2[SELECT]),
+                  _slot_click(1, 0, 3), _key(P2[RIGHT]), _key(P2[SELECT]),
+                  _key(P1[SELECT]), _key(P1[SELECT]), _shared_click(), _shared_click()]
+        save, _ = self._run(events, heard=[])
+        save.assert_called_once()
+        left, right = save.call_args.args[:2]
+        self.assertEqual((left.ships[0][1], right.ships[0][1]), tuple(list(SHIP_DEFINITIONS)[:2]))
+
+    def test_shared_mouse_focus_does_not_move_either_player_or_accept_nonleft_buttons(self):
+        screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        events = [_slot_click(1, 0), _slot_click(2, 0)]
+        events += [_shared_click(False, 3), _shared_click(False, 4), _shared_click(False)]
+        save, _ = self._run(events, screen=screen)
+        save.assert_not_called()
+        cancel = pygame.Rect(ui.can_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height)
+        self.assertEqual(screen.get_at((cancel.left + 2, cancel.centery))[:3], FOCUS_COLOR)
+        panels = ui_box.create_player_fleet_panels(
+            pick_fleet.FLEET_COLUMNS, pick_fleet.FLEET_TOP, ui.SELECTION_WIDTH,
+            ui.FLEET_HEIGHT, pick_fleet.FLEET_ICON_SIZE,
+        )
+        for player, ring in ((1, P1_RING), (2, P2_RING)):
+            self.assertEqual(_ring_halves(screen, panels[player].slot_rect(0)), ring)
+
+    def test_returning_from_quit_requires_fresh_mouse_focus_on_shared_buttons(self):
+        heard = []
+        with mock.patch("src.UI.match_dialog.quit_game") as quit_game:
+            self._run([_shared_click(False), _key(pygame.K_F10), _shared_click(False)], heard=heard)
+        self.assertTrue(quit_game.call_args.kwargs["fixed_pointer"])
+        self.assertEqual(heard, [(0, MOVE), (2, MOVE)])
+
     def test_a_click_the_screen_refuses_sounds_a_failure_as_a_key_does(self):
         def click(rect):
             return pygame.event.Event(
@@ -546,8 +630,11 @@ class FleetScreenKeyboardTests(unittest.TestCase):
         )
         clicks = [
             # Clear and Confirm with the fleets empty; then 1 of Each.
+            (click(controls["clear"]), MOVE),
             (click(controls["clear"]), FAILURE),
+            (click(confirm), MOVE),
             (click(confirm), FAILURE),
+            (click(controls["one_of_each"]), MOVE),
             (click(controls["one_of_each"]), SUCCESS),
         ]
         heard = []
@@ -612,17 +699,23 @@ class FleetScreenHalvesTests(unittest.TestCase):
         ).center
         clicks = [
             # Player 2 opens a picker; player 1 too, beside it, and picks.
+            (click(slot(2, 0)), MOVE),
             (click(slot(2, 0)), SUCCESS),
+            (click(slot(1, 0)), MOVE),
             (click(slot(1, 0)), SUCCESS),
             (click(cell(1, 0)), SUCCESS),
             # Player 2 picks from theirs, which stayed open, then opens
             # another.
+            (click(cell(2, 1)), MOVE),
             (click(cell(2, 1)), SUCCESS),
+            (click(slot(2, 1)), MOVE),
             (click(slot(2, 1)), SUCCESS),
             # Both fleets have a ship, but Confirm waits for the picker.
+            (click(confirm), MOVE),
             (click(confirm), FAILURE),
             # A click on player 2's half off their picker closes it.
             (click((const.SCREEN_WIDTH - 5, const.SCREEN_HEIGHT // 2)), MOVE),
+            (click(confirm), MOVE),
             (click(confirm), SUCCESS),
         ]
         heard = []
@@ -666,6 +759,7 @@ class FleetScreenHalvesTests(unittest.TestCase):
             pygame.event.Event(pygame.USEREVENT),
         ]
         screen = pygame.Surface((const.SCREEN_WIDTH, const.SCREEN_HEIGHT))
+        events.insert(1, events[1])  # Focus the slot before opening its picker.
         frames = []
         get = _scripted_events(self, events, stop=True)
 
@@ -688,7 +782,7 @@ class FleetScreenHalvesTests(unittest.TestCase):
                 pick_fleet.run(screen)
             except _ScreenLeft:
                 pass
-        before, after = frames[1], frames[3]
+        before, after = frames[1], frames[4]
         picker = pick_fleet.ShipPickerModal(
             1,
             0,
@@ -779,6 +873,25 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         self._run(_presses(*(code for code, _ in presses)), heard=heard, spathi_alive=False)
         self.assertEqual(heard, _expected_sounds(presses))
 
+    def test_mixed_picks_and_withdrawal_preserve_the_other_players_choice(self):
+        events = [_slot_click(1, 0), _key(P1[SELECT]), _slot_click(2, 0), _slot_click(2, 0),
+                  _slot_click(1, 1, 3), _shared_click(), _shared_click(),
+                  _slot_click(1, 1), _slot_click(1, 1), _shared_click(), _shared_click()]
+        heard = []
+        with mock.patch("pygame.mouse.set_pos") as warp, mock.patch("pygame.mouse.set_visible") as visible:
+            result, (_, spathi, orz), _ = self._run(events, heard=heard)
+        warp.assert_not_called()
+        visible.assert_not_called()
+        self.assertIn((6, FAILURE), heard)
+        self.assertEqual(result, (spathi, orz))
+
+    def test_keyboard_focus_on_continue_does_not_prime_a_mouse_click(self):
+        events = _presses(P1[DOWN], P1[SELECT], P2[DOWN], P2[SELECT], *([P1[DOWN]] * 9))
+        heard = []
+        result, _, _ = self._run([*events, _shared_click()], heard=heard)
+        self.assertIsNone(result)
+        self.assertEqual(heard[-1], (len(events), MOVE))
+
     def test_mouse_cannot_choose_for_an_ai_during_its_delay(self):
         panels = ui_box.create_player_fleet_panels(
             pick_fleet.FLEET_COLUMNS, pick_fleet.FLEET_TOP, ui.SELECTION_WIDTH,
@@ -786,12 +899,13 @@ class ShipScreenKeyboardTests(unittest.TestCase):
         )
         confirm = pygame.Rect(ui.ok_button_left, ui.ok_button_top, ui.ok_button_width, ui.ok_button_height)
         clicks = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
-                  for pos in (panels[2].slot_rect(0).center, panels[1].slot_rect(0).center, confirm.center)]
+                  for pos in (panels[2].slot_rect(0).center, panels[1].slot_rect(0).center, confirm.center)
+                  for _ in range(2)]
         heard = []
         with mock.patch.object(const, "AI_SHIP_SELECTION_DELAY_SECONDS", 60):
             result, _, _ = self._run(clicks, player1_ai="coded", heard=heard)
         self.assertIsNone(result)
-        self.assertEqual(heard, [(0, ui.SUCCESS_SOUND), (2, ui.FAILURE_SOUND)])
+        self.assertEqual(heard, [(0, ui.MOVE_SOUND), (1, ui.SUCCESS_SOUND), (4, ui.MOVE_SOUND), (5, ui.FAILURE_SOUND)])
 
     def test_an_ai_players_keys_make_no_sound(self):
         heard = []

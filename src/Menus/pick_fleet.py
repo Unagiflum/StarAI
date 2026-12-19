@@ -1,6 +1,6 @@
 import pygame
 
-from src.UI import menu_keys, ui, ui_button, ui_box
+from src.UI import menu_keys, menu_pointer, ui, ui_button, ui_box
 from src.UI.player_type import PlayerTypeButton, PlayerTypePicker
 from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue
@@ -386,6 +386,8 @@ class ShipPickerModal:
                 players=(self.player,),
             )
 
+        if self.cancel_rect.collidepoint(mouse_pos):
+            menu_keys.draw_hover(screen, self.cancel_rect, 4)
         if keyboard:
             focused = self.focused_ship()
             if focused is not None:
@@ -577,6 +579,7 @@ def load_fleets(left_fleet, right_fleet, fleet_sprites, ships_data):
 
 def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     """Run the Pick Fleet module."""
+    menu_pointer.show_for_gameplay(screen)
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     # All the screen's text is in UQM's StarCon font but the training cue.
     font = ui.uqm_font(cost_FONT_SIZE)
@@ -847,7 +850,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
     # start with, moves over their control row, their fleet's slots and
     # the Confirm and Cancel buttons.
     key_map = menu_keys.menu_key_map()
-    input_mode = menu_keys.MOUSE
+    keyboard_players = set()
+    shared = menu_keys.SharedButtons(confirm=confirm_button, cancel=cancel_button)
     focus = {1: "ai", 2: "ai"}
     row_controls = {
         player: {
@@ -922,7 +926,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         else:
             use_control(player, target)
 
-    def keyboard_command(player, command):
+    def player_command(player, command):
         """Move or use the player's focus, or their overlay's when one is
         open: a move sounds unless the edge keeps the focus, closing an
         overlay unchanged sounds a move, and using a control a success
@@ -953,33 +957,48 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         else:
             use_focus(player, command)
 
-    def click_overlay(player, pos):
-        """A click on the player's half while their overlay is open: it
-        picks what it is on, or closes the overlay when off it or on its
-        Cancel."""
+    def click_player(player, event):
         overlay = overlays[player]
-        if isinstance(overlay, PlayerTypePicker):
-            picked = overlay.controller_at(pos)
-            if picked is not None:
-                pick_player_type(player, picked)
-            elif overlay.closes_at(pos):
+        if overlay is not None:
+            if event.button == 3 or not overlay.rect.collidepoint(event.pos):
                 close_overlay(player)
-        elif not overlay.rect.collidepoint(pos) or overlay.cancel_rect.collidepoint(pos):
-            close_overlay(player)
+                return
+            target = menu_keys.target_at(overlay.focus_rects(), event.pos)
+            if target is None:
+                return
+            if target == overlay.focus:
+                player_command(player, menu_keys.SELECT)
+            else:
+                overlay.focus = target
+                play_sound(ui.MOVE_SOUND)
+            return
+
+        target = menu_keys.target_at(focus_rects(player), event.pos)
+        if target is None:
+            return
+        if event.button == 3:
+            if isinstance(target, int) and target == focus[player]:
+                player_command(player, menu_keys.BACK)
+        elif target == focus[player]:
+            player_command(player, menu_keys.SELECT)
         else:
-            selected = overlay.ship_at_pos(pos)
-            if selected is not None:
-                place_ship(player, selected)
+            focus[player] = target
+            play_sound(ui.MOVE_SOUND)
 
     while running:
         clock.tick()
 
         for event in pygame.event.get():
-            if exit_menu(event, screen, menu_sound_manager):
+            if exit_menu(event, screen, menu_sound_manager, direct_mouse=True):
+                shared.focus = None
                 break
 
-            input_mode = menu_keys.last_input(event, input_mode)
+            if event.type == pygame.MOUSEMOTION:
+                keyboard_players.discard(player_at(event.pos))
+            if event.type == pygame.WINDOWFOCUSLOST:
+                shared.focus = None
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                shared.focus = None
                 # Escape closes every overlay open.
                 if any(overlays.values()):
                     play_sound(ui.MOVE_SOUND)
@@ -991,19 +1010,22 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 continue
             command = menu_keys.menu_command(event, key_map)
             if command is not None:
-                keyboard_command(*command)
+                keyboard_players.add(command[0])
+                if command[1] not in menu_keys.DIRECTIONS:
+                    shared.focus = None
+                player_command(*command)
                 continue
 
-            # Confirm and Cancel are both players'; anything else a click
-            # is on is the player's whose half it is on.
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if confirm_button.rect.collidepoint(event.pos):
-                    use_confirm()
-                    continue
-            cancel_button.handle_event(event, menu_sound_manager)
-            if not (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1):
+            if event.type != pygame.MOUSEBUTTONDOWN or event.button not in (1, 3):
                 continue
-            if cancel_button.rect.collidepoint(event.pos):
+            handled, action = shared.click(event, menu_sound_manager)
+            if action == "confirm":
+                use_confirm()
+            elif action == "cancel":
+                play_sound(ui.SUCCESS_SOUND)
+                cancel_callback()
+                break
+            if handled:
                 continue
             # A picker reaches a pixel or two past the middle: a click on an
             # open overlay is its player's, wherever it is.
@@ -1015,28 +1037,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 ),
                 player_at(event.pos),
             )
-            if overlays[player] is not None:
-                click_overlay(player, event.pos)
-                continue
-            clicked = next(
-                (
-                    name
-                    for name, control in row_controls[player].items()
-                    if control.rect.collidepoint(event.pos)
-                ),
-                None,
-            )
-            if clicked is not None:
-                use_control(player, clicked)
-                continue
-            fleet = fleets[player]
-            slot_index = fleet.slot_index_at_pos(event.pos)
-            if slot_index is not None:
-                if fleet.ships[slot_index] is not None:
-                    remove_ship(player, slot_index)
-                else:
-                    open_slot_picker(player, slot_index)
-                    play_sound(ui.SUCCESS_SOUND)
+            keyboard_players.discard(player)
+            click_player(player, event)
 
         # Update confirm button state
         if confirm_allowed():
@@ -1086,6 +1088,17 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             },
         )
 
+        shared.draw(screen)
+        mouse_pos = pygame.mouse.get_pos()
+        player = player_at(mouse_pos)
+        if player in free_players:
+            slot = fleets[player].slot_index_at_pos(mouse_pos)
+            if slot is not None:
+                menu_keys.draw_hover(screen, fleets[player].slot_rect(slot))
+            for control in row_controls[player].values():
+                if control.rect.collidepoint(mouse_pos):
+                    menu_keys.draw_hover(screen, control.rect, 4)
+
         def slot_tooltip_label(fleet, slot_index):
             _, name, cost, _ = fleet.ships[slot_index]
             definition = ships_data[name]
@@ -1095,11 +1108,13 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                 cost,
             )
 
-        if input_mode == menu_keys.KEYBOARD:
+        if keyboard_players:
             # The name of each focused ship, as the pointer shows one, but
             # hung clear of both players' focus, on its player's half.
             focused_rects = [focus_rects(player)[focus[player]] for player in free_players]
             for player in free_players:
+                if player not in keyboard_players:
+                    continue
                 fleet = fleets[player]
                 slot_index = focus[player]
                 if isinstance(slot_index, int) and fleet.ships[slot_index] is not None:
@@ -1110,9 +1125,8 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
                         focused_rects,
                         bounds=player_half(player),
                     )
-        else:
-            mouse_pos = pygame.mouse.get_pos()
-            player = player_at(mouse_pos)
+        player = player_at(mouse_pos)
+        if player not in keyboard_players:
             hovered = fleets[player].occupied_slot_at_pos(mouse_pos)
             if overlays[player] is None and hovered is not None:
                 ui.draw_ship_tooltip(
@@ -1126,7 +1140,6 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
         # Each overlay over its player's controls and fleet, shaded behind
         # it, which a ship picker covers; the other side stays as it is, for
         # its player to go on with.
-        keyboard = input_mode == menu_keys.KEYBOARD
         for player in open_players:
             view = fleet_view(player)
             shade = pygame.Surface(view.size, pygame.SRCALPHA)
@@ -1139,7 +1152,7 @@ def run(screen: pygame.Surface, menu_sound_manager=None, audio_service=None):
             if isinstance(overlay, PlayerTypePicker):
                 overlay.draw(screen)
             else:
-                overlay.draw(screen, picker_title_font, keyboard=keyboard)
+                overlay.draw(screen, picker_title_font, keyboard=player in keyboard_players)
 
         draw_training_cue(screen)
         pygame.display.flip()

@@ -311,7 +311,7 @@ class ChartTests(unittest.TestCase):
         self.assertIsNone(self.s.travel.course)
         self.assertEqual((self.game.page, self.game.chart.action, self.s.ticks), ("Star Map", "fly", 1))
 
-    def test_one_click_clears_both_a_hyperspace_course_and_a_new_preview(self):
+    def test_clear_requires_focus_before_removing_course_and_preview(self):
         self.s.location = hs.SPACE
         self.s.travel = hs.Travel(*hs.logical(BY_NAME["Sol"].point), vx=5, course=[2120, 1600])
         self.game.open_chart()
@@ -319,7 +319,12 @@ class ChartTests(unittest.TestCase):
         chart.focus(BY_NAME["Sirius"].point)
         chart.plot()
         self.game.view.buttons = {"clear": pygame.Rect(0, 0, 10, 10)}
-        self.game.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1))
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1)
+        self.game.handle(click)
+        self.assertEqual(chart.action, "clear")
+        self.assertEqual(chart.course, BY_NAME["Sirius"].point)
+        self.assertEqual(self.s.travel.course, [2120, 1600])
+        self.game.handle(click)
         self.assertIsNone(chart.course)
         self.assertIsNone(self.s.travel.course)
         self.assertIs(self.game.chart, chart)
@@ -328,15 +333,56 @@ class ChartTests(unittest.TestCase):
         self.press(pygame.K_ESCAPE)
         self.assertIsNone(self.s.travel.course)
 
-    def test_right_drag_still_pans_the_chart(self):
+    def test_left_drag_pans_zoomed_chart_and_right_click_backs_out(self):
         self.chart.magnify(1)
         for kind, pos in ((pygame.MOUSEBUTTONDOWN, FIELD.center), (pygame.MOUSEMOTION, (560, 456)),
                           (pygame.MOUSEBUTTONUP, (560, 456))):
-            self.game.handle(pygame.event.Event(kind, pos=pos, button=3))
+            self.game.handle(pygame.event.Event(kind, pos=pos, button=1))
         self.assertEqual(self.game.page, "Star Map")
         self.assertNotEqual(self.chart.center, self.chart.ship)
         self.assertIsNone(self.chart.drag)
         self.assertIsNone(self.chart.course)
+
+        self.game.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=FIELD.center, button=3))
+        self.assertIsNone(self.game.page)
+        self.assertEqual(self.game.menu, "Star Map")
+
+    def test_unrelated_button_cannot_end_a_left_drag_or_plot_a_course(self):
+        def button(event_type, code):
+            self.game.handle(pygame.event.Event(event_type, pos=FIELD.center, button=code))
+
+        button(pygame.MOUSEBUTTONDOWN, 1)
+        for code in (2, 4, 5):
+            button(pygame.MOUSEBUTTONDOWN, code)
+            button(pygame.MOUSEBUTTONUP, code)
+            self.assertIsNotNone(self.chart.drag)
+            self.assertIsNone(self.chart.course)
+        self.game.handle(pygame.event.Event(pygame.MOUSEMOTION, pos=(560, 456)))
+        button(pygame.MOUSEBUTTONUP, 1)
+        self.assertIsNone(self.chart.drag)
+        self.assertIsNone(self.chart.course)
+        button(pygame.MOUSEBUTTONDOWN, 1)
+        button(pygame.MOUSEBUTTONUP, 3)
+        self.assertIsNotNone(self.chart.drag)
+        button(pygame.MOUSEBUTTONUP, 1)
+        self.assertIsNotNone(self.chart.course)
+
+    def test_search_interrupts_pan_and_cancelling_restores_chart_clicks(self):
+        down = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=FIELD.center, button=1)
+        up = pygame.event.Event(pygame.MOUSEBUTTONUP, pos=FIELD.center, button=1)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=FIELD.center, button=3)
+        for cancel in (right, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)):
+            self.game.handle(down)
+            self.press(pygame.K_F6)
+            self.game.handle(up)
+            self.assertIsNone(self.chart.drag)
+            self.game.handle(cancel)
+            self.assertIsNone(self.chart.search)
+            self.assertEqual(self.game.page, "Star Map")
+            self.assertIsNone(self.chart.course)
+        for kind in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            self.game.handle(pygame.event.Event(kind, button=1, pos=FIELD.center))
+        self.assertIsNotNone(self.chart.course)
 
     def test_drag_wheel_hover_click_and_clear(self):
         def mouse(kind, pos):

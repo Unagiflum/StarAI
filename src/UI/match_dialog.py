@@ -1,7 +1,7 @@
 import pygame
 
 import src.const as const
-from src.UI import menu_keys, ui, ui_button
+from src.UI import menu_keys, menu_pointer, ui, ui_button
 from src.UI.training_cue import quit_game
 from src.frame_timing import PresentationClock
 
@@ -16,7 +16,7 @@ class EndMatchDialog:
     Either player's Action 1 selects the answer and Action 2 cancels.
     """
 
-    def __init__(self, screen, key_map=None, *, question="End Match?", wrap=False):
+    def __init__(self, screen, key_map=None, *, question="End Match?", wrap=False, fixed_pointer=False):
         self.question = question
         self.wrap = wrap
         screen_rect = screen.get_rect()
@@ -71,6 +71,8 @@ class EndMatchDialog:
         self.key_map = dict(key_map or {})
         self.key_map[pygame.K_ESCAPE] = (1, menu_keys.BACK)
         self.focus = "cancel"
+        self.pointer = menu_pointer.MenuPointer(screen)
+        self.fixed_pointer = fixed_pointer
 
     def focus_rects(self):
         return {"confirm": self.confirm_button.rect, "cancel": self.cancel_button.rect}
@@ -81,6 +83,9 @@ class EndMatchDialog:
             _sound_decision(sound_manager, False)
             return False
         command = menu_keys.menu_command(event, self.key_map)
+        self.pointer.anchor = self.focus_rects()[self.focus].center
+        if not self.fixed_pointer and self.pointer.consume(event, keyboard=command is not None):
+            return None
         if command is not None:
             _player, command = command
             if command in menu_keys.DIRECTIONS:
@@ -99,6 +104,12 @@ class EndMatchDialog:
             return None
         for button, decision in ((self.confirm_button, True), (self.cancel_button, False)):
             if button.rect.collidepoint(event.pos):
+                target = "confirm" if decision else "cancel"
+                if self.focus != target:
+                    self.focus = target
+                    if sound_manager:
+                        sound_manager.play_sound(ui.MOVE_SOUND)
+                    return None
                 _sound_decision(sound_manager, decision)
                 return decision
         return None
@@ -119,7 +130,7 @@ class EndMatchDialog:
 
         self.confirm_button.draw(screen, self.button_font)
         self.cancel_button.draw(screen, self.button_font)
-        menu_keys.draw_focus(screen, self.focus_rects()[self.focus], 5)
+        menu_keys.draw_menu_focus(screen, self.focus_rects(), self.focus)
 
 
 def _sound_decision(sound_manager, decision):
@@ -128,24 +139,29 @@ def _sound_decision(sound_manager, decision):
 
 
 def confirm_end_match(screen, menu_sound_manager=None):
-    return confirm_exit(screen, menu_sound_manager, "End Match?")
+    return confirm_exit(screen, menu_sound_manager, "End Match?", fixed_pointer=True)
 
 
-def exit_menu(event, screen, sounds=None):
+def exit_menu(event, screen, sounds=None, *, direct_mouse=False):
     """Route F10 through confirmation and the usual training-aware shutdown."""
     if event.type == pygame.QUIT:
-        quit_game(screen, sounds)
+        quit_game(screen, sounds, fixed_pointer=direct_mouse)
     elif event.type == pygame.KEYDOWN and event.key == pygame.K_F10:
-        quit_game(screen, sounds, confirm=lambda: confirm_exit(screen, sounds, "Exit StarAI?"))
+        quit_game(
+            screen, sounds, fixed_pointer=direct_mouse,
+            confirm=lambda: confirm_exit(screen, sounds, "Exit StarAI?", fixed_pointer=direct_mouse),
+        )
     else:
         return False
+    if direct_mouse:
+        menu_pointer.show_for_gameplay(screen)
     return True
 
 
-def confirm_exit(screen, menu_sound_manager, question, *, keys=None, wrap=False):
+def confirm_exit(screen, menu_sound_manager, question, *, keys=None, wrap=False, fixed_pointer=False):
     background = screen.copy()
     dialog = EndMatchDialog(screen, menu_keys.menu_key_map() if keys is None else keys,
-                            question=question, wrap=wrap)
+                            question=question, wrap=wrap, fixed_pointer=fixed_pointer)
     if menu_sound_manager:
         menu_sound_manager.play_sound(ui.SUCCESS_SOUND)
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
@@ -153,7 +169,7 @@ def confirm_exit(screen, menu_sound_manager, question, *, keys=None, wrap=False)
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                quit_game(screen, menu_sound_manager)
+                quit_game(screen, menu_sound_manager, fixed_pointer=fixed_pointer)
                 continue
             decision = dialog.handle_event(event, menu_sound_manager)
             if decision is not None:

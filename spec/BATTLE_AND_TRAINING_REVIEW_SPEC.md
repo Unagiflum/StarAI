@@ -4,6 +4,45 @@ The user approved implementing the findings of the December 12 review in
 tested commits. This plan supplements the PPO and Harm specs. Record each
 completed step and verification here. Leave packaging to its own schedule.
 
+## Fight and training input, 2026-12-18
+
+Keep the pointer visible and stationary during keyboard use on both
+screens. Hover has a thin white outline and never selects. Ordinary
+buttons respond to the left mouse button only.
+
+In fleet setup and round selection, keep each player's color, focus,
+keys and picker independent. A click on a player's half focuses that
+control or performs A1 if already focused. A focused occupied fleet
+slot opens its picker for replacement. Right-click removes a ship
+only on its focused slot. With a picker open, right-click closes only
+that player's picker. During ship selection, right-click withdraws
+only that side's editable choice. Keep committed ships distinct from
+focus and preserve hidden picks, forced order, survivors and AI timing.
+The shared Confirm, Continue and Cancel buttons have a separate yellow
+mouse focus. Either player's keyboard focus can still reach them
+without preparing a mouse activation.
+
+Training keeps single-click commands, checkboxes, sorting, dragging,
+and local wheel adjustments. Tab and Shift+Tab move focus between
+enabled controls, Enter activates, and arrows step sliders. Keep
+focus attached to the ship when sorting. Esc returns or dismisses
+a dialog. Right-click dismisses cancellable dialogs. Confirmation
+prompts start on Cancel and use focus before activation, keeping the
+required text for destructive actions. Training continues in the
+background as before.
+
+**Implementation and verification.** Fleet setup and ship selection
+now route clicks through the same actions as each player's keys.
+Training tracks controls by ship and action, drops disabled controls
+from the tab order and ends drags when the window loses focus. A
+single scroll reported by both SDL wheel event formats steps once.
+
+Checked mixed keyboard and mouse input, simultaneous pickers,
+replacement and removal, independent ship choices, shared buttons,
+typed confirmations, sorting, dragging and local scrolling. Repeated
+11 interaction tests at 800×500 and checked Training hit areas at
+both 800×500 and 1536×960.
+
 ## Fight and match timers, 2026-12-17
 
 The fight screen now shows Fight in cyan above Match in gold, beside

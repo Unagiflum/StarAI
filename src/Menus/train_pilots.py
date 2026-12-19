@@ -72,7 +72,8 @@ from src.training.ppo.schedule import (
     update_schedule,
     whole_turns,
 )
-from src.UI import loading_screen, ui, ui_button, ui_slider
+from src.UI import loading_screen, menu_keys, menu_pointer, ui, ui_button, ui_slider
+from src.UI.window_focus import WindowFocus
 from src.UI.confirm_dialog import ConfirmDialog
 from src.UI.history_chart import HistoryChart
 from src.UI.match_dialog import exit_menu
@@ -482,6 +483,7 @@ class TrainingScreen:
         self.progress = {}
         self.trained = {}
         self.history_buttons = {}
+        self.focus = WindowFocus()
         self.exploiter_check = None
         self.progress_read_at = 0.0
         if not self.session.log_lines:
@@ -1080,8 +1082,46 @@ class TrainingScreen:
             self._log(text)
             training_service.write_log(schedule_path(), text)
 
+    def _control_rects(self):
+        """Tab order and click targets. A ship keeps its identity across sorts."""
+        rects = {}
+        editable = not self.locked
+        if editable:
+            rects["check all"] = self._check_all_rect().inflate(8, 4)
+        elif self.order != self._schedule_order():
+            rects["schedule"] = self._clock_rect()
+        for column in SORTABLE:
+            rects["sort", column] = self._sort_button_rect(column)
+        if self.history_buttons and editable:
+            rects["clear histories"] = self._clear_all_histories_rect()
+        for index, ship in enumerate(self.order):
+            if editable:
+                rects["check", ship] = self._check_rect(index).inflate(8, 4)
+                rects["settings", ship] = self._ship_button_rect(index)
+                if ship in self.history_buttons and self._can_clear_history(ship):
+                    rects["clear", ship] = self.history_buttons[ship].move(
+                        0, self._row_rect(index).y - self.history_buttons[ship].y)
+            for column in CHARTED:
+                if self._history(ship, column):
+                    rects[column, ship] = self._result_rect(index, column)
+            if editable and self.trained.get(ship):
+                rects["delete", ship] = self._delete_rect(index)
+        if editable:
+            rects["exploiters"] = self._exploiter_check_rect().inflate(8, 4)
+        rects["exploiter settings"] = self._exploiter_button_rect()
+        rects["log"] = self.status_rect
+        for slider in self._sliders():
+            if slider is self.pace_slider and editable:
+                rects["pace off"] = self.pace_off_rect
+            if slider.enabled:
+                rects[slider] = slider.rect
+        for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
+            if button.enabled:
+                rects[button] = button.rect
+        return rects
+
     def handle_event(self, event):
-        if exit_menu(event, self.screen, self.sounds):
+        if exit_menu(event, self.screen, self.sounds, direct_mouse=True):
             return
         if self.dialog is not None:
             self.dialog.handle_event(event, self.sounds)
@@ -1097,10 +1137,13 @@ class TrainingScreen:
             self._back()
             return
         editable = not self.locked
-        if not editable:
+        if not editable or event.type == pygame.WINDOWFOCUSLOST:
             self.dragging = None
         self._update_enabled()
         asked = self.run_slider.value
+        target = None
+        if event.type == pygame.KEYDOWN or event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            target = self.focus.handle(event, self._control_rects(), self.sounds)
         for slider in self._sliders():
             slider.handle_event(event, self.sounds)
         if self.run_slider.value != asked:
@@ -1108,89 +1151,70 @@ class TrainingScreen:
                 self.endless = self.run_slider.value >= self.run_slider.max_val
                 if not self.endless:
                     self.run_wanted = int(self.run_slider.value)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
+            elif event.type == pygame.MOUSEWHEEL or event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
                 self.run_wheeled_at = time.monotonic()
         self._change_run()
-        for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
-            button.handle_event(event, self.sounds)
-            if self.dialog is not None:
-                return
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self.dragging = None
-            return
-        if event.type == pygame.MOUSEMOTION and self.dragging is not None:
+        elif event.type == pygame.MOUSEMOTION and self.dragging is not None:
             self.order = moved(self.order, self.dragging, self._index_at(event.pos[1]))
-            return
-        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
-            return
-        if self.status_rect.collidepoint(event.pos):
+        elif target is not None and not isinstance(target, ui_slider.Slider):
+            self._activate(target)
+        elif editable and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for index, ship in enumerate(self.order):
+                if self._handle_rect(index).collidepoint(event.pos):
+                    self.dragging = ship
+                    break
+
+    def _activate(self, target):
+        if isinstance(target, ui_button.Button):
+            if self.sounds:
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
+            target.callback()
+        elif target == "log":
             self._open_log()
-            return
-        if self._exploiter_button_rect().collidepoint(event.pos):
+        elif target == "exploiter settings":
             if self.sounds:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.dialog = pilot_exploiters.ExploiterDialog(
                 self.screen.get_rect(), self.font, self._plan, self._exploiter_time_share,
-                self._apply_exploiter_settings if editable else None,
+                None if self.locked else self._apply_exploiter_settings,
             )
-            return
-        charted = self._charted_at(event.pos)
-        if charted is not None:
+        elif target == "schedule":
             if self.sounds:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
-            self._open_chart(*charted)
-            return
-        for column in SORTABLE:
-            if self._sort_button_rect(column).collidepoint(event.pos):
-                if self.sounds:
-                    self.sounds.play_sound(ui.SUCCESS_SOUND)
-                self._sort_by(column)
-                return
-        if not editable:
-            if self._clock_rect().collidepoint(event.pos):
-                scheduled = self._schedule_order()
-                if self.order == scheduled:
-                    return
-                if self.sounds:
-                    self.sounds.play_sound(ui.SUCCESS_SOUND)
-                self.order = scheduled
-            return
-        if self.history_buttons and self._clear_all_histories_rect().collidepoint(event.pos):
+            self.order = self._schedule_order()
+        elif target == "clear histories":
             self._ask_clear_all_histories()
-            return
-        if self.pace_off_rect.collidepoint(event.pos):
+        elif target == "pace off":
             if self.sounds:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.pace_off = not self.pace_off
-            return
-        if self._check_all_rect().inflate(8, 4).collidepoint(event.pos):
+        elif target == "check all":
             everything = all(self.included.values())
             self.included = {ship: not everything for ship in self.included}
-            return
-        if self._exploiter_check_rect().inflate(8, 4).collidepoint(event.pos):
+        elif target == "exploiters":
+            if self.sounds:
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.exploiters = not self.exploiters
-            return
-        for index, ship in enumerate(self.order):
-            if self._ship_button_rect(index).collidepoint(event.pos):
-                if self.sounds:
-                    self.sounds.play_sound(ui.SUCCESS_SOUND)
+        else:
+            action, name = target
+            if self.sounds and (action == "sort" or action == "settings" or action in CHARTED):
+                self.sounds.play_sound(ui.SUCCESS_SOUND)
+            if action == "sort":
+                self._sort_by(name)
+            elif action in CHARTED:
+                self._open_chart(name, action)
+            elif action == "settings":
                 self.dialog = pilot_pacing.ShipSettingsDialog(
-                    self.screen.get_rect(), self.font, ship, self._plan(), self._apply_ship_settings,
+                    self.screen.get_rect(), self.font, name, self._plan(), self._apply_ship_settings,
                 )
-                return
-            if self._check_rect(index).inflate(8, 4).collidepoint(event.pos):
-                self.included[ship] = not self.included[ship]
-                return
-            if self._handle_rect(index).collidepoint(event.pos):
-                self.dragging = ship
-                return
-            history = self.history_buttons.get(ship)
-            if history and history.collidepoint(event.pos) and self._can_clear_history(ship):
-                self._ask_clear_history(ship)
-                return
-            if self.trained.get(ship) and self._delete_rect(index).collidepoint(event.pos):
-                self._ask_delete(ship)
-                return
+            elif action == "check":
+                self.included[name] = not self.included[name]
+            elif action == "clear":
+                self._ask_clear_history(name)
+            elif action == "delete":
+                self._ask_delete(name)
 
     def _history(self, ship, column) -> tuple:
         """``ship``'s results in ``column`` (``CHARTED``) under the current harm."""
@@ -1208,15 +1232,6 @@ class TrainingScreen:
         pad = max(2, advance // 2)
         width = self.right_edges[column] - self.columns[column]
         return pygame.Rect(self.columns[column] - pad, row.y + 2, width + 2 * pad, row.height - 4)
-
-    def _charted_at(self, position):
-        """The (ship, column) of the result with a history at ``position``, if any."""
-
-        for index, ship in enumerate(self.order):
-            for column in CHARTED:
-                if self._result_rect(index, column).collidepoint(position) and self._history(ship, column):
-                    return ship, column
-        return None
 
     def _open_chart(self, ship, column):
         self.chart = HistoryChart(
@@ -1928,11 +1943,19 @@ class TrainingScreen:
             self._text(text, column, totals_row, HEADING_COLOR)
         self._draw_status(mouse)
         for slider in self._sliders():
-            slider.draw(self.screen, self.font)
+            slider.draw(self.screen, self.font, mouse)
         pilot_pacing.draw_off(self.screen, self.font, self.pace_off_box, self.pace_off, editable,
                               self.pace_off_rect.collidepoint(mouse))
         for button in (self.clear_button, self.delete_all_button, self.start_button, self.back_button):
             button.draw(self.screen, self.font, mouse)
+        if self.chart is None and self.dialog is None:
+            self.focus.draw(self.screen, self._control_rects(), mouse)
+            if editable:
+                for index in range(len(self.order)):
+                    handle = self._handle_rect(index)
+                    if handle.collidepoint(mouse):
+                        menu_keys.draw_hover(self.screen, handle)
+                        break
         if tooltip is not None:
             ui.draw_tooltip(self.screen, self.small, tooltip[0], mouse, tooltip[1], max_width=tooltip[2])
         # The strip's tooltips sit above it, clear of the sliders.
@@ -2153,7 +2176,12 @@ class TrainingScreen:
         clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
         while not self.finished:
             clock.tick()
-            for event in pygame.event.get():
+            events = pygame.event.get()
+            # SDL can report one scroll as both a wheel and legacy button events.
+            wheel = any(event.type == pygame.MOUSEWHEEL for event in events)
+            for event in events:
+                if wheel and event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
+                    continue
                 self.handle_event(event)
             # A wheeled run length, once the wheel is still.
             self._change_run()
@@ -2166,4 +2194,5 @@ def run(screen, menu_sound_manager=None, audio_service=None):
     """Run the training screen."""
 
     del audio_service
+    menu_pointer.show_for_gameplay(screen)
     TrainingScreen(screen, menu_sound_manager).run()

@@ -31,7 +31,8 @@ import statistics
 
 import pygame
 
-from src.UI import ui, ui_button, ui_slider
+from src.UI import menu_keys, ui, ui_button, ui_slider
+from src.UI.window_focus import WindowFocus
 
 SCRIM_ALPHA = 170
 # The popup dark grey; the plot itself, inside its axes, black.
@@ -428,6 +429,7 @@ class HistoryChart:
             slider_width, 1, 2, 1, ZOOM_LABEL, is_int=True, values=(1, 2), height=slider_height, value_suffix="×",
         )
         self.zoom_slider.enabled = False
+        self.focus = WindowFocus()
         self.summary_top = self.rect.y + 22 + self.title_font.get_linesize()
         self.note_top = self.summary_top + line + 2
         top = self.note_top + NOTE_LINES * small_line + 22
@@ -545,15 +547,32 @@ class HistoryChart:
 
     # ----- events ---------------------------------------------------------
 
+    def _controls(self):
+        rects = {}
+        if self.zoom > 1:
+            rects["scroll"] = self.scroll_rect
+        if self.zoom_slider.enabled:
+            rects[self.zoom_slider] = self.zoom_slider.rect
+        rects["close"] = self.close_button.rect
+        return rects
+
     def handle_event(self, event, sounds=None) -> None:
-        if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_KP_ENTER):
+        key = event.key if event.type == pygame.KEYDOWN else None
+        if menu_keys.back_click(event) or key == pygame.K_ESCAPE:
             self.close()
+            return
+        before = self.zoom_slider.value
+        target = self.focus.handle(event, self._controls(), sounds)
+        if target == "close" or key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.focus.target is None:
+            self.close()
+            return
+        if self.focus.target == "scroll" and key in (pygame.K_LEFT, pygame.K_RIGHT):
+            self.set_start(self.start + (-1 if key == pygame.K_LEFT else 1) * WHEEL_SHARE * self._span())
             return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if not self.rect.collidepoint(event.pos):
                 self.close()
                 return
-            self.close_button.handle_event(event, sounds)
             if self.zoom > 1 and self.scroll_rect.collidepoint(event.pos):
                 thumb = self._thumb()
                 if thumb.collidepoint(event.pos):
@@ -562,16 +581,15 @@ class HistoryChart:
                     # A click beside the thumb moves the view a page that way.
                     page = self._span() if event.pos[0] > thumb.centerx else -self._span()
                     self.set_start(self.start + page)
-        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+        elif event.type == pygame.WINDOWFOCUSLOST or event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self._grab = None
         elif event.type == pygame.MOUSEMOTION and self._grab is not None:
             self._scroll_to_thumb(event.pos[0] - self._grab)
         elif event.type == pygame.MOUSEWHEEL and self.zoom > 1:
-            mouse = pygame.mouse.get_pos()
+            mouse = event.pos if hasattr(event, "pos") else pygame.mouse.get_pos()
             if self.plot.collidepoint(mouse) or self.scroll_rect.collidepoint(mouse):
-                notches = event.x - event.y
+                notches = getattr(event, "x", 0) - event.y
                 self.set_start(self.start + notches * WHEEL_SHARE * self._span())
-        before = self.zoom_slider.value
         self.zoom_slider.handle_event(event, sounds)
         if self.zoom_slider.value != before:
             self.set_zoom(self.zoom_slider.value)
@@ -784,9 +802,9 @@ class HistoryChart:
         mouse = pygame.mouse.get_pos() if mouse is None else mouse
         self._draw_panel(surface)
         self.close_button.draw(surface, self.font, mouse)
-        self.zoom_slider.is_hovered = self.zoom_slider.enabled and self.zoom_slider.bg_rect.collidepoint(mouse)
-        self.zoom_slider.draw(surface, self.small)
+        self.zoom_slider.draw(surface, self.small, mouse)
         self._draw_scroll_bar(surface, mouse)
+        self.focus.draw(surface, self._controls(), mouse)
         if not self.points:
             self._text(surface, self.font, "No results yet.", ui.LIGHT_GREY, center=self.plot.center)
             return

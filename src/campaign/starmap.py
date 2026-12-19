@@ -102,17 +102,18 @@ class Chart:
 
     def pointer(self, event, pos):
         if event.type == pygame.MOUSEBUTTONDOWN and CHART.collidepoint(pos):
-            if event.button in (1, 2, 3):
+            if self.drag is None and event.button == 1:
                 self.action = None
                 self.drag = pos, self.center
-                if event.button == 1:
-                    self.point_at(pos)
+                self.panning = False
+                self.point_at(pos)
             return
         if event.type == pygame.MOUSEMOTION:
             if self.drag:
                 (x, y), (cx, cy) = self.drag
+                self.panning |= pygame.Vector2(pos).distance_to((x, y)) >= 5
                 sx, sy = self.scale
-                if self.zoom > 1:
+                if self.zoom > 1 and self.panning:
                     self.center = bound(cx - (pos[0] - x) / sx), bound(cy + (pos[1] - y) / sy)
             if CHART.collidepoint(pos):
                 self.point_at(pos)
@@ -120,8 +121,8 @@ class Chart:
                 # Crossing to the side panel should not shift the zoom
                 # focus to the last star under the mouse at the edge.
                 self.cursor = self.target = self.pinned
-        elif event.type == pygame.MOUSEBUTTONUP and self.drag:
-            if (event.button == 1 and CHART.collidepoint(pos)
+        elif event.type == pygame.MOUSEBUTTONUP and self.drag and event.button == 1:
+            if (not self.panning and CHART.collidepoint(pos)
                     and pygame.Vector2(pos).distance_to(self.drag[0]) < 5):
                 self.point_at(pos)
                 self.plot()

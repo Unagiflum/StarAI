@@ -39,8 +39,7 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
             draw_background()
         else:
             view.canvas.blit(background, (0, 0))
-        view.mouse = view.local(pygame.mouse.get_pos())
-        view.buttons.clear()
+        view.reset_buttons()
         if not layout:
             view.text(title, (672, 57), 52, GOLD, 1250)
         for i, line in enumerate(details):
@@ -65,9 +64,10 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 for i, rect in enumerate(rects):
                     if rect.collidepoint(view.local(event.pos)):
-                        return i
-            if event.type == pygame.MOUSEWHEEL:
-                focus = (focus - event.y) % len(labels)
+                        if i == focus:
+                            return i
+                        focus = i
+                        break
             if event.type == pygame.KEYDOWN:
                 command = game.keys.get(event.key, (None, None))[1]
                 if command == menu_keys.BACK:
@@ -92,8 +92,7 @@ def edit_save(game, frozen, number, previous):
     while True:
         view.canvas.blit(frozen, (0, 0))
         view.canvas.fill(INK, PANEL)
-        view.mouse = view.local(pygame.mouse.get_pos())
-        view.buttons.clear()
+        view.reset_buttons()
         view.menu_title("Save Name")
         view.text(f"Slot {number}", (PANEL.centerx, 834), 36, GOLD)
         if previous:
@@ -105,6 +104,7 @@ def edit_save(game, frozen, number, previous):
         edge = GOLD if focus == 0 else WHITE if field.collidepoint(view.mouse) else ICE
         pygame.draw.rect(view.canvas, edge, field, 2)
         if focus == 0:
+            view.outline(field, True)
             view.edit_text(name, field.center, 33, field.w - 16, cursor, blink_start)
         else:
             view.text(name, field.center, 33, WHITE, field.w - 16)
@@ -124,8 +124,9 @@ def edit_save(game, frozen, number, previous):
                 hit = next((i for i, rect in view.buttons.items() if rect.collidepoint(point)), None)
                 if hit is None:
                     continue
+                changed = focus != hit
                 focus = hit
-                if focus == 0:
+                if changed or focus == 0:
                     blink_start = pygame.time.get_ticks()
                     cursor = None
                     continue

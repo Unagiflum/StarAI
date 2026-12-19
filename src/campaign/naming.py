@@ -64,6 +64,7 @@ def name_crew(content, screen, sounds, state):
             view.buttons[i] = rect
             button_face(view.canvas, rect, i == focus, rect.collidepoint(view.mouse))
             if focus == i:
+                view.outline(rect, True)
                 view.edit_text(names[i], rect.center, 53, rect.w - 18, cursor, blink_start)
             else:
                 view.text(names[i], rect.center, 53, LILAC, rect.w - 18)
@@ -90,9 +91,10 @@ def name_crew(content, screen, sounds, state):
                     left = fields[focus].centerx - font.size(text)[0] // 2
                     cursor = min(range(len(text) + 1), key=lambda i: abs(left + font.size(text[:i])[0] - point[0]))
                     continue
+                changed = hit != focus
                 focus = hit
                 cursor = None
-                if focus < 2:
+                if changed or focus < 2:
                     continue
             elif event.type == pygame.KEYDOWN:
                 blink_start = pygame.time.get_ticks()

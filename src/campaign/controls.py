@@ -2,7 +2,7 @@
 
 import pygame
 
-from src.UI import menu_keys, ui
+from src.UI import menu_keys, menu_pointer, ui
 from src.UI.battle_buttons import BattleButtons
 from src.UI.match_dialog import confirm_exit
 from src.UI.training_cue import draw_training_cue, quit_game
@@ -40,6 +40,11 @@ class CampaignControls:
         self.screen = screen
         self.buttons = None if cinematic else BattleButtons(screen.get_width(), split_shortcuts=True)
         self.paused_ms = 0
+        self.pointer = menu_pointer.MenuPointer(screen)
+        self.keys = campaign_keys()
+        self.menu_keys = set(self.keys) | {pygame.K_TAB, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
+                                           pygame.K_KP9, pygame.K_KP3}
+        self.hide_keys = set() if cinematic else self.menu_keys
 
     def ticks(self):
         return pygame.time.get_ticks() - self.paused_ms
@@ -53,6 +58,10 @@ class CampaignControls:
 
     def events(self, sounds):
         for event in pygame.event.get():
+            keyboard = event.type == pygame.KEYDOWN and (
+                event.key in self.hide_keys or event.key in (pygame.K_F1, pygame.K_F10))
+            if self.pointer.consume(event, keyboard=keyboard):
+                continue
             key = self.shortcut(event)
             if key in (pygame.K_F1, pygame.K_F10):
                 self.suspend(sounds, exiting=key == pygame.K_F10)
@@ -66,6 +75,7 @@ class CampaignControls:
 
     def suspend(self, sounds, *, exiting):
         start = pygame.time.get_ticks()
+        anchor, self.pointer.anchor = self.pointer.anchor, None
         audio = pygame.mixer.get_init()
         music = audio and pygame.mixer.music.get_busy()
         if audio:
@@ -78,6 +88,7 @@ class CampaignControls:
             else:
                 self.pause(sounds)
         finally:
+            self.pointer.anchor = anchor
             if self.buttons:
                 self.buttons.pressed = None
             if audio and pygame.mixer.get_init():
@@ -108,6 +119,8 @@ class CampaignControls:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     quit_game(screen, sounds)
+                if self.pointer.consume(event, keyboard=event.type == pygame.KEYDOWN and event.key in keys):
+                    continue
                 key = self.shortcut(event)
                 if (key == pygame.K_F1 or keys.get(key, (None, None))[1] == menu_keys.BACK
                         or menu_keys.back_click(event)):

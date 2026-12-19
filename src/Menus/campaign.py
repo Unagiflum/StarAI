@@ -42,7 +42,7 @@ class CampaignMenu:
             for i, label in enumerate(labels)
         ]
         focus = menu_keys.MenuFocus(
-            {i: b.rect for i, b in enumerate(buttons)}, first, steppers=steppers, key_map=campaign_keys()
+            {i: b.rect for i, b in enumerate(buttons)}, first, steppers=steppers, key_map=campaign_keys(), screen=self.screen
         )
         if scroll:
             rows = [label.replace("\n", "    ") for label in labels]
@@ -82,13 +82,6 @@ class CampaignMenu:
                         return -1, -1
                     if event.key in (pygame.K_PAGEDOWN, pygame.K_KP3):
                         return -1, 1
-                if scroll and event.type == pygame.MOUSEWHEEL and event.y:
-                    return -1, -1 if event.y > 0 else 1
-                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    for i, button in enumerate(buttons):
-                        if button.rect.collidepoint(event.pos):
-                            command = (menu_keys.SELECT, i)
-                            break
                 if command:
                     if command[0] == menu_keys.BACK:
                         return len(labels) - 1, 0

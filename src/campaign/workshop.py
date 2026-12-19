@@ -44,6 +44,8 @@ class Workshop:
         self.mode = "menu"
         self.focus = 0
         self.note = ""
+        self.button_focus = None
+        self.list_start = 0
         self.targets = []
         self.now = 0
 
@@ -62,22 +64,67 @@ class Workshop:
             self.mode = "slots"
             self.focus = 0
 
+    def click(self, hit):
+        """A diagram slot and its priced action share one selection."""
+        if isinstance(hit, tuple):
+            if self.button_focus is not None and self.slot == hit and self.mode in ("slots", "preview", "list"):
+                self.button_focus = None
+                return
+            self.button_focus = None
+            return self.handle(None, hit)
+
+        if self.mode == "menu" and hit in self.menu:
+            index = self.menu.index(hit)
+            if self.button_focus is not None or index != self.focus:
+                self.focus = index
+                self.button_focus = None
+                return
+        elif self.mode == "list" and hit in self.options():
+            index = self.options().index(hit)
+            if self.button_focus is not None or index != self.focus:
+                self.focus = index
+                self.button_focus = None
+                return
+        elif (hit in ("Back", "Fuel gauge", "List", "Preview", "Previous", "Next")
+              or self.mode in ("fuel", "crew", "scrap") and hit != "Scrap"):
+            default_back = self.mode in ("fuel", "crew") and self.button_focus is None and hit == "Back"
+            if not default_back and self.button_focus != hit:
+                self.button_focus = hit
+                return
+        elif self.button_focus is not None:
+            self.button_focus = None
+            return
+        return self.handle(None, hit)
+
     def handle(self, command, hit=None):
+        if command == menu_keys.SELECT and self.button_focus is not None:
+            command, hit = None, self.button_focus
+        if command is not None or hit == "Back":
+            self.button_focus = None
+        mode = self.mode
+        result = self.activate(command, hit)
+        if mode != self.mode:
+            self.button_focus = None
+        return result
+
+    def activate(self, command, hit):
         if command == menu_keys.BACK or hit == "Back":
             return self.back()
         if hit == "Fuel gauge" and "Fuel" in self.menu:
             self.mode = "fuel"
             self.note = ""
             return
-        if isinstance(hit, tuple):
-            # Only an open purchase preview can spend RU from the diagram.
-            # Occupied slots never turn a repeated click into a sale.
-            if hit == self.slot and self.mode == "preview":
-                return self.choose_item(menu_keys.SELECT, None)
+        if isinstance(hit, tuple) and hit == self.slot and self.mode in ("slots", "preview", "list"):
+            # Both views of a highlighted slot activate the same action as A1.
+            # Crew editing and SCRAP have their own explicit controls.
+            command, hit = menu_keys.SELECT, None
+        elif isinstance(hit, tuple):
             self.slot = hit
             self.mode = "slots"
             self.focus = 0
             self.note = ""
+            if not self.empty_slot():
+                return
             hit = "Select"
         if self.mode == "slots":
             if command in menu_keys.DIRECTIONS:
@@ -139,6 +186,7 @@ class Workshop:
             hit = "Preview" if self.mode == "list" else "List"
         if hit == "List" and self.mode == "preview" and len(options) > 1:
             self.before_list = self.focus
+            self.list_start = min(self.focus // LIST_ROWS * LIST_ROWS, max(0, len(options) - LIST_ROWS))
             self.mode = "list"
             self.note = ""
             return
@@ -164,27 +212,31 @@ class Workshop:
         view = game.view
         self.now = view.controls.ticks()
         view.begin(self.state, title=self.title, place="Starbase")
+        if self.list_key and "Modules" in self.menu:
+            view.controls.hide_keys = view.controls.menu_keys | {pygame.K_l}
+        view.button_focus = self.button_focus
         self.targets.clear()
         self.diagram(view, background)
         # Pulse the active control, keeping the corresponding hull position
         # visible as an anchor while choosing an item or changing crew.
-        highlight = GOLD if self.now % 700 < 450 else (255, 164, 56)
+        highlight = view.highlight
         for slot, rect in self.targets:
             if self.mode not in ("menu", "fuel") and slot == self.slot:
-                pygame.draw.rect(view.canvas, ICE if self.mode == "crew" else highlight, rect, 3)
+                active = self.button_focus is None and self.mode in ("slots", "preview")
+                pygame.draw.rect(view.canvas, highlight if active else ICE, rect, 3)
                 if self.mode == "crew":
                     gauge = CREW_GAUGE if self.index == 0 else pygame.Rect(rect.x, rect.bottom - 38, rect.w, 38)
-                    pygame.draw.rect(view.canvas, highlight, gauge, 3)
+                    if self.button_focus is None:
+                        pygame.draw.rect(view.canvas, highlight, gauge, 3)
             elif rect.collidepoint(view.mouse):
-                pygame.draw.rect(view.canvas, ICE, rect, 2)
+                pygame.draw.rect(view.canvas, WHITE, rect, 2)
         if "Fuel" in self.menu:
             view.buttons["Fuel gauge"] = FUEL_GAUGE
             active = self.mode == "fuel"
             hover = FUEL_GAUGE.collidepoint(view.mouse)
             fill = (117, 23, 36) if hover and not active else (82, 10, 22)
             ui.draw_embossed(view.canvas, FUEL_FACE, fill, 3, pressed=active)
-            if active or hover:
-                pygame.draw.rect(view.canvas, highlight if active else WHITE, FUEL_FACE, 2)
+            view.outline(FUEL_FACE, self.button_focus == "Fuel gauge" or active and self.button_focus is None)
             label(view.canvas, fuel_text(self.state.fuel), FUEL_FACE.center, 38,
                   (255, 128, 111), FUEL_FACE.w - 14, center_ink=True)
         view.canvas.fill(INK, PANEL)
@@ -194,7 +246,9 @@ class Workshop:
                 view.button(name, name, PANEL.bottom - (len(self.menu) - i) * 44, i == self.focus)
         else:
             size = self.controls(view)
-            view.button("Back", "Back", PANEL.bottom - 44, size=size)
+            view.button("Back", "Back", PANEL.bottom - 44, self.mode in ("fuel", "crew"), size=size)
+        if self.mode == "slots" and self.button_focus is None:
+            view.focus_at(dict(self.targets)[self.slot].center)
         if self.note:
             bar = pygame.Rect(FIELD.x, FIELD.top, FIELD.w, 47)
             view.canvas.fill(INK, bar)
@@ -223,6 +277,12 @@ class Workshop:
                 return slot
         return next((name for name, rect in view.buttons.items() if rect.collidepoint(point)), None)
 
+    def _control_state(self):
+        # Selling changes the action on the same slot without moving focus.
+        action = self.slot_action() if self.mode == "slots" else None
+        price = self.focus if self.mode == "preview" else None
+        return self.mode, self.slot, price, action
+
     def run(self, game, background):
         clock = pygame.time.Clock()
         self.list_key = pygame.K_l not in game.keys
@@ -233,6 +293,8 @@ class Workshop:
             pygame.display.flip()
             clock.tick(30)
             now = game.view.controls.ticks()
+            controls_current = True
+            diagram_current = True
             for event in game.view.controls.events(game.sounds):
                 hit = command = None
                 if event.type == pygame.QUIT:
@@ -242,11 +304,16 @@ class Workshop:
                     held = None
                     continue
                 elif menu_keys.back_click(event):
-                    hit = "Back"
+                    command = menu_keys.BACK
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     hit = self.hit(game.view.local(event.pos), game.view)
-                elif event.type == pygame.MOUSEWHEEL and event.y:
-                    command = UP if event.y > 0 else DOWN
+                    if hit is None:
+                        continue
+                    if isinstance(hit, tuple):
+                        if not diagram_current:
+                            continue
+                    elif not controls_current and hit not in ("Back", "Fuel gauge"):
+                        continue
                 elif event.type == pygame.KEYDOWN:
                     if getattr(event, "repeat", False):
                         continue
@@ -263,13 +330,16 @@ class Workshop:
                 if event.type == pygame.KEYDOWN and command in menu_keys.DIRECTIONS:
                     held = event.key, command, self.mode
                     repeat_at = now + 400
-                result = self.handle(command, hit)
+                before = self._control_state()
+                selecting = isinstance(hit, tuple) and (self.mode in ("menu", "fuel") or hit != self.slot)
+                result = self.click(hit) if hit is not None else self.handle(command)
                 if result == "exit":
                     return False
-                # Diagram targets stay put between quick clicks. Redraw
-                # changing action buttons before accepting another hit.
-                if hit and not (isinstance(hit, tuple) and self.mode == "preview"):
-                    break
+                # Never use an old button for a new selection. Keep reading
+                # events for releases, Back and rapid clicks on stable controls.
+                if before != self._control_state():
+                    controls_current = False
+                    diagram_current = selecting or (isinstance(hit, tuple) and self.mode == "preview")
             # Repeat movement and unit changes only within the original
             # mode. Holding Down can never confirm scrapping an escort.
             if held and self.mode == held[2] and now >= repeat_at:
@@ -320,6 +390,9 @@ class Outfit(Workshop):
             return e.modules[i]
         occupied = i < self.state.landers if group == 3 else i in (e.drives, e.jets)[group]
         return GROUPS[group] if occupied else ""
+
+    def empty_slot(self):
+        return not self.installed()
 
     def slot_action(self):
         return "Sell" if self.installed() else "Select"
@@ -400,7 +473,9 @@ class Outfit(Workshop):
                         shortcut="[L]" if self.list_key else None)
             top += 44
         if listing:
-            start = max(0, min(self.focus - LIST_ROWS // 2, len(options) - LIST_ROWS))
+            if not self.list_start <= self.focus < self.list_start + LIST_ROWS:
+                self.list_start = min(self.focus // LIST_ROWS * LIST_ROWS, max(0, len(options) - LIST_ROWS))
+            start = self.list_start
             height = (PANEL.bottom - 44 - top) // LIST_ROWS
             for row, part in enumerate(options[start:start + LIST_ROWS]):
                 rect = pygame.Rect(PANEL.left, top + row * height, PANEL.w, height)
@@ -560,6 +635,9 @@ class Shipyard(Workshop):
     def menu_panel(self, view):
         view.menu_title(self.title)
 
+    def empty_slot(self):
+        return self.index is None
+
     def slot_action(self):
         return "Select"
 
@@ -624,8 +702,10 @@ class Shipyard(Workshop):
         if self.mode == "scrap":
             name = self.state.escorts[self.index - 1]["ship"]
             size = value_size(("Scrap", f"+{price:,} RU") for price in SHIP_COST.values())
-            view.button("Buy", "Hire 1", PANEL.bottom - 132, shortcut="↑", size=size)
-            return self.offer(view, "Scrap", "Scrap", f"+{SHIP_COST[name]:,} RU", size)
+            # A second click on Dismiss 10 must never sell the ship.
+            view.button("Scrap", "Scrap", PANEL.bottom - 6 * 44, True, size=size, value=f"+{SHIP_COST[name]:,} RU")
+            view.button("Buy", "Hire 1", PANEL.bottom - 5 * 44, shortcut="↑", size=size)
+            return size
         view.button("Select", "Build..." if self.index is None else "Edit crew", PANEL.bottom - 88, True)
         return 39
 

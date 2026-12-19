@@ -4,7 +4,7 @@ from datetime import date
 
 import pygame
 
-from src.UI import ui
+from src.UI import menu_pointer, ui
 from src.resources import TINY_FONT
 from .controls import CampaignControls
 from .equipment import STORAGE_BAY_CAPACITY
@@ -160,6 +160,8 @@ class CampaignFrame:
         self.controls = CampaignControls(screen)
         self.art = Art(content)
         self.buttons = {}
+        self.button_focus = None
+        self.highlight = GOLD
         self.status_key = None
         self.escort_icons = {}
         self.outlined_icons = {}
@@ -168,6 +170,26 @@ class CampaignFrame:
     def local(self, point):
         return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
                 (point[1] - self.frame.y) * self.canvas.height // self.frame.h)
+
+    def reset_buttons(self):
+        self.mouse = self.local(menu_pointer.position(self.screen))
+        self.buttons.clear()
+        self.button_focus = None
+        self.highlight = GOLD if self.controls.ticks() % 700 < 450 else (255, 164, 56)
+        self.controls.pointer.anchor = None
+        self.controls.hide_keys = self.controls.menu_keys
+
+    def focus_at(self, point):
+        x, y = point
+        self.controls.pointer.anchor = (self.frame.x + round(x * self.frame.w / self.canvas.width),
+                                        self.frame.y + round(y * self.frame.h / self.canvas.height))
+
+    def outline(self, rect, selected):
+        if selected:
+            self.focus_at(rect.center)
+            pygame.draw.rect(self.canvas, self.highlight, rect, 3)
+        elif rect.collidepoint(self.mouse):
+            pygame.draw.rect(self.canvas, WHITE, rect, 2)
 
     def present(self):
         self.screen.fill("black")
@@ -223,9 +245,13 @@ class CampaignFrame:
         if rect is None:
             rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
+        if self.button_focus is not None:
+            selected = self.button_focus == key
         warning = text in ("Stop", "Delete")
         button_face(self.canvas, rect, selected, rect.collidepoint(self.mouse),
                     destination=destination, warning=warning, back=text == "Back")
+        if selected:
+            self.outline(rect, True)
         color = WHITE if selected or warning else CYAN
         size = min(size, rect.h)
         detail = value or shortcut
@@ -249,10 +275,8 @@ class CampaignFrame:
 
     def plate_button(self, key, text, rect, selected, size):
         self.buttons[key] = rect
-        hover = rect.collidepoint(self.mouse)
         ui.draw_embossed(self.canvas, rect, (132, 133, 137) if selected else (163, 164, 168), 9)
-        if hover:
-            pygame.draw.rect(self.canvas, WHITE, rect, 3)
+        self.outline(rect, selected)
         self.text(text, rect.center, size, (255, 255, 119) if selected else (9, 10, 16), rect.w - 24)
 
     def command_button(self, key, text, y, selected=False, height=44, *, size=39, shortcut=None):
@@ -260,8 +284,7 @@ class CampaignFrame:
                     size=size, shortcut=shortcut)
 
     def begin(self, state, *, title=None, place=None):
-        self.mouse = self.local(pygame.mouse.get_pos())
-        self.buttons.clear()
+        self.reset_buttons()
         self.canvas.fill(GREY)
         inset(self.canvas, FIELD, "black")
         pygame.draw.line(self.canvas, (35, 35, 40), (1059, 0), (1059, 1007), 6)

@@ -98,6 +98,25 @@ class CampaignControlsTests(unittest.TestCase):
             device.pause.assert_called_once()
             device.unpause.assert_called_once()
 
+    def test_hidden_click_cannot_trigger_a_margin_shortcut_or_reach_the_scene(self):
+        self.controls.pointer.anchor = (400, 250)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.exit.center, button=3)
+        with (
+            patch.object(pygame.display, "get_surface", return_value=self.screen),
+            patch.object(pygame.mouse, "get_visible", return_value=False),
+            patch.object(pygame.mouse, "get_focused", return_value=True),
+            patch.object(pygame.key, "get_focused", return_value=True),
+            patch.object(pygame.mouse, "set_visible") as visible,
+            patch.object(pygame.mouse, "set_pos") as warp,
+            patch.object(pygame.event, "get", return_value=[*click(self.exit), right]),
+            patch.object(self.controls, "suspend") as suspend,
+        ):
+            self.assertEqual(list(self.controls.events(None)), [right])
+        visible.assert_called_once_with(True)
+        warp.assert_called_once_with((400, 250))
+        suspend.assert_not_called()
+        self.assertIsNone(self.controls.buttons.pressed)
+
     def test_button_press_does_not_reach_scene_and_drag_out_does_not_activate(self):
         down, up = click(self.exit)
         up.pos = (400, 250)

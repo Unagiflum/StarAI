@@ -366,11 +366,12 @@ also show the shared ship grid and escort placement.
   Apply the same rule to QuasiSpace when it becomes available.
   In local flight and HyperSpace, Down pauses on the current selection. While paused,
   arrows move spatially in the zoomed-out destination grid. Skip empty
-  cells, retain the column across full-width rows and use the wheel to
-  cycle all options. Action 1 (A1) confirms. Action 2 (A2) leaves
-  selection without changing the current course. A1 during free local
+  cells and retain the column across full-width rows. Action 1 (A1)
+  confirms. Action 2 (A2) leaves selection without changing the current
+  course. A1 during free local
   flight never sets a destination. Unassigned Enter and
-  Esc are secondary keys for A1 and A2. Retain direct clicks during flight.
+  Esc are secondary keys for A1 and A2. Click a navigation button to
+  pause and focus it. Keep direct clicks on bodies in flight.
   Include a teal cancel cell in the local destination grid, marked only
   by a 26 px muted red circle with a soft white ×. It returns control to the player,
   retaining velocity and clearing any course or braking. Order the rows
@@ -419,7 +420,7 @@ also show the shared ship grid and escort placement.
   In the in-game Settings menu, place Escort, Flagship, Enemy and
   Selection on the left of four single-line buttons. Align the current
   values on the right in mint. Left and Right cycle choices. A1 or
-  clicking anywhere on a row advances its value. Keep Back separate.
+  clicking a focused row advances its value. Keep Back separate.
 - **Earth Starbase.** Follow `UQM Starbase.png` and group Starbase
   Commander, Outfit Starship, Shipyard, Depart Starbase and Game in
   that order on the station view.
@@ -440,9 +441,13 @@ also show the shared ship grid and escort placement.
   the picture. Left-clicking an empty slot opens its priced preview.
   Click the same slot again or click the priced action to buy or build
   the displayed choice. Clicking another slot changes the selection
-  without trading. Click an occupied ship to edit crew. Diagram clicks
-  never sell equipment or scrap a ship. Use A1 or the priced action
-  for those transactions. Right-click backs out one level like A2.
+  without trading. Left-clicking an already highlighted occupied
+  equipment slot sells the part just like A1, including immediately
+  after installation. Use the same capacity checks and refunds as the
+  Sell button. Never apply a click on a price to a different selection
+  before it has been displayed. Focus an occupied ship before editing crew.
+  Diagram clicks never scrap a ship. Right-click backs out one level
+  like A2.
   In Outfit, start with Fuel, Modules and Back. Leave the picture area
   empty on Back, as in Shipyard. Crop the HD menu and equipment images
   to the illustration inside the frame. Omit the baked lettering and
@@ -463,15 +468,16 @@ also show the shared ship grid and escort placement.
   In Modules, highlight the selected location in both views where
   applicable. Up and Down switch groups. Left and Right wrap across
   slots. During a preview
-  use the arrows or wheel to cycle through compatible choices. Offer
+  use the arrows to cycle through compatible choices. Offer
   a temporary priced list for multiple choices with five visible rows.
+  Keep rows stationary under the pointer when a click changes focus.
   Keep the selection in view through the full list. Centre the arrow
   symbols vertically. If L is unassigned, show `[L]` on List and Preview
   and use L to toggle between them. Choosing a row returns to the picture
   without buying. Back cancels the list to the original preview.
   Only in Outfit, show the status panel's fuel reading as a raised
   button with red text and a visible hover border. Selecting Fuel or
-  clicking the reading highlights the button while trading.
+  activating the focused reading highlights the button while trading.
   Show the fuel level in the installed tanks. Up and Down change one
   unit. Right and Page Up buy up to ten units. Left and Page Down
   sell up to ten. Use `Fuel: 20 RU` as the title. Align the four action
@@ -485,17 +491,19 @@ also show the shared ship grid and escort placement.
   consecutive bays in their saved order. Keep deployment order separate.
   Navigate vertically through the flagship and the two rows of bays,
   wrapping and retaining the column. Wrap horizontally within each row.
-  A1 on a ship or clicking it edits crew. Highlight the active crew
+  A1 or clicking the focused ship edits crew. Highlight the active crew
   reading on the status panel or in the bay. Keep names, ship images
   and duplicate counts out of the corner except for build previews.
   In the editor show the hire rate and matching buttons. Up and Down
-  or the wheel hire and dismiss one. Right and Left change up to ten,
+  hire and dismiss one. Right and Left change up to ten,
   respecting berths, funds and each individual crew price.
   At zero escort crew, show red SCRAP in the bay without a warning
   sentence. Only A1 or the priced scrap action completes the sale.
+  Keep the scrap action clear of the crew buttons so repeated
+  dismissals cannot confirm it.
   Back or hiring restores the last crew member. Never scrap the flagship.
   Selecting an empty bay previews the available ships and their prices.
-  Cycle choices with directions, the wheel or clickable arrows when
+  Cycle choices with directions or clickable arrows when
   multiple ships are available. Build with one crew and immediately
   open crew editing. A2 steps back through fleet navigation and the
   Shipyard menu to Starbase. Animate the hangar power lines and slide
@@ -544,16 +552,18 @@ also show the shared ship grid and escort placement.
   the scan reveals the rest of the text.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
-  Cargo, A1 or a click jettisons the entire selected mineral category
-  with sound. In Roster, navigate and highlight escorts on the ship
-  grid. Select an escort to transfer crew. Up or wheel up adds crew
-  from the flagship, Down or wheel down returns crew. Held Up and Down
+  Cargo, A1 or clicking the focused row jettisons the entire selected
+  mineral category with sound. In Roster, navigate and highlight escorts
+  on the ship grid. Select an escort to transfer crew. Up or **To escort**
+  adds one from the flagship. Down or **To flagship** returns one.
+  Keep the recipient visible during transfers. Held Up and Down
   repeat transfers at Shipyard's rate. Respect both capacities and
   keep at least one crew member on the escort.
 - **`UQM Convo.png`.** Use the portrait and captions above the playback
   strip, the blue response area below and the lower-right speech display.
-  Keep replies borderless on a uniform blue background. Highlight only
-  the selected reply and its bullet in white. Increase Fwiffo's captions
+  Keep replies on a uniform blue background with the same selection
+  and hover outlines as other menus. Use white text and a white bullet
+  for the selected reply. Increase Fwiffo's captions
   to 1.25× their previous size and retain Hayes's size.
   Align bullets with each reply's first line and the playback buttons
   with the width of the speech display. Ignore the image corruption
@@ -600,7 +610,7 @@ also show the shared ship grid and escort placement.
   synchronized too.
 - Space still skips to the next response menu or transmission end.
   Label the buttons Previous ←, Next → and Skip [spc].
-  At responses, open the transcript only by clicking History. Preserve
+  At responses, open the transcript only by activating History. Preserve
   reply selection and replay, including after skipping speech.
   Seeking and replay must never select a reply, reopen a committed
   choice or repeat quest effects.
@@ -614,10 +624,29 @@ also show the shared ship grid and escort placement.
 Reserve Esc, F1 and F10 in Input Keys. Keep Enter assignable. In menus
 it confirms only when unassigned, with normal text entry in edit fields.
 Keep player A1 and A2 as Select and Back. Esc backs out of menus.
-In ordinary menus, left-click activates the pointed control and
-right-click performs Back, including cancelling a confirmation.
-Keep right-drag for panning the Star Map. Preserve direct flight,
-lander and combat input and mandatory dialogue and ship choices.
+Campaign and shared single-focus menus always show the selection with
+a thick yellow outline. Show a thin white hover outline without moving
+focus. Left-click focuses a different button or object. On the focused
+target it performs A1 immediately, without a double-click timer. Empty
+slots show their price on selection. The matching action and diagram
+slot represent the same choice. Keep scrapping on its explicit control.
+Right-click performs A2 even with a hidden pointer. Keep Pause and
+Exit as direct margin shortcuts with press and release on the same
+button. Fight keeps independent player selections and Training keeps
+its window controls as described in `BATTLE_AND_TRAINING_REVIEW_SPEC.md`.
+
+Keyboard navigation hides the pointer. Deliberate movement reveals it
+at the selected control, or its last location without a selection.
+While hidden, a left click only reveals the pointer. Once revealed by
+movement, the next click works normally. Never move the pointer during
+a drag or outside the active window. Keep slider drags, text editing
+and direct gameplay controls distinct from menu selection.
+
+Reserve the wheel for Star Map zoom. Left-click plots a tentative
+destination and left-drag pans a zoomed chart without plotting.
+Right-click backs out. Opening search or losing focus cancels a drag.
+While editing a search, right-click closes the search. Preserve direct
+flight, lander and combat input and mandatory dialogue and ship choices.
 
 - Either player's bindings operate human-controlled campaign ships in
   navigation and combat and operate the lander. Keep AI assignments
@@ -2045,3 +2074,52 @@ the first escort row. Other screens keep the plain status reading.
 and active button with one and twelve escorts at 800×500 and 1536×960.
 Compared the escort area and the Shipyard panel with the original
 status display and verified that a top-off updates 59.32 to 60.00.
+
+### 2026-12-18. Equipment sales and mouse input
+
+The earlier diagram safeguard blocked every equipment sale. A click on
+the highlighted slot now follows A1, so a newly installed part can be
+removed with the next click. The first click on a different occupied
+slot still selects it and shows the refund. Sales retain the keyboard
+capacity checks. Ship scrapping remains an explicit action.
+
+Kept rapid selection and confirmation on the schematic, but stopped
+clicks on a previous price from trading a different item before redraw.
+Stable controls such as Buy 1 can accept multiple clicks in a frame.
+Moved Scrap above the crew controls so repeating Dismiss 10 cannot
+sell a ship. The Star Map tracks the button that started a drag and
+cancels the drag when search opens. Right-click or Esc closes search.
+
+**Verification.** 487 source tests passed. With dummy SDL at 800×500
+and 1536×960, compared mouse and A1 purchases and refunds across all
+45 equipment slots and 99 diagram targets per scale, covering 406
+round trips in total. Checked all 12 escort bays, the flagship, rapid
+and mixed input, blocked sales, crew dismissal, scrap cancellation,
+Star Map panning and search.
+
+### 2026-12-18. Shared keyboard and mouse focus
+
+Campaign and shared menus now keep one selection across input devices.
+Hover leaves the selection in place. The first click on a different
+control focuses it so the player can check a price, crew count or
+dialogue response before acting. A click on the selection performs
+the same action as A1. The diagram and its priced action share focus.
+Right-click backs out like A2 wherever Back is available.
+
+Keyboard navigation hides the pointer. Four pixels of movement reveal
+it at the current selection, with the native position as the fallback.
+A hidden left click only reveals the pointer. Movement that already
+revealed it leaves the next click available. The two-player setup,
+training and combat screens retain their own input behavior.
+
+The wheel only zooms the Star Map in the campaign. Left-drag pans a
+zoomed chart and right-click backs out. Roster transfer buttons keep
+both directions available by mouse. Module rows stay in place when
+clicked so the next click still points to the same part.
+
+**Verification.** 583 source tests passed. Scripted SDL checks at
+800×500 and 1536×960 covered pointer placement, jitter, reveal-only
+clicks, immediate activation after movement and Back while hidden.
+Compared 406 purchase and refund sequences with A1 across all 45
+equipment slots and checked all 12 escort bays and the flagship at
+both resolutions. These checks used the dummy video driver.

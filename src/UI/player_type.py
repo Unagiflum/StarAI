@@ -399,6 +399,9 @@ class PlayerTypePicker:
         for controller, rect in self.row_rects.items():
             self._draw_row(screen, controller, rect, mouse_pos)
 
+        for rect in self.focus_rects().values():
+            if rect.collidepoint(mouse_pos):
+                menu_keys.draw_hover(screen, rect)
         focus_rect = self.focus_rects().get(self.focus)
         if focus_rect is not None:
             menu_keys.draw_focus(

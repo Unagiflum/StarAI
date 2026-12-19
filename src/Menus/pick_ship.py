@@ -82,7 +82,7 @@ def show_battle_countdown(
         while elapsed_seconds < step_time:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
-                    quit_game(screen)
+                    quit_game(screen, fixed_pointer=True)
                 key = event.key if event.type == pygame.KEYDOWN else None
                 if key is None and buttons:
                     key = buttons.handle_event(event)
@@ -97,8 +97,6 @@ def show_battle_countdown(
                     clock.reset()
                     break
             elapsed_seconds += clock.tick()
-
-    pygame.mouse.set_pos((0, screen.get_height() - 1))
 
 
 def match_outcome(selection_state, player_ships):
@@ -626,7 +624,8 @@ def run(
     # before the screen opened are let go.
     pygame.event.clear(pygame.KEYDOWN)
     key_map = menu_keys.menu_key_map()
-    input_mode = menu_keys.MOUSE
+    keyboard_players = set()
+    shared = menu_keys.SharedButtons(proceed=confirm_button, cancel=cancel_button)
     focus = {
         player: "continue" if player in survivors else "random"
         for player in (1, 2)
@@ -645,7 +644,7 @@ def run(
         rects["cancel"] = cancel_button.rect
         return rects
 
-    def keyboard_command(player, command):
+    def player_command(player, command):
         """Move or use the player's focus. Action 2 takes back the
         player's selection. True when Continue was used. A move sounds
         unless the edge keeps the focus, and Action 2 when it takes a
@@ -670,7 +669,7 @@ def run(
             else:
                 play_sound(ui.FAILURE_SOUND)
         elif target == "random":
-            play_outcome(random_buttons[player].enabled and pick_random(player))
+            play_outcome(pick_random(player))
         elif target == "continue":
             ready = selection_state.confirmation_ready
             play_outcome(ready)
@@ -688,10 +687,14 @@ def run(
 
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                quit_game(screen, menu_sound_manager)
-                continue
+                shared.focus = None
+                quit_game(screen, menu_sound_manager, fixed_pointer=True)
+                break
 
-            input_mode = menu_keys.last_input(event, input_mode)
+            if event.type == pygame.MOUSEMOTION:
+                keyboard_players.discard(1 if event.pos[0] < screen.get_width() // 2 else 2)
+            if event.type == pygame.WINDOWFOCUSLOST:
+                shared.focus = None
             if outcome_button is not None:
                 # The match is over: back to the fleets.
                 if outcome_dismissed(event):
@@ -699,12 +702,16 @@ def run(
                     return None, None
                 continue
             if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_F10):
+                shared.focus = None
                 request_end_match()
                 break
 
             command = menu_keys.menu_command(event, key_map)
             if command is not None:
-                if keyboard_command(*command):
+                keyboard_players.add(command[0])
+                if command[1] not in menu_keys.DIRECTIONS:
+                    shared.focus = None
+                if player_command(*command):
                     return activate_continue()
                 if not running:
                     break
@@ -712,31 +719,34 @@ def run(
                     button.enabled = selection_allowed(player)
                 continue
 
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                mouse_pos = event.pos
-
-                for player in (1, 2):
-                    panel = panels[player]
-                    if panel.rect.collidepoint(
-                        mouse_pos
-                    ) and selection_allowed(player):
-                        slot_index = panel.slot_index_at_pos(mouse_pos)
-                        if slot_index is not None:
-                            choose_slot(player, slot_index)
-                        break
-
-            for player, button in random_buttons.items():
-                if player not in survivors:
-                    button.handle_event(event, menu_sound_manager)
-
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if cancel_button.rect.collidepoint(event.pos):
-                    request_end_match()
-                elif confirm_button.rect.collidepoint(event.pos):
-                    ready = selection_state.confirmation_ready
-                    play_outcome(ready)
-                    if ready:
-                        return activate_continue()
+            if event.type != pygame.MOUSEBUTTONDOWN or event.button not in (1, 3):
+                continue
+            handled, action = shared.click(event, menu_sound_manager)
+            if action == "cancel":
+                request_end_match()
+                break
+            if action == "proceed":
+                ready = selection_state.confirmation_ready
+                play_outcome(ready)
+                if ready:
+                    return activate_continue()
+            if handled:
+                continue
+            player = 1 if event.pos[0] < screen.get_width() // 2 else 2
+            if not selection_allowed(player):
+                continue
+            keyboard_players.discard(player)
+            if event.button == 3:
+                player_command(player, menu_keys.BACK)
+                continue
+            target = menu_keys.target_at(focus_rects(player), event.pos)
+            if target is None:
+                continue
+            if target == focus[player]:
+                player_command(player, menu_keys.SELECT)
+            else:
+                focus[player] = target
+                play_sound(ui.MOVE_SOUND)
 
         if not running:
             break
@@ -841,19 +851,9 @@ def run(
         for player, slot_index in selected_slots.items():
             pygame.draw.rect(screen, ui.WHITE, panels[player].slot_rect(slot_index), 3)
 
-        hover_alpha = ui_box.ship_selection_hover_alpha(pygame.time.get_ticks())
-        if input_mode == menu_keys.KEYBOARD:
-            hovered_slots = {}
         for player, slot_index in hovered_slots.items():
-            if selected_slots.get(player) == slot_index:
-                continue
-            ui_box.draw_alpha_rect_outline(
-                screen,
-                panels[player].slot_rect(slot_index),
-                ui.WHITE,
-                hover_alpha,
-                3,
-            )
+            if selected_slots.get(player) != slot_index:
+                menu_keys.draw_hover(screen, panels[player].slot_rect(slot_index))
 
         for player, button in random_buttons.items():
             if player in survivors:
@@ -867,6 +867,8 @@ def run(
                 )
             else:
                 button.draw(screen, font)
+                if button.enabled and button.rect.collidepoint(mouse_pos):
+                    menu_keys.draw_hover(screen, button.rect, 4)
         for indicator in player_types.values():
             indicator.draw(screen, font)
         if outcome_button is None:
@@ -886,6 +888,9 @@ def run(
             },
         )
 
+        if outcome_button is None:
+            shared.draw(screen)
+
         def slot_tooltip_label(panel, slot_index):
             _, name, cost, _ = panel.ships[slot_index]
             definition = ships_data[name]
@@ -895,7 +900,7 @@ def run(
                 cost,
             )
 
-        if input_mode == menu_keys.KEYBOARD:
+        if keyboard_players:
             # The name of each focused ship, as the pointer shows one, but
             # hung clear of both players' focus.
             focused_rects = [
@@ -903,7 +908,7 @@ def run(
             ]
             for player, target in focus.items():
                 if (
-                    isinstance(target, int)
+                    player in keyboard_players and isinstance(target, int)
                     and selection_allowed(player)
                     and panels[player].ships[target] is not None
                 ):
@@ -913,20 +918,12 @@ def run(
                         panels[player].slot_rect(target),
                         focused_rects,
                     )
-        else:
-            for player, panel in panels.items():
-                if not selection_allowed(player):
-                    continue
-                hovered = panel.occupied_slot_at_pos(mouse_pos)
-                if hovered is None:
-                    continue
+        for player, slot_index in hovered_slots.items():
+            if player not in keyboard_players:
                 ui.draw_ship_tooltip(
-                    screen,
-                    slot_tooltip_label(panel, hovered[0]),
-                    mouse_pos,
-                    panel.slot_rect(hovered[0]),
+                    screen, slot_tooltip_label(panels[player], slot_index), mouse_pos,
+                    panels[player].slot_rect(slot_index),
                 )
-                break
 
         draw_training_cue(screen)
         pygame.display.flip()

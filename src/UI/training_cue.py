@@ -130,14 +130,14 @@ def draw_training_cue(screen, *, session=None) -> None:
     screen.blit(_cue_image(*cue, rect.size), rect)
 
 
-def quit_game(screen, menu_sound_manager=None, *, confirm=None) -> None:
+def quit_game(screen, menu_sound_manager=None, *, confirm=None, fixed_pointer=False) -> None:
     """Quit the game, which pauses training first: while it runs, ask, and
     return to the screen if the player cancels."""
 
     session = training_session.current()
     session.poll()
     if session.running:
-        if not _confirm_quit(screen, menu_sound_manager):
+        if not _confirm_quit(screen, menu_sound_manager, fixed_pointer=fixed_pointer):
             return
         _pause_training(screen, session)
     elif confirm and not confirm():
@@ -147,7 +147,7 @@ def quit_game(screen, menu_sound_manager=None, *, confirm=None) -> None:
     sys.exit()
 
 
-def _confirm_quit(screen, menu_sound_manager) -> bool:
+def _confirm_quit(screen, menu_sound_manager, *, fixed_pointer=False) -> bool:
     """Ask before quitting while training runs; closing the window again
     quits."""
 
@@ -162,6 +162,7 @@ def _confirm_quit(screen, menu_sound_manager) -> bool:
         lambda: confirmed.append(True),
         font,
         player_keys=True,
+        fixed_pointer=fixed_pointer,
     )
     clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
     while not dialog.closed:

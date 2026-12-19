@@ -358,7 +358,9 @@ class SolEncounterTests(Isolated):
         s = self.state
         s.crew, s.crew_bought, s.resource_units = 45, 998, 18
         yard = Shipyard(s)
-        yard.handle(None, (2, 0))
+        yard.click((2, 0))
+        self.assertEqual(yard.mode, "slots")
+        yard.click((2, 0))
         yard.handle("right")
         self.assertEqual((s.crew, s.crew_bought, s.resource_units), (49, 1002, 2))
         yard.handle(None, "Sell bar")
@@ -372,7 +374,8 @@ class SolEncounterTests(Isolated):
         for key in ("down", "left", "up", "up"):
             yard.handle(key)
         self.assertEqual(yard.slot, (1, 5))
-        yard.handle(None, (0, 0))
+        yard.click((0, 0))
+        yard.handle("select")
         yard.handle("left")
         self.assertEqual(s.escorts[0]["crew"], 8)
         yard.handle("left")
@@ -389,7 +392,8 @@ class SolEncounterTests(Isolated):
         yard.handle("select")
         self.assertEqual((s.escorts, s.resource_units), ([], funds + 1100))
         s.crew = 3
-        yard.handle(None, (2, 0))
+        yard.click((2, 0))
+        yard.handle("select")
         yard.handle("left")
         self.assertEqual((yard.mode, s.crew), ("crew", 0))
 
@@ -400,14 +404,17 @@ class SolEncounterTests(Isolated):
         for slot in ((1, 5), (0, 2)):
             yard.handle(None, slot)
             yard.handle(None, "Build")
-        yard.handle(None, (1, 5))
+        yard.click((1, 5))
+        yard.handle("select")
         yard.handle("down")
         yard.handle("select")
         self.assertEqual(Shipyard(s).bays, [0, 2])
         yard = Shipyard(self.reload())
         yard.handle(None, (1, 5))
         self.assertEqual(yard.mode, "preview")
-        yard.handle(None, (0, 2))
+        yard.click((0, 2))
+        self.assertEqual((yard.mode, yard.index), ("slots", 2))
+        yard.click((0, 2))
         self.assertEqual((yard.mode, yard.index), ("crew", 2))
         yard.handle(None, (0, 1))
         yard.handle("select")
@@ -454,7 +461,8 @@ class SolEncounterTests(Isolated):
         yard.handle("select")
         self.assertEqual((yard.index, s.resource_units, yard.note), (None, 1099, "Insufficient RU."))
         self.assertEqual(yard.mode, "preview")
-        yard.handle(None, (0, 0))
+        yard.click((0, 0))
+        yard.handle("select")
         yard.handle(None, "Sell")
         self.assertEqual((s.escorts, s.resource_units), ([fwiffo], 1099))
         self.check_action(yard, "Scrap", "Scrap +1,800 RU")
@@ -507,7 +515,7 @@ class SolEncounterTests(Isolated):
         self.assertEqual(outfit.mode, "preview")
         self.assertEqual((outfit.note, s.landers, s.resource_units), ("Insufficient RU.", 1, 499))
 
-    def test_second_slot_click_buys_only_the_displayed_equipment_and_never_sells(self):
+    def test_highlighted_slot_click_buys_then_sells_the_displayed_equipment(self):
         s = self.state
         s.resource_units = 2500
         outfit = Outfit(s)
@@ -518,14 +526,59 @@ class SolEncounterTests(Isolated):
         outfit.handle(None, (2, 14))
         self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 500))
         outfit.handle(None, (2, 14))
-        outfit.handle(None, (2, 14))
-        self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 500))
+        self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "", 2500))
+        s.resource_units = 500
         outfit.handle(None, (3, 1))
         outfit.handle(None, (3, 1))
         self.assertEqual((s.landers, s.resource_units), (2, 0))
         outfit.handle(None, (3, 2))
         outfit.handle(None, (3, 2))
         self.assertEqual((outfit.mode, outfit.note, s.landers), ("preview", "Insufficient RU.", 2))
+
+    def test_selected_equipment_click_matches_a1_for_all_parts(self):
+        s = self.state
+        s.resource_units = 2500
+        parts = [((0, 0), "Thruster"), ((1, 1), "Turning jet"), ((3, 1), "Lander")]
+        parts.extend(((2, 14), name) for name in starbase.PRICES)
+        for slot, part in parts:
+            with self.subTest(part=part):
+                outfit = Outfit(s)
+                outfit.handle(None, slot)
+                if len(outfit.options()) > 1:
+                    outfit.handle(None, "List")
+                    outfit.handle(None, part)
+                self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("preview", "", 2500))
+                outfit.handle(None, slot)
+                self.assertEqual((outfit.installed(), s.resource_units), (part, 2500 - starbase.PRICES.get(part, 500)))
+                outfit.handle(None, slot)
+                self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "", 2500))
+                outfit.handle("select")
+                for _ in range(outfit.options().index(part)):
+                    outfit.handle("right")
+                outfit.handle("select")
+                self.assertEqual(outfit.installed(), part)
+                outfit.handle("select")
+                self.assertEqual((outfit.installed(), s.resource_units), ("", 2500))
+
+    def test_different_slot_click_only_selects_and_sales_respect_capacity(self):
+        s = self.state
+        s.fuel = 1001
+        s.cargo[0] = 1
+        outfit = Outfit(s)
+        for slot, part in (((2, 1), "Fuel tank"), ((2, 2), "Crew pod"), ((2, 8), "Storage bay")):
+            with self.subTest(part=part):
+                outfit.handle(None, slot)
+                self.assertEqual((outfit.installed(), outfit.note), (part, ""))
+                outfit.handle(None, slot)
+                self.assertEqual((outfit.installed(), s.resource_units), (part, 0))
+                self.assertEqual(outfit.note, "This module is still in use.")
+        outfit.handle(None, (2, 15))
+        self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 0))
+        outfit.handle(None, "Back")
+        outfit.handle(None, (2, 15))
+        self.assertEqual((outfit.installed(), s.resource_units), ("Ion bolt gun", 0))
+        outfit.handle(None, (2, 15))
+        self.assertEqual((outfit.installed(), s.resource_units), ("", 2000))
 
     def test_second_bay_click_builds_and_repeated_clicks_never_scrap(self):
         s = self.state
@@ -538,25 +591,132 @@ class SolEncounterTests(Isolated):
         self.assertEqual((yard.mode, yard.bays, s.resource_units), ("crew", [0, 9], 1100))
         yard.handle("down")
         self.assertEqual(yard.mode, "scrap")
-        yard.handle(None, (1, 3))
-        self.assertEqual((yard.mode, yard.bays, s.resource_units), ("crew", [0, 9], 1100))
+        yard.click((1, 3))
+        self.assertEqual((yard.mode, yard.bays, s.resource_units), ("slots", [0, 9], 1100))
         self.assertEqual(s.escorts[-1]["crew"], 1)
+
+    def test_repeating_dismiss_at_either_position_cannot_scrap(self):
+        s = self.state
+        s.escorts[0]["crew"] = 1
+        yard = Shipyard(s)
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        view.mouse = (0, 0)
+        view.text = Mock()
+        for action in ("Sell", "Sell bar"):
+            if yard.mode == "menu":
+                yard.click((0, 0))
+            yard.click((0, 0))
+            view.buttons.clear()
+            yard.controls(view)
+            positions = list(view.buttons.values())
+            point = view.buttons[action].center
+            yard.handle(None, yard.hit(point, view))
+            self.assertEqual(yard.mode, "scrap")
+            view.buttons.clear()
+            yard.controls(view)
+            self.assertEqual(view.buttons["Scrap"].collidelist(positions), -1)
+            yard.handle(None, yard.hit(point, view))
+            self.assertEqual((yard.mode, yard.bays, s.resource_units), ("scrap", [0], 0))
+            yard.handle(None, "Back")
+            self.assertEqual((yard.mode, s.escorts[0]["crew"]), ("slots", 1))
+        yard.handle(None, (0, 0))
+        yard.handle("down")
+        yard.handle(None, yard.hit(view.buttons["Scrap"].center, view))
+        self.assertEqual((yard.bays, s.resource_units), ([], 1100))
+
+    def run_outfit_events(self, outfit, batches, buttons=None):
+        game = Mock(keys={pygame.K_LEFT: (1, "left")})
+        game.view.local.side_effect = lambda point: point
+        game.view.buttons = buttons or {}
+        game.view.controls.ticks.return_value = 0
+        game.view.controls.events.side_effect = batches
+        modes = []
+        with (patch.object(outfit, "draw", side_effect=lambda *_: modes.append(outfit.mode)),
+              patch("src.campaign.workshop.draw_training_cue"), patch.object(pygame.display, "flip"),
+              patch.object(pygame.time, "Clock")):
+            outfit.run(game, None)
+        return modes
 
     def test_quick_lander_clicks_and_right_click_back_through_workshop(self):
         self.state.resource_units = 500
         outfit = Outfit(self.state)
         outfit.targets = [((3, 1), pygame.Rect(10, 10, 30, 30))]
-        game = Mock(keys={})
-        game.view.local.side_effect = lambda point: point
         left = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(20, 20), button=1)
         right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(20, 20), button=3)
-        game.view.controls.events.side_effect = [[left, left], [right], [right]]
-        modes = []
-        with (patch.object(outfit, "draw", side_effect=lambda *_: modes.append(outfit.mode)),
-              patch("src.campaign.workshop.draw_training_cue"), patch.object(pygame.display, "flip")):
-            outfit.run(game, None)
+        # No refund before the new installation has been shown.
+        modes = self.run_outfit_events(outfit, [[left, left, left], [right], [right]])
         self.assertEqual(modes, ["menu", "slots", "menu"])
         self.assertEqual((self.state.landers, self.state.resource_units), (2, 0))
+        self.run_outfit_events(outfit, [[left, left], [right], [right]])
+        self.assertEqual((self.state.landers, self.state.resource_units), (1, 500))
+
+    def test_click_on_old_sell_button_cannot_sell_a_new_slot(self):
+        s = self.state
+        s.equipment.modules[14] = "Dynamo"
+        rect = pygame.Rect(10, 10, 30, 30)
+        sell = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rect.center, button=1)
+        back = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rect.center, button=3)
+        for move in (pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT),
+                     pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(60, 60), button=1)):
+            with self.subTest(move=move):
+                outfit = Outfit(s)
+                outfit.handle(None, (2, 15))
+                outfit.targets = [((2, 14), pygame.Rect(50, 50, 30, 30))]
+                self.run_outfit_events(outfit, [[move, sell], [back], [back]], {"Sell": rect})
+                self.assertEqual(outfit.slot, (2, 14))
+                self.assertEqual(s.equipment.modules[14:], ["Dynamo", "Ion bolt gun"])
+                self.assertEqual(s.resource_units, 0)
+
+    def test_trade_buttons_share_focus_with_a1_and_ignore_the_wheel(self):
+        s = self.state
+        s.resource_units = 1000
+        outfit = Outfit(s)
+        outfit.click("Fuel")
+        outfit.click("Buy bar")
+        self.assertEqual((s.fuel, s.resource_units), (1000, 1000))
+        outfit.handle("select")
+        self.assertEqual((s.fuel, s.resource_units), (2000, 800))
+        outfit.click("Sell")
+        self.assertEqual((s.fuel, s.resource_units), (2000, 800))
+        outfit.click("Sell")
+        self.assertEqual((s.fuel, s.resource_units), (1900, 820))
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(0, 0))
+        self.run_outfit_events(outfit, [[wheel], [right], [wheel], [right]])
+        self.assertEqual((outfit.focus, s.fuel, s.resource_units), (0, 1900, 820))
+
+    def test_focusing_a_list_row_then_confirming_never_purchases_it(self):
+        s = self.state
+        s.resource_units = 10000
+        outfit = Outfit(s)
+        outfit.click("Modules")
+        self.assertEqual((outfit.mode, outfit.focus), ("menu", 1))
+        outfit.handle("select")
+        outfit.click((2, 14))
+        outfit.click("List")
+        self.assertEqual(outfit.mode, "preview")
+        outfit.click("List")
+        self.assertEqual(outfit.mode, "list")
+        part = outfit.options()[1]
+        outfit.click(part)
+        self.assertEqual((outfit.mode, outfit.focus), ("list", 1))
+        outfit.handle("select")
+        self.assertEqual((outfit.mode, outfit.focus), ("preview", 1))
+        self.assertEqual(s.resource_units, 10000)
+        outfit.click(part)
+        self.assertEqual(outfit.installed(), part)
+
+    def test_rapid_fuel_purchases_and_back_in_one_frame(self):
+        s = self.state
+        s.resource_units = 60
+        outfit = Outfit(s)
+        outfit.handle(None, "Fuel")
+        rect = pygame.Rect(10, 10, 30, 30)
+        buy = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rect.center, button=1)
+        back = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rect.center, button=3)
+        modes = self.run_outfit_events(outfit, [[buy, buy, buy, back, buy], [back]], {"Buy": rect})
+        self.assertEqual(modes, ["fuel", "menu"])
+        self.assertEqual((s.fuel, s.resource_units), (1200, 20))
 
     def test_ion_bolt_gun_fits_inside_both_panels_with_black_clearance(self):
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
@@ -755,8 +915,10 @@ class SolEncounterTests(Isolated):
     def test_outfit_fuel_button_keeps_its_target_and_shows_live_fuel(self):
         self.state.fuel = 5932
         self.state.resource_units = 14
-        view = Mock(canvas=pygame.Surface((1344, 1008)), buttons={}, mouse=(0, 0))
-        view.controls.ticks.return_value = 0
+        view = frame.CampaignFrame(Mock(), pygame.Surface((1344, 1008)))
+        view.begin = view.present = view.text = view.menu_title = view.file_picture = Mock()
+        view.mouse = (0, 0)
+        view.controls.ticks = Mock(return_value=0)
         game = SimpleNamespace(view=view)
         outfit = Outfit(self.state)
         outfit.diagram = Mock()
@@ -1006,7 +1168,8 @@ class BattleTests(Isolated):
         game.sounds = None
         view.local.side_effect = lambda pos: pos
         pos = list(picker.slot_rects(game.screen.get_rect()))[12].center
-        view.controls.events.side_effect = [[pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)]]
+        select = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+        view.controls.events.side_effect = [[select], [select]]
         with patch.object(picker, "draw_training_cue"), patch.object(pygame.display, "flip"):
             self.assertIs(encounter.deploy(), encounter.escorts[1])
         encounter.finish()
@@ -1033,7 +1196,7 @@ class BattleTests(Isolated):
             view.controls.events.return_value = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
                                                                      pos=view.buttons[12].center)]
             self.assertIs(encounter.deploy(), encounter.escorts[11])
-        self.assertEqual(view.text.call_count, 6)
+        self.assertEqual(view.text.call_count, 9)
 
     def test_either_set_of_bindings_controls_human_ship_without_steering_enemy(self):
         encounter = combat.Encounter(self.game)

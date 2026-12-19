@@ -89,6 +89,8 @@ class GalaxyView:
         canvas.set_clip(CHART)
         ship = chart.project(chart.ship)
         cursor = chart.project(chart.target)
+        if chart.action is None and CHART.collidepoint(cursor):
+            v.focus_at(cursor)
         if chart.course:
             end = chart.project(chart.course)
             dx, dy = end[0] - ship[0], end[1] - ship[1]

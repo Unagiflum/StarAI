@@ -94,7 +94,72 @@ class MenuFocusTests(unittest.TestCase):
         self.assertEqual(self.focus.update(1.0), [])
         self.assertEqual(self.focus.handle(_key(P2[LEFT])), (STEP, "slider", -1))
 
-    def test_the_focus_shows_only_while_the_keys_are_in_use(self):
+    def test_hidden_left_click_reveals_focus_without_selecting_or_activating(self):
+        self.addCleanup(pygame.mouse.set_visible, True)
+        save = self.focus.rects["save"].center
+        cancel = self.focus.rects["cancel"].center
+        left = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=cancel, button=1)
+        up = pygame.event.Event(pygame.MOUSEBUTTONUP, pos=cancel, button=1)
+        with mock.patch.object(pygame.mouse, "set_pos") as warp:
+            self.focus.handle(_key(P1[DOWN]))
+            self.assertFalse(pygame.mouse.get_visible())
+            self.assertIsNone(self.focus.handle(left))
+            self.assertIsNone(self.focus.handle(up))
+            self.assertTrue(pygame.mouse.get_visible())
+            warp.assert_called_once_with(save)
+            self.assertEqual(self.focus.focus, "save")
+            self.assertIsNone(self.focus.handle(left))
+            self.assertEqual(self.focus.focus, "cancel")
+            self.assertEqual(self.focus.handle(left), (SELECT, "cancel"))
+            self.assertEqual(self.focus.handle(_key(pygame.K_RETURN)), (SELECT, "cancel"))
+            self.assertFalse(pygame.mouse.get_visible())
+            self.assertIsNone(self.focus.handle(left))
+            self.assertEqual(self.focus.handle(left), (SELECT, "cancel"))
+
+    def test_deliberate_motion_reveals_then_the_very_next_click_acts(self):
+        self.addCleanup(pygame.mouse.set_visible, True)
+        self.focus.handle(_key(P1[DOWN]))
+        save = self.focus.rects["save"].center
+        motion = pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(2, 0), buttons=(0, 0, 0))
+        with mock.patch.object(pygame.mouse, "set_pos") as warp:
+            self.focus.handle(motion)
+            warp.assert_not_called()
+            self.assertFalse(pygame.mouse.get_visible())
+            self.focus.handle(motion)
+            self.assertTrue(pygame.mouse.get_visible())
+            warp.assert_called_once_with(save)
+            self.focus.handle(motion)
+            self.assertEqual(warp.call_count, 1)
+            click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=save, button=1)
+            self.assertEqual(self.focus.handle(click), (SELECT, "save"))
+
+    def test_reveal_without_a_target_or_during_a_drag_keeps_the_native_position(self):
+        self.addCleanup(pygame.mouse.set_visible, True)
+        pointer = self.focus.pointer
+        with mock.patch.object(pygame.mouse, "set_pos") as warp:
+            for anchor, pressed in ((None, 0), ((90, 60), 1)):
+                pointer.anchor = anchor
+                pointer.consume(_key(P1[DOWN]), keyboard=True)
+                motion = pygame.event.Event(pygame.MOUSEMOTION, pos=(50, 50), rel=(6, 0), buttons=(pressed, 0, 0))
+                self.assertTrue(pointer.consume(motion))
+                self.assertTrue(pygame.mouse.get_visible())
+            warp.assert_not_called()
+            with mock.patch.object(pygame.mouse, "get_focused", return_value=False):
+                pointer.consume(_key(P1[DOWN]), keyboard=True)
+                self.assertTrue(pygame.mouse.get_visible())
+
+    def test_right_click_backs_out_while_hidden_without_warping(self):
+        self.addCleanup(pygame.mouse.set_visible, True)
+        self.focus.handle(_key(P1[DOWN]))
+        with mock.patch.object(pygame.mouse, "set_pos") as warp:
+            right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=3)
+            self.assertEqual(self.focus.handle(right), (BACK, "save"))
+            warp.assert_not_called()
+            self.assertFalse(pygame.mouse.get_visible())
+            self.focus.handle(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+            self.assertTrue(pygame.mouse.get_visible())
+
+    def test_selection_stays_visible_and_hover_does_not_move_it(self):
         screen = pygame.Surface((300, 200))
         self.focus.draw(screen)
         self.assertNotEqual(screen.get_at((0, 0))[:3], menu_keys.FOCUS_COLOR)
@@ -103,9 +168,12 @@ class MenuFocusTests(unittest.TestCase):
         ring = menu_keys.focus_ring(self.focus.rects["slider"])
         self.assertEqual(screen.get_at((ring.centerx, ring.top))[:3], menu_keys.FOCUS_COLOR)
         self.focus.handle(
-            pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(1, 1), buttons=(0, 0, 0))
+            pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(6, 1), buttons=(0, 0, 0))
         )
         self.assertEqual(self.focus.input_mode, MOUSE)
+        screen.fill("black")
+        self.focus.draw(screen)
+        self.assertEqual(screen.get_at((ring.centerx, ring.top))[:3], menu_keys.FOCUS_COLOR)
 
 
 class _Screen:
@@ -248,9 +316,25 @@ class QuitPromptKeyTests(unittest.TestCase):
         dialog.handle_event(_key(P1[SELECT]))
         self.assertEqual(confirmed, [True])
 
+    def test_editing_the_confirmation_word_disarms_an_already_focused_action(self):
+        dialog, confirmed = self._dialog(typed="DELETE")
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=dialog.confirm_button.rect.center)
+        dialog.handle_event(pygame.event.Event(pygame.TEXTINPUT, text="DELETE"))
+        dialog.handle_event(click)
+        self.assertEqual(dialog.focus.focus, "confirm")
+        dialog.handle_event(_key(pygame.K_BACKSPACE))
+        dialog.handle_event(click)
+        self.assertEqual(dialog.focus.focus, "cancel")
+        dialog.handle_event(pygame.event.Event(pygame.TEXTINPUT, text="E"))
+        dialog.handle_event(click)
+        self.assertEqual(dialog.focus.focus, "confirm")
+        self.assertFalse(dialog.closed)
+        self.assertEqual(confirmed, [])
+
     def test_a_typed_prompt_takes_no_player_keys(self):
         dialog, _ = self._dialog(typed="DELETE")
-        self.assertIsNone(dialog.focus)
+        self.assertFalse(dialog.player_keys)
+        self.assertEqual(dialog.focus.focus, "cancel")
         dialog.handle_event(_key(P1[SELECT]))
         self.assertFalse(dialog.closed)
 

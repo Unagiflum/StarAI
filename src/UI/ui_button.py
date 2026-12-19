@@ -1,4 +1,6 @@
 import pygame
+
+from src.UI import menu_pointer
 from . import ui
 import src.const as Const
 
@@ -30,7 +32,7 @@ class Button:
         if not self.enabled:
             return
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.rect.collidepoint(event.pos):
                 if sound_manager:
                     sound_manager.play_sound(ui.SUCCESS_SOUND)
@@ -41,7 +43,7 @@ class Button:
             color = (*ui.DARK_GREY, 255)
         else:
             if mouse_pos is None:
-                mouse_pos = pygame.mouse.get_pos()
+                mouse_pos = menu_pointer.position(surface)
             color = (
                 self.hover_color if self.rect.collidepoint(mouse_pos) else self.bg_color
             )
@@ -110,7 +112,7 @@ class ToggleButton(Button):
         if not self.enabled:
             color = (*ui.DARK_GREY, 255)
         else:
-            mouse_pos = pygame.mouse.get_pos()
+            mouse_pos = menu_pointer.position(surface)
             color = (
                 self.hover_color if self.rect.collidepoint(mouse_pos) else self.bg_color
             )
@@ -166,7 +168,7 @@ class ToggleButton(Button):
         if not self.enabled:
             return
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if self.rect.collidepoint(event.pos):
                 if sound_manager:
                     sound_manager.play_sound(ui.SUCCESS_SOUND)
@@ -225,7 +227,7 @@ class Checkbox(Button):
     def handle_event(self, event, sound_manager=None):
         if not self.enabled:
             return
-        if event.type == pygame.MOUSEBUTTONDOWN and self.rect.collidepoint(event.pos):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.rect.collidepoint(event.pos):
             if sound_manager:
                 sound_manager.play_sound(ui.SUCCESS_SOUND)
             self.is_checked = not self.is_checked
@@ -318,7 +320,7 @@ class KeyBinding(Button):
         )
         surface.blit(label_surf, label_rect)
 
-        lit = self.flash_seconds > 0 or self.rect.collidepoint(pygame.mouse.get_pos())
+        lit = self.flash_seconds > 0 or self.rect.collidepoint(menu_pointer.position(surface))
         color = self.hover_color if lit else self.bg_color
 
         # Alpha-blend the fill while keeping the border fully opaque.

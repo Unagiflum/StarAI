@@ -325,7 +325,7 @@ def main():
     # Either player's keys move one focus up and down the buttons; Action 1
     # uses the one it is on.
     focus = menu_keys.MenuFocus(
-        {button.text: button.rect for button in buttons}, buttons[0].text
+        {button.text: button.rect for button in buttons}, buttons[0].text, screen=screen
     )
     buttons_by_text = {button.text: button for button in buttons}
 
@@ -343,11 +343,6 @@ def main():
                     # Input Keys may have changed them.
                     focus.reload_keys()
                 continue
-            # Handle button events
-            for button in buttons:
-                button.handle_event(event, menu_sound_manager)
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                focus.reload_keys()
 
         # Draw everything
         if background:

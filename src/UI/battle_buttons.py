@@ -2,7 +2,7 @@
 
 import pygame
 
-from src.UI import ui
+from src.UI import menu_pointer, ui
 from src.resources import TINY_FONT
 
 
@@ -37,7 +37,7 @@ class BattleButtons:
         return hit if hit == pressed else None
 
     def draw(self, screen, paused):
-        mouse = pygame.mouse.get_pos()
+        mouse = menu_pointer.position(screen)
         stacked = self.rects[pygame.K_F1].w < 99
         if self.split_shortcuts:
             width = self.rects[pygame.K_F1].w - 10

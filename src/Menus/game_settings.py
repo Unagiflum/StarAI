@@ -283,7 +283,7 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
             "cancel": cancel_button.rect,
         },
         key_bindings[0].label,
-        key_map=menu_keys.menu_key_map(editor.codes),
+        key_map=menu_keys.menu_key_map(editor.codes), screen=screen,
     )
 
     def keyboard_command(command, target):
@@ -298,27 +298,6 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
             play_sound(ui.SUCCESS_SOUND)
             editor.wait_for(target)
             message[0] = None
-
-    def click(event):
-        """A click: on a binding, it waits for a key; anywhere else, no
-        binding waits."""
-        for binding in key_bindings:
-            if binding.clicked(event):
-                play_sound(ui.SUCCESS_SOUND)
-                editor.wait_for(binding.label)
-                message[0] = None
-                return
-        if editor.waiting is not None:
-            editor.cancel()
-            if not (
-                save_button.rect.collidepoint(event.pos)
-                or cancel_button.rect.collidepoint(event.pos)
-            ):
-                play_sound(ui.MOVE_SOUND)
-        if save_button.rect.collidepoint(event.pos):
-            save_and_exit()
-        elif cancel_button.rect.collidepoint(event.pos):
-            cancel()
 
     while not finished[0]:
         elapsed_seconds = clock.tick()
@@ -342,8 +321,11 @@ def run_input_keys(screen, menu_sound_manager=None, audio_service=None):
                 pressed_keys.pop(event.key, None)
             elif event.type == pygame.WINDOWFOCUSLOST:
                 pressed_keys.clear()
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                click(event)
+            elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                  and editor.waiting is not None and not focus.pointer.revealing):
+                if focus.focus == editor.waiting:
+                    play_sound(ui.MOVE_SOUND)
+                editor.cancel()
 
         conflicts = editor.conflicts()
         for binding in key_bindings:
@@ -504,7 +486,7 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
             "cancel": cancel_button.rect,
         },
         "asteroid_count",
-        steppers=sliders,
+        steppers=sliders, screen=screen,
     )
     buttons = {"save": save_button, "cancel": cancel_button}
 
@@ -517,13 +499,13 @@ def run_game_play(screen, menu_sound_manager=None, audio_service=None):
                 break
             command = focus.handle(event, menu_sound_manager)
             if command is not None:
-                menu_keys.use_menu_command(command, sliders, buttons, cancel, menu_sound_manager)
-                continue
-            asteroid_count.handle_event(event, menu_sound_manager)
-            repeat_key_delay.handle_event(event, menu_sound_manager)
-            perception_delay.handle_event(event, menu_sound_manager)
-            save_button.handle_event(event, menu_sound_manager)
-            cancel_button.handle_event(event, menu_sound_manager)
+                if event.type == pygame.MOUSEBUTTONDOWN and command[0] == menu_keys.SELECT and command[1] in sliders:
+                    sliders[command[1]].handle_event(event, menu_sound_manager)
+                else:
+                    menu_keys.use_menu_command(command, sliders, buttons, cancel, menu_sound_manager)
+            elif event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP, pygame.WINDOWFOCUSLOST):
+                for slider in sliders.values():
+                    slider.handle_event(event, menu_sound_manager)
 
         _draw_background(screen, background)
         _draw_title(screen, "Game Play")
@@ -586,7 +568,7 @@ def run(screen, menu_sound_manager=None, audio_service=None):
     # Either player's keys move one focus over the buttons.
     buttons = {button.text: button for button in (*menu_buttons, back_button)}
     focus = menu_keys.MenuFocus(
-        {text: button.rect for text, button in buttons.items()}, "Input Keys"
+        {text: button.rect for text, button in buttons.items()}, "Input Keys", screen=screen
     )
 
     def go_back():
@@ -602,10 +584,6 @@ def run(screen, menu_sound_manager=None, audio_service=None):
                 menu_keys.use_menu_command(command, {}, buttons, go_back, menu_sound_manager)
                 # Input Keys may have changed them.
                 focus.reload_keys()
-                continue
-            for button in menu_buttons:
-                button.handle_event(event, menu_sound_manager)
-            back_button.handle_event(event, menu_sound_manager)
 
         _draw_background(screen, background)
         _draw_title(screen, "Game Settings")

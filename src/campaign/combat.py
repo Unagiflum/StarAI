@@ -6,6 +6,7 @@ from src import const
 from src.Battle import battle
 from src.Battle.fleet_hud import FleetDisplay
 from src.Objects.Ships.registry import create_ship
+from src.UI import menu_pointer
 from .controls import CampaignExit, request_exit
 from .flagship import Flagship, FlagshipAssets
 from .frame import FORMATION
@@ -118,6 +119,7 @@ class Encounter:
 
     def request_exit(self):
         request_exit(self.game.screen, self.game.sounds)
+        menu_pointer.show_for_gameplay(self.game.screen)
 
     def start_warp(self, simulation):
         ship = simulation.player1
@@ -152,6 +154,7 @@ class Encounter:
         return False
 
     def run(self):
+        menu_pointer.show_for_gameplay(self.game.screen)
         selected = self.deploy()
         try:
             battle.run(self.game.screen, selected, self.enemy, [*self.escorts, self.flagship], [self.enemy],

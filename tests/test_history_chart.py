@@ -360,6 +360,15 @@ class HistoryChartTests(unittest.TestCase):
 
     # ----- the rest -------------------------------------------------------
 
+    def test_tab_and_arrows_adjust_zoom_and_right_click_closes(self):
+        self.chart.set_data([(i, float(i)) for i in range(500)])
+        self.chart.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
+        self.assertIs(self.chart.focus.target, self.chart.zoom_slider)
+        self.chart.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+        self.assertGreater(self.chart.zoom, 1)
+        self.chart.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=self.chart.plot.center))
+        self.assertTrue(self.chart.closed)
+
     def test_escape_close_or_a_click_outside_closes_it(self):
         self.chart.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=self.chart.plot.center))
         self.assertFalse(self.chart.closed)

@@ -161,7 +161,7 @@ def run(screen, menu_sound_manager=None, audio_service=None):
     focus = menu_keys.MenuFocus(
         {"frame_rate": frame_rate.rect, **{name: control.rect for name, control in controls.items()}},
         "frame_rate",
-        steppers=("frame_rate",),
+        steppers=("frame_rate",), screen=screen,
     )
 
     def use(command):
@@ -182,15 +182,12 @@ def run(screen, menu_sound_manager=None, audio_service=None):
             if exit_menu(event, screen, menu_sound_manager):
                 break
             command = focus.handle(event, menu_sound_manager)
-            if command is not None:
+            if command == (menu_keys.SELECT, "frame_rate") and event.type == pygame.MOUSEBUTTONDOWN:
+                frame_rate.handle_event(event, menu_sound_manager)
+            elif command is not None:
                 use(command)
-                continue
-            frame_rate.handle_event(event, menu_sound_manager)
-            for button in radio_buttons:
-                button.handle_event(event, menu_sound_manager)
-            gravity_marker.handle_event(event, menu_sound_manager)
-            save_button.handle_event(event, menu_sound_manager)
-            cancel_button.handle_event(event, menu_sound_manager)
+            elif event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONUP, pygame.WINDOWFOCUSLOST):
+                frame_rate.handle_event(event, menu_sound_manager)
 
         if back_to_menu[0]:
             return

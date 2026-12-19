@@ -2,9 +2,9 @@
 
 import pygame
 
-from src.UI import menu_keys, ui
+from src.UI import menu_keys, menu_pointer, ui
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, WHITE
+from .frame import WHITE
 
 
 def slot_rects(board):
@@ -31,7 +31,8 @@ def draw_picker(view, name, ships, rects, focus):
         elif i not in view.buttons:
             view.canvas.fill((45, 65, 130), slot, pygame.BLEND_RGB_MULT)
     ship = ships[focus]
-    pygame.draw.rect(view.canvas, GOLD, rects[focus].inflate(6, 6), 4)
+    for i, rect in view.buttons.items():
+        view.outline(rect, i == focus)
     crew = max(0, int(ship.current_hp) - int(focus == 0))
     capacity = ship.max_hp - int(focus == 0)
     count = str(crew) if crew >= capacity else f"{crew} / {capacity}"
@@ -46,11 +47,12 @@ def pick_ship(game, flagship, escorts, escaped):
     ships = [flagship, *escorts]
     slots = list(slot_rects(view.canvas.get_rect()))
     rects = [slots[0]] + [slots[entry["bay"] + 1] for entry in game.state.escorts]
-    view.buttons = choices = {i: rects[i] for i, ship in enumerate(ships)
-                              if ship.current_hp > 0 and ship not in escaped}
+    choices = {i: rects[i] for i, ship in enumerate(ships) if ship.current_hp > 0 and ship not in escaped}
     focus = 0
     clock = pygame.time.Clock()
     while True:
+        view.reset_buttons()
+        view.buttons = choices.copy()
         draw_picker(view, game.state.flagship_name, ships, rects, focus)
         view.present()
         draw_training_cue(game.screen)
@@ -60,15 +62,12 @@ def pick_ship(game, flagship, escorts, escaped):
             if event.type == pygame.QUIT:
                 quit_game(game.screen, game.sounds)
             select = False
-            if event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 point = view.local(event.pos)
                 hit = next((i for i, slot in choices.items() if slot.collidepoint(point)), None)
                 if hit is not None:
+                    select = focus == hit
                     focus = hit
-                    select = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
-            elif event.type == pygame.MOUSEWHEEL:
-                order = list(choices)
-                focus = order[(order.index(focus) - event.y) % len(order)]
             elif event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
                 command = game.keys.get(event.key, (None, None))[1]
                 if command in menu_keys.DIRECTIONS:
@@ -77,4 +76,5 @@ def pick_ship(game, flagship, escorts, escaped):
             if select:
                 if game.sounds:
                     game.sounds.play_sound(ui.SUCCESS_SOUND)
+                menu_pointer.show_for_gameplay(game.screen)
                 return ships[focus]

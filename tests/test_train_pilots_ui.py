@@ -75,10 +75,105 @@ class TrainingScreenTests(unittest.TestCase):
     def click(self, screen, position):
         screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=position))
 
+    def confirm(self, screen):
+        dialog = screen.dialog
+        self.assertEqual(dialog.focus.focus, "cancel")
+        self.click(screen, dialog.confirm_button.rect.center)
+        self.assertIs(screen.dialog, dialog)
+        self.assertEqual(dialog.focus.focus, "confirm")
+        self.click(screen, dialog.confirm_button.rect.center)
+
     def drag(self, screen, start, end):
         screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=start))
         screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=end, rel=(0, 0), buttons=(1, 0, 0)))
         screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=end))
+
+    def test_tab_traverses_active_controls_and_follows_a_ship_through_sorting(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        def press(key, mod=0):
+            screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=key, mod=mod))
+        with mock.patch("pygame.mouse.set_pos") as warp, mock.patch("pygame.mouse.set_visible") as visible:
+            press(pygame.K_TAB, pygame.KMOD_SHIFT)
+            self.assertIs(screen.focus.target, screen.back_button)
+            press(pygame.K_TAB)
+            self.assertEqual(screen.focus.target, "check all")
+            press(pygame.K_RETURN)
+            self.assertTrue(all(screen.included.values()))
+            for _ in range(len(screen._control_rects())):
+                press(pygame.K_TAB)
+                if screen.focus.target == ("check", screen.order[0]):
+                    break
+            ship = screen.order[0]
+            self.assertEqual(screen.focus.target, ("check", ship))
+            screen._sort_by("ship")
+            self.assertNotEqual(ship, screen.order[0])
+            screen.draw()
+            press(pygame.K_RETURN)
+            self.assertFalse(screen.included[ship])
+            self.assertTrue(screen.included[screen.order[0]])
+            warp.assert_not_called()
+            visible.assert_not_called()
+
+    def test_slider_keys_local_wheel_and_disabled_controls(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.turn_slider
+        screen._update_enabled()
+        self.click(screen, slider.get_handle_rect().center)
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=slider.rect.center))
+        start = slider.value
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+        self.assertEqual(slider.value, start + 1)
+        screen.handle_event(pygame.event.Event(pygame.MOUSEWHEEL, y=-1, pos=slider.rect.center))
+        self.assertEqual(slider.value, start)
+        screen.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=slider.rect.center))
+        screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=4, pos=screen.start_button.rect.center))
+        self.assertEqual(slider.value, start)
+        self.click(screen, screen.pace_off_rect.center)
+        screen._update_enabled()
+        self.assertNotIn(screen.pace_slider, screen._control_rects())
+        self.assertNotIn(screen.cost_slider, screen._control_rects())
+
+    def test_losing_window_focus_releases_both_kinds_of_drag(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.turn_slider
+        for rect in (slider.get_handle_rect(), screen._handle_rect(0)):
+            self.click(screen, rect.center)
+            self.assertTrue(slider.dragging or screen.dragging is not None)
+            screen.handle_event(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+            self.assertFalse(slider.dragging)
+            self.assertIsNone(screen.dragging)
+
+    def test_modern_and_legacy_events_for_one_wheel_notch_advance_only_once(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        slider = screen.turn_slider
+        start = slider.value
+        events = [
+            pygame.event.Event(pygame.MOUSEWHEEL, y=1, pos=slider.rect.center),
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=4, pos=slider.rect.center),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
+        ]
+        with mock.patch("pygame.event.get", side_effect=[events]):
+            screen.run()
+        self.assertEqual(slider.value, start + 1)
+
+    def test_only_left_click_activates_training_buttons_and_right_click_dismisses_dialogs(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.included[screen.order[0]] = True
+        screen._update_enabled()
+        with mock.patch.object(screen.start_button, "callback") as start:
+            for button in (2, 3, 4, 5):
+                for control in (screen.start_button, screen.back_button):
+                    screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=button, pos=control.rect.center))
+            start.assert_not_called()
+            self.assertFalse(screen.finished)
+            self.click(screen, screen.start_button.rect.center)
+            start.assert_called_once()
+        for rect in (screen._ship_button_rect(0), screen._exploiter_button_rect(), screen.clear_button.rect):
+            self.click(screen, rect.center)
+            self.assertIsNotNone(screen.dialog)
+            screen.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=rect.center))
+            self.assertIsNone(screen.dialog)
+        self.assertTrue(screen.included[screen.order[0]])
 
     def test_ticking_and_ordering_ships_is_saved_on_leaving(self):
         save_schedule(Schedule(ships=("Vux",), turn_iterations=5))
@@ -656,7 +751,7 @@ class TrainingScreenTests(unittest.TestCase):
 
         self.click(screen, screen.clear_button.rect.center)
         self.assertIsNotNone(screen.dialog)
-        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.confirm(screen)
 
         self.assertIsNone(screen.dialog)
         self.assertFalse(screen.locked)
@@ -1057,6 +1152,8 @@ class TrainingScreenTests(unittest.TestCase):
         self.click(screen, screen.dialog.override_rect.center)
         self.click(screen, screen.dialog.pace_off_rect.center)
         self.assertFalse(screen.dialog.pace_slider.enabled or screen.dialog.cost_slider.enabled)
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
+        self.assertIs(screen.dialog.focus.target, screen.dialog.confirm_button)
         screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
         self.assertFalse(load_schedule().pace_for(ship).on)
         self.assertTrue(screen._pace_rule().on)
@@ -1196,7 +1293,7 @@ class TrainingScreenTests(unittest.TestCase):
         screen.draw()
         self.assertLess(screen.history_buttons["Yehat"].left, rect.left)
         self.click(screen, screen.history_buttons["Yehat"].center)
-        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.confirm(screen)
         self.assertTrue(model.exists())
         self.assertEqual(screen._iterations_label("Yehat"), "0")
         self.assertEqual(load_schedule().seconds, {"Vux": 30})
@@ -1234,7 +1331,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertEqual(load_schedule().seconds, {"Yehat": 9})
         self.assertEqual([screen.progress[ship].iteration for ship in ("Yehat", "Vux")], [143, 182])
         self.click(screen, heading.center)
-        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.confirm(screen)
         self.assertIsNone(screen.dialog)
         self.assertEqual(load_schedule().seconds, {})
         self.assertEqual(load_schedule().ships, ("Yehat",))
@@ -1263,7 +1360,7 @@ class TrainingScreenTests(unittest.TestCase):
             clear(directory, ship)
 
         with mock.patch.object(train_pilots.pilot_files, "clear_history", fail_vux):
-            self.click(screen, screen.dialog.confirm_button.rect.center)
+            self.confirm(screen)
         self.assertEqual(screen.progress["Vux"].iteration, 143)
         self.assertEqual(screen.progress["Yehat"].iteration, 0)
         self.assertEqual(load_schedule().seconds, {"Vux": 9})
@@ -1305,7 +1402,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertTrue(model.exists())
 
         self.click(screen, screen._delete_rect(yehat).center)
-        self.click(screen, screen.dialog.confirm_button.rect.center)
+        self.confirm(screen)
         self.assertFalse(model.exists())
         self.assertFalse(screen.trained["Yehat"])
         # No x for a ship without training, nor while a run is under way.
@@ -1321,11 +1418,14 @@ class TrainingScreenTests(unittest.TestCase):
 
         self.click(screen, screen.delete_all_button.rect.center)
         dialog = screen.dialog
-        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"))
         self.click(screen, dialog.confirm_button.rect.center)
+        self.assertEqual(dialog.focus.focus, "cancel")
         self.assertTrue(all(model.exists() for model in models))
         screen.handle_event(pygame.event.Event(pygame.TEXTINPUT, text="yes"))
         screen.draw()
+        self.assertEqual(dialog.focus.focus, "cancel")
+        screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB))
+        self.assertEqual(dialog.focus.focus, "confirm")
         screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r"))
 
         self.assertIsNone(screen.dialog)

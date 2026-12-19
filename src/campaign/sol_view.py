@@ -7,6 +7,7 @@ from random import Random
 
 import pygame
 
+from src.UI import menu_keys
 from src.resources import directional_sprite
 from . import hyperspace, lander
 from .galaxy_view import GalaxyView
@@ -19,7 +20,7 @@ from .frame import (BLUE, CYAN, GOLD, GREY, ICE, INK, LILAC, MENU_TOP, MINT, MOT
                     STATUS, WHITE, CampaignFrame, button_face, escort_rect, font_for, inset, menu_size, outlined)
 from .sol import BASE, CATEGORIES, GIANTS, HEIGHT, SHIELDED, WIDTH, WORLDS, WORTH
 from .state import ESCORT_CAPACITY
-from .starmap import FIELD
+from .starmap import CHART_KEYS, FIELD
 from .stars import BY_NAME, COLORS
 from .systems import TYPES, planets
 
@@ -99,6 +100,18 @@ class SolView(CampaignFrame):
     def draw(self, game, transit=None):
         s, f = game.state, game.state.flight
         self.begin(s)
+        if game.page == "Star Map":
+            self.controls.hide_keys = self.controls.menu_keys.union(CHART_KEYS)
+        elif game.sortie:
+            self.controls.hide_keys = set()
+        elif not (game.menu or game.page or game.flight_focus or s.stage or f.orbit):
+            # Keep the pointer available while steering. Hide it on entry
+            # to the paused destination selector or a menu.
+            commands = {menu_keys.DOWN, menu_keys.BACK}
+            if s.location == hyperspace.SPACE:
+                commands.add(menu_keys.SELECT)
+            self.controls.hide_keys = {k for k, (_, action) in self.controls.keys.items() if action in commands}
+            self.controls.hide_keys.update((pygame.K_c, pygame.K_PAUSE))
         self.canvas.blit(self.sky, FIELD)
         message = game.message
         message_y = 940
@@ -121,8 +134,8 @@ class SolView(CampaignFrame):
             message = ""
         elif s.stage:
             self.menu_title("Encounter")
-            self.command_button("continue", "Continue", MENU_TOP, True)
-            self.command_button("game", "Game", MENU_TOP + 44)
+            self.command_button("continue", "Continue", MENU_TOP, game.encounter_focus == "continue")
+            self.command_button("game", "Game", MENU_TOP + 44, game.encounter_focus == "game")
         elif game.menu or game.page:
             self.commands(game)
             message = ""
@@ -238,7 +251,10 @@ class SolView(CampaignFrame):
         self.buttons.clear()
         if game.page:
             self.menu_title(game.page)
-            self.command_button("back", "Back", MENU_TOP)
+            self.command_button("back", "Back", MENU_TOP, game.inventory_button == "back")
+            if game.page == "Roster" and game.transferring:
+                self.command_button("add", "To escort", MENU_TOP + 44, game.inventory_button == "add")
+                self.command_button("remove", "To flagship", MENU_TOP + 88, game.inventory_button == "remove")
             self.inventory(game)
             return
         self.menu_title("Commands")
@@ -255,13 +271,11 @@ class SolView(CampaignFrame):
             for i, escort in enumerate(state.escorts):
                 slot = escort_rect(escort["bay"]).move(STATUS.topleft)
                 self.buttons[i] = slot
+                # Keep the recipient visible while a transfer button has focus.
                 if i == game.item:
-                    color = GOLD if game.transferring else WHITE
                     icon = self.escort_icon(escort["ship"], self.frame.h / self.canvas.height, True)
                     self.canvas.blit(icon, icon.get_rect(center=slot.center), special_flags=pygame.BLEND_PREMULTIPLIED)
-                    pygame.draw.rect(self.canvas, color, slot, 3)
-                elif slot.collidepoint(self.mouse):
-                    pygame.draw.rect(self.canvas, ICE, slot, 2)
+                self.outline(slot, i == game.item and not game.inventory_button)
             escort = state.escorts[game.item]
             count = f"{escort['crew']} / {ESCORT_CAPACITY[escort['ship']]}"
             self.canvas.fill((0, 51, 13), strip)
@@ -276,7 +290,8 @@ class SolView(CampaignFrame):
             if state.moonbase_on_ship:
                 row = pygame.Rect(x + 4, y + 44, body.w - 8, 76)
                 self.buttons["device"] = row
-                button_face(self.canvas, row, True, False)
+                button_face(self.canvas, row, not game.inventory_button, row.collidepoint(self.mouse))
+                self.outline(row, not game.inventory_button)
                 # MiscDataFrame 77 + LUNAR_BASE_DEVICE (27) in devices.c.
                 self.stamp("graphics.miscdata", 104, (x + 43, row.centery), 60)
                 self.text("Moon", (x + 155, row.centery - 15), 35, WHITE, 146)
@@ -290,7 +305,9 @@ class SolView(CampaignFrame):
         for i, (worth, amount) in enumerate(zip(WORTH, state.cargo)):
             row = pygame.Rect(x + 4, y + 68 + i * 39, body.w - 8, 39)
             self.buttons[i] = row
-            button_face(self.canvas, row, i == game.item, row.collidepoint(self.mouse))
+            active = i == game.item and not game.inventory_button
+            button_face(self.canvas, row, active, row.collidepoint(self.mouse))
+            self.outline(row, active)
             self.stamp("graphics.miscdata", 11 + i * 5, (x + 31, row.centery), 30)
             self.text(str(worth), (x + 105, row.centery), 36, WHITE if i == game.item else ICE)
             self.text(str(amount), (x + 193, row.centery), 36, WHITE if i == game.item else MINT, 84)
@@ -494,8 +511,8 @@ class SolView(CampaignFrame):
             self.text(f"Landing fuel   {WORLDS[name].cost / 100:.2f}", (532, 663), 36, MINT)
         if game.choosing:
             self.lander_panel(game)
-            self.command_button("Launch", "Launch", MENU_TOP, True)
-            self.command_button("Cancel", "Cancel", MENU_TOP + 44)
+            self.command_button("Launch", "Launch", MENU_TOP, game.focus == 0)
+            self.command_button("Cancel", "Cancel", MENU_TOP + 44, game.focus == 1)
             return
         if name != SHIELDED:
             inset(self.canvas, pygame.Rect(PANEL.x, 890, PANEL.w, 100), BLUE)
