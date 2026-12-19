@@ -209,6 +209,8 @@ inline void observe(World &w, int side, History &history, double *x) {
         else if (!b->ship()) {
             bool mine = b->side == s.side;
             if (!mine && !b->shield() && w.tick - b->born < delay) continue;
+            if (b->charging && (mine || visible))
+                x[mine ? 660 : 671] = min(1.,(1.+b->level*chargePeriod+b->counter)/(1.+chargeMax*chargePeriod));
             g = (mine ? 4 : 2) + b->secondary();
             if (g <= 3) extra[g-2].add(*b);
         }
@@ -259,6 +261,12 @@ inline void observe(World &w, int side, History &history, double *x) {
             p[10] = o.kind == Crew ? .1 : (p[1] || o.kind == Saw) && !o.shield() ? -o.damage() / 10. : -0.;
             p[12] = o.hp / 50.;
         }
+    }
+    x[627] = double(s.confused)/confusionFrames;
+    x[628] = s.forcedTurn;
+    if (visible) {
+        x[630] = double(enemy.confused)/confusionFrames;
+        x[631] = enemy.forcedTurn;
     }
     if (s.kind == Pkunk) x[629] = std::ldexp(.7, -s.reborn);
     if (visible && enemy.kind == Pkunk) x[632] = std::ldexp(.7, -enemy.reborn);
@@ -392,7 +400,7 @@ struct Recorder {
         }
         if (active)
             for (auto shot : w.objects)
-                if (shot->born == w.tick && shot->shot()) {
+                if ((shot->born == w.tick || shot->releaseTick == w.tick) && shot->shot() && !shot->charging && shot->kind != Confuse) {
                     int i = shot->side - 1;
                     if (i && !j.watchOpponent) continue;
                     const Body &next = w.ships[1 - i];

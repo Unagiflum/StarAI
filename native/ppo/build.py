@@ -47,6 +47,8 @@ def tables(assets, out):
             masks_by_age.append(tongue.get_collision_mask())
         lengths.append(tongue.current_length)
     blocks = [b.masks for b in bodies] + [assets.asteroid().masks]
+    charge = bodies[len(ships) + PROJECTILES.index("MelnormeA1")]
+    blocks[len(ships) + PROJECTILES.index("MelnormeA1")] = [m for level in charge.level_masks for m in level]
     forms = (("Androsynth", "A2", ship_specs.FORM_BLAZER, "blazer"),
              ("Mmrnmrhm", "YWing", ship_specs.FORM_YWING, "ywing"))
     planets = []
@@ -91,6 +93,9 @@ def tables(assets, out):
     for pos in range(0, len(words), 16):
         code.append(','.join(hex(n)+'ULL' for n in words[pos:pos+16])+',')
     code.append('};')
+    code.append(f"constexpr double chargeDistance = {const.PROJ_GAP*2 - mask_projection_bounds(charge.reference_mask, 0)[0]};")
+    code.append(f"constexpr int chargePeriod = {charge.gun_level_timer}, chargeMax = {charge.gun_levels-1}, chargeGrowth = {charge.gun_level_mult};")
+    code.append(f"constexpr int confusionFrames = {ABILITY_DEFINITIONS['MelnormeA2'].effect_duration};")
     array('Mask', 'masks', masks)
     array('int', 'actions', [a.mask for a in schema.ACTION_INDEX_TABLE])
     array('int', 'flip', reflection.COLUMNS)

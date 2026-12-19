@@ -48,7 +48,7 @@ struct World {
         int n = 0;
         for (auto b : objects) {
             if (b->removed) {
-                if (b->shot() || b->special() || b->kind == Harvest || b->kind == Lightning || b->kind == VuxLaser || b->kind == TwinLaser || b->kind == AutoLaser || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) ++events;
+                if (b->shot() || b->special() || b->kind == Harvest || b->kind == Lightning || b->kind == VuxLaser || b->kind == TwinLaser || b->kind == AutoLaser || b->kind == Song || b->kind == Laser || b->kind == Glory || b->kind == Tongue || b->kind == Cone) events += !b->removalRecorded;
                 b->id = 0;
             } else
                 objects.items[n++] = b;
@@ -247,6 +247,21 @@ struct World {
         b.frame = age;
         b.p = (gun(s, tongueGun) + forward[s.heading] * (extension[age] / 2.)).wrapped();
     }
+    void placeCharge(Body &p, Body &s, bool reset) {
+        auto &spec = shots[Charge-Bolt];
+        p.p = (gun(s,spec.gun) + forward[s.heading]*chargeDistance).wrapped();
+        p.rotation = s.heading;
+        p.v = s.v;
+        if (reset) {
+            p.prev = p.p;
+            p.charging = true;
+            p.removed = false;
+            p.ttl = spec.life;
+            p.hp = p.power = spec.hp;
+            p.animationTimer = 2;
+            p.frame = p.counter = p.level = 0;
+        }
+    }
     void launch(Body &s, int k, int offset = 0) {
         Body &p = create(k, s.side);
         p.owner = s.id;
@@ -261,6 +276,10 @@ struct World {
             return;
         }
         ++events;
+        if (k == Charge) {
+            placeCharge(p,s,true);
+            return;
+        }
         if (k == Lightning || k == Harvest) {
             p.hp = k == Lightning ? 1 : 100;
             p.counter = 17;
@@ -314,7 +333,7 @@ struct World {
         } else {
             auto &shot = shots[k - Bolt];
             p.power = shot.damage;
-            p.animationTimer = shot.frameWait + 1;
+            p.animationTimer = shot.frameWait + (k != Confuse);
             p.hp = shot.hp;
             p.ttl = shot.life;
             int direction = k == Burst && offset ? (offset == 1 ? -16 : 16) : shot.direction;
@@ -342,7 +361,7 @@ struct World {
             int start = targets.count;
             for (int t = -expiredCount; t < objects.count; t++) {
                 auto b = t < 0 ? &expired[t + expiredCount] : objects.items[t];
-                if (b->born == tick || tick <= s.born + 1 || ((b->kind == Rock || b->kind == Crew) && b->born == tick - 1))
+                if (b->kind == Confuse || b->born == tick || tick <= s.born + 1 || ((b->kind == Rock || b->kind == Crew) && b->born == tick - 1))
                     continue;
                 if (group == 2 ? b->kind != Rock : ((!b->shot() && !b->special()) || (s.side == b->side) != bool(group)))
                     continue;
@@ -448,7 +467,10 @@ struct World {
         if (!s.active()) return;
         if (mask < 0) throw std::runtime_error("missing action");
         auto h = s.stats();
-        if (s.kind == Utwig) drain(s, mask & 16);
+        Body *charge = nullptr;
+        if (s.kind == Melnorme)
+            for (auto p : objects) if (p->owner == s.id && p->charging) charge = p;
+        if (s.kind == Utwig) drain(s, !s.confused && (mask & 16));
         if (s.teleport) {
             s.pressed |= mask & ~s.held;
             s.held = mask;
@@ -457,13 +479,13 @@ struct World {
         int buffered = s.pressed;
         s.pressed = 0;
         if (s.kind == Slylandro && (mask&1) && !(s.held&1)) s.heading = (s.heading+32)%64;
-        bool strafe = s.kind == Supox && (mask & 16);
+        bool strafe = !s.confused && s.kind == Supox && (mask & 16);
         if (s.a1) --s.a1;
         if (s.a2) --s.a2;
         if (s.thrust) --s.thrust;
         int period = s.cooldown();
         s.accrue(period);
-        if (++s.regen > h.regenWait) {
+        if (!charge && ++s.regen > h.regenWait) {
             if (s.energy < h.energy || h.regen < 0) {
                 s.energy = std::clamp(s.energy + h.regen, 0, h.energy);
                 if (h.regen) ++events;
@@ -479,15 +501,16 @@ struct World {
         }
         if (!s.inertial()) {
             if (!s.thrust && !(mask & 1)) s.v = {};
-            if (s.kind == Arilou && ((mask|buffered) & 16) && !s.a2 && s.energy >= h.cost2) {
+            if (s.kind == Arilou && !s.confused && ((mask|buffered) & 16) && !s.a2 && s.energy >= h.cost2) {
                 s.held = mask;
                 teleport(s);
                 return;
             }
         }
-        if ((mask & 6) && !strafe) {
+        if (s.confused || ((mask & 6) && !strafe)) {
             int k = (mask & 2) ? -1 : 1, c = period;
-            int steps = min(s.spend / c, (s.held & mask & ~buffered & 6) ? s.credits : 1);
+            if (s.confused) k = s.forcedTurn;
+            int steps = min(s.spend / c, s.confused || (s.held & mask & ~buffered & 6) ? s.credits : 1);
             for (int i = 0; i < steps; i++) {
                 int old = s.heading;
                 s.heading = (s.heading + k + 64) % 64;
@@ -501,6 +524,12 @@ struct World {
         }
         int previous = s.held;
         s.held = mask;
+        if (charge && !(mask & 8)) {
+            charge->charging = false;
+            charge->releaseTick = tick;
+            charge->v = forward[charge->rotation]*shots[Charge-Bolt].speed + s.v*shots[Charge-Bolt].inherit;
+            ++events;
+        }
         if (s.kind == KohrAh && !(mask & 8) && (previous & 8)) {
             bool released = false;
             for (auto b : objects)
@@ -518,8 +547,8 @@ struct World {
             accelerate(s, h.top, h.acceleration, offset);
         }
         if (s.blazing()) return;
-        bool guarding = s.kind == Utwig && (shielded(s) || ((mask & 16) && s.energy));
-        if (((mask|buffered) & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !(s.kind == KohrAh && (previous & 8))) {
+        bool guarding = s.kind == Utwig && (shielded(s) || (!s.confused && (mask & 16) && s.energy));
+        if (((mask|buffered) & 8) && !s.a1 && s.energy >= h.cost1 && !guarding && !charge && !(s.kind == KohrAh && (previous & 8))) {
             if (s.kind == KohrAh) {
                 int count = 0;
                 Body *oldest = nullptr;
@@ -550,7 +579,7 @@ struct World {
             else for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
-        if (!(mask & 16) || s.a2) return;
+        if (!(mask & 16) || s.a2 || s.confused) return;
         if (s.kind == Ilwrath) {
             if (previous & 16) return;
             if (s.fade || s.fadeDirection > 0) {
@@ -561,6 +590,9 @@ struct World {
         }
         if (s.energy < h.cost2) return;
         switch (s.kind) {
+        case Melnorme:
+            launch(s,Confuse);
+            break;
         case Slylandro:
             for (auto b : objects) {
                 if (b->kind == Rock && b->born < tick-1 && tick > s.born+1 && delta(s.p,b->p).length() <= 312) {
@@ -830,6 +862,27 @@ struct World {
                 if (b.teleport == 2) b.prev = b.p = b.destination;
                 continue;
             }
+            if (b.confused && !--b.confused) b.forcedTurn = 0;
+            if (b.kind == Charge) {
+                if (b.charging) {
+                    b.hp = b.power;
+                    placeCharge(b,ships[b.side-1],false);
+                    if (++b.counter >= chargePeriod && b.level < chargeMax) {
+                        ++b.level;
+                        b.counter = b.frame = 0;
+                        b.animationTimer = 2;
+                        b.hp = b.power *= chargeGrowth;
+                    }
+                } else {
+                    b.p = (b.p + b.v).wrapped();
+                    b.removed = --b.ttl <= 0;
+                }
+                if (--b.animationTimer <= 0) {
+                    b.frame = (b.frame + 1)%shots[Charge-Bolt].frames;
+                    b.animationTimer = 1;
+                }
+                continue;
+            }
             if (b.kind == Warp) {
                 auto &s = ships[b.side-1];
                 if (!s.teleport) b.removed = true;
@@ -1037,7 +1090,7 @@ struct World {
         }
         int hit = 0;
         for (auto b : objects)
-            if (b->special() && !b->removed && (laser.kind != Lightning || b->side != s.side) && beam(start,segment,*b,width) < first) { b->removed = true; hit = 1; }
+            if (b->special() && b->kind != Confuse && !b->removed && (laser.kind != Lightning || b->side != s.side) && beam(start,segment,*b,width) < first) { b->removed = true; hit = 1; }
         if (target) {
             if (target->ship()) damage(*target,power,s.side);
             else if (target->kind != Planet && (target->kind == Rock || target->hurt(power)))
@@ -1056,7 +1109,7 @@ struct World {
         for (auto b : objects) if (b->special() && !b->removed) units.add(*b);
         for (auto a : objects) if (!a->removed && (a->kind == Harvest || a->kind == Song || a->kind == Glory || a->kind == Tongue || a->kind == Cone)) {
             for (auto b : objects) {
-                if (b->removed || b->entry || b->teleport) continue;
+                if (b->removed || b->entry || b->teleport || b->kind == Confuse) continue;
                 if (a->kind == Harvest) {
                     if (b->kind == Rock && delta(b->p,a->p).length() <= 312) b->removed = true;
                     continue;
@@ -1124,10 +1177,10 @@ struct World {
                         }
                     }
                     for (auto b : units)
-                        if (b != target && !b->removed && beam(start,d,*b) < closest) b->removed = true;
+                        if (b != target && b->kind != Confuse && !b->removed && beam(start,d,*b) < closest) b->removed = true;
                     if (std::isfinite(closest)) {
                         if (target->ship()) damage(*target, 1, o->side);
-                        else if (target->kind == Rock || target->hurt(1)) target->removed = true;
+                        else if (target->kind != Confuse && (target->kind == Rock || target->hurt(1))) target->removed = true;
                     }
                     break;
                 }
@@ -1153,6 +1206,11 @@ struct World {
                 if (b.removed || (a.side == b.side && (a.kind != b.kind || !::shots[a.kind - Bolt].hitSelf))) continue;
                 if (sweep(a, b, false)) {
 
+                    if (a.charging || b.charging) {
+                        a.removed = a.hurt(b.damage());
+                        b.removed = b.hurt(a.damage());
+                        continue;
+                    }
                     if (a.kind == b.kind) {
                         a.removed = b.removed = true;
                         continue;
@@ -1186,24 +1244,44 @@ struct World {
         for (int i = 0; i < units.count; ++i)
             for (int j = i+1; j < units.count; ++j) {
                 Body &a = *units.items[i], &b = *units.items[j];
-                if (a.removed || b.removed) continue;
+                if (a.removed || b.removed || a.kind == Confuse || b.kind == Confuse) continue;
                 if (a.kind == Crew && b.kind == Crew) solid(a,b);
                 else if (sweep(a,b,false)) a.removed = b.removed = true;
             }
         for (auto b : units)
             for (auto p : shots)
-                if (!b->removed && !p->removed && sweep(*b,*p,false)) b->removed = true;
+                if (!b->removed && !p->removed && sweep(*b,*p,false)) {
+                    if (b->kind == Confuse) {
+                        if (b->side != p->side) b->removed = b->hurt(p->damage());
+                    } else b->removed = true;
+                }
         for (auto b : units)
             for (auto s : hulls)
                 if (!b->removed && s->hp && (b->kind == Crew || s->side != b->side) && sweep(*b,*s,false)) {
-                    if (b->kind == Limpet) attach(*s);
+                    if (b->kind == Confuse) {
+                        s->confused = confusionFrames;
+                        s->forcedTurn = rng.pick(2)*2-1;
+                        ++events;
+                    } else if (b->kind == Limpet) attach(*s);
                     else if (s->kind != Slylandro && !s->blazing() && s->hp < ::hulls[s->kind].hp) damage(*s, -1, 0);
                     b->removed = true;
                 }
         for (auto b : units) {
+            if (b->kind == Confuse) continue;
             for (auto r : rocks)
                 if (!b->removed && !r->removed && sweep(*b,*r,false)) b->removed = true;
             if (!b->removed && sweep(*b,planet,false)) b->removed = true;
+        }
+        for (auto b : objects) if (b->removed && b->charging) {
+            auto &s = ships[b->side-1];
+            int cost = s.stats().cost1;
+            if (s.hp && s.energy >= cost) {
+                s.energy -= cost;
+                s.regen = 0;
+                events += 1 + !b->removalRecorded;
+                b->removalRecorded = true;
+                placeCharge(*b,s,true);
+            }
         }
         for (auto &s : ships) if (s.reversing) {
             s.v = s.impulse = {};
@@ -1312,6 +1390,8 @@ struct World {
             for (auto &s : ships)
                 if (dead[s.side - 1]) {
                     explosions(s);
+                    auto &enemy = ships[2-s.side];
+                    enemy.confused = enemy.forcedTurn = 0;
                     ++deployment[s.side-1];
                     for (auto o : objects)
                         if (o == &s || (o->owner == s.id && o->kind != Crew)) o->removed = true;

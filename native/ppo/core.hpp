@@ -78,6 +78,7 @@ enum Kind {
     Androsynth, Mmrnmrhm,
     Vux,
     Slylandro,
+    Melnorme,
     Bolt,
     Nuke,
     Seed,
@@ -91,6 +92,7 @@ enum Kind {
     SyreenBolt,
     Bubble, Missile,
     Limpet,
+    Charge, Confuse,
     Shield,
     Laser,
     Rock,
@@ -189,10 +191,12 @@ struct Body {
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     int fade, fadeDirection, reborn, hideAt, returnAt;
+    int level, releaseTick, confused, forcedTurn;
+    bool charging, removalRecorded;
     bool cloaked, reversing, alt;
     bool removed, planetContact, absent;
     bool hurt(int amount) {
-        if (shot() && kind != Bubble && shots[kind - Bolt].frames > 1)
+        if (shot() && kind != Bubble && kind != Confuse && kind != Charge && shots[kind - Bolt].frames > 1)
             animationTimer -= amount * shots[kind - Bolt].frameWait;
         hp -= amount;
         return hp <= 0;
@@ -213,14 +217,14 @@ struct Body {
         return h;
     }
     bool ship() const { return kind < Bolt; }
-    bool special() const { return kind == Crew || kind == Limpet; }
+    bool special() const { return kind == Crew || kind == Limpet || kind == Confuse; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
     bool secondary() const { return kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
-    int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
+    int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : (kind == Plasma || kind == Charge) ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
@@ -229,6 +233,7 @@ struct Body {
         if (kind == Slylandro) return Slylandro_MASK + frame%16;
         if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
         if (kind == Crew) return CREW_MASK;
+        if (kind == Charge) return MelnormeA1_MASK + level * shots[Charge-Bolt].frames + frame;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;
         if (kind == Tongue) return TONGUE_MASK + frame * 64 + heading;
         if (kind == Planet) return PLANET_MASK + sprite;

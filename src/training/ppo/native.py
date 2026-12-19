@@ -20,7 +20,8 @@ SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon"
          "Arilou",
          "Androsynth", "Mmrnmrhm",
          "Vux",
-         "Slylandro")
+         "Slylandro",
+         "Melnorme")
 PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
                "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1",
                "ShofixtiA1", "KohrAhA1", "KohrAhA2",
@@ -28,7 +29,8 @@ PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "Dru
                "PkunkA1",
                "SyreenA1",
                "AndrosynthA1", "MmrnmrhmYWingA1",
-               "VuxA2")
+               "VuxA2",
+               "MelnormeA1", "MelnormeA2")
 KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2",
          "ShofixtiA2",
          "ZoqFotPikA2",
