@@ -14,12 +14,11 @@ def matrix(root, dll, frames, seed, cells):
     from src.training.ppo import native, rollout
     from .native_combat import fixtures
 
-    kinds = (*native.SHIPS, *native.PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet")
     maximum = dict(state=0, raw=0, logits=0)
     count = failures = lives = samples = 0
     for cell in cells:
         directory = root / str(cell)
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         with patch.object(fixtures, "SHIPS", native.SHIPS):
             fixtures.fixtures(directory, symmetric=cell % 2 == 0)
         jobs = []
@@ -36,7 +35,8 @@ def matrix(root, dll, frames, seed, cells):
                     damage_rewards=rollout.DamageRewards(1.4, 0.25), record_taken=True,
                     pace=rollout.PaceRule(5, on=cell != 2)))
         batch = native.Batch(dll, jobs)
-        with batch.running(1), patch.object(fixtures, "KINDS", kinds):
+        with batch.running(1), patch.multiple(fixtures, KINDS=native.KINDS, STRIDE=native.STRIDE,
+                                               MAX_OBJECTS=native.CAPACITY):
             for j in jobs:
                 o = native.Owner(j, batch.pilots, trace=True)
                 if dll.generate(ct.byref(o.desc), batch.ptr):

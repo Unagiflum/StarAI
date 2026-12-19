@@ -13,23 +13,25 @@ inline Vec rightOf(Vec d) {
 
 struct History {
     int crew = 0, gap = 0, active = 0, n = 0, recent[8]{};
-    bool awaiting = false;
+    bool awaiting = false, disarmed = false;
     void update(double *x) {
         int current = rounded(x[78] * 50);
         if (!current || x[662] || x[673]) {
             if (crew && !current && !x[662]) awaiting = true;
             crew = 0;
         } else if (x[107]) {
+            bool lost = x[type_index[Utwig]] && !x[79] && !x[116] && !x[672];
             if (crew || awaiting) {
                 ++active;
-                if (awaiting || current < crew) {
+                if (awaiting || current < crew || (lost && !disarmed)) {
                     gap = 0;
                     recent[n++ % 8] = active;
                     awaiting = false;
                 } else
                     ++gap;
             }
-            crew = current;
+            crew = crew ? min(crew, current) : current;
+            disarmed = lost;
         }
         int count = 0;
         for (int t : recent)
@@ -83,7 +85,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[10] = h.wait1 / 24.;
     x[11] = s.a1 / 24.;
     x[12] = h.wait2 / 24.;
-    x[13] = s.a2 / 24.;
+    x[13] = (s.kind == Utwig ? s.counter : s.a2) / 24.;
     x[16] = s.regen / 24.;
     x[17] = f.x;
     x[18] = -f.y;
@@ -113,6 +115,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     ready[2] = s.credits / 4.;
     ready[3] = double(s.progress) / cd;
     ready[4] = double(s.spend) / cd;
+    ready[6] = s.absorbed / 50.;
     ready[7] = s.entry / 24.;
 }
 
@@ -159,7 +162,7 @@ inline void observe(World &w, int side, History &history, double *x) {
     constexpr int sizes[] = {1, 1, 8, 8, 5, 5, 5};
     Slot slots[7][8];
     int used[7]{};
-    Group extra;
+    Group extra[2];
     for (auto b : w.objects) {
         if (b == &s || b->kind == Shield || (b == &enemy && !visible)) continue;
         int g = 0;
@@ -169,9 +172,9 @@ inline void observe(World &w, int side, History &history, double *x) {
             g = 6;
         else if (!b->ship()) {
             bool mine = b->side == s.side;
-            if (!mine && w.tick - b->born < delay) continue;
-            g = (mine ? 4 : 2) + (b->kind == Laser || b->kind == Butt);
-            if (g == 2) extra.add(*b);
+            if (!mine && !b->shield() && w.tick - b->born < delay) continue;
+            g = (mine ? 4 : 2) + b->secondary();
+            if (g <= 3) extra[g-2].add(*b);
         }
         Vec offset = delta(s.p, b->p);
         Slot item{b, offset, offset.sq()};
@@ -186,10 +189,10 @@ inline void observe(World &w, int side, History &history, double *x) {
         }
         slots[g][k] = item;
     }
-    if (extra.count > 8)
-        for (auto o : extra) {
+    for (int g : {2, 3}) if (extra[g-2].count > 8)
+        for (auto o : extra[g-2]) {
             bool shown = false;
-            for (auto &z : slots[2])
+            for (auto &z : slots[g])
                 shown |= z.o == o;
             if (!shown) {
                 Vec d = delta(s.p, o->p);
@@ -205,7 +208,7 @@ inline void observe(World &w, int side, History &history, double *x) {
                    angle = rad(mod(worldAngle(z.d) - s.heading * turn, 360));
             Vec rel = o.v - s.v;
             p[0] = 1;
-            p[1] = o.shot() || o.kind == Laser;
+            p[1] = !o.ship() && o.kind != Planet && o.kind != Rock;
             p[2] = p[1] ? o.ttl / 24. : 5;
             p[3] = sin(angle);
             p[4] = cos(angle);
@@ -217,7 +220,7 @@ inline void observe(World &w, int side, History &history, double *x) {
                 p[8] = -rel.dot(u) / 200;
                 p[9] = rel.dot(rightOf(u)) / 200;
             }
-            p[10] = p[1] ? -o.damage() / 10. : -0.;
+            p[10] = p[1] && !o.shield() ? -o.damage() / 10. : -0.;
             p[12] = o.hp / 50.;
         }
     }
@@ -277,6 +280,8 @@ struct Recorder {
     int n = 0, until[2]{};
     double cost = 0;
     History history[2];
+    int credit[64]{};
+    bool disarmed[2]{};
     void save(Job &j, const float *row, int index) {
         for (int i = 0; i < 682; i++)
             j.rows[n * 682 + i] = half(row[i]);
@@ -290,14 +295,44 @@ struct Recorder {
         bool active = before[0].active() && before[1].active();
         bool pressed[2]{};
         double step[2] = {};
+        int crew = before[1].hp;
         for (int k = 0; k < w.hitCount; k++) {
             auto h = w.hits[k];
             int target = h.victim - 1;
             if (h.source == 2 - target) pressed[1 - target] = true;
-            if (target && h.source != 1) continue;
             int kind = before[target].kind;
-            step[target] += scale_harm[kind] * .5 * h.amount / hulls[kind].hp;
-            if (h.kill) step[target] += scale_harm[kind];
+            int amount = h.amount;
+            if (target) {
+                int old = max(0, j.hp[1] - crew);
+                crew -= amount;
+                int lost = max(0, j.hp[1] - crew);
+                amount = 0;
+                // Restored crew cancels only damage by this life of the trainee.
+                for (int i = old; i < lost; ++i) {
+                    credit[i] = h.source == 1 ? before[0].id : 0;
+                    amount += h.source == 1;
+                }
+                for (int i = lost; i < old; ++i) amount -= credit[i] == before[0].id;
+            }
+            step[target] += scale_harm[kind] * .5 * amount / hulls[kind].hp;
+            if (h.kill && (!target || h.source == 1))
+                step[target] += scale_harm[kind] * (disarmed[target] ? .5 : 1.);
+        }
+        for (int i = 0; i < 2; ++i) {
+            auto &s = w.ships[i];
+            if (s.id != before[i].id) {
+                disarmed[i] = false;
+                continue;
+            }
+            if (s.hp > before[i].hp) pressed[i] = true;
+            if (s.kind == Utwig) {
+                if (s.energy < before[i].energy) pressed[1-i] = true;
+                if (!disarmed[i] && !s.energy && !w.shielded(s) && !s.absorbed) {
+                    disarmed[i] = true;
+                    step[i] += .5 * scale_harm[s.kind];
+                    pressed[1-i] = true;
+                }
+            }
         }
         if (active)
             for (auto shot : w.objects)

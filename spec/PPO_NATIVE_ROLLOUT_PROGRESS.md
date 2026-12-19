@@ -231,3 +231,15 @@ persist in C++. This is a partial step toward callback-free scripts.
 and sample comparisons. The 11-job mixed cancellation, retry and learner
 test passed (2,553 samples). All 11 focused integration tests passed.
 Run `work.ppo.native_roster_check --new <ships> --trace` to check new hulls.
+
+
+### Animated ordnance, crew recovery and shield energy
+
+Added Thraddash, Mycon and Utwig (eight eligible hulls). The standalone
+build now exports per-projectile masks, animation and motion flags, multi-gun
+offsets and starting battery. The recorder mirrors the per-life crew credit
+stack, the visible crew low point and permanent Utwig disarm. Expanded
+the checked pool and opt-in trace to 160 objects. The targeted 234-case
+two-cell trace pass found four remaining Mycon cases. Fixed same-type
+interception and the arrival of a waiting opponent when the trainee dies.
+All 90 Mycon cases then passed (43,200 frames, 41,634 samples). No timing.

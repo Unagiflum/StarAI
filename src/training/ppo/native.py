@@ -11,10 +11,12 @@ from src.training.baseline import arena
 from src.training.ppo import rollout
 from . import native_manifest as manifest
 
-SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge")
-PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1")
-KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet")
-STRIDE = 8 + 26 * 64  # optional diagnostic trace
+SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge", "Thraddash", "Mycon", "Utwig")
+PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1",
+               "ThraddashA1", "ThraddashA2", "MyconA1", "UtwigA1")
+KINDS = (*SHIPS, *PROJECTILES, "YehatA2", "EarthlingA2", "Asteroid", "Planet", "UtwigA2")
+CAPACITY = 160
+STRIDE = 8 + 26 * CAPACITY  # optional diagnostic trace
 
 P, I, D = ct.c_void_p, ct.c_int, ct.c_double
 

@@ -56,7 +56,7 @@ struct World {
     }
     bool shielded(const Body &s) const {
         for (auto b : objects)
-            if (b->kind == Shield && b->owner == s.id && !b->removed) return true;
+            if (b->shield() && b->owner == s.id && !b->removed) return true;
         return false;
     }
     void spawn(int i, int heading) {
@@ -68,14 +68,14 @@ struct World {
         s.born = tick;
         s.heading = heading;
         s.hp = job.hp[i];
-        s.energy = s.maxEnergy();
+        s.energy = hulls[s.kind].startEnergy;
         s.credits = 4;
         s.spend = s.cooldown();
         for (int attempt = 0; attempt < 1000; attempt++) {
             s.p = s.prev = rng.position();
             bool ok = true;
             for (auto other : objects)
-                if (other->kind != Shield && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
+                if (!other->shield() && other->kind != Laser && overlap(s, *other, s.p, other->p)) {
                     ok = false;
                     break;
                 }
@@ -138,7 +138,7 @@ struct World {
             bool ok = true;
             if (t / 1000 % 2 == 0)
                 for (auto b : objects) {
-                    if (b == &r || b->removed || b->entry || b->kind == Planet || b->kind == Shield)
+                    if (b == &r || b->removed || b->entry || b->kind == Planet || b->shield())
                         continue;
                     if (t >= 2000 && !b->ship()) continue;
                     if (delta(p, b->p).sq() < 90000) {
@@ -172,7 +172,7 @@ struct World {
         if (quick.uniform() < .2) {
             auto &s = ships[quick.pick(2)];
             double lo = min(72., 1.10 * s.top()), hi = min(72., 1.75 * s.top());
-            double speed = s.kind == Druuge ? recoilMax : lo + (hi - lo) * quick.uniform(),
+            double speed = s.kind == Druuge ? recoilMax : s.kind == Thraddash ? 72. : lo + (hi - lo) * quick.uniform(),
                    v = s.v.length();
             if (v)
                 s.v = s.v * speed / v;
@@ -185,6 +185,12 @@ struct World {
     void launch(Body &s, int k, int offset = 0) {
         Body &p = create(k, s.side);
         p.owner = s.id;
+        if (k == UtwigShield) {
+            p.hp = 1;
+            p.ttl = 14;
+            s.counter = 11;
+            return;
+        }
         if (k == Shield) {
             p.ttl = 10;
             return;
@@ -195,12 +201,16 @@ struct World {
             p.p = gun(s, laserGun);
         } else {
             auto &shot = shots[k - Bolt];
+            p.power = shot.damage;
+            p.animationTimer = shot.frameWait + 1;
             p.hp = shot.hp;
             p.ttl = shot.life;
             p.heading = (s.heading + shot.direction + 64) % 64;
             Vec d = forward[p.heading];
             p.p = (gun(s, shot.gun + offset) + d * shot.gap[p.heading]).wrapped();
             p.v = d * shot.speed;
+            p.rotation = p.heading;
+            if (shot.omni) p.heading = 0;
         }
         p.prev = p.p;
     }
@@ -244,11 +254,32 @@ struct World {
         // Thrust, recoil and impact all see the original velocity until physics runs.
         s.impulse = s.impulse + limited(v - s.v, increment);
     }
+    void drain(Body &s, bool held) {
+        if (s.absorbed) {
+            if (s.energy < s.maxEnergy()) ++events;
+            s.energy = min(s.maxEnergy(), s.energy + s.absorbed);
+            s.regen = s.absorbed = 0;
+        }
+        for (auto b : objects) {
+            if (b->kind != UtwigShield || b->owner != s.id) continue;
+            if (held && s.counter % 6 == 0 && s.energy) {
+                --s.energy;
+                s.regen = 0;
+                ++events;
+                if (!s.counter) s.counter = 12;
+            }
+            if (!held || !s.counter) {
+                s.counter = 0;
+                b->removed = true;
+            } else --s.counter;
+        }
+    }
     void input(int side, int mask) {
         Body &s = ships[side], &enemy = ships[1 - side];
         if (!s.active()) return;
         if (mask < 0) throw std::runtime_error("missing action");
         auto &h = hulls[s.kind];
+        if (s.kind == Utwig) drain(s, mask & 16);
         bool strafe = s.kind == Supox && (mask & 16);
         if (s.a1) --s.a1;
         if (s.a2) --s.a2;
@@ -258,7 +289,7 @@ struct World {
         if (++s.regen > h.regenWait) {
             if (s.energy < h.energy) {
                 s.energy = min(h.energy, s.energy + h.regen);
-                ++events;
+                if (h.regen) ++events;
             }
             s.regen = 0;
         }
@@ -293,21 +324,33 @@ struct World {
             if (strafe) offset = (mask & 6) ? ((mask & 2) ? -1 : 1) * ((mask & 1) ? 135 : 90) : 180;
             accelerate(s, h.top, h.acceleration, offset);
         }
-        if ((mask & 8) && !s.a1 && s.energy >= h.cost1) {
+        bool guarding = s.kind == Utwig && (shielded(s) || ((mask & 16) && s.energy));
+        if ((mask & 8) && !s.a1 && s.energy >= h.cost1 && !guarding) {
             s.energy -= h.cost1;
             s.regen = 0;
             s.a1 = h.wait1 + 1;
-            events += 2;
-            constexpr int primary[] = {Bolt, Nuke, Seed, Dart, Shell};
-            launch(s, primary[s.kind]);
-            if (s.kind == Yehat) launch(s, Bolt, 1);
+            events += 1 + (h.cost1 != 0);
+            int k = primary[s.kind];
+            for (int i = 0; i < shots[k - Bolt].guns; i++) launch(s, k, i);
             if (s.kind == Druuge) accelerate(s, recoilMax, recoilStep, 180);
         }
         if (!(mask & 16) || s.a2 || s.energy < h.cost2) return;
         switch (s.kind) {
+        case Utwig:
+            if (shielded(s)) return;
+            launch(s, UtwigShield);
+            break;
+        case Thraddash:
+            launch(s, Flame);
+            accelerate(s, 72, 12, 0);
+            break;
+        case Mycon:
+            if (s.hp >= h.hp) return;
+            damage(s, -min(4, h.hp - s.hp), s.side);
+            break;
         case Yehat:
             for (auto o : objects)
-                if (o->kind == Shield && o->owner == s.id) o->removed = true;
+                if (o->shield() && o->owner == s.id) o->removed = true;
             launch(s, Shield);
             break;
         case Earthling:
@@ -326,11 +369,12 @@ struct World {
         }
         s.regen = 0;
         s.energy -= h.cost2;
-        s.a2 = h.wait2 + (s.kind != Yehat);
+        s.a2 = s.kind == Utwig ? 0 : h.wait2 + (s.kind != Yehat);
         events += 2;
     }
     void track(Body &b) {
         b.accrue();
+        b.heading = b.rotation;
         Body &enemy = ships[2 - b.side];
         if (enemy.active()) {
             Vec d = delta(b.p, enemy.p);
@@ -347,18 +391,20 @@ struct World {
         if (b.kind == Nuke)
             b.v = forward[b.heading] * min(80, 40 + 4 * (60 - b.ttl));
         else if (enemy.active())
-            b.v = forward[b.heading] * shots[Butt - Bolt].speed;
+            b.v = forward[b.heading] * shots[b.kind - Bolt].speed;
+        b.rotation = b.heading;
+        if (!enemy.active() && shots[b.kind - Bolt].omni) b.heading = 0;
     }
     void update() {
         for (auto p : objects) {
             Body &b = *p;
             if (b.entry || b.removed || b.kind == Planet) continue;
             b.prev = b.p;
-            if (b.kind == Shield) {
+            if (b.shield()) {
                 Body &s = ships[b.side - 1];
                 b.p = s.p;
                 b.heading = s.heading;
-                b.removed = b.born < tick && --b.ttl <= 0;
+                b.removed = b.kind == Shield && b.born < tick && --b.ttl <= 0;
                 continue;
             }
             if (b.kind == Laser) {
@@ -366,13 +412,27 @@ struct World {
                 b.removed = --b.ttl < 0;
                 continue;
             }
+            if (b.kind == Plasma) {
+                if (b.power > b.hp) b.ttl = min(b.ttl, b.hp * 13);
+                else b.hp = max(1, (b.ttl * 10 + 142) / 143);
+                b.power = b.hp;
+                b.frame = std::clamp(11 - (b.ttl + 12) / 13, 0, 10);
+            }
             if (b.homing()) track(b);
             if (b.ship()) {
                 b.v = b.v + b.impulse;
                 b.impulse = {};
             }
-            fly(b);
-            if (b.shot()) b.removed = --b.ttl <= 0;
+            if (b.shot() && !shots[b.kind - Bolt].inertia) b.p = (b.p + b.v).wrapped();
+            else fly(b);
+            if (b.shot()) {
+                b.removed = --b.ttl <= 0;
+                auto &spec = shots[b.kind - Bolt];
+                if (spec.frames > 1 && b.kind != Plasma && --b.animationTimer <= 0) {
+                    b.frame = min(b.frame + 1, spec.frames - 1);
+                    b.animationTimer = spec.frameWait;
+                }
+            }
             if (b.kind == Rock && ++b.spin >= b.spinDelay) {
                 b.spin = 0;
                 int old = b.sprite;
@@ -389,6 +449,7 @@ struct World {
     void damage(Body &s, int amount, int source) {
         if (!s.hp) return;
         int loss = shielded(s) ? 0 : min(amount, s.hp);
+        if (!loss && s.kind == Utwig && source && amount > 0) s.absorbed += amount;
         s.hp -= loss;
         if (loss) events += 1 + (s.hp == 0);
         if (hitCount == capacity) throw std::overflow_error("hits");
@@ -476,17 +537,23 @@ struct World {
             Body &a = *shots.items[i];
             for (int j = i + 1; !a.removed && j < shots.count; j++) {
                 Body &b = *shots.items[j];
-                if (b.removed || (a.side == b.side && (a.kind != b.kind || !a.homing()))) continue;
+                if (b.removed || (a.side == b.side && (a.kind != b.kind || !::shots[a.kind - Bolt].hitSelf))) continue;
                 if (sweep(a, b, false)) {
 
-                    a.removed = (a.hp -= b.damage()) <= 0;
-                    b.removed = (b.hp -= a.damage()) <= 0;
+                    if (a.kind == b.kind) {
+                        a.removed = b.removed = true;
+                        continue;
+                    }
+                    a.hp -= b.damage();
+                    b.hp -= a.damage();
+                    a.removed = a.hp <= 0 || a.hp <= b.hp;
+                    b.removed = b.hp <= 0 || b.hp <= a.hp;
                 }
             }
         }
         for (auto a : shots)
             for (auto s : hulls)
-                if (!a->removed && s->hp && (a->side != s->side || (a->homing() && s->id == a->owner)) &&
+                if (!a->removed && s->hp && (a->side != s->side || (::shots[a->kind - Bolt].hitParent && s->id == a->owner)) &&
                     sweep(*a, *s, false)) {
                     damage(*s, a->damage(), a->side);
                     a->removed = true;
@@ -518,6 +585,7 @@ struct World {
             if (wait) {
                 wait = 0;
                 ships[1].absent = false;
+                ships[1].entry = 36;
                 objects.add(ships[1]);
             }
             for (auto &s : ships)

@@ -35,7 +35,8 @@ def compare(job, *, trace=True, verbose=False):
                 raise RuntimeError(job)
             result = owner.fight()
     if trace:
-        with patch.object(fixtures, "KINDS", native.KINDS):
+        with patch.multiple(fixtures, KINDS=native.KINDS, STRIDE=native.STRIDE,
+                                               MAX_OBJECTS=native.CAPACITY):
             expected, state, controls, raw, logits, _ = fixtures.reference(job)
         for name, x, y, tol in (("state", state, owner.trace, 1e-10), ("raw", raw, owner.raw, 1e-10),
                                  ("mask", controls, owner.applied, 0), ("logits", logits, owner.logits, 1e-5)):
@@ -69,7 +70,7 @@ def jobs(root, protocol, names, modes, cells, frames, seed, pair=None):
 
     for cell in cells:
         directory = root / str(cell)
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         with patch.object(fixtures, "SHIPS", native.SHIPS):
             fixtures.fixtures(directory, symmetric=cell % 2 == 0)
         mine, theirs = arena.CELLS[cell]

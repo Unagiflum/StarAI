@@ -15,7 +15,7 @@ using std::max;
 using std::min;
 using u32 = uint32_t;
 using u64 = uint64_t;
-constexpr int capacity = 64, stride = 8 + 26 * capacity;
+constexpr int capacity = 160, stride = 8 + 26 * capacity;
 constexpr double pi = 3.141592653589793, turn = 360. / 64;
 inline double rad(double a) {
     return a * (pi / 180);
@@ -68,24 +68,27 @@ enum Kind {
     Supox,
     Spathi,
     Druuge,
+    Thraddash, Mycon, Utwig,
     Bolt,
     Nuke,
     Seed,
     Dart,
     Butt,
     Shell,
+    Cannon, Flame, Plasma, Volley,
     Shield,
     Laser,
     Rock,
-    Planet
+    Planet, UtwigShield
 };
 struct Hull {
     int hp, energy, regen, regenWait, top, acceleration, thrustWait, turnWait;
-    int cost1, wait1, cost2, wait2, mass, horizon;
+    int cost1, wait1, cost2, wait2, mass, horizon, startEnergy;
     double planetReach;
 };
 struct Shot {
     int hp, damage, speed, life, turnWait, direction, gun;
+    int omni, frames, frameWait, inertia, secondary, tracking, hitParent, hitSelf, guns;
     const double *gap;
 };
 #include "tables.inc"
@@ -156,12 +159,15 @@ struct Body {
     Vec p, v, prev, impulse;
     int heading, hp, energy, ttl, credits, progress, spend, regen, a1, a2, thrust, entry;
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
+    int frame, animationTimer, power, rotation, counter, absorbed;
     bool removed, planetContact, absent;
     bool ship() const { return kind < Bolt; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
-    bool homing() const { return kind == Nuke || kind == Butt; }
-    int damage() const { return shot() ? shots[kind - Bolt].damage : 1; }
+    bool homing() const { return shot() && shots[kind - Bolt].tracking; }
+    bool shield() const { return kind == Shield || kind == UtwigShield; }
+    bool secondary() const { return kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    int damage() const { return kind == Plasma ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? hulls[kind].turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
@@ -170,7 +176,7 @@ struct Body {
         if (kind == Planet) return PLANET_MASK + sprite;
         if (kind == Rock) return ROCK_MASK + sprite;
         if (kind >= Shield) throw std::logic_error("object without collision mask");
-        return firstMask[kind] + heading;
+        return firstMask[kind] + (shot() && shots[kind - Bolt].omni ? frame : heading);
     }
     Vec size() const {
         if (kind == Rock) {
@@ -179,6 +185,7 @@ struct Body {
         }
         if (kind == Planet) return {300, 300};
         if (kind >= Shield) throw std::logic_error("object without collision size");
+        if (kind == Plasma && frame == 10) return {180, 180};
         return sizes[kind];
     }
     double radius() const {

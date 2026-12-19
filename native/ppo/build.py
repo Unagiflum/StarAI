@@ -50,7 +50,7 @@ def tables(assets, out):
 
     assert const.FPS == 24 and const.ARENA_SIZE == 8000 and const.MAX_GRAV_WHIP == 72
     assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
-    assert all(len(b.masks) == 64 for b in bodies) and len(planets) > 0
+    assert all(len(b.masks) == 64 or b.omnidirectional for b in bodies) and len(planets) > 0
     words, masks = [], []
     labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET")
     for label, block in zip(labels, blocks, strict=True):
@@ -88,20 +88,25 @@ def tables(assets, out):
     for name in SHIPS:
         spec = ship_specs.ship_spec(name)
         h = SHIP_DEFINITIONS[name]
-        assert h.start_hp == h.max_hp and h.start_energy == h.max_energy and h.inertia
+        assert h.start_hp == h.max_hp and h.inertia
         hulls.append(row([h.max_hp, h.max_energy, h.energy_regen, h.energy_wait, h.max_thrust,
                           h.thrust_increment, h.thrust_wait, h.turn_wait, h.a1_cost, h.a1_wait,
-                          h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec),
+                          h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec), h.start_energy,
                           spec.planet_reach + ship_specs.PLANET_RADIUS]))
     array("Hull", "hulls", hulls)
+    array("int", "primary", [len(SHIPS) + PROJECTILES.index(name + "A1") for name in SHIPS])
     shots, guns = [], []
     for name, b in zip(PROJECTILES, bodies[len(SHIPS):], strict=True):
         a = ABILITY_DEFINITIONS[name]
+        gap = const.PROJ_GAP * (2 if a.omnidirectional else 1)
         array("double", name + "Gap",
-              [const.PROJ_GAP - mask_projection_bounds(m, angle)[0]
-               for m, angle in zip(b.masks, angles, strict=True)])
-        shots.append(row([a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
-                          round(a.gun_directions[0] / const.TURN_ANGLE), len(guns), name + "Gap"]))
+              [gap - mask_projection_bounds(b.masks[0 if a.omnidirectional else i], angle)[0]
+               for i, angle in enumerate(angles)])
+        data = (a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
+                round(a.gun_directions[0] / const.TURN_ANGLE), len(guns), a.omnidirectional, a.frames,
+                a.frame_delay, a.inertia, name.endswith("A2"), a.tracking, a.hit_parent, a.hit_self,
+                len(a.gun_locations))
+        shots.append(row([*map(int, data), name + "Gap"]))
         w, h = ships[a.ship_name].sprites[0].get_size()
         guns.extend(row((x - w//2, y - h//2)) for x, y in a.gun_locations)
     array("Shot", "shots", shots)
