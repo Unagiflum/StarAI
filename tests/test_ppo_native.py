@@ -44,7 +44,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(native.eligible(j))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
                 self.assertFalse(native.external_script(replace(j, opponent=rollout.ORIGINAL)))
-                self.assertEqual(native.external_script(j), enemy not in native.CODED)
+                self.assertFalse(native.external_script(j))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
         outside = replace(job(opponent="Unknown"), opponent=rollout.Opponent("them"))
         self.assertFalse(native.eligible(outside))
@@ -259,6 +259,7 @@ class ParityTests(unittest.TestCase):
                 jobs.append(replace(jobs[0], match=match, opponent=rollout.Opponent(str(path)),
                                     damage_rewards=rollout.DamageRewards(1.4, 0.25)))
                 jobs.append(replace(jobs[0], match=match, opponent=rollout.ORIGINAL))
+                jobs.append(replace(jobs[0], match=match, opponent=rollout.BASELINE))
             # Fire ten point-defence beams through a Kohr-Ah cloud. The
             # observation includes eight and predicts contact for the rest.
             def fixed_policy(name, actions):

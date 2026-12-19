@@ -509,3 +509,20 @@ The focused Coded (mode 1) comparisons against all 25 trainees in cell
 ends). The maximum raw difference was below 2.78e-17. State, controls,
 logits and fight hashes matched. Twenty-two Coded opponents use the
 native decision path.
+
+
+### Remaining Coded opponents
+
+Added Thraddash, Vux and Umgah. All 25 Coded and all 25 Original
+opponents now decide natively in ordinary supported PPO fights. The
+Python decision adapter remains available for controller comparisons.
+Use `--controller` to run the Python and C++ strategies on separate
+instances of the same native world, isolating decision differences.
+
+All 13 focused native integration tests passed. Traced comparisons with
+full Python combat against the last three opponents passed 150/150
+across all trainees in cells 0 and 3 at 480 frames (72,000 frames,
+70,197 samples, 50 life ends). Maximum state and observation errors
+were below 9.10e-13 and 2.78e-17. Controls, logits and Fight hashes
+matched. The Coded comparisons across the three commits cover every
+ordered pair at least once.

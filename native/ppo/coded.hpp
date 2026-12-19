@@ -30,7 +30,8 @@ struct Memory {
     bool reserve = false, fired = false;
     bool confused = false, charging = false;
     int side[Keys]{};
-    RangeState band, recharge, regen;
+    RangeState band, recharge, regen, torch;
+    bool running = false, refill = false, escaping = false, retreat = true;
     int evade = None, value = 0;
 };
 struct Claim {
@@ -82,7 +83,8 @@ inline bool fireGate(double distance, double angle, double share) {
         for (int i = 0; i < 8; i++)
             crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
     }
-    return double(~crc) / 4294967296. < share;
+    const u32 result = ~crc;
+    return double(result) / 4294967296. < share;
 }
 struct Controller : View {
     const int name, foe;
@@ -734,6 +736,8 @@ struct Controller : View {
         a2(false);
         steer(a, abs(a) < 45 && !over());
     }
+    void tail(const ViewObject &o, bool burn);
+    void umgah(double maxDistance);
     Vec burn(double ticks) const;
     bool worth(const ViewObject &o) const;
     static double killDistance(double crew) {

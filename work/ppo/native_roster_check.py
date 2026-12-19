@@ -16,7 +16,7 @@ def initialize():
         raise RuntimeError("Build the current DLL first")
 
 
-def compare(job, *, trace=True, verbose=False):
+def compare(job, *, trace=True, verbose=False, controller=False):
     import numpy as np
     from src.training.ppo import identity, native, rollout
     from .native_combat import fixtures
@@ -36,9 +36,18 @@ def compare(job, *, trace=True, verbose=False):
                 raise RuntimeError(job)
             result = owner.fight()
     if trace:
-        with patch.multiple(fixtures, KINDS=native.KINDS, STRIDE=native.STRIDE,
-                            MAX_OBJECTS=native.CAPACITY):
-            expected, state, controls, raw, logits, _ = fixtures.reference(job)
+        if controller:
+            if native.external_script(job) or job.opponent.pilot_path is not None:
+                raise ValueError("A native scripted opponent is required")
+            # Only change the decision implementation. Keep the same native
+            # world so a mismatch can be attributed to the script directly.
+            reference = native.Owner(job, batch.pilots, trace=True)
+            expected = reference.scripted(dll, job)
+            state, controls, raw, logits = reference.trace, reference.applied, reference.raw, reference.logits
+        else:
+            with patch.multiple(fixtures, KINDS=native.KINDS, STRIDE=native.STRIDE,
+                                MAX_OBJECTS=native.CAPACITY):
+                expected, state, controls, raw, logits, _ = fixtures.reference(job)
         for name, x, y, tol in (("state", state, owner.trace, 1e-10), ("raw", raw, owner.raw, 1e-10),
                                  ("mask", controls, owner.applied, 0), ("logits", logits, owner.logits, 1e-5)):
             with np.errstate(invalid="ignore"):
@@ -65,7 +74,7 @@ def compare(job, *, trace=True, verbose=False):
 
 
 def check(item):
-    return compare(item[0], trace=item[1])
+    return compare(item[0], trace=item[1], controller=item[2])
 
 
 def jobs(root, protocol, names, modes, cells, frames, seed, pair=None, opponents=None):
@@ -109,13 +118,19 @@ def main():
     parser.add_argument("--seed", type=int, default=131700)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--controller", action="store_true",
+                        help="Isolate script differences using the same native combat on both sides")
     args = parser.parse_args()
     root = start()
-    cases = list(jobs(root, "trace" if args.trace else "sample", args.new, args.modes, args.cells,
-                      args.frames, args.seed, args.pair, args.opponents))
+    if args.controller and 0 in args.modes:
+        parser.error("--controller requires --modes 1 and/or 2")
+    protocol = "trace" if args.trace or args.controller else "sample"
+    cases = [(j, trace, args.controller) for j, trace in jobs(
+        root, protocol, args.new, args.modes, args.cells, args.frames, args.seed, args.pair, args.opponents
+    )]
     if args.opponents:
         from src.training.ppo import native
-        for job, _ in cases:
+        for job, _, _ in cases:
             if native.external_script(job):
                 raise ValueError(f"Still using Python for {job.match.opponent}")
     if not cases:
@@ -125,7 +140,7 @@ def main():
     print(root.name, len(cases), "checks", flush=True)
     with ProcessPoolExecutor(max_workers=min(args.workers, len(cases)), initializer=initialize) as pool:
         results = zip(cases, pool.map(check, cases), strict=True)
-        for i, ((job, _), (n, ends, errors, errors_max)) in enumerate(results, 1):
+        for i, ((job, _, _), (n, ends, errors, errors_max)) in enumerate(results, 1):
             for field, value in errors_max.items():
                 maxima[field] = max(maxima.get(field, 0.), value)
             samples += n
@@ -134,7 +149,7 @@ def main():
                 failures += 1
                 mode = 2 if job.opponent.original else int(job.opponent.pilot_path is None)
                 print(job.match.ship, job.match.opponent, job.match.seed, mode, errors, flush=True)
-            if i % (50 if args.opponents else 250) == 0:
+            if i % (50 if args.opponents or args.controller else 250) == 0:
                 print(i, "checked,", failures, "failures", flush=True)
     if maxima:
         print("Maximum absolute differences", maxima)

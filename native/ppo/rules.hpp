@@ -59,6 +59,153 @@ inline bool Controller::worth(const ViewObject &o) const {
     if (o.closing > 0 && last * o.closing >= o.r - 45) return false;
     return (o.p + o.v * last).length() <= two.range;
 }
+inline void Controller::tail(const ViewObject &o, bool burn) {
+    double a = wrap(o.angle + 180);
+    point(a);
+    if (burn && abs(a) <= 30 && energy >= spec.cost2) a2(true);
+}
+
+inline void Controller::umgah(double maxDistance) {
+    double a = enemy.angle, d = enemy.r;
+    if (foe == Chmmr) {
+        point(a);
+        boost(false);
+        a1(true);
+        if (d <= 120) a2(true);
+        return;
+    }
+    bool hopIn = foe == Earthling && (hp > ceil(x[25] * 50 / 4) || x[78] * 50 <= ceil(x[76] * 50 / 4));
+    if (energy <= 5)
+        mem.refill = true;
+    else if (energy >= x[26] * 50)
+        mem.refill = false;
+    if (energy >= spec.cost2)
+        for (int i = 0; i <= count; i++) {
+            auto &o = i == count ? enemy : objects[i];
+            if (abs(abs(wrap(o.angle)) - 90) <= 45 && imminent(o, .2)) {
+                a2(true);
+                break;
+            }
+        }
+    for (int i = 0; i < count; i++)
+        if (objects[i].r <= 1200) boost(false);
+    bool ahead = abs(a) <= 90;
+    if (ahead && d <= one.range + 45) {
+        if (!hopIn) mem.running = false;
+        point(a);
+        if (abs(a) <= 40) a1(true);
+        return;
+    }
+    auto avoid = [&]() {
+        if (enemy.closing > 0 && d < 2400) {
+            double b = side(Avoid, a, 135);
+            if (planet.seen && planet.r < 1530 && abs(wrap(b - planet.angle)) < 45) {
+                double plus = wrap(planet.angle + 45), minus = wrap(planet.angle - 45);
+                b = abs(plus) <= abs(minus) ? plus : minus;
+            }
+            steer(b);
+        }
+        point(a);
+    };
+    if (hopIn && mem.refill) {
+        avoid();
+        return;
+    }
+    if (ahead && d <= 400) {
+        if (!hopIn) mem.running = false;
+        steer(a);
+        return;
+    }
+    if (hopIn) {
+        double b = side(Other, wrap(a + 180), deg(asin(80. / max(d, 80.))));
+        point(b);
+        if (abs(b) <= 10) {
+            boost(false);
+            a2(true);
+        }
+        return;
+    }
+    if ((foe == Ilwrath || foe == Pkunk || foe == Shofixti) && (ahead || d > 1000)) {
+        mem.running = false;
+        point(a);
+        boost(false);
+        return;
+    }
+    double period = spec.wait2 + 1;
+    auto clear = [&](double hops) {
+        double duration = max(hops, 4.) * period;
+        auto miss = [&](Vec p, Vec v) {
+            double t = v.sq() > 1e-9 ? std::clamp(-p.dot(v) / v.sq(), 0., duration) : 0;
+            return (p + v * t).length();
+        };
+        for (int i = 0; i < count; i++) {
+            auto &o = objects[i];
+            if (miss(o.p, o.v) <= 100) continue;
+            if (miss(o.p, o.v + velocity + Vec{retroSpeed / period, 0}) <= 100) return false;
+        }
+        return true;
+    };
+    Vec p = enemy.p, v = enemy.v + velocity;
+    double facing = bearing({x[101], x[100]});
+    int sign = abs(facing) >= 60 || abs(facing) < 1 ? 0 : facing > 0 ? -1 : 1;
+    if (foe == Druuge) {
+        if (x[87] <= 1. / 24 && x[79] * 50 >= hulls[Druuge].cost1 && (x[100] || x[101]) &&
+            abs(facing) <= 10 && d <= aimWeapons[Druuge].range)
+            v = boosted(v, unit(mod(deg(atan2(x[93], x[94])), 360) - heading) * -1, recoilStep, recoilMax,
+                        false);
+        p = p + v * (min(ceil(d / retroSpeed), floor(energy)) * period);
+        v = {};
+    }
+    double distance = foe == Druuge ? p.length() : d;
+    auto nose = [&]() {
+        double offset = deg(asin(min(90., distance) / max(distance, 1e-12)));
+        double base = wrap((foe == Druuge ? bearing(p) : a) + 180);
+        return !sign ? side(Run, base, offset) : wrap(base + sign * offset);
+    };
+    if (foe == Druuge && stalled() && !mem.refill && p.x < 0) {
+        double b = nose();
+        if (abs(b) <= 10 && clear(2)) {
+            point(b);
+            boost(false);
+            a2(true);
+            return;
+        }
+    }
+    bool beyond = d > maxDistance && !mem.running;
+    if (beyond && !mem.refill) {
+        steer(a);
+        return;
+    }
+    if (!beyond) {
+        double entry = max(abs(p.y), 90.) / tan(rad(40.)), gain = retroSpeed + v.x * period;
+        double hops = p.x >= entry || gain <= 0 ? 0 : ceil((entry - p.x) / gain);
+        double b = nose(), lateral = p.y + v.y * hops * period;
+        bool far = distance > 1000, aligned = far ? abs(b) <= 10 : p.x < 0 && abs(lateral) <= 160;
+        bool go = hops > 0 && aligned;
+        if (mem.running)
+            go = go && energy >= spec.cost2;
+        else
+            go = go && energy >= hops * spec.cost2 + 1 &&
+                 (far || (abs(lateral) >= 40 && (!sign || lateral * sign >= 0 || abs(lateral) <= 90)));
+        mem.running = go && clear(hops);
+        if (mem.running) {
+            if (far)
+                point(b);
+            else
+                yaw(0);
+            boost(false);
+            a2(true);
+            return;
+        }
+    }
+    if (mem.refill)
+        avoid();
+    else {
+        point(nose());
+        boost(false);
+    }
+}
+
 inline void Controller::rule(Rule r) {
     const double d = enemy.r, a = enemy.angle;
     switch (r) {
@@ -119,6 +266,7 @@ inline void Controller::rule(Rule r) {
         if (foe != Mycon) break;
         [[fallthrough]];
     case Rule::vux_intercept: {
+        if (name == Vux && foe == Thraddash && hp <= .25 * (x[25] * 50) && !x[115]) break;
         coast = true;
         double b = aim(), limit = 55;
         if (d > one.range) {
@@ -530,6 +678,141 @@ inline void Controller::rule(Rule r) {
             a1(true);
         break;
     }
+    case Rule::thraddash_dodge_burn:
+        for (int i = 0; i < count; i++)
+            if (abs(objects[i].angle) >= 45 && imminent(objects[i], .5)) {
+                a2(true);
+                break;
+            }
+        break;
+    case Rule::thraddash_trail: {
+        bool slow = hulls[foe].turnWait >= 3;
+        double range = max(slow ? 500. : 700., min(enemyReach() + 145, 900.));
+        bool closing = enemy.closing > 0;
+        if (closing && (d <= range || (!slow && d <= 900 && d / (enemy.closing * 24) <= 1.5)))
+            mem.escaping = true;
+        else if (!closing || d > 900)
+            mem.escaping = false;
+        const ViewObject *chaser = nullptr;
+        for (bool other : {true, false}) {
+            if (!other && !weapons[2 * (x[114] ? int(Bolt) : foe)].tracking) break;
+            for (int i = 0; i < count; i++) {
+                auto &o = objects[i];
+                if (o.secondary() == other && !o.home && o.closing > 0 && o.r <= 700 &&
+                    (!chaser || o.r < chaser->r))
+                    chaser = &o;
+            }
+        }
+        if (mem.escaping && (!chaser || d < chaser->r)) chaser = &enemy;
+        if (chaser) {
+            tail(*chaser, chaser == &enemy || chaser->r <= 350);
+            a1(false);
+            movement = true;
+        } else if (d > 2000 && energy >= 14) {
+            double b = side(BandFar, a, 45, enemy.lateral);
+            steer(b);
+            if (abs(b) <= 15 && speed < 60) a2(true);
+        }
+        break;
+    }
+    case Rule::thraddash_chmmr: {
+        double reach = closingReach(mem.torch, frames(wrap(a + 180)) / 24. + .5);
+        if (enemy.closing > 0 && reach <= 900)
+            mem.escaping = true;
+        else if (d > 1300 || (enemy.closing < 0 && reach > 1000))
+            mem.escaping = false;
+        if (mem.escaping) {
+            tail(enemy, true);
+            break;
+        }
+        if (d > 1450)
+            steer(side(Other, a, 45, enemy.lateral), enemy.closing < 15);
+        else if (d < 1000)
+            steer(side(Orbit, a, 110));
+        double b = satelliteShot();
+        bool on = false;
+        if (std::isfinite(b))
+            on = aimGun(1, b);
+        else
+            point(aimError());
+        if ((on || (pointing() && inRange())) && energy - spec.cost1 >= 8) a1(true);
+        break;
+    }
+    case Rule::vux_rules: {
+        bool disabled = x[84] * 200 < spec.top && x[82] * 24 >= 3;
+        double tol = deg(atan2(45., max(1., d)));
+        bool reach = d <= one.range + 45;
+        if (reach && abs(a) <= tol && fireGate(d, a, plan.first.kind ? plan.first.share : 1)) a1(true);
+        bool screened = false, nearby = false;
+        for (int i = 0; i < count; i++) {
+            auto &o = objects[i];
+            if (!satellite(o)) continue;
+            screened = true;
+            if (o.r <= satelliteRange) nearby = true;
+            Vec pos = satelliteAt(o, 1);
+            if (pos.x > 0 && pos.x <= one.range + 20 && abs(pos.y) <= 20) a1(true);
+        }
+        if (reach && abs(a) <= tol + 6 && energy >= 4) {
+            point(a);
+            boost(false);
+        }
+        if (!disabled && (!screened || nearby) && inRange(2) &&
+            (energy - spec.cost2 >= 20 || d > one.range + 245))
+            a2(true);
+        if (disabled) {
+            double facing = bearing({x[101], x[100]});
+            if (d <= 300) {
+                point(a);
+                boost(false);
+            } else if ((!x[100] && !x[101]) || abs(facing) >= 60)
+                steer(a);
+            else
+                steer(wrap(a + (facing > 0 ? -60 : 60)));
+        } else {
+            double along = velocity.dot(unit(a));
+            if (along <= -.8 * spec.top)
+                mem.retreat = false;
+            else if (along > -.8 * spec.top * .5)
+                mem.retreat = true;
+            if (d > two.range) {
+                point(a);
+                boost(along < 0 && abs(a) <= 45);
+            } else if (mem.retreat)
+                steer(wrap(a + 180), abs(wrap(a + 180)) <= 90);
+            else {
+                point(a);
+                boost(false);
+            }
+        }
+        break;
+    }
+    case Rule::umgah_hop_from_shots:
+        if (energy >= spec.cost2)
+            for (int i = 0; i < count; i++) {
+                if (abs(wrap(objects[i].angle)) <= 40 && imminent(objects[i], .3)) {
+                    yaw(0);
+                    boost(false);
+                    a2(true);
+                    break;
+                }
+            }
+        break;
+    case Rule::umgah_hop_off_hull:
+        if (energy >= spec.cost2 && abs(a) <= 90 && d <= 120 && enemy.closing > 0) {
+            yaw(0);
+            boost(false);
+            a2(true);
+        }
+        break;
+    case Rule::umgah_rules:
+        umgah(INFINITY);
+        break;
+    case Rule::umgah_close_in_800:
+        umgah(800);
+        break;
+    case Rule::umgah_close_in_1000:
+        umgah(1000);
+        break;
     default:
         throw std::logic_error("Unsupported Coded rule");
     }
