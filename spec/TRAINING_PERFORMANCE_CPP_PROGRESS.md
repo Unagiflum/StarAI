@@ -1,0 +1,93 @@
+# Native C++ combat investigation progress
+
+**2026-12-19 · Implementation approved · No benchmarks yet**
+
+Read the [phased plan](TRAINING_PERFORMANCE_CPP.md) and
+[repository instructions](../AGENTS.md) before continuing. This is a
+separate investigation following the [completed performance study](TRAINING_PERFORMANCE_PROGRESS.md).
+Python remains the reference for combat and training.
+
+## Next session
+
+**Implementation requested through benchmark readiness.** No training
+pause has been requested or confirmed. Training can continue during
+development and ordinary correctness checks.
+
+**Before any benchmarking, ask the user to pause training and wait for
+explicit confirmation.** Group measurements, warmups and profiling into
+one prepared window where practical. Notify the user immediately when
+training can resume, including if the window ends early. Record the
+notification here. Plan approval is separate from a training pause.
+Never carry a previous window's confirmation into a new window.
+
+On continuation, start with these read-only checks from the repository root.
+
+```powershell
+git status --short
+git log -1 --oneline
+git diff --stat ad3c7afc -- src work/ppo spec/PPO_TRAINING_SPEC.md
+Get-Content -Encoding utf8 spec/TRAINING_PERFORMANCE_CPP.md
+```
+
+Reconcile any intervening changes with the reference. See the latest phase record below for the next step. Keep generated files inside
+the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
+
+## Phase status
+
+| Phase | Deliverable | Status |
+| --- | --- | --- |
+| 0 | Architecture review, matchup, benchmark and correctness plan | Approved |
+| 1 | Isolated fixtures, masks, Python traces and first-difference tool | Implemented, see record |
+| 2 | Native fight replay with recorded actions | Pending |
+| 3 | Observations, rewards and learner-compatible samples | Pending |
+| 4 | Live neural, Coded and Original decisions and native workers | Pending |
+| 5 | General and matchup-specific release builds and parity checks | Pending |
+| 6 | Paired timing, profiling and PPO controls | Pending separate pause confirmation |
+| 7 | Findings, projection and roster feasibility | Pending |
+
+## Phase 0 record
+
+- Inspected a clean checkout at `ad3c7afc`. Reviewed the previous
+  performance log, experiments and integration results. Traced
+  `ShipTraining.iterate` through the worker pool, arena, battle, both
+  ships, observations, controllers, ledger, pressure and learner.
+  The [plan](TRAINING_PERFORMANCE_CPP.md) links the sources and evidence.
+- Proposed neural Yehat versus Earthling in all three opponent modes.
+  The primary target is 5× warm multicore generation through ordered
+  `Fight` delivery. A one-call-per-tick diagnostic will test the cost of
+  repeated language crossings independently of the combat rewrite.
+- Recheck D21 reflection and D10 damage settings when preparing fixtures.
+  The original performance fixtures predate these changes. The 300-job
+  matchup panel will use 12 Earthling jobs from each of 25 frozen plans.
+  The one-matchup result cannot establish a fleet speedup.
+- Found MSVC 14.29.30133 x64 Build Tools and the installed NumPy
+  OpenBLAS DLL, `npyrandom.lib`, `npymath.lib` and random headers by
+  file inspection. Compiler, ABI, linkage and exact numerical behavior
+  remain untested. No new dependencies are planned.
+- Only this handoff and the plan were added. No application code,
+  tests, requirements, pilots, saved data or active specs changed.
+  No simulation, compilation, training, benchmarks or packaging ran.
+  Verified all 49 local links, including 15 heading anchors, and checked
+  the historical projection arithmetic. No C++ speedup is known yet.
+
+## Phase 1 · Python oracle
+
+At `ad3c7afc`, two fresh invocations of
+`.\.venv\Scripts\python.exe -B -m work.ppo.native_combat check-reference`
+agreed on 241 snapshots for seed 131700, SS, neural, including the
+ordered contacts, events and random states. Frame digest starts
+`1c9042789c3045c5`, uninstrumented and traced fight `f7e8286bdccf0566`,
+compact tables `9d49c6be4eda4ed8`. Injected a position error at tick 5
+and confirmed the exact field. Fixed a mask export error caught by bit
+counts. The private runner creates fresh cpp-prefixed directories.
+Next verify native mask overlaps and replay from the same seeded opening.
+Fitted confirmation inputs will be prepared with the final runner.
+
+## Update after each phase
+
+Record the revision and local edits, files changed, decisions and reasons,
+exact commands, isolation paths, toolchain and flags, seeds, fixture and
+manifest hashes, tests and first differences. For timed work include pause
+and resume status, pair order, wall times, counts, uncertainty, memory
+and startup costs. Link longer reports here. End each entry with remaining
+risks and the next reproducible step.
