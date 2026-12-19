@@ -1,6 +1,6 @@
 # Native C++ combat investigation progress
 
-**2026-12-19 · Benchmark ready · Awaiting training pause**
+**2026-12-19 · Window complete · Training can resume**
 
 Read the [phased plan](TRAINING_PERFORMANCE_CPP.md) and
 [repository instructions](../AGENTS.md) before continuing. This is a
@@ -9,9 +9,9 @@ Python remains the reference for combat and training.
 
 ## Next session
 
-**Phases 1–5 are complete for the isolated pair prototype.** A training
-pause has been requested. No confirmation received and no performance
-work started. See the phase 5 record for the frozen IDs and command.
+**The grouped benchmark has finished.** The user was notified that
+training can resume. See phase 6 for the measured revision, run ID
+and the one Coded opponent discrepancy.
 
 **Before any benchmarking, ask the user to pause training and wait for
 explicit confirmation.** Group measurements, warmups and profiling into
@@ -42,7 +42,7 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | 3 | Observations, rewards and learner-compatible samples | Implemented, see record |
 | 4 | Live neural, Coded and Original decisions and native workers | Implemented, see record |
 | 5 | General and matchup-specific release builds and parity checks | Implemented, see record |
-| 6 | Paired timing, profiling and PPO controls | Pending separate pause confirmation |
+| 6 | Paired timing, profiling and PPO controls | Implemented, see record |
 | 7 | Findings, projection and roster feasibility | Pending |
 
 ## Phase 0 record
@@ -224,7 +224,7 @@ $panel = '7b3b369a3fbe'
 & $python -B -m $module freeze $build $panel
 ```
 
-### Next step after explicit confirmation only
+### Historical window command for revision `1f666924`
 
 Allow roughly **45–90 minutes** for one window, based on the earlier
 Python study and the job counts. This is a planning allowance and may
@@ -254,6 +254,35 @@ Use the saved CPU and CUDA queue traces for the 12-job projection and
 the protocol's whole-pair bootstrap. The iteration control includes
 normal saving with checks disabled. Account separately for the cost
 of periodic evaluation and building a full copy when interpreting PPO.
+
+## Phase 6 · Window closed, training released
+
+The user confirmed training was stopped and the app was closed. The
+phase 5 window command ran once on a clean `1f666924` on 2026-12-19.
+The frozen manifest was written at 14:21:47 UTC. The final CUDA record
+was written at 15:00:28 UTC. The process exited successfully and the user
+was immediately notified that training could resume. No pause is in
+effect. Analysis and ordinary regression tests can continue.
+
+- Saved all 79 arms, both device controls and per-job records in
+  `cpp-a327ebac7c01`. SHA-256 prefixes are `97cfcfc098db635d` for
+  `frozen.json` and `155ded9531fe2c6c` for `controls.npy`.
+  No discarded or repeated trials. Affinity and below-normal priority
+  matched. Windows did not return a readable throttling state.
+- Populated, 300 jobs, 24 logical processors, five pairs. Python versus
+  general was 4.532× for generation and 94.72× for recorded simulation.
+  Specialization added 0.39% for generation. The primary 95% interval
+  was 4.454–4.610×, below the 5× goal.
+- There was one distinct mismatch, job 118 in all 13 applicable
+  live native runs including the process adapter. Both builds had zero
+  mismatches on 36 empty-pool jobs. Fixed controls reproduced all
+  checked final states and all recorded sample hashes.
+- First difference in the diagnostic rerun `cpp-7b4da945e035` was
+  Coded Earthling's control at zero-based decision tick 1140 for seed
+  141792, weak versus strong, delays 0 and 7. Earthling requested A2
+  while the new Yehat was visible but untrackable. One stored feature
+  differed. Check the trackable flag in the prototype and retain the
+  timed revision for all performance claims.
 
 ## Update after each phase
 
