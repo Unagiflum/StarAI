@@ -1,4 +1,5 @@
 """Standalone optional accelerator build. Run with python -B -m native.ppo.build."""
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -19,17 +20,21 @@ def tables(assets, out):
     from src import const
     from src.Objects.Space.space_obj import Planet
     from src.Objects.Ships.launch_geometry import direction_vector, mask_projection_bounds
-    from src.Objects.Ships.catalog import ABILITY_DEFINITIONS
-    from src.Objects.Ships.Yehat.A1.YehatA1 import YehatA1
-    from src.Objects.Ships.Earthling.A1.EarthlingA1 import EarthlingA1
+    from src.Objects.Ships.catalog import ABILITY_DEFINITIONS, SHIP_DEFINITIONS
+    from src.training.baseline import engine, ship_specs
     from src.training import contracts as schema
     from src.training.baseline import arena
     from src.training.ppo import reflection
-    from src.training.ppo.native import SHIPS
+    from src.training.ppo.native import PROJECTILES, SHIPS
     from src.training.harm import harm_profile_for_name
 
-    s, _ = arena.new_arena_battle(arena.ArenaMatch('Yehat', 'Earthling', 0))
-    bodies = [s.player1, s.player2, YehatA1(s.player1), EarthlingA1(s.player2)]
+    ships = {name: arena.new_arena_battle(arena.ArenaMatch(name, "Yehat", 0))[0].player1
+             for name in SHIPS}
+    bodies = list(ships.values())
+    for name in PROJECTILES:
+        ship, slot = name[:-2], name[-2:]
+        cls = getattr(import_module(f"src.Objects.Ships.{ship}.{slot}.{name}"), name)
+        bodies.append(cls(ships[ship]))
     blocks = [b.masks for b in bodies] + [assets.asteroid().masks]
     planets = []
     for item in Planet._planet_data.values():
@@ -43,9 +48,13 @@ def tables(assets, out):
     def array(kind, name, values):
         code.append(f'constexpr {kind} {name}[] = {{' + ','.join(map(str, values)) + '};')
 
+    assert const.FPS == 24 and const.ARENA_SIZE == 8000 and const.MAX_GRAV_WHIP == 72
+    assert const.DEFAULT_GAMEPLAY["asteroid_count"] == 5 and len(schema.ACTION_INDEX_TABLE) == 24
+    assert all(len(b.masks) == 64 for b in bodies) and len(planets) > 0
     words, masks = [], []
-    for label, block in zip(('Y_MASK', 'E_MASK', 'BOLT_MASK', 'NUKE_MASK', 'ROCK_MASK', 'PLANET_MASK'),
-                            blocks, strict=True):
+    labels = (*SHIPS, *PROJECTILES, "ROCK", "PLANET")
+    for label, block in zip(labels, blocks, strict=True):
+        label += "_MASK"
         code.append(f'constexpr int {label} = {len(masks)}, {label}_COUNT = {len(block)};')
         for mask in block:
             w, h = mask.get_size()
@@ -69,16 +78,42 @@ def tables(assets, out):
     array('double', 'scale_harm', [harm_profile_for_name(x).scale for x in SHIPS])
     angles = [i*const.TURN_ANGLE for i in range(64)]
     array('Vec', 'forward', ['{%r,%r}' % direction_vector(a) for a in angles])
-    for b in bodies[2:]:
-        array('double', b.name+'Gap',
-              [const.PROJ_GAP-mask_projection_bounds(m, a)[0] for m, a in zip(b.masks, angles)])
-    guns = []
-    for b, key in [(bodies[0], 'YehatA1'), (bodies[1], 'EarthlingA1'), (bodies[1], 'EarthlingA2')]:
-        w, h = b.sprites[0].get_size()
-        guns += ['{%d,%d}' % (x-w//2, y-h//2) for x, y in ABILITY_DEFINITIONS[key].gun_locations]
-    array('Vec', 'guns', guns)
+
+    def row(values):
+        return "{" + ",".join(map(str, values)) + "}"
+
+    array("int", "firstMask", [f"{name}_MASK" for name in (*SHIPS, *PROJECTILES)])
+    array("Vec", "sizes", [row(b.size) for b in bodies])
+    hulls = []
+    for name in SHIPS:
+        spec = ship_specs.ship_spec(name)
+        h = SHIP_DEFINITIONS[name]
+        assert h.start_hp == h.max_hp and h.start_energy == h.max_energy and h.inertia
+        hulls.append(row([h.max_hp, h.max_energy, h.energy_regen, h.energy_wait, h.max_thrust,
+                          h.thrust_increment, h.thrust_wait, h.turn_wait, h.a1_cost, h.a1_wait,
+                          h.a2_cost, h.a2_wait, h.mass, engine.planet_horizon_frames(spec),
+                          spec.planet_reach + ship_specs.PLANET_RADIUS]))
+    array("Hull", "hulls", hulls)
+    shots, guns = [], []
+    for name, b in zip(PROJECTILES, bodies[len(SHIPS):], strict=True):
+        a = ABILITY_DEFINITIONS[name]
+        array("double", name + "Gap",
+              [const.PROJ_GAP - mask_projection_bounds(m, angle)[0]
+               for m, angle in zip(b.masks, angles, strict=True)])
+        shots.append(row([a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
+                          round(a.gun_directions[0] / const.TURN_ANGLE), len(guns), name + "Gap"]))
+        w, h = ships[a.ship_name].sprites[0].get_size()
+        guns.extend(row((x - w//2, y - h//2)) for x, y in a.gun_locations)
+    array("Shot", "shots", shots)
+    cannon = ABILITY_DEFINITIONS["DruugeA1"]
+    code.append(f"constexpr int furnaceGain = {ABILITY_DEFINITIONS['DruugeA2'].energy_gain};")
+    code.append(f"constexpr double recoilMax = {cannon.max_recoil}, recoilStep = {cannon.recoil_increment};")
+    w, h = ships["Earthling"].sprites[0].get_size()
+    x, y = ABILITY_DEFINITIONS["EarthlingA2"].gun_locations[0]
+    code.append(f"constexpr int laserGun = {len(guns)};")
+    guns.append(row((x - w//2, y - h//2)))
+    array("Vec", "guns", guns)
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
-    return blocks
 
 
 def compile_dll(directory):
@@ -131,6 +166,8 @@ if __name__ == "__main__":
     if sys.platform != "win32" or sys.maxsize < 2**32 or not __debug__:
         raise SystemExit("Use Windows x64 Python without -O for the schema checks.")
     output = ROOT / manifest.DIRECTORY
+    if output.resolve() != output:
+        raise SystemExit("The accelerator output must be a local checkout directory.")
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         build(Path(temporary))

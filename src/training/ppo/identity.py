@@ -11,6 +11,7 @@ import sys
 
 import src.const as const
 from . import native_manifest
+from .native_manifest import sha256 as _sha256
 
 
 WORKER_THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -20,11 +21,6 @@ PRECISION = "python-float64/numpy-float32/trajectory-float16"
 def digest(value) -> str:
     data = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(data.encode()).hexdigest()
-
-
-def _sha256(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _files(root):
@@ -83,7 +79,8 @@ def _dependencies():
     import numpy as np
     import pygame
 
-    modules = (np._core._multiarray_umath, pygame.base, pygame.mask, pygame.transform, pygame.image)
+    modules = (np._core._multiarray_umath, np.random._generator, np.random._pcg64,
+               pygame.base, pygame.mask, pygame.transform, pygame.image)
     files = {m.__name__: Path(m.__file__) for m in modules}
     if sys.platform == "win32":
         base = Path(getattr(sys, "_MEIPASS", sys.base_prefix))
@@ -142,6 +139,13 @@ class Game:
     stamp: tuple
 
 
+def _bind_library(files, binaries):
+    from .native import library
+    dll = native_manifest.DLL
+    blas, = (path for name, (path, *_) in files.items() if "openblas" in name.lower())
+    return library(files[dll][0], blas, binaries[dll])
+
+
 def _accelerator(files, binaries, settings, code, assets):
     manifest = native_manifest
     if manifest.MANIFEST not in files:
@@ -150,9 +154,7 @@ def _accelerator(files, binaries, settings, code, assets):
         info = json.loads(files[manifest.MANIFEST][0].read_text(encoding="utf-8"))
         if not manifest.compatible(info, code, assets, binaries, settings, getattr(sys, "frozen", False)):
             return None
-        blas, = (path for name, (path, *_) in files.items() if "openblas" in name.lower())
-        from .native import library
-        return library(files[manifest.DLL][0], blas, binaries[manifest.DLL])
+        return _bind_library(files, binaries)
     except (ImportError, AttributeError, OSError, TypeError, ValueError):
         return None
 
@@ -178,11 +180,7 @@ def rollout_library():
     game = loaded()
     if game.simulation.get("rollout") != "hybrid":
         return None
-    files = game.stamp[1]
-    blas, = (path for name, (path, *_) in files.items() if "openblas" in name.lower())
-    dll = native_manifest.DLL
-    from .native import library
-    return library(files[dll][0], blas, game.simulation["dependencies"][dll])
+    return _bind_library(game.stamp[1], game.simulation["dependencies"])
 
 
 def game_fingerprint() -> str:

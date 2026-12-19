@@ -1,15 +1,18 @@
 """C ABI and owners. Pointers are borrowed only for the duration of a call."""
-import ctypes as ct
-from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
-import random
+from contextlib import contextmanager
+import ctypes as ct
 from functools import lru_cache
+import random
+
 import numpy as np
-from src.training.ppo import rollout
+
 from src.training.baseline import arena
+from src.training.ppo import rollout
 from . import native_manifest as manifest
 
-SHIPS = ("Yehat", "Earthling")
+SHIPS = ("Yehat", "Earthling", "Supox", "Spathi", "Druuge")
+PROJECTILES = ("YehatA1", "EarthlingA1", "SupoxA1", "SpathiA1", "SpathiA2", "DruugeA1")
 STRIDE = 8 + 26 * 64  # optional diagnostic trace
 
 P, I, D = ct.c_void_p, ct.c_int, ct.c_double
@@ -20,11 +23,11 @@ class Pilot(ct.Structure):
 
 
 class Job(ct.Structure):
-    _fields_ = [('frames', I), ('first', I), ('hp', I*2), ('delay', I*2),
+    _fields_ = [('frames', I), ('kinds', I*2), ('hp', I*2), ('delay', I*2),
                 ('mode', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
                 ('seeds', P), ('pilot', Pilot*2),
-                *[(key,P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
-                ('result',D*16)]
+                *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
+                ('samples', I), ('bootstrap', I), ('quietCost', D)]
 
 
 @lru_cache(maxsize=1)
@@ -51,15 +54,17 @@ def library(path, blas_path, binary_hash):
 
 
 def eligible(j):
-    if not isinstance(j, rollout.RolloutJob) or not 1 <= j.frames <= 7200:
+    """The only scripted port is Earthling versus a training Yehat."""
+    if not isinstance(j, rollout.RolloutJob) or not j.pilot_path or not 1 <= j.frames <= 7200:
         return False
     m = j.match
     if (m.variant != arena.DEFAULT_VARIANT or m.entry is not None or m.opponent_entry is not None
             or m.challenge_starts is not None or m.opponent_successors
             or m.ship_condition not in arena.CONDITIONS or m.opponent_condition not in arena.CONDITIONS):
         return False
-    return (m.ship, m.opponent) == SHIPS or (
-        j.opponent.pilot_path is not None and (m.opponent, m.ship) == SHIPS)
+    if j.opponent.pilot_path is None:
+        return (m.ship, m.opponent) == ("Yehat", "Earthling")
+    return m.ship in SHIPS and m.opponent in SHIPS
 
 
 def packed(path):
@@ -79,25 +84,26 @@ def packed(path):
 
 
 class Owner:
+    """Own all borrowed buffers and random states until the fight returns."""
+
     def __init__(self, j, pilots, *, trace=False):
-        self.j = j
-        self.desc = desc = Job()
-        key = rollout.battle_key(j.match)
-        first = SHIPS.index(j.match.ship)
-        if SHIPS[1-first] != j.match.opponent or not 1 <= j.frames <= 7200:
-            raise ValueError('unsupported matchup or length')
-        m = rollout.with_training_delays(j.match)
-        desc.first, desc.frames = first, j.frames
         from src.Objects.Ships.catalog import SHIP_DEFINITIONS
-        for i,(ship,c) in enumerate(((m.ship,m.ship_condition),(m.opponent,m.opponent_condition))):
-            desc.hp[i] = arena.spawn_crew(SHIP_DEFINITIONS[ship], c)
-        desc.delay[:] = (m.ship_perception_delay,m.opponent_perception_delay)
-        self.seeds = np.asarray([random.Random(s).getstate()[1] for s in
-                                 (key,'speed|'+key,'original|'+key+'|2')],dtype=np.uint32)
+
+        if not eligible(j):
+            raise ValueError("unsupported matchup or length")
+        self.desc = desc = Job()
+        m = rollout.with_training_delays(j.match)
+        desc.kinds[:] = (SHIPS.index(m.ship), SHIPS.index(m.opponent))
+        desc.frames = j.frames
+        desc.hp[:] = (arena.spawn_crew(SHIP_DEFINITIONS[m.ship], m.ship_condition),
+                      arena.spawn_crew(SHIP_DEFINITIONS[m.opponent], m.opponent_condition))
+        desc.delay[:] = (m.ship_perception_delay, m.opponent_perception_delay)
+        key = rollout.battle_key(m)
+        keys = (key, "speed|" + key, "original|" + key + "|2")
+        self.seeds = np.asarray([random.Random(k).getstate()[1] for k in keys], dtype=np.uint32)
+        if self.seeds.shape != (3, 625):
+            raise RuntimeError("Unexpected Python Random state")
         desc.seeds = self.seeds.ctypes.data
-        if trace:
-            self.trace = np.zeros((j.frames+1, STRIDE))
-            desc.trace = self.trace.ctypes.data
 
         def allocate(name, shape, dtype):
             array = np.zeros(shape, dtype)
@@ -106,45 +112,50 @@ class Owner:
 
         n = j.frames
         if trace:
-            allocate('raw', (n+1,2,682), np.float64)
-            allocate('applied', (n,2), np.int32)
-            allocate('logits', (n,2,24), np.float32)
-        allocate('rows', (n+1,682), np.float16)
-        allocate('actions', n, np.int64)
-        for name in ('rewards','ends'):
+            allocate("trace", (n + 1, STRIDE), np.float64)
+            allocate("raw", (n + 1, 2, 682), np.float64)
+            allocate("applied", (n, 2), np.int32)
+            allocate("logits", (n, 2, 24), np.float32)
+        allocate("rows", (n + 1, 682), np.float16)
+        allocate("actions", n, np.int64)
+        for name in ("rewards", "ends"):
             allocate(name, n, np.float32)
         factors = j.damage_rewards.factors(m.ship, m.opponent)
         desc.dealt, desc.taken = factors
-        if factors != (1.,1.):
-            allocate('weighted', n, np.float32)
+        if factors != (1.0, 1.0):
+            allocate("weighted", n, np.float32)
         if j.record_taken:
-            allocate('loss', n, np.float32)
+            allocate("loss", n, np.float32)
         desc.quietRate = j.pace.cost_per_frame
         desc.quietLimit = j.pace.limit_frames or 7201
         desc.mode = 2 if j.opponent.original else int(j.opponent.pilot_path is None)
         self.hold = []
-        for i,path in enumerate((j.pilot_path,j.opponent.pilot_path)):
+        for side, path in enumerate((j.pilot_path, j.opponent.pilot_path)):
             if path is None:
                 continue
             weights, symmetric = pilots[path]
-            p = desc.pilot[i]
-            p.weights, p.symmetry, p.greedy = weights.ctypes.data, symmetric, i and j.opponent.greedy
-            seed = rollout.stable_seed('pilot', ('opponent',key) if i else key)
+            p = desc.pilot[side]
+            p.weights = weights.ctypes.data
+            p.symmetry = symmetric
+            p.greedy = side == 1 and j.opponent.greedy
+            seed = rollout.stable_seed("pilot", ("opponent", key) if side else key)
             rng = np.random.Generator(np.random.PCG64(seed))
             p.rng = rng.bit_generator.ctypes.bit_generator
-            self.hold.extend((rng,weights))
+            self.hold.extend((rng, weights))
 
     def fight(self):
-        result = self.desc.result
-        n = int(result[10])
-        return rollout.Fight(self.rows[:n], self.actions[:n], self.rewards[:n], self.ends[:n],
-                             result[11], self.rows[n] if result[12] else None,
-                             self.loss[:n] if self.desc.loss else None,
-                             self.weighted[:n] if self.desc.weighted else None)
+        n = self.desc.samples
+        return rollout.Fight(
+            self.rows[:n], self.actions[:n], self.rewards[:n], self.ends[:n], self.desc.quietCost,
+            self.rows[n] if self.desc.bootstrap else None,
+            self.loss[:n] if self.desc.loss else None,
+            self.weighted[:n] if self.desc.weighted else None,
+        )
 
 
 class Batch:
     """One cancel flag and immutable policy snapshots shared across this batch."""
+
     def __init__(self, dll, jobs):
         self.dll = dll
         self.pilots = {}

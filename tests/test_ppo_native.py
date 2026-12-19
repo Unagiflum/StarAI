@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 import numpy as np
 
+from src import const
 from src.training.baseline import arena
 from src.training.ppo import identity, native, native_manifest, rollout, trainer
 
@@ -30,6 +32,17 @@ class SelectionTests(unittest.TestCase):
         for kw in (dict(entry=object()), dict(opponent_entry=object()), dict(variant="custom"),
                    dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
+
+    def test_each_neural_pair_and_only_the_validated_scripted_matchup(self):
+        for ship in native.SHIPS:
+            for enemy in native.SHIPS:
+                j = replace(job(), match=arena.ArenaMatch(ship, enemy, 42))
+                scripted = (ship, enemy) == ("Yehat", "Earthling")
+                self.assertEqual(native.eligible(j), scripted)
+                self.assertEqual(native.eligible(replace(j, opponent=rollout.ORIGINAL)), scripted)
+                self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
+        outside = replace(job(opponent="Orz"), opponent=rollout.Opponent("them"))
+        self.assertFalse(native.eligible(outside))
 
     def test_unsupported_network_and_reuse_within_batch_only(self):
         j = job()
@@ -61,6 +74,19 @@ class SelectionTests(unittest.TestCase):
             load.side_effect = OSError("missing import")
             self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets"))
             load.assert_called_once()
+
+    def test_source_and_frozen_manifest_require_identical_assets_and_libraries(self):
+        m = native_manifest
+        settings = {"abi": "cpython", "numpy": "test"}
+        deps = {m.DLL: "hash", "openblas.dll": "blas", "native/core.hpp": "header"}
+        saved = dict(abi=m.ABI, assets="art", code="py", python="cpython", numpy="test", dependencies=deps)
+        self.assertTrue(m.compatible(saved, "py", "art", deps, settings, False))
+        self.assertFalse(m.compatible(saved, "py", "art", {**deps, "native/core.hpp": "edit"}, settings, False))
+        bundled = {m.DLL: "hash", "openblas.dll": "blas"}
+        self.assertTrue(m.compatible(saved, "exe", "art", bundled, settings, True))
+        self.assertFalse(m.compatible(saved, "exe", "edit", bundled, settings, True))
+        for key in bundled:
+            self.assertFalse(m.compatible(saved, "exe", "art", {**bundled, key: "edit"}, settings, True))
 
     def test_only_ai_bundles_can_include_the_prebuilt_accelerator(self):
         root = Path(__file__).resolve().parents[1]
@@ -145,15 +171,33 @@ class ParityTests(unittest.TestCase):
             self.skipTest("Optional accelerator unavailable")
         from src.resources import HeadlessAssetManager
         from test_pilot_network import random_pilot
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()), \
-                mock.patch.object(rollout, "_LOADED", {}):
+        # Compact playback switches the process to one sprite per heading.
+        # Leave later rendering tests with their original cache and frame rate.
+        self.addCleanup(const.apply_display_settings, SimpleNamespace(
+            video_frame_rate=const.VIDEO_FPS,
+            ship_crosshairs=const.SHIP_CROSSHAIRS,
+            show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
+        ))
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()),
+            mock.patch.object(arena, "_RESOURCES", None),
+            mock.patch.object(rollout, "_LOADED", {}),
+        ):
             path = Path(folder) / "pilot.npz"
             random_pilot(width=512).save(path)
-            j = replace(job(), pilot_path=str(path), record_taken=True)
-            batch = native.Batch(dll, [j])
-            self.assertEqual(batch.indices, {0})
+            jobs = [replace(job(), pilot_path=str(path), record_taken=True)]
+            for i, ship in enumerate(native.SHIPS):
+                enemy = native.SHIPS[(i + 1) % len(native.SHIPS)]
+                match = arena.ArenaMatch(ship, enemy, 131700 + i, ship_condition=arena.WEAK)
+                jobs.append(replace(jobs[0], match=match, opponent=rollout.Opponent(str(path)),
+                                    damage_rewards=rollout.DamageRewards(1.4, 0.25)))
+            batch = native.Batch(dll, jobs)
+            self.assertEqual(batch.indices, set(range(len(jobs))))
             with batch.running(1) as executor:
-                expected = rollout.rollout(j)
-                actual = executor.submit(batch.fight, j).result()
-            for f in fields(expected):
-                np.testing.assert_array_equal(getattr(actual, f.name), getattr(expected, f.name), f.name)
+                for j in jobs:
+                    with self.subTest(match=j.match):
+                        expected = rollout.rollout(j)
+                        actual = executor.submit(batch.fight, j).result()
+                        for f in fields(expected):
+                            np.testing.assert_array_equal(getattr(actual, f.name), getattr(expected, f.name), f.name)
