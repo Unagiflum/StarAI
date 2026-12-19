@@ -39,7 +39,7 @@ the ignored `work/measurements/ppo/performance/cpp-<run-id>/` tree.
 | 0 | Architecture review, matchup, benchmark and correctness plan | Approved |
 | 1 | Isolated fixtures, masks, Python traces and first-difference tool | Implemented, see record |
 | 2 | Native fight replay with recorded actions | Implemented, see record |
-| 3 | Observations, rewards and learner-compatible samples | Pending |
+| 3 | Observations, rewards and learner-compatible samples | Implemented, see record |
 | 4 | Live neural, Coded and Original decisions and native workers | Pending |
 | 5 | General and matchup-specific release builds and parity checks | Pending |
 | 6 | Paired timing, profiling and PPO controls | Pending separate pause confirmation |
@@ -100,6 +100,20 @@ tick 1133 of the first job where the previous tracking list still
 contained an expired projectile. The implementation uses compact records
 and ordered pointers with lifetime IDs, with an explicit 64-body limit.
 The observed post-step peak was 24. No timing performed.
+
+## Phase 3 · Recorded samples
+
+Implemented both views, object selection, planet forecast, progress, readiness,
+pressure, reward attribution and preallocated binary16 rows in `sample.hpp`.
+The private adapter returns the existing Fight type. Both hulls have an
+identity action guard. The 12 recorded development fights agreed on the
+checked state including quiet clocks, rows, actions, rewards and ends
+(no errors above 1e-10). With three 480-tick cases, a five-second quiet
+limit and 1.4 taken factor, Fight hashes including bootstrap, weighted and
+taken arrays matched. A CPU PPO update agreed exactly on statistics,
+network and optimizer state for 1,370 trainable samples and five lives.
+Reproduce with `check-update <build-id> general`. No timing. Next implement
+live inference, Earthling scripts and the batch scheduler.
 
 ## Update after each phase
 

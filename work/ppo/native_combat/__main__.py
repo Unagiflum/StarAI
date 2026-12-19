@@ -8,6 +8,12 @@ def main():
         assets = compact()
         from .fixtures import self_test
         self_test(run, assets)
+    elif sys.argv[1] == 'check-update':
+        from . import directory
+        run = start()
+        compact()
+        from .check import check_update, library
+        check_update(run,library(directory(sys.argv[2])/(sys.argv[3]+'.dll')))
     elif sys.argv[1] in ('build','replay'):
         from . import directory
         if sys.argv[1]=='build':

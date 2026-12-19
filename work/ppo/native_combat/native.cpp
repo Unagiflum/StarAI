@@ -1,4 +1,4 @@
-#include "world.hpp"
+#include "sample.hpp"
 
 API int version(){
 #ifdef SPECIALIZED
@@ -24,11 +24,29 @@ API void end_replay(World *w){w->finish();delete w;}
 
 static void run(Job &j){
     World w(j);
+    Recorder rec;
     w.snapshot();
     for(int i=0;i<j.frames;i++){
-        w.step(j.controls+i*2);
+        if(!j.controls)throw std::logic_error("missing actions");
+        const int *ctl=j.controls+i*2;
+        if(j.rows){
+            Body before[]={w.ships[0],w.ships[1]};
+            for(int k=0;k<2;k++)if(before[k].active()){
+                double raw[682]; float row[682];
+                observe(w,k,rec.history[k],raw);
+                if(!k){
+                    standardize(j.pilot[k],raw,row);
+                    int idx=int(std::find(actions,actions+24,ctl[k])-actions);
+                    if(idx==24)throw std::logic_error("invalid mask");
+                    rec.save(j,row,idx);
+                }
+            }
+            w.step(ctl);
+            rec.score(w,before);
+        }else w.step(ctl);
         w.snapshot();
     }
+    if(j.rows)rec.finish(w);
     w.finish();
 }
 

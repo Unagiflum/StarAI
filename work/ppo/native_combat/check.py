@@ -32,3 +32,39 @@ def replay(run, binary, seed=131700, cell=0, mode=0, frames=1200, reverse=0):
     compare_state(trace,owner.trace)
     assert status==0
     print('matched',frames,desc.result[:], 'max',abs(trace[:,8:]-owner.trace[:,8:]).max())
+
+
+def verify(j, dll, live=False):
+    from .fixtures import fight_hash
+    expected, trace, controls, raw, logits, _ = reference(j)
+    desc = Job()
+    owner = Owner(j,desc,None if live else controls,True)
+    assert dll.batch(ct.byref(desc),1,1) == 0
+    actual = owner.fight()
+    compare_state(trace,owner.trace,quiet=True)
+    np.testing.assert_allclose(raw,owner.raw,rtol=1e-10,atol=1e-10)
+    assert fight_hash(expected) == fight_hash(actual)
+    return expected,actual
+
+
+def check_update(root, dll):
+    import torch
+    from src.training.ppo import learner, rollout
+    from src.training.ppo.pace import PaceRule
+    torch.set_num_threads(1)
+    fixtures(root)
+    battles = [job(root,131702,mode,mode,480,record_taken=True,
+                   damage_rewards=rollout.DamageRewards(taken=1.4), pace=PaceRule(5))
+               for mode in range(3)]
+    pairs = [verify(j,dll) for j in battles]
+    expected,actual = zip(*pairs)
+    np.testing.assert_array_equal(learner.trainable_samples(actual),learner.trainable_samples(expected))
+    def update(batch):
+        model = learner.PPOLearner(rollout.load_pilot(battles[0].pilot_path),device='cpu',seed=131700)
+        stats = model.update(batch,3)
+        return stats,model.state_dict()
+    stats,trained = update(expected)
+    other,received = update(actual)
+    assert stats == other
+    torch.testing.assert_close(trained,received,rtol=0,atol=0)
+    print('Matched learner update',stats)
