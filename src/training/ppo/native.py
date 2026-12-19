@@ -58,7 +58,7 @@ def library(path, blas_path, binary_hash):
     if dll.version() != manifest.ABI or dll.job_size() != ct.sizeof(Job):
         raise ValueError("Unexpected PPO library ABI")
     dll.generate.argtypes = [ct.POINTER(Job), P]
-    dll.generate_group.argtypes = [ct.POINTER(ct.POINTER(Job)), I, P, P]
+    dll.generate_group.argtypes = [ct.POINTER(ct.POINTER(Job)), I, P, P, P]
     dll.compatible_hidden.argtypes = [P, P, P]
     dll.open_fight.argtypes = [ct.POINTER(Job)]
     dll.open_fight.restype = P
@@ -114,7 +114,11 @@ def packed(path):
 
 def _tiles(weights):
     """Store K by 16 consecutive output columns per tile of each hidden layer."""
-    result = np.empty((682 + 512) * 512, dtype=np.float32)
+    # The two AVX loads for one row then fit in a single cache line.
+    size = (682 + 512) * 512
+    storage = np.empty(size + 15, dtype=np.float32)
+    skip = (-storage.ctypes.data % 64) // storage.itemsize
+    result = storage[skip:skip + size]
     offset = 1364
     start = 0
     for n in (682, 512):
@@ -132,7 +136,7 @@ def shared_hidden(dll):
     Only called in the training parent with BLAS already single-threaded.
     Use a private deterministic example independent of any pilot or fight.
     """
-    features = np._core._multiarray_umath.__cpu_features__
+    features = getattr(np._core._multiarray_umath, "__cpu_features__", {})
     if not all(features.get(f) for f in ("AVX2", "FMA3")):
         return False
     try:
@@ -149,11 +153,12 @@ def shared_hidden(dll):
     return dll.compatible_hidden(w.ctypes.data + 1364 * 4, tiles.ctypes.data, x.ctypes.data) == 1
 
 
-def run_group(dll, owners, tiles, control):
+def run_group(dll, owners, tiles, control, opponent_tiles=None):
     """All borrowed arrays and descriptors stay alive through the native call."""
     count = len(owners)
     descriptors = (ct.POINTER(Job) * count)(*(ct.pointer(o.desc) for o in owners))
-    return dll.generate_group(descriptors, count, tiles.ctypes.data, control)
+    enemy = opponent_tiles.ctypes.data if opponent_tiles is not None else None
+    return dll.generate_group(descriptors, count, tiles.ctypes.data, enemy, control)
 
 
 class Owner:
@@ -325,27 +330,48 @@ class Batch:
                 candidates.setdefault((job.pilot_path, job.frames), []).append(i)
         groups = {}
         self.tiles = {}
+
+        def prepare(path):
+            if path not in self.tiles:
+                self.tiles[path] = _tiles(self.pilots[path][0])
+
+        def combine(indices):
+            start = 0
+            while len(indices) - start >= 2:
+                # Four jobs make two pairs. Avoid stranding one of them.
+                width = 2 if len(indices) - start == 4 else 3
+                group = tuple(indices[start:start + width])
+                groups[group[0]] = group
+                for i in group[1:]:
+                    groups[i] = ()
+                start += len(group)
+
         for (path, _), indices in candidates.items():
             # Small submissions use the single-fight scheduler, as do pilots
             # using GEMV instead of the reflected two-row GEMM.
             if len(indices) < max(3, workers * 2) or not self.pilots[path][1] or not shared_hidden(self.dll):
                 continue
-            if path not in self.tiles:
-                self.tiles[path] = _tiles(self.pilots[path][0])
-            # The last worker wave is smaller. A slow final triple would
-            # otherwise hold up the full update.
-            cut = len(indices) - workers
-            for start in range(0, cut, 3):
-                group = tuple(indices[start:min(start + 3, cut)])
-                if len(group) > 1:
-                    groups[group[0]] = group
-                    for i in group[1:]:
-                        groups[i] = ()
+            # Keep a final wave of single jobs for load balancing. Prefer
+            # matching both policies, even with different sampling modes.
+            bulk = indices[:-workers]
+            repeated = {}
+            for i in bulk:
+                opponent = jobs[i].opponent.pilot_path
+                if opponent is not None and self.pilots[opponent][1]:
+                    repeated.setdefault(opponent, []).append(i)
+            for opponent, same in repeated.items():
+                if len(same) >= 2:
+                    prepare(opponent)
+                    combine(same)
+            combine([i for i in bulk if i not in groups])
+            prepare(path)
         return [group for i in range(len(jobs)) if (group := groups.get(i, (i,)))]
 
     def group(self, jobs):
         owners = [Owner(j, self.pilots) for j in jobs]
-        status = run_group(self.dll, owners, self.tiles[jobs[0].pilot_path], self.ptr)
+        enemy = jobs[0].opponent.pilot_path
+        other = self.tiles.get(enemy) if all(j.opponent.pilot_path == enemy for j in jobs) else None
+        status = run_group(self.dll, owners, self.tiles[jobs[0].pilot_path], self.ptr, other)
         if status:
             raise RuntimeError(f"Native fight group failed ({status}) for {[j.match for j in jobs]}")
         return [o.fight() for o in owners]

@@ -68,6 +68,19 @@ class SelectionTests(unittest.TestCase):
             batch.pilots["me"] = (object(), False)
             self.assertEqual(batch.schedule(jobs, 1), ordinary)
 
+    def test_matching_opponent_groups_do_not_change_the_tail_or_pack_singletons(self):
+        enemies = ("a", "b", "c", "a", "b", "b", "a", "old", "a", "old", "b")
+        jobs = [replace(job(i), opponent=rollout.Opponent(p, greedy=i % 2 == 0))
+                for i, p in enumerate(enemies)]
+        with mock.patch.object(native, "packed", side_effect=lambda p: (p, p != "old")):
+            batch = native.Batch(None, jobs)
+        with mock.patch.object(native, "shared_hidden", return_value=True), \
+                mock.patch.object(native, "_tiles", side_effect=lambda w: w) as pack:
+            self.assertEqual(batch.schedule(jobs, 1),
+                             [(0, 3), (1, 4, 5), (2, 7, 9), (6, 8), (10,)])
+            self.assertEqual(set(batch.tiles), {"a", "b", "me"})
+            self.assertEqual(pack.call_count, 3)
+
     def test_unsupported_network_and_reuse_within_batch_only(self):
         j = job()
         with mock.patch.object(native, "packed", side_effect=[None, object()]) as pack:
@@ -228,6 +241,45 @@ class ParityTests(unittest.TestCase):
                 batch.cancel()
                 self.assertEqual(native.run_group(dll, [native.Owner(jobs[0], batch.pilots)],
                                                   tiles, batch.ptr), 1)
+
+    def test_grouped_opponent_preserves_each_sampling_mode_and_rng(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [str(Path(folder) / f"pilot{i}.npz") for i in range(2)]
+            for seed, path in enumerate(paths):
+                pilot = random_pilot(seed=seed, width=512)
+                replace(pilot, mean=np.zeros_like(pilot.mean), scale=np.ones_like(pilot.scale),
+                        enforce_symmetry=True).save(path)
+            jobs = [replace(job(i, "Druuge"), pilot_path=paths[0], frames=480,
+                            opponent=rollout.Opponent(paths[1], greedy=i % 2 == 0))
+                    for i in range(4)]
+            batch = native.Batch(dll, jobs)
+            with batch.running(1):
+                if not native.shared_hidden(dll):
+                    self.skipTest("Installed CPU or BLAS uses a different reduction order")
+                self.assertEqual(batch.schedule(jobs, 1), [(0, 1, 2), (3,)])
+                first, second = (batch.tiles[p] for p in paths)
+                reference = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:3]]
+                for owner in reference:
+                    self.assertEqual(dll.generate(ct.byref(owner.desc), batch.ptr), 0)
+                for n in (2, 3):
+                    actual = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:n]]
+                    self.assertEqual(native.run_group(dll, actual, first, batch.ptr, second), 0)
+                    for a, b in zip(actual, reference[:n], strict=True):
+                        for key in ("raw", "logits", "applied", "trace"):
+                            np.testing.assert_array_equal(getattr(a, key), getattr(b, key), key)
+                for actual, ref in zip(batch.group(jobs[:3]), reference, strict=True):
+                    for f in fields(actual):
+                        np.testing.assert_array_equal(getattr(actual, f.name),
+                                                      getattr(ref.fight(), f.name), f.name)
+                # Different snapshots or a script cannot share the second matrix.
+                for opponent in (rollout.BASELINE, rollout.Opponent(paths[0])):
+                    other = native.Owner(replace(jobs[1], opponent=opponent), batch.pilots)
+                    self.assertEqual(native.run_group(dll, [reference[0], other], first,
+                                                      batch.ptr, second), -1)
 
     def test_complete_fight(self):
         dll = identity.rollout_library()

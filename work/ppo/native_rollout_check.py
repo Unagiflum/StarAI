@@ -81,6 +81,7 @@ def saved_plan(root, dll, name):
     from .native_rollout_benchmark import read_checkpoint
 
     source, plan, files = read_checkpoint(name, "cpu")
+    # Match the saved CPU runtime when validating the private checkpoint.
     torch.set_num_threads(8)
     learner.configure_training("cpu")
     path = root / "restore"
@@ -88,19 +89,34 @@ def saved_plan(root, dll, name):
     with training(root, path, "cpu") as session:
         assert plan_for(session) == plan
         jobs = planned_jobs(session)
+        torch.set_num_threads(1)
         batch = native.Batch(dll, jobs)
         assert batch.indices
         samples = 0
         errors = []
+        grouped = both = 0
         with batch.running(1):
-            for index in sorted(batch.indices):
-                job = jobs[index]
-                expected = rollout.rollout(job)
-                actual = batch.fight(job)
-                if fight_hash(expected) != fight_hash(actual):
-                    errors.append(index)
-                    print("Mismatch", index, job.match, flush=True)
-                samples += len(expected.actions)
+            schedule = batch.schedule(jobs, 1)
+            assert sorted(i for indices in schedule for i in indices) == list(range(len(jobs)))
+            for indices in schedule:
+                if indices[0] not in batch.indices:
+                    continue
+                group = [jobs[i] for i in indices]
+                if len(group) > 1:
+                    grouped += len(group)
+                    opponents = {j.opponent.pilot_path for j in group}
+                    if len(opponents) == 1 and opponents.pop() in batch.tiles:
+                        both += len(group)
+                    fights = batch.group(group)
+                else:
+                    fights = [batch.fight(group[0])]
+                for i, job, actual in zip(indices, group, fights, strict=True):
+                    expected = rollout.rollout(job)
+                    if fight_hash(expected) != fight_hash(actual):
+                        errors.append(i)
+                        print("Mismatch", i, job.match, job.opponent, flush=True)
+                    samples += len(expected.actions)
+        print(grouped, "fights shared trainee weights,", both, "also shared opponent weights.")
         print(len(batch.indices), "eligible of", len(jobs), "fights.", samples, "samples.", len(errors), "failures")
         if errors:
             raise SystemExit(1)
@@ -125,6 +141,11 @@ def mixed(root):
             fixture_pilot(name).save(path)
         jobs.insert(1, replace(jobs[0], match=replace(jobs[0].match, opponent=name),
                                opponent=rollout.Opponent(str(path))))
+    # Three of the ordinary fights share both networks, with an intervening
+    # Python-only start and independent greedy and stochastic draws.
+    for seed, greedy in ((131703, False), (131704, True)):
+        jobs.insert(2, replace(jobs[0], match=replace(jobs[0].match, seed=seed),
+                               opponent=replace(jobs[0].opponent, greedy=greedy)))
     starts = (arena.ChallengeStart(1., .5), arena.ChallengeStart(1., 1.))
     jobs.insert(1, replace(jobs[0], match=replace(jobs[0].match, challenge_starts=starts)))
     with trainer.open_pool(2) as pool:
@@ -134,7 +155,7 @@ def mixed(root):
                     for name, controller in (("Druuge", rollout.BASELINE), ("Spathi", rollout.ORIGINAL)))
         expected = list(pool.map(rollout.rollout, jobs))
         try:
-            pool.fly(rollout.rollout, [replace(j, frames=7200) for j in (jobs[0], jobs[-2])], lambda: True)
+            pool.fly(rollout.rollout, [replace(j, frames=7200) for j in jobs], lambda: True)
         except trainer.Paused:
             pass
         else:

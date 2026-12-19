@@ -526,3 +526,30 @@ across all trainees in cells 0 and 3 at 480 frames (72,000 frames,
 were below 9.10e-13 and 2.78e-17. Controls, logits and Fight hashes
 matched. The Coded comparisons across the three commits cover every
 ordered pair at least once.
+
+
+### Sharing both policies
+
+Group by matching opponent paths inside each eligible trainee batch.
+Pairs and triples can share reads for both sets of hidden layers.
+Greedy and sampled enemies keep separate draws and can share a group.
+Store each additional transposed snapshot once, only for opponents
+reused within a group. This costs about 2.33 MiB per additional network
+while the batch runs. Align the 16-wide tiles to 64 bytes. Opponents
+without reflection and unmatched opponents still run individually.
+The DLL rejects accidental mixed-weight groups. ABI is now 6.
+
+The full weak-start controller comparison passed all 1,250 cases
+(625 ordered pairs per script, 480 ticks in cell 3). All recorded
+states, actions, observations, logits and Fight hashes agreed exactly
+using the same native combat with either set of scripts. This covered
+600,000 frames, 545,869 samples and 1,556 life endings. Full Python
+combat comparisons are recorded separately above.
+
+Both local environments passed all 15 targeted native tests, including
+exact logits on both sides against individual generation with distinct
+snapshots and mixed greedy and stochastic opponents. The expanded
+two-worker mixed retry delivered 13 native fights and one Python
+challenge in the original order. The 3,273 samples, learner statistics,
+weights and optimizer state matched the Python run exactly. The
+private plan checker now also exercises both kinds of group.

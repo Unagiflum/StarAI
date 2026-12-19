@@ -5,7 +5,7 @@
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 5;
+    return 6;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -112,48 +112,60 @@ API int generate(Job *job, Control *control) try {
     return -1;
 }
 
-// A worker shares only the reflected trainee's matrices. Its fights may be
-// on different lives. Compact active rows, then restore the original lane
-// before sampling or stepping. No waiting for a lane that cannot act.
-API int generate_group(Job **jobs, int count, const float *packed, Control *control) try {
+// Each side can share a policy across fights. Compact active rows and
+// restore each lane before sampling. Lives, histories and RNGs stay local.
+using FightGroup = std::array<std::unique_ptr<Fight>, 3>;
+template <int Side>
+static void decisions(const FightGroup &group, int count, const float *packed, int *index) {
+    const float *first = group[0]->w.job.pilot[Side].weights + 1364, *second = first + 683 * 512,
+                *last = second + 513 * 512;
+    alignas(64) float a[6 * 682], b[6 * 512], output[48], row[3][682];
+    int active[3], rows = 0;
+    for (int i = 0; i < count; i++) {
+        auto &f = *group[i];
+        if (!f.w.ships[Side].active()) continue;
+        double raw[682];
+        observe(f.w, Side, f.rec.history[Side], raw);
+        standardize(f.w.job.pilot[Side], raw, row[i]);
+        reflect(a + rows * 682, row[i]);
+        active[rows / 2] = i;
+        rows += 2;
+    }
+    if (!rows) return;
+    sharedHidden(rows, a, packed, first + 682 * 512, b, 682);
+    sharedHidden(rows, b, packed + 682 * 512, second + 512 * 512, a, 512);
+    for (int r = 0; r < rows; r += 2) {
+        int i = active[r / 2];
+        auto &f = *group[i];
+        Job &j = f.w.job;
+        layer(2, a + r * 512, last, output, 512, 24);
+        index[i] =
+            choose(j.pilot[Side], output, j.logits ? j.logits + 24 * (2 * f.w.tick + Side) : nullptr);
+        if constexpr (!Side) f.rec.save(j, row[i], index[i]);
+    }
+}
+
+API int generate_group(Job **jobs, int count, const float *packed, const float *opponent,
+                       Control *control) try {
     if (!jobs || !packed || !control || count < 1 || count > 3) return -1;
-    std::unique_ptr<Fight> group[3];
+    FightGroup group;
     for (int i = 0; i < count; i++) {
         Job *j = jobs[i];
         if (!j || !valid(*j) || !internal(*j) || !j->pilot[0].symmetry ||
             j->pilot[0].weights != jobs[0]->pilot[0].weights || j->frames != jobs[0]->frames)
             return -1;
+        if (opponent &&
+            (j->mode || !j->pilot[1].symmetry || j->pilot[1].weights != jobs[0]->pilot[1].weights))
+            return -1;
         group[i] = std::make_unique<Fight>(*j);
     }
-    const float *first = jobs[0]->pilot[0].weights + 1364, *second = first + 683 * 512,
-                *last = second + 513 * 512;
-    alignas(64) float a[6 * 682], b[6 * 512], output[48], row[3][682];
     for (int tick = 0; tick < jobs[0]->frames; tick++) {
         if (!(tick % 16) && control->stop) return 1;
-        int active[3], index[3] = {-1, -1, -1}, rows = 0;
-        for (int i = 0; i < count; i++) {
-            auto &f = *group[i];
-            if (!f.w.ships[0].active()) continue;
-            double raw[682];
-            observe(f.w, 0, f.rec.history[0], raw);
-            standardize(jobs[i]->pilot[0], raw, row[i]);
-            reflect(a + rows * 682, row[i]);
-            active[rows / 2] = i;
-            rows += 2;
-        }
-        if (rows) {
-            sharedHidden(rows, a, packed, first + 682 * 512, b, 682);
-            sharedHidden(rows, b, packed + 682 * 512, second + 512 * 512, a, 512);
-            for (int r = 0; r < rows; r += 2) {
-                int i = active[r / 2];
-                Job &j = *jobs[i];
-                layer(2, a + r * 512, last, output, 512, 24);
-                index[i] = choose(j.pilot[0], output, j.logits ? j.logits + tick * 48 : nullptr);
-                group[i]->rec.save(j, row[i], index[i]);
-            }
-        }
+        int mine[] = {-1, -1, -1}, theirs[] = {-1, -1, -1};
+        decisions<0>(group, count, packed, mine);
+        if (opponent) decisions<1>(group, count, opponent, theirs);
         for (int i = 0; i < count; i++)
-            group[i]->step(-1, index[i]);
+            group[i]->step(theirs[i], mine[i]);
     }
     for (int i = 0; i < count; i++)
         group[i]->rec.finish(group[i]->w);
