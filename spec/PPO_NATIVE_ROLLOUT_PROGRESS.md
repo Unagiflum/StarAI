@@ -429,3 +429,27 @@ Future coverage can add mixed strength starts across the whole matrix,
 more seeds and longer fights. Script decisions still use Python except
 for the two Earthling controllers against a training Yehat. Request a
 fresh confirmed pause before any new benchmark.
+
+
+## 6. Remaining rollout improvements
+
+The user requested untimed implementation while the packaged GPU trainer
+runs. Use private fixtures and the source DLL only. Keep the deployed
+app, current training process, players' pilots and user data untouched.
+Use targeted checks between commits. Timing requires a new confirmed
+pause. The phase 4 table still measures only the five-hull integration.
+
+### Original controllers
+
+Replaced the Earthling-only decision path with the full 25-ship Original
+pilot. It consumes the undelayed observation, uses its own seeded random
+stream, resets memory on replacement and shares the same prediction
+rules across hulls. Mount offsets, speed curves and range settings are
+generated from the reference. These fights now use the native thread pool.
+
+All 11 targeted source tests passed. The Original-only traced comparison
+passed all 625 ordered pairs at 240 ticks in cell 0 (150,000 frames,
+145,472 samples, 135 life ends). Maximum state error was 9.10e-13 and
+raw observation error was 1.12e-16 or less. Applied controls, logits
+and Fight hashes matched exactly. This is one seed per matchup.
+Reproduce with `work.ppo.native_roster_check --all --modes 2 --cells 0 --trace --frames 240 --workers 2`.

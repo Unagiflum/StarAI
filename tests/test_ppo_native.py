@@ -33,7 +33,7 @@ class SelectionTests(unittest.TestCase):
                    dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
 
-    def test_each_pair_and_the_builtin_scripted_matchup(self):
+    def test_dispatch_for_every_ship_and_controller(self):
         from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
 
         self.assertCountEqual(native.SHIPS, SHIP_TYPE_CATALOG_ORDER)
@@ -42,6 +42,7 @@ class SelectionTests(unittest.TestCase):
                 j = replace(job(), match=arena.ArenaMatch(ship, enemy, 42))
                 self.assertTrue(native.eligible(j))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
+                self.assertFalse(native.external_script(replace(j, opponent=rollout.ORIGINAL)))
                 self.assertEqual(native.external_script(j), (ship, enemy) != ("Yehat", "Earthling"))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
         outside = replace(job(opponent="Unknown"), opponent=rollout.Opponent("them"))
@@ -202,6 +203,7 @@ class ParityTests(unittest.TestCase):
                 match = arena.ArenaMatch(ship, enemy, 131700 + i, ship_condition=arena.WEAK)
                 jobs.append(replace(jobs[0], match=match, opponent=rollout.Opponent(str(path)),
                                     damage_rewards=rollout.DamageRewards(1.4, 0.25)))
+                jobs.append(replace(jobs[0], match=match, opponent=rollout.ORIGINAL))
             # Fire ten point-defence beams through a Kohr-Ah cloud. The
             # observation includes eight and predicts contact for the rest.
             def fixed_policy(name, actions):

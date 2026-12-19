@@ -89,7 +89,8 @@ def eligible(j):
 
 
 def external_script(j):
-    return j.opponent.pilot_path is None and (j.match.ship, j.match.opponent) != ("Yehat", "Earthling")
+    return (j.opponent.pilot_path is None and not j.opponent.original
+            and (j.match.ship, j.match.opponent) != ("Yehat", "Earthling"))
 
 
 def packed(path):

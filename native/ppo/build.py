@@ -193,6 +193,35 @@ def tables(assets, out):
     w, h = ships["Mmrnmrhm"].sprites[0].get_size()
     guns.extend(row((x-w//2, y-h//2)) for x, y in ABILITY_DEFINITIONS["MmrnmrhmXFormA1"].gun_locations)
     array("Vec", "guns", guns)
+
+    # Original aims from the observed centre using its own mount geometry,
+    # including the Y-wing sprite. The live simulation uses different gaps.
+    from src.training.original import cyborg, geometry
+    from src.Objects.Ships.projectile_motion import collision_ticks, SPEED_CURVES
+    from src.training.baseline.threats import PLASMA_RADII
+
+    array("double", "preferred", [cyborg.RANGES[name] for name in SHIPS])
+    array("double", "shotReach", [ship_specs.ship_spec(name).shot_reach for name in SHIPS])
+    array("double", "plasmaRadii", PLASMA_RADII)
+    for key, label in (("EarthlingA1", "nukeCurve"), ("ZoqFotPikA1", "spitCurve")):
+        array("double", label, SPEED_CURVES[key])
+    mounts, weapons = [], []
+    variants = [(name, "base", 1) for name in SHIPS]
+    variants.extend([("Mmrnmrhm", "ywing", 1), ("Melnorme", "base", 2)])
+    for name, form, action in variants:
+        spec = ship_specs.weapon_spec(name, action, form)
+        kind = 1 if spec.auto_aims else {"laser": 2, "area": 3}.get(spec.kind, 0)
+        offsets = geometry.mounts(name, form, action) if kind in (0, 2) else ()
+        weapons.append(row([kind, len(mounts), len(offsets), spec.range, spec.speed,
+                            spec.parent_velocity, collision_ticks(spec.ability_name, spec.life_frames)]))
+        mounts.extend(row(values) for values in offsets)
+    array("AimMount", "aimMounts", mounts)
+    array("AimWeapon", "aimWeapons", weapons)
+    code.append(f"constexpr double satelliteRange = {definitions['ChmmrSatelliteLaser'].range};")
+    code.append(f"constexpr int marinesLimit = {definitions['OrzA3'].max_marines};")
+    code.append(f"constexpr double retroSpeed = {definitions['UmgahA2'].backup_speed * const.SPEED_SCALE};")
+    code.append(f"constexpr double shieldLife = {definitions['YehatA2'].life_time};")
+    code.append(f"constexpr double plasmaPeriod = {definitions['MyconA1'].frame_delay};")
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
 
 

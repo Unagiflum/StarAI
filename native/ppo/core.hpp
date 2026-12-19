@@ -150,6 +150,13 @@ struct Shot {
     int omni, frames, frameWait, inertia, secondary, tracking, hitParent, hitSelf, guns, inherit;
     const double *gap;
 };
+struct AimMount {
+    double x, y, angle;
+};
+struct AimWeapon {
+    int kind, first, count;
+    double range, speed, inherit, ticks;
+};
 #include "tables.inc"
 static_assert(std::size(hulls) == Bolt && std::size(shots) == Shield - Bolt);
 

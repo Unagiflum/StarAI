@@ -51,6 +51,16 @@ applied to one homogeneous private batch. Measure the mixed case separately.
    Leave shared gameplay, copying, evaluation and packaging verification
    on their existing schedules.
 
+6. Follow-up while packaged training is active. Implement remaining
+   speed improvements with targeted correctness checks and separate
+   commits. Prioritize removing scripted decisions from the process
+   pool and amortizing policy inference across independent fights.
+   Preserve controller inputs, memory, per-pilot random draws, per-fight
+   results and the configured concurrency budget. Keep the Python
+   decision path for any unverified Coded or Original strategies.
+   Leave evaluation, copying and gameplay unchanged. Work from source
+   with private fixtures only. Do not time or profile while training.
+
 ## Compatibility and verification
 
 A missing compiler or accelerator must leave a working Python trainer.

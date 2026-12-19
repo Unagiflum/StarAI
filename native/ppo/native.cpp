@@ -34,6 +34,7 @@ struct Fight {
     Recorder rec;
     Random rng;
     Memory memory;
+    OriginalMemory original;
 
     explicit Fight(Job &j) : w(j) {
         rng.seed(j.seeds + 1250);
@@ -53,7 +54,7 @@ struct Fight {
                 float row[682];
                 observe(w, k, rec.history[k], raw);
                 if (k && j.mode) {
-                    picks[k] = j.mode == 2 ? View(raw).original(rng) : Coded(raw, memory).decide();
+                    picks[k] = j.mode == 2 ? Original(raw, j.kinds[1], rng, original).decide() : Coded(raw, memory).decide();
                 } else {
                     standardize(j.pilot[k], raw, row);
                     int idx =
@@ -78,14 +79,17 @@ struct Fight {
         }
         w.step(picks);
         rec.score(w, before);
-        if (before[1].id != w.ships[1].id) memory = {};
+        if (before[1].id != w.ships[1].id) {
+            memory = {};
+            original = {};
+        }
         w.snapshot();
     }
 };
 
 API int generate(Job *job, Control *control) try {
     if (!job || !control || !valid(*job)) return -1;
-    if (job->mode && (job->kinds[0] != Yehat || job->kinds[1] != Earthling)) return -1;
+    if (job->mode == 1 && (job->kinds[0] != Yehat || job->kinds[1] != Earthling)) return -1;
     Fight fight(*job);
     for (int i = 0; i < job->frames; i++) {
         if (!(i % 16) && control->stop) return 1;
