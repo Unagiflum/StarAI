@@ -31,7 +31,19 @@ def tables(assets, out):
     ships = {name: arena.new_arena_battle(arena.ArenaMatch(name, "Yehat", 0))[0].player1
              for name in SHIPS}
     bodies = list(ships.values())
+    from dataclasses import replace
+    from src.Objects.Ships.Chenjesu.A1.ChenjesuA1 import ChenjesuA1Shard
+    definitions = dict(ABILITY_DEFINITIONS)
+    crystal = definitions["ChenjesuA1"]
+    definitions["ChenjesuA1Shard"] = replace(
+        crystal, start_hp=(crystal.fragment_hp,), damage=(crystal.fragment_damage,),
+        speed=crystal.fragment_speed, life_time=crystal.fragment_life_time)
     for name in PROJECTILES:
+        if name == "ChenjesuA1Shard":
+            shard = ChenjesuA1Shard(bodies[-1], 0)
+            shard.masks = (shard.shard_mask,)
+            bodies.append(shard)
+            continue
         ship, slot = ABILITY_DEFINITIONS[name].ship_name, name[-2:]
         cls = getattr(import_module(f"src.Objects.Ships.{ship}.{slot}.{name}"), name)
         bodies.append(cls(ships[ship]))
@@ -141,7 +153,7 @@ def tables(assets, out):
                              if name + "A1" in PROJECTILES else 0 for name in SHIPS])
     shots, guns = [], []
     for name, b in zip(PROJECTILES, bodies[len(SHIPS):], strict=True):
-        a = ABILITY_DEFINITIONS[name]
+        a = definitions[name]
         gap = const.PROJ_GAP * (2 if a.omnidirectional else 1)
         array("double", name + "Gap",
               [gap - mask_projection_bounds(b.masks[0 if a.omnidirectional else i], angle)[0]

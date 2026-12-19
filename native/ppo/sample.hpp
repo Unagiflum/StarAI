@@ -83,6 +83,7 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[4] = h.thrustWait / 24.;
     x[5] = s.thrust / 24.;
     x[6] = h.turnWait / 24.;
+    x[7] = s.turnTimer / 24.;
     x[8] = h.top / 200.;
     x[9] = h.acceleration / 10.;
     x[10] = h.wait1 / 24.;
@@ -114,6 +115,9 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[38] = s.alt && s.kind == Mmrnmrhm;
     x[39] = s.limpets[s.alt] / 64.;
     x[40] = w.shielded(s);
+    if (s.kind == Chenjesu)
+        for (auto b : w.objects)
+            if (b->kind == Dogi && b->owner == s.id && w.tick - b->born >= delay) x[49] += .25;
     if (s.kind == KohrAh)
         for (auto b : w.objects)
             if (b->kind == Saw && b->owner == s.id && w.tick - b->born >= delay)
@@ -126,6 +130,10 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     ready[0] = min(next.credits, next.spend / cd) / 4.;
     int needed = max(cd - spend, s.credits ? 0 : cd - progress);
     ready[1] = (max(1, (needed + 3) / 4) - 1) / 24.;
+    if (s.turnTimer > 1) {
+        ready[0] = 0;
+        ready[1] = max(ready[1],(s.turnTimer-1)/24.);
+    }
     ready[2] = s.credits / 4.;
     ready[3] = double(progress) / cd;
     ready[4] = double(spend) / cd;
@@ -175,7 +183,7 @@ inline void omitted(double *x, const Body &s, const Slot &z) {
         t = outside / (closing + sqrt(discriminant));
     }
     double delay = (1 + t) / 24;
-    if ((o.kind != Saw && t > o.ttl) || (x[677] && delay >= x[677])) return;
+    if ((!o.permanent() && t > o.ttl) || (x[677] && delay >= x[677])) return;
     double a = rad(worldAngle(z.d) - s.heading * turn);
     x[677] = delay;
     x[678] = sin(a);
@@ -246,7 +254,7 @@ inline void observe(World &w, int side, History &history, double *x) {
                    angle = rad(mod(worldAngle(z.d) - s.heading * turn, 360));
             Vec rel = o.v - s.v;
             p[0] = 1;
-            p[1] = o.kind != Saw && !o.ship() && o.kind != Planet && o.kind != Rock;
+            p[1] = !o.permanent() && !o.ship() && o.kind != Planet && o.kind != Rock;
             p[2] = p[1] ? o.ttl / 24. : 5;
             p[3] = sin(angle);
             p[4] = cos(angle);
@@ -258,7 +266,8 @@ inline void observe(World &w, int side, History &history, double *x) {
                 p[8] = -rel.dot(u) / 200;
                 p[9] = rel.dot(rightOf(u)) / 200;
             }
-            p[10] = o.kind == Crew ? .1 : (p[1] || o.kind == Saw) && !o.shield() ? -o.damage() / 10. : -0.;
+            p[10] = o.kind == Crew ? .1 : (p[1] || o.permanent()) && !o.shield() ? -o.damage() / 10. : -0.;
+            if (o.kind == Dogi) p[11] = -1.;
             p[12] = o.hp / 50.;
         }
     }
@@ -288,7 +297,7 @@ inline int attempt(const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
     bool nuke = shot.kind == Nuke, spit = shot.kind == Spit;
     double speed = shot.homing() ? max(v.length(), double(shots[shot.kind - Bolt].speed)) : 0;
-    int life = shot.kind == Saw ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke || spit);
+    int life = shot.permanent() ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke || spit);
     for (int i = 0; i < life; ++i) {
         Vec start = target.p + target.v * i, end = target.p + target.v * (i + 1);
         if ((shot.homing() && target.trackable()) || nuke || spit) {
@@ -400,7 +409,7 @@ struct Recorder {
         }
         if (active)
             for (auto shot : w.objects)
-                if ((shot->born == w.tick || shot->releaseTick == w.tick) && shot->shot() && !shot->charging && shot->kind != Confuse) {
+                if ((shot->born == w.tick || shot->releaseTick == w.tick) && shot->shot() && !shot->charging && shot->kind != Confuse && shot->kind != Dogi) {
                     int i = shot->side - 1;
                     if (i && !j.watchOpponent) continue;
                     const Body &next = w.ships[1 - i];

@@ -79,6 +79,7 @@ enum Kind {
     Vux,
     Slylandro,
     Melnorme,
+    Chenjesu,
     Bolt,
     Nuke,
     Seed,
@@ -93,6 +94,7 @@ enum Kind {
     Bubble, Missile,
     Limpet,
     Charge, Confuse,
+    Crystal, Shard, Dogi,
     Shield,
     Laser,
     Rock,
@@ -191,7 +193,7 @@ struct Body {
     int sprite, spin, spinDelay, spinDir, held, quiet, owner, target;
     int frame, animationTimer, power, rotation, counter, absorbed;
     int fade, fadeDirection, reborn, hideAt, returnAt;
-    int level, releaseTick, confused, forcedTurn;
+    int turnTimer, level, releaseTick, confused, forcedTurn;
     bool charging, removalRecorded;
     bool cloaked, reversing, alt;
     bool removed, planetContact, absent;
@@ -217,18 +219,19 @@ struct Body {
         return h;
     }
     bool ship() const { return kind < Bolt; }
-    bool special() const { return kind == Crew || kind == Limpet || kind == Confuse; }
+    bool permanent() const { return kind == Saw || kind == Crystal || kind == Dogi; }
+    bool special() const { return kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
     bool homing() const { return shot() && shots[kind - Bolt].tracking; }
     bool shield() const { return kind == Shield || kind == UtwigShield; }
-    bool secondary() const { return kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
+    bool secondary() const { return kind == Shard || kind == Harvest || kind == Warp || kind == Song || kind == Tongue || kind == Laser || kind == UtwigShield || (shot() && shots[kind - Bolt].secondary); }
     int damage() const { return kind == Warp ? 0 : kind == Song ? 8 : kind == Crew ? 0 : kind == Tongue ? 12 : (kind == Plasma || kind == Charge) ? power : shot() ? shots[kind - Bolt].damage : 1; }
     int cooldown() const { return 1 + (ship() ? stats().turnWait : shots[kind - Bolt].turnWait); }
     int top() const { return hulls[kind].top; }
     int maxEnergy() const { return hulls[kind].energy; }
-    double mass() const { return ship() ? stats().mass : 3; }
+    double mass() const { return ship() ? stats().mass : kind == Dogi ? 4 : 3; }
     int mask() const {
         if (kind == Slylandro) return Slylandro_MASK + frame%16;
         if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
@@ -334,7 +337,8 @@ inline bool overlap(const Body &a, const Body &b, Vec pa, Vec pb, bool spinning 
     if (d.sq() >= r * r) return false;
     return pixels(i, j, rounded(-d.x + m.w * .5 - n.w * .5), rounded(-d.y + m.h * .5 - n.h * .5));
 }
-inline bool sweep(Body &a, Body &b, bool solid) {
+inline bool sweep(Body &a, Body &b, bool solid, Vec *impact = nullptr) {
+    if (impact) *impact = delta(b.p,a.p);
     Vec va = delta(a.prev, a.p), vb = delta(b.prev, b.p), v = va - vb;
     Vec d = delta(a.prev, b.prev);
     // Conservative toroidal bound before testing the exact discrete samples.
@@ -348,6 +352,7 @@ inline bool sweep(Body &a, Body &b, bool solid) {
         double r = double(i) / n;
         Vec x = (a.prev + va * r).wrapped(), y = (b.prev + vb * r).wrapped();
         if (overlap(a, b, x, y)) {
+            if (impact) *impact = delta(y,x);
             if (b.reversing && a.shot() && !a.special()) b.p = y;
             if (solid) {
                 a.p = x;

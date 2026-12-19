@@ -341,3 +341,12 @@ Twenty-one hulls. Added level masks and recovery for held shots, release
 credit, confused turning and secondary suppression. Matched the ledger's
 single removal record for a recharged shot. All 246 focused comparisons
 passed (103,320 frames, 99,413 samples, 111 life ends).
+
+
+### Chenjesu
+
+Twenty-two hulls. Added held fire and end-of-frame fragmentation,
+Dogi steering, shield-independent drains, turn delays and elastic impacts.
+Matched Python's one resolved projectile contact per special object in a
+collision phase. All 258 targeted comparisons passed (103,200 frames,
+100,151 samples, 95 life ends).
