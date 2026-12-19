@@ -47,6 +47,9 @@ def tables(assets, out):
         ship, slot = ABILITY_DEFINITIONS[name].ship_name, name[-2:]
         cls = getattr(import_module(f"src.Objects.Ships.{ship}.{slot}.{name}"), name)
         bodies.append(cls(ships[ship]))
+        if name == "OrzA3":
+            marine = bodies[-1]
+            marine.masks = (marine.red_flight_mask, marine.green_flight_mask)
     from src.Objects.Ships.ZoqFotPik.A2.ZoqFotPikA2 import ZoqFotPikA2
     parent = ships["ZoqFotPik"]
     tongue = ZoqFotPikA2(parent)
@@ -164,7 +167,7 @@ def tables(assets, out):
             array("Vec", "spitSizes", [row(v) for v in b.sizes])
         data = (a.start_hp[0], a.damage[0], a.speed, a.life_time, a.turn_wait,
                 round((a.gun_directions or (0,))[0] / const.TURN_ANGLE), len(guns), a.omnidirectional, a.frames,
-                max(1, round(a.frame_delay)), a.inertia, name.endswith("A2"), a.tracking, a.hit_parent, a.hit_self,
+                max(1, round(a.frame_delay)), a.inertia, name.endswith(("A2", "A3")), a.tracking, a.hit_parent, a.hit_self,
                 len(a.gun_locations or ()), a.parent_vel)
         shots.append(row([*map(int, data), name + "Gap"]))
         w, h = ships[a.ship_name].sprites[0].get_size()

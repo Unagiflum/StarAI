@@ -90,6 +90,14 @@ inline void shipFields(World &w, double *x, double *ready, const Body &s, const 
     x[11] = s.a1 / 24.;
     x[12] = h.wait2 / 24.;
     x[13] = (s.kind == Utwig ? s.counter : s.a2) / 24.;
+    if (s.kind == Orz) {
+        x[14] = 12./24.;
+        x[15] = s.a3/24.;
+        x[43] = forward[s.turret].x;
+        x[44] = -forward[s.turret].y;
+        for (auto b : w.objects)
+            if (b->kind == Marine && b->owner == s.id && b->boarded && other && b->target == other->id) x[46] += 1./8.;
+    }
     x[16] = s.regen / 24.;
     x[17] = f.x;
     x[18] = -f.y;
@@ -157,6 +165,7 @@ struct Slot {
 inline void omitted(World &w, double *x, const Body &s, const Slot &z) {
     // Nearest predicted contact among the omitted enemy primary shots.
     const Body &o = *z.o;
+    if (o.kind == Marine && (o.boarded || o.returning)) return;
     if (o.kind == Fighter) {
         double delay = laserDelay(o,w.ships[o.side-1],s);
         if (delay && (!x[677] || delay<x[677])) {
@@ -228,9 +237,10 @@ inline void observe(World &w, int side, History &history, double *x) {
         else if (b->kind == Crew) g = 7;
         else if (!b->ship()) {
             bool mine = b->side == s.side;
-            if (!mine && !b->shield() && w.tick - b->born < delay) continue;
-            if (b->kind == Fighter && (mine || visible)) {
-                x[(mine ? 25 : 76)+47] += 1./25.;
+            if (!mine && !b->shield() && !b->boarded && w.tick - b->born < delay) continue;
+            if (b->launchedCrew() && !b->boarded && (mine || visible)) {
+                if (b->kind == Fighter) x[(mine ? 25 : 76)+47] += 1./25.;
+                else x[(mine ? 25 : 76)+45] += 1./8.;
                 x[(mine ? 655 : 666)+(b->returning ? 10 : 9)] += 1./8.;
             }
             if (b->charging && (mine || visible))
@@ -269,6 +279,10 @@ inline void observe(World &w, int side, History &history, double *x) {
             double *p = dst + i * 13, dist = z.d.length(),
                    angle = rad(mod(worldAngle(z.d) - s.heading * turn, 360));
             Vec rel = o.v - s.v;
+            if (o.kind == Marine) {
+                if (g==3 && !o.returning && !o.boarded) x[634+i] = 1./24.;
+                x[(g==3 ? 642 : 650)+i] = o.returning;
+            }
             if (o.kind == Fighter) {
                 if (g==3) x[634+i] = laserDelay(o,w.ships[o.side-1],s);
                 x[(g==3 ? 642 : 650)+i] = o.returning;
@@ -434,7 +448,7 @@ struct Recorder {
                     if (i && !j.watchOpponent) continue;
                     const Body &next = w.ships[1 - i];
                     Body target = next.id == before[1 - i].id ? next : before[1 - i];
-                    int t = shot->kind == Fighter ? (target.trackable() ? 72 : 0) : attempt(*shot, target);
+                    int t = shot->launchedCrew() ? (target.trackable() ? 72 : 0) : attempt(*shot, target);
                     if (t) until[i] = max(until[i], w.tick + t);
                 }
         double penalty = 0;

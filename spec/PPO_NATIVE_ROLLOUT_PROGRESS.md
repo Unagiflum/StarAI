@@ -359,3 +359,13 @@ laser readiness, return flight and launched crew losses. Corrected tied
 observation slots, omitted lasers and continuous angles during launch.
 All 270 focused cases passed (124,200 frames, 118,555 samples,
 163 life ends).
+
+
+### Orz
+
+Twenty-four hulls. Added independent turret aim, combined actions,
+marine steering and planet avoidance, boarding, recovery and bypass
+damage. Corrected post-boarding timers, attribution after nonlethal hits,
+point defence blockers and attacks during the gap before reentry.
+All 282 focused cases passed (132,540 frames, 124,218 samples,
+241 life ends).

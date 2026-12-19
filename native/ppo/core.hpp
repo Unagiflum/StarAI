@@ -81,6 +81,7 @@ enum Kind {
     Melnorme,
     Chenjesu,
     KzerZa,
+    Orz,
     Bolt,
     Nuke,
     Seed,
@@ -97,6 +98,7 @@ enum Kind {
     Charge, Confuse,
     Crystal, Shard, Dogi,
     Fusion, Fighter,
+    Howitzer, Marine,
     Shield,
     Laser,
     Rock,
@@ -199,6 +201,8 @@ struct Body {
     double course;
     int index, formation, launchTimer, weaponTimer, offStation, avoiding;
     int deployed, lostBy;
+    int turret, a3;
+    bool boarded;
     bool returning, jitterAngle, jitterDistance, recovered;
     int turnTimer, level, releaseTick, confused, forcedTurn;
     bool charging, removalRecorded;
@@ -226,8 +230,9 @@ struct Body {
         return h;
     }
     bool ship() const { return kind < Bolt; }
-    bool permanent() const { return kind == Saw || kind == Crystal || kind == Dogi; }
-    bool special() const { return kind == Fighter || kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
+    bool launchedCrew() const {return kind == Marine || kind == Fighter;}
+    bool permanent() const { return kind == Marine || kind == Saw || kind == Crystal || kind == Dogi; }
+    bool special() const { return launchedCrew() || kind == Dogi || kind == Crew || kind == Limpet || kind == Confuse; }
     bool shot() const { return kind >= Bolt && kind < Shield; }
     bool active() const { return hp > 0 && !absent && !entry && !removed; }
     bool trackable() const { return active() && !cloaked; }
@@ -242,6 +247,7 @@ struct Body {
     int mask() const {
         if (kind == Slylandro) return Slylandro_MASK + frame%16;
         if (alt) return (blazing() ? BLAZER_MASK : YWING_MASK) + heading;
+        if (kind == Marine) return OrzA3_MASK + returning;
         if (kind == Crew) return CREW_MASK;
         if (kind == Charge) return MelnormeA1_MASK + level * shots[Charge-Bolt].frames + frame;
         if (kind == Cone) return CONE_MASK + frame * 64 + heading;

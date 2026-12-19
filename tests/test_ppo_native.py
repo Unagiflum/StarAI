@@ -41,7 +41,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
                 self.assertEqual(native.external_script(j), (ship, enemy) != ("Yehat", "Earthling"))
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
-        outside = replace(job(opponent="Orz"), opponent=rollout.Opponent("them"))
+        outside = replace(job(opponent="Unknown"), opponent=rollout.Opponent("them"))
         self.assertFalse(native.eligible(outside))
 
     def test_unsupported_network_and_reuse_within_batch_only(self):
