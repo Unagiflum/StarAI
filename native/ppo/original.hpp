@@ -12,7 +12,7 @@ struct Original : View {
     struct Concern {
         const ViewObject *obj = nullptr;
         Move move = Pursue;
-        int ticks = 10000;
+        double ticks = INFINITY;
         double facing = 0;
         explicit operator bool() const { return obj != nullptr; }
     };
@@ -73,7 +73,7 @@ struct Original : View {
             enemyTravel = bearing(enemy.v + velocity);
             bool chase = reach < 4000 && (reach <= 200 || (enemyReach >= 4000 && seeking) ||
                                           (me.top < other.top && reach < enemyReach));
-            ship = {&enemy, chase ? Pursue : Entice, ticks, facing};
+            ship = {&enemy, chase ? Pursue : Entice, double(ticks), facing};
             if (immediate && prediction::canHit(foe, other.ywing, facing, enemy.p * -1, enemy.v * -1,
                                                 velocity + enemy.v, shotReach[name]))
                 weapon = {&enemy, Avoid, 1, facing};
@@ -89,17 +89,17 @@ struct Original : View {
                 }
                 if (prediction::tracked(o, foe)) consider(o);
             }
-        if (pods.seen && ticks > 8) crew = {&pods, Pursue, pods.turns(), 0};
+        if (pods.seen && ticks > 8) crew = {&pods, Pursue, double(pods.turns()), 0};
         if (planet.seen) {
             int limit = fast ? 16 : me.mi <= 45 ? 48 : 32;
-            int t = planet.contact(hulls[name].planetReach + 120, limit);
+            double t = planet.contact(hulls[name].planetReach + 120, limit);
             if (t <= limit || x[623] > 0)
-                gravity = {&planet, fast ? Avoid : Entice, min(t, limit), planet.angle + 180};
+                gravity = {&planet, fast ? Avoid : Entice, min(t, double(limit)), planet.angle + 180};
         }
     }
     void consider(const ViewObject &o) {
         if (weapon.ticks == 1) return;
-        int t;
+        double t;
         Move mode;
         if (prediction::homing(o, foe, other.ywing) || (!o.secondary() && seeking)) {
             t = o.turns();
@@ -108,7 +108,7 @@ struct Original : View {
         } else {
             t = o.contact(shotReach[name] + prediction::threatRadius(o, foe) + 160,
                           prediction::life(o, foe));
-            if (t == 10000) return;
+            if (!std::isfinite(t)) return;
             mode = Avoid;
         }
         if (t > weapon.ticks || (t == weapon.ticks && mode != Avoid)) return;
@@ -168,7 +168,7 @@ struct Original : View {
             else
                 steer(away, me.instant);
         } else {
-            int t = o.contact(.75 * reach, 10);
+            double t = o.contact(.75 * reach, 10);
             if (c.obj == &enemy && exposed(away, 45) && reach < 4000 && ticks <= 32)
                 steer(away);
             else if (c.obj == &enemy && ticks <= 8 && me.top <= other.top)

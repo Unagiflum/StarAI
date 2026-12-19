@@ -1,5 +1,6 @@
 #pragma once
 #include "coded.hpp"
+#include <optional>
 
 // Short local simulations mirror training/baseline/threats. Captured paths
 // can be reused unless the missile steers in response to a candidate move.
@@ -31,7 +32,9 @@ struct Move {
 
 struct Forecast {
     Controller &c;
-    Track tracks[22];
+    // A track owns 61 predicted positions. Construct only the tracks
+    // we need instead of clearing every path on each decision.
+    std::optional<Track> tracks[22];
     ViewObject hidden[6];
     int count = 0, span = 0;
     const Vec *planet;
@@ -59,7 +62,7 @@ struct Forecast {
         int foe = c.foe;
         bool other = o.secondary();
         if (!prediction::tracked(o, foe) || (c.name == Utwig && c.canShield() && !other)) return;
-        auto &t = tracks[count];
+        auto &t = tracks[count].emplace();
         t.obj = &o;
         t.v = o.v + c.velocity;
         t.life = prediction::life(o, foe);
@@ -187,7 +190,7 @@ struct Forecast {
         m.damage = 0;
         m.clearance = INFINITY;
         for (int k = 0; k < count; k++) {
-            auto &t = tracks[k];
+            auto &t = *tracks[k];
             project(t, p);
             Vec prev = t.path[0];
             double miss = prev.length();
@@ -291,7 +294,7 @@ struct Forecast {
             if (c.plan.run) {
                 Vec sum{};
                 for (int i = 0; i < count; i++) {
-                    auto &t = tracks[i];
+                    auto &t = *tracks[i];
                     double r = t.obj->p.length();
                     if (r > 0) sum = sum - t.obj->p * (t.weight / r) / r;
                 }
@@ -329,7 +332,7 @@ struct Forecast {
         double forgone = c.heldValue(held), cost = .5 * c.spec.cost1 / max(1., c.x[26] * 50);
         for (int turret = 0; turret <= int(c.name == Orz); turret++)
             for (int i = 0; i < count; i++) {
-                auto &t = tracks[i];
+                auto &t = *tracks[i];
                 if (c.name != Druuge && damage < t.obj->hp) continue;
                 double a = lead(t, coast, 0);
                 if (!std::isfinite(a)) continue;
@@ -441,6 +444,6 @@ struct Forecast {
 };
 
 inline void Controller::evadeThreats() {
-    Forecast(*this).decide();
+    if (count || (plan.unseen && enemy.seen)) Forecast(*this).decide();
 }
 } // namespace coded

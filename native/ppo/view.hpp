@@ -26,21 +26,23 @@ struct ViewObject {
     ViewObject() = default;
     explicit ViewObject(const double *b)
         : seen(b[0] != 0), expires(b[1] > .5), damage(-b[10] * 10), drain(-b[11] * 10),
-          r(b[5] ? 100 / b[5] : 0), angle(deg(atan2(b[3], b[4]))), closing(b[8] * 200),
-          life(b[2] * 24), lateral(b[9] * 200), hp(b[12] * 50), p{r * b[4], r * b[3]}, v{b[6] * 200, b[7] * 200} {}
+          r(b[5] ? 100 / b[5] : 0), angle(deg(atan2(b[3], b[4]))), closing(b[8] * 200), life(b[2] * 24),
+          lateral(b[9] * 200), hp(b[12] * 50), p{r * b[4], r * b[3]}, v{b[6] * 200, b[7] * 200} {}
     bool secondary() const { return slot >= 8; }
     int turns() const { return max(1, int(r / 64)); }
-    static int intercept(Vec p, Vec v, double radius, double frames) {
+    static double intercept(Vec p, Vec v, double radius, double frames) {
         double out = p.sq() - radius * radius, closingSpeed = -p.dot(v);
-        if (frames <= 0) return 10000;
+        if (frames <= 0) return INFINITY;
         if (out <= 0) return 1;
         double disc = closingSpeed * closingSpeed - v.sq() * out;
-        if (closingSpeed <= 0 || disc < 0) return 10000;
+        if (closingSpeed <= 0 || disc < 0) return INFINITY;
         double t = out / (closingSpeed + sqrt(disc));
-        return t <= frames ? max(1, int(ceil(t))) : 10000;
+        // Non-expiring objects can have an arbitrarily small closing
+        // speed. Keep even distant intercepts out of integer conversions.
+        return t <= frames ? max(1., ceil(t)) : INFINITY;
     }
-    int contact(double radius, double frames) const { return intercept(p, v, radius, frames); }
-    double after(int ticks, double heading) const {
+    double contact(double radius, double frames) const { return intercept(p, v, radius, frames); }
+    double after(double ticks, double heading) const {
         Vec d = p + v * ticks;
         if (d.sq() < 16000000) return wrap(bearing(d));
         double a = rad(heading), c = cos(a), s = sin(a);

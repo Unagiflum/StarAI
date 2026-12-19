@@ -96,7 +96,9 @@ def saved_plan(root, dll, name):
         errors = []
         grouped = both = 0
         with batch.running(1):
-            schedule = batch.schedule(jobs, 1)
+            # Reproduce the private control's 24-worker scheduling choices
+            # while running each group serially for this correctness check.
+            schedule = batch.schedule(jobs, 24)
             assert sorted(i for indices in schedule for i in indices) == list(range(len(jobs)))
             for indices in schedule:
                 if indices[0] not in batch.indices:

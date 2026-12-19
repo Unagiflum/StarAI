@@ -151,39 +151,42 @@ struct Shot {
     const double *gap;
 };
 struct Band {
- bool present;
- double near,far,margin,width,cap,approach;
- int inside;
- double offset;
- bool back,intercept;
+    bool present;
+    double near, far, margin, width, cap, approach;
+    int inside;
+    double offset;
+    bool back, intercept;
 };
 struct WeaponUse {
- int kind;
- double fraction,reserve;
- bool aim,satellites;
- double tolerance,seconds;
- bool onLoss;
- double share;
+    int kind;
+    double fraction, reserve;
+    bool aim, satellites;
+    double tolerance, seconds;
+    bool onLoss;
+    double share;
 };
 struct Behaviour {
- bool evade,headings,shoot,run,unseen,keep,takeAim,coast,confusion;
- int horizon,earlyBegin,earlyEnd,lateBegin,lateEnd;
- double recharge,resume,offset;
- int satelliteLimit,stalled;
- Band band,satelliteBand;
- WeaponUse first,second;
+    bool evade, headings, shoot, run, unseen, keep, takeAim, coast, confusion;
+    int horizon, earlyBegin, earlyEnd, lateBegin, lateEnd;
+    double recharge, resume, offset;
+    int satelliteLimit, stalled;
+    Band band, satelliteBand;
+    WeaponUse first, second;
 };
-struct Tracking { int period; bool inertial,vulnerable; };
+struct Tracking {
+    int period;
+    bool inertial, vulnerable;
+};
 struct Weapon {
- int kind;
- double range,speed,inherit;
- bool tracking;
- double damage;
- bool inertial;
- double life;
- int turnWait;
- bool curve,automatic;
- double offset;
+    int kind;
+    double range, speed, inherit;
+    bool tracking;
+    double damage;
+    bool inertial;
+    double life;
+    int turnWait;
+    bool curve, automatic;
+    double offset;
 };
 struct AimMount {
     double x, y, angle;

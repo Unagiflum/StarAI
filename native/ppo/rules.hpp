@@ -206,6 +206,11 @@ inline void Controller::umgah(double maxDistance) {
     }
 }
 
+// Every entry generated from the Python strategies needs a native case.
+// Diagnose missing tactics at build time, before the first training job.
+#pragma warning(push)
+#pragma warning(1 : 4061)
+#pragma warning(error : 4061)
 inline void Controller::rule(Rule r) {
     const double d = enemy.r, a = enemy.angle;
     switch (r) {
@@ -817,4 +822,5 @@ inline void Controller::rule(Rule r) {
         throw std::logic_error("Unsupported Coded rule");
     }
 }
+#pragma warning(pop)
 } // namespace coded

@@ -2,10 +2,12 @@
 
 2026-12-19 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**Phase 5 implemented.** All 25 hulls support ordinary PPO rollouts.
-See [roster verification](#roster-verification) for correctness results
-and the current DLL. The [mixed CUDA benchmark](#4-mixed-cuda-benchmark)
-measured the earlier five-hull version. No new timings or packaging.
+**Phase 6 implemented.** All 25 hulls support ordinary PPO fights
+against neural, Coded and Original opponents. See the
+[current release checks](#current-release-checks) and
+[earlier roster verification](#roster-verification). The
+[mixed CUDA benchmark](#4-mixed-cuda-benchmark) applies to the
+five-hull version. There are no timings for phases 5 and 6.
 
 Work started at `5c62e43e` with the packaged application active.
 Development used source files, private fixtures and isolated test roots.
@@ -426,9 +428,10 @@ Reproduce the roster and mixed checks with a compatible local DLL.
 ```
 
 Future coverage can add mixed strength starts across the whole matrix,
-more seeds and longer fights. Script decisions still use Python except
-for the two Earthling controllers against a training Yehat. Request a
-fresh confirmed pause before any new benchmark.
+more seeds and longer fights. At this checkpoint, scripts still used
+Python except for the two Earthling controllers against a training
+Yehat. Phase 6 supersedes this limitation. Request a fresh confirmed
+pause before any new benchmark.
 
 
 ## 6. Remaining rollout improvements
@@ -553,3 +556,94 @@ two-worker mixed retry delivered 13 native fights and one Python
 challenge in the original order. The 3,273 samples, learner statistics,
 weights and optimizer state matched the Python run exactly. The
 private plan checker now also exercises both kinds of group.
+
+
+### Current release checks
+
+The private Yehat plan exposed signed-zero differences on zero-mean
+observation columns. In traced Arilou, Chenjesu and Chmmr cases, all
+fields were numerically equal, but the sign of the zero for an object's
+contact damage differed. Negating the floating-point value matches
+Python. A zero-centered pilot facing Chmmr satellites now checks raw
+bytes, including the final bootstrap row. The roster diagnostic reports
+the first differing bit pattern even when the two values compare equal.
+
+Kept unbounded contact predictions in floating point to avoid overflow
+on nearly stationary, non-expiring objects. Coded only initializes the
+projectile tracks it needs and skips evasion forecasts with no possible
+objects. Compilation diagnoses missing cases for newly generated tactics.
+After those changes, another 48 controller comparisons passed on cells
+1 and 2, with 12 selected pairs, two scripts and alternate seeds
+(28,800 frames, 26,621 samples and 65 life endings). The recorded
+states, observations, actions, logits and Fight hashes agreed exactly.
+
+Across the separate full Python comparisons in phase 6, 1,325 fights
+covered each of the 625 ordered matchups at least once for each script.
+There were 361,500 frames and 350,662 training samples. The largest
+absolute deviations were below 9.10e-13 in combat state and 1.12e-16
+in raw observations. Actions, logits and training data agreed. The
+additional 1,250 same-world checks isolate controller decisions.
+These fixtures cover specific seeds and conditions. They cannot prove
+equality for every possible fight.
+
+### Replay of a full private training plan
+
+The two correctness runs restored private CPU checkpoint
+`a327ebac7c01` and verified the original plan before flying. The Python
+reference ran with the accelerator disabled. The native check used the
+24-worker scheduler settings of the original experiment, executing each
+group serially. All **300 of 300** jobs used the accelerator. The
+scheduler formed 90 triples, three pairs and 24 individual jobs.
+276 fights shared trainee weights. Seven of those also shared opponent
+weights. Many of this fixture's opponents are unmarked pilots.
+
+Each of 150 neural, 116 Coded and 34 Original opponents produced the
+same Fight hash as Python, including signed zeros. These 360,000 ticks
+yielded 343,815 samples and 468 life ends. The identical per-index
+records of index, sample count, life ends and Fight hash have SHA-256
+`63ba45623aa97f7d207c04d313a9455513a20e1a83943555a962b91e6b837dd3`.
+Ignored private directories `cpp-66a52c241a1c` and `cpp-add54227f7bc`
+hold the Python and native records respectively. The plan checker can
+also run both paths in one process using the command below.
+
+Before correcting signed zero, the test with a one-worker schedule
+reported 72 changed hashes. A separate repeat of the original 31 groups
+containing those jobs matched all 93 reference hashes after the fix.
+The final mixed cancellation and retry test also matched all 3,273
+samples and learner state, using the DLL in the checkout.
+
+Both environments passed all 15 targeted tests with the corrected DLL.
+With `STARAI_PPO_NATIVE=0`, 12 passed and three native comparisons
+skipped. The source-level packaging check accepted the DLL and manifest
+in `.ppo-native`. The release DLL SHA-256 is
+`e5242c729bf7d5e4441e5756bf61da1917c476d89dc7e4f54edc6882bd6ddb56`.
+No application build, packaged smoke test, full suite, timing or
+profiling ran during phase 6. The running packaged trainer is unchanged.
+
+From a clean checkout build the optional DLL first. The plan command
+requires the private CPU control directory.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m native.ppo.build
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -p test_ppo_native.py
+.\.venv\Scripts\python.exe -B -m work.ppo.native_roster_check --all --modes 1 2 --controller --cells 3 --frames 480 --workers 2
+.\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_check mixed
+.\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_check plan --checkpoint a327ebac7c01
+```
+
+### Next measurements
+
+Keep one general DLL. The prior specialization gain was below 1% on
+the fully generated workload. The earlier profile made policy inference
+the priority. Grouping reduces repeated matrix reads but adds setup
+cost, memory for the packed networks and potential load imbalance.
+The effect on training speed and the original 5× target remain unknown.
+Copying, evaluation, custom starts, incompatible networks and gameplay
+retain their existing paths. The learner and its update are unchanged.
+
+Only after a fresh confirmed training pause, compare optimized Python,
+single native fights and grouped native fights using the same ordered
+plans. Use both script-heavy starts and populated leagues. Count eligible
+jobs and shared networks and verify the hashes alongside the paired
+generation and iteration results. Keep the benchmarks together and tell
+the user when training can resume.

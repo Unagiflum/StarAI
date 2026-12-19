@@ -66,10 +66,18 @@ def compare(job, *, trace=True, verbose=False, controller=False):
         for f in fields(result):
             a, b = getattr(expected, f.name), getattr(result, f.name)
             if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) and a.shape == b.shape:
-                if a.tobytes() != b.tobytes():
-                    errors[f.name] = np.argwhere(a != b)[:1].tolist()
+                if a.dtype != b.dtype:
+                    errors[f.name] = (str(a.dtype), str(b.dtype))
+                elif a.tobytes() != b.tobytes():
+                    # Numerical equality hides the sign of zero. Report its
+                    # index as well as both values when the bytes differ.
+                    bits = np.dtype(f"u{a.itemsize}")
+                    pos = tuple(map(int, np.argwhere(a.view(bits) != b.view(bits))[0]))
+                    errors[f.name] = (pos, float(a[pos]), float(b[pos]))
             elif not np.array_equal(a, b):
                 errors[f.name] = "shape or scalar"
+        if not errors:
+            errors["fight"] = "different hash despite numerically equal values"
     return len(expected.actions), int(expected.ends.sum()), errors, maxima
 
 

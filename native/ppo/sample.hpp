@@ -320,7 +320,9 @@ inline void observe(World &w, int side, History &history, double *x) {
                 p[8] = -rel.dot(u) / 200;
                 p[9] = rel.dot(rightOf(u)) / 200;
             }
-            p[10] = o.kind == Crew ? .1 : (p[1] || o.permanent()) && !o.shield() ? -o.damage() / 10. : -0.;
+            // Python negates a float, preserving -0.0 for harmless contacts.
+            double damage = (p[1] || o.permanent()) && !o.shield() ? o.damage() : 0.;
+            p[10] = o.kind == Crew ? .1 : -damage / 10.;
             if (o.kind == Dogi) p[11] = -1.;
             p[12] = o.hp / 50.;
         }

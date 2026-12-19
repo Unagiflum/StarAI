@@ -331,6 +331,15 @@ class ParityTests(unittest.TestCase):
                 rollout.Opponent(fixed_policy("KohrAh", [12])),
                 frames=8,
             ))
+            # Zero-mean columns preserve the sign of zero in the half-precision
+            # rows. Chmmr satellites have -0.0 expected crew damage.
+            centered = Path(folder) / "centered.npz"
+            pilot = random_pilot(width=512)
+            replace(pilot, mean=np.zeros_like(pilot.mean), scale=np.ones_like(pilot.scale),
+                    enforce_symmetry=True).save(centered)
+            jobs.append(rollout.RolloutJob(
+                arena.ArenaMatch("Yehat", "Chmmr", 141730), str(centered), frames=12,
+            ))
             batch = native.Batch(dll, jobs)
             self.assertEqual(batch.indices, set(range(len(jobs))))
             with batch.running(1) as executor:
@@ -339,4 +348,8 @@ class ParityTests(unittest.TestCase):
                         expected = rollout.rollout(j)
                         actual = executor.submit(batch.fight, j).result()
                         for f in fields(expected):
-                            np.testing.assert_array_equal(getattr(actual, f.name), getattr(expected, f.name), f.name)
+                            a, b = getattr(actual, f.name), getattr(expected, f.name)
+                            np.testing.assert_array_equal(a, b, f.name)
+                            if isinstance(a, np.ndarray):
+                                self.assertEqual(a.dtype, b.dtype, f.name)
+                                self.assertTrue(a.tobytes() == b.tobytes(), f.name)
