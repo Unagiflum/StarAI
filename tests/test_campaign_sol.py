@@ -468,6 +468,21 @@ class FrameTests(Isolated):
             self.assertEqual(view.canvas.get_at(area.center), pygame.Color("green"))
             self.assertEqual(view.canvas.get_at(area.midleft), pygame.Color("green" if w > h else "black"))
             self.assertEqual(view.canvas.get_at(area.midtop), pygame.Color("green" if h > w else "black"))
+            if w > h:
+                view.picture("icon", 0, area, crop, bottom=True)
+                self.assertEqual(view.canvas.get_at((area.centerx, area.bottom - 1)), pygame.Color("green"))
+                self.assertEqual(view.canvas.get_at((area.centerx, area.centery - 1)), pygame.Color("black"))
+
+    def test_status_cache_tracks_the_bay_even_for_identical_ships(self):
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        view.formation = Mock(return_value=pygame.Surface(frame.FORMATION.size))
+        view.fit_stamp = Mock()
+        with patch.object(frame, "label"):
+            view.flagship_status(self.game, frame.STATUS.center)
+            self.game.escorts[0]["bay"] = 9
+            view.flagship_status(self.game, frame.STATUS.center)
+        self.assertEqual([c.args[1] for c in view.formation.call_args_list],
+                         [((0, "Earthling"),), ((9, "Earthling"),)])
 
     def test_storage_bays_show_installed_capacity_and_partial_load(self):
         panel = pygame.Surface(frame.STATUS.size)
@@ -487,7 +502,7 @@ class FrameTests(Isolated):
         self.assertEqual(panel.get_at((113, top + 8)), pygame.Color("black"))
 
     def test_escorts_fit_the_grid_and_buttons_keep_clear_at_both_scales(self):
-        self.game.escorts = [{"ship": "Earthling", "crew": 1}] * 12
+        self.game.escorts = [{"ship": "Earthling", "crew": 1, "bay": i} for i in range(12)]
         for size, hull in (((800, 500), (127, 282)), ((1536, 960), (191, 554))):
             view = frame.CampaignFrame(Mock(), pygame.Surface(size))
 
@@ -618,8 +633,8 @@ class FlightMenuTests(Isolated):
 
     def test_roster_follows_the_grid_and_conserves_crew_without_ru(self):
         g, s = self.session, self.game
-        s.escorts = [{"ship": "Earthling", "crew": 17} for _ in range(12)]
-        s.escorts[3] = {"ship": "Spathi", "crew": 1, "captain": "Fwiffo"}
+        s.escorts = [{"ship": "Earthling", "crew": 17, "bay": i} for i in range(12)]
+        s.escorts[3] = {"ship": "Spathi", "crew": 1, "captain": "Fwiffo", "bay": 3}
         g.view.art.image = Mock(return_value=pygame.Surface((25, 25)))
         self.click("menu")
         self.click("Roster")
@@ -643,6 +658,23 @@ class FlightMenuTests(Isolated):
         self.click("back")
         self.click("back")
         self.assertEqual((g.menu, g.page), ("Roster", None))
+
+    def test_sparse_roster_navigates_by_bay_and_transfers_to_the_clicked_ship(self):
+        g, s = self.session, self.game
+        s.escorts = [{"ship": "Earthling", "crew": 10, "bay": i} for i in (11, 9, 0)]
+        g.view.art.image = Mock(return_value=pygame.Surface((25, 25)))
+        self.click("menu")
+        self.click("Roster")
+        self.press(pygame.K_UP)
+        self.assertEqual(g.item, 1)
+        self.press(pygame.K_LEFT)
+        self.assertEqual(g.item, 2)
+        self.press(pygame.K_RIGHT)
+        self.assertEqual(g.item, 1)
+        self.click(0)
+        self.assertEqual(g.view.buttons[0], frame.escort_rect(11).move(frame.STATUS.topleft))
+        self.press(pygame.K_UP)
+        self.assertEqual([e["crew"] for e in s.escorts], [11, 10, 10])
 
     def test_transfer_repeat_stops_at_capacity_on_key_up_and_on_pause(self):
         g, s = self.session, self.game

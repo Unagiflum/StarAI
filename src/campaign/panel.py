@@ -6,7 +6,7 @@ import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, menu_size
+from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, menu_size, value_size
 from .naming import edit_name
 from .starmap import FIELD
 from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
@@ -32,7 +32,7 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
     size = menu_size(labels, min(rect.w for rect in rects), 49 if plates else 39)
     if adjust:
         # Reserve room for the widest choice so changing pilots never resizes the rows.
-        size = menu_size([f"{SETTING_LABELS[name]} {value}" for name in OPTIONS for value in OPTIONS[name]])
+        size = value_size((SETTING_LABELS[name], value) for name in OPTIONS for value in OPTIONS[name])
     while True:
         view.canvas.fill(INK)
         if layout:

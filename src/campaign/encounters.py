@@ -93,7 +93,9 @@ def fwiffo(state, say):
             if "full_of_monsters" in used:
                 if len(state.escorts) < 12:
                     say("WILL_JOIN")
-                    state.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
+                    occupied = {ship["bay"] for ship in state.escorts}
+                    bay = next(i for i in range(12) if i not in occupied)
+                    state.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo", "bay": bay})
                 else:
                     say("TOO_SCARY")
                 state.stage = ""

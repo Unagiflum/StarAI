@@ -312,12 +312,16 @@ class Adventure:
                 self.transferring = not self.transferring
                 return
             if not self.transferring:
-                slots = {i: escort_rect(i) for i in range(len(state.escorts))}
+                slots = {i: escort_rect(ship["bay"]) for i, ship in enumerate(state.escorts)}
+                here = slots[self.item]
                 if step:
-                    column = sorted((i for i in slots if i % 2 == self.item % 2), key=lambda i: slots[i].y)
+                    column = sorted((i for i in slots if slots[i].x == here.x), key=lambda i: slots[i].y)
                     self.item = column[(column.index(self.item) + step) % len(column)]
                 elif command in (menu_keys.LEFT, menu_keys.RIGHT):
-                    self.item = menu_keys.next_focus(slots, self.item, command)
+                    # A sparse fleet may have no ship directly across the flagship.
+                    direction = 1 if command == menu_keys.RIGHT else -1
+                    across = (i for i in slots if (slots[i].x - here.x) * direction > 0)
+                    self.item = min(across, key=lambda i: abs(slots[i].y - here.y), default=self.item)
                 return
             if not step:
                 return

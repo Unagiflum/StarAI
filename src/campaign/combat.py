@@ -70,7 +70,8 @@ class Encounter:
         return pick_ship(self.game, self.flagship, self.escorts, self.escaped)
 
     def draw_formation(self, screen, area):
-        escorts = tuple(ship.name if ship.current_hp > 0 else None for ship in self.escorts)
+        escorts = tuple((entry["bay"], ship.name) for entry, ship in zip(self.game.state.escorts, self.escorts)
+                        if ship.current_hp > 0)
         dest = FORMATION.fit(area)
         key = escorts, dest.size
         if self.formation_key != key:

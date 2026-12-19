@@ -11,7 +11,7 @@ import pygame
 from src import const
 from src.audio import NullAudioService
 from src.Battle.battle import BattleSimulation, campaign_key_changes
-from src.campaign import combat, commander, encounters, lander, picker, starbase, state
+from src.campaign import combat, commander, encounters, frame, lander, picker, starbase, state
 from src.campaign.adventure import Adventure
 from src.campaign.flagship import Flagship
 from src.campaign.sol_view import SolView
@@ -183,11 +183,15 @@ class SolEncounterTests(Isolated):
 
     def test_fwiffo_before_hayes_once_only(self):
         s = self.recruit()
-        self.assertEqual(s.escorts[1], {"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
+        self.assertEqual(s.escorts[1], {"ship": "Spathi", "crew": 1, "captain": "Fwiffo", "bay": 1})
         self.assertFalse(s.starbase_visited)
         self.assertFalse(self.contact_pluto().report)
         encounters.fwiffo(s, dialogue())
         self.assertEqual(len(s.escorts), 2)
+
+    def test_recruit_fills_first_vacancy_without_moving_cruiser(self):
+        self.state.escorts[0]["bay"] = 7
+        self.assertEqual(self.recruit().escort_formation, ((7, "Earthling"), (0, "Spathi")))
 
     def test_hostile_pluto(self):
         self.contact_pluto()
@@ -282,7 +286,7 @@ class SolEncounterTests(Isolated):
         yard = Shipyard(s)
         for command in ("select", "down", "select", "select", "up", "select"):
             yard.handle(command)
-        self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2}])
+        self.assertEqual(s.escorts, [{"ship": "Earthling", "crew": 2, "bay": 0}])
         self.assertEqual(s.resource_units, 1397)
         outfit = Outfit(s)
         for command in ("select", "up", "back", "down", "select", "up", "right", "select", "select",
@@ -305,7 +309,7 @@ class SolEncounterTests(Isolated):
         text = actions[0].args[1]
         if cost := actions[0].kwargs.get("value"):
             text += " " + cost
-        self.assertEqual(text.replace("\n", " "), label)
+        self.assertEqual(text, label)
         return view
 
     def test_shipyard_keyboard_preview_cancel_and_build(self):
@@ -324,7 +328,7 @@ class SolEncounterTests(Isolated):
         yard.handle("select")
         yard.handle("select")
         self.assertEqual((yard.mode, yard.index, s.resource_units), ("crew", 2, 0))
-        self.assertEqual(s.escorts[1], {"ship": "Earthling", "crew": 1})
+        self.assertEqual(s.escorts[1], {"ship": "Earthling", "crew": 1, "bay": 1})
 
     def test_bay_selection_build_and_cancel_scrap(self):
         s = self.state
@@ -389,6 +393,42 @@ class SolEncounterTests(Isolated):
         yard.handle("left")
         self.assertEqual((yard.mode, s.crew), ("crew", 0))
 
+    def test_bay_gaps_survive_scrap_shipyard_reentry_and_reload(self):
+        s = self.state
+        s.resource_units = 3300
+        yard = Shipyard(s)
+        for slot in ((1, 5), (0, 2)):
+            yard.handle(None, slot)
+            yard.handle(None, "Build")
+        yard.handle(None, (1, 5))
+        yard.handle("down")
+        yard.handle("select")
+        self.assertEqual(Shipyard(s).bays, [0, 2])
+        yard = Shipyard(self.reload())
+        yard.handle(None, (1, 5))
+        self.assertEqual(yard.mode, "preview")
+        yard.handle(None, (0, 2))
+        self.assertEqual((yard.mode, yard.index), ("crew", 2))
+        yard.handle(None, (0, 1))
+        yard.handle("select")
+        self.assertEqual(Shipyard(self.reload()).bays, [0, 2, 1])
+
+    def test_legacy_escort_order_and_invalid_saved_bays(self):
+        self.state.escorts.append({"ship": "Earthling", "crew": 5, "bay": 9})
+        path = state.save_game(self.state)
+        record = read_json(path)
+        entries = record["campaign"]["escorts"]
+        for entry in entries:
+            del entry["bay"]
+        atomic_write_json(path, record)
+        self.assertEqual(Shipyard(state.load_game(path)).bays, [0, 1])
+        for bad in (0, 12, -1, True, "1"):
+            with self.subTest(bay=bad):
+                entries[1]["bay"] = bad
+                atomic_write_json(path, record)
+                with self.assertRaises(state.SaveError):
+                    state.load_game(path)
+
     def test_future_ship_choices_cycle_before_purchase(self):
         s = self.state
         s.resource_units = 2000
@@ -402,11 +442,11 @@ class SolEncounterTests(Isolated):
             yard.handle("left")
             yard.handle(None, "Build")
             self.assertEqual((yard.mode, s.resource_units), ("crew", 200))
-            self.assertEqual(s.escorts[-1], {"ship": "Spathi", "crew": 1})
+            self.assertEqual(s.escorts[-1], {"ship": "Spathi", "crew": 1, "bay": 6})
 
     def test_unaffordable_build_and_scrap_confirmation_for_unique_escort(self):
         s = self.state
-        fwiffo = {"ship": "Spathi", "crew": 1, "captain": "Fwiffo"}
+        fwiffo = {"ship": "Spathi", "crew": 1, "captain": "Fwiffo", "bay": 0}
         s.escorts = [fwiffo]
         s.resource_units = 1099
         yard = Shipyard(s)
@@ -467,6 +507,27 @@ class SolEncounterTests(Isolated):
         self.assertEqual(outfit.mode, "preview")
         self.assertEqual((outfit.note, s.landers, s.resource_units), ("Insufficient RU.", 1, 499))
 
+    def test_ion_bolt_gun_fits_inside_both_panels_with_black_clearance(self):
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        view.mouse = (0, 0)
+        view.text = Mock()
+        for index, top in ((14, frame.MENU_TOP + 44), (15, frame.MENU_TOP)):
+            outfit = Outfit(self.state)
+            outfit.handle(None, (2, index))
+            if index == 14:
+                outfit.handle("left")  # Select the gun on an empty mount.
+            view.canvas.fill("red")
+            outfit.controls(view)
+            area = pygame.Rect(frame.PANEL.x, top, frame.PANEL.w, frame.PANEL.bottom - 88 - top)
+            picture = view.canvas.subsurface(area)
+            mask = pygame.mask.from_threshold(picture, "black", (6, 6, 6, 255))
+            mask.invert()
+            boxes = mask.get_bounding_rects()
+            ink = boxes[0].unionall(boxes)
+            self.assertTrue(picture.get_rect().inflate(-6, -6).contains(ink))
+            self.assertGreater(ink.height, picture.height * .9)
+            self.assertLessEqual(abs(ink.centerx - picture.width // 2), 2)
+
     def test_module_preview_cycles_list_and_affordability(self):
         s = self.state
         s.resource_units = 500
@@ -487,6 +548,27 @@ class SolEncounterTests(Isolated):
         self.assertEqual((outfit.mode, outfit.focus, s.resource_units), ("preview", 2, 500))
         outfit.handle(None, "Fuel tank")
         self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "Fuel tank", 0))
+
+    def test_equipment_actions_keep_one_line_size_and_position(self):
+        outfit = Outfit(self.state)
+        view = Mock()
+        view.art.content.scale = 4
+        outfit.handle(None, (2, 14))
+        shapes = set()
+        for i, part in enumerate(outfit.options()):
+            outfit.focus = i
+            for selling in (False, True):
+                view.reset_mock()
+                self.state.equipment.modules[14] = part if selling else ""
+                outfit.mode = "slots" if selling else "preview"
+                size = outfit.controls(view)
+                action = view.button.call_args
+                self.assertNotIn("\n", action.args[1])
+                self.assertNotIn("rect", action.kwargs)
+                self.assertEqual(action.kwargs["value"].startswith("+"), selling)
+                self.assertTrue(all(c.kwargs["size"] == size for c in view.button.call_args_list))
+                shapes.add((action.args[2], size))
+        self.assertEqual(len(shapes), 1)
 
     def test_module_list_pages_and_keyboard_choice_only_preview(self):
         outfit = Outfit(self.state)
@@ -523,7 +605,7 @@ class SolEncounterTests(Isolated):
     def test_workshop_back_and_trade_feedback(self):
         s = self.state
         yard = Shipyard(s)
-        self.assertEqual((yard.mode, yard.menu), ("menu", ("Crew", "Back")))
+        self.assertEqual((yard.mode, yard.menu), ("menu", ("Crew & Ships", "Back")))
         yard.handle("select")
         self.assertEqual((yard.mode, yard.index), ("slots", 0))
         yard.handle("select")
@@ -567,6 +649,23 @@ class SolEncounterTests(Isolated):
             self.assertEqual((s.fuel, s.resource_units), (fuel + 1000, 0))
             self.assertFalse(starbase.change_fuel(s, -10))
             self.assertEqual((s.fuel, s.resource_units), (fuel, 200))
+
+    def test_atomic_fuel_has_a_red_centre_and_black_margins_in_both_menus(self):
+        outfit = Outfit(self.state)
+        view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
+        view.mouse = (0, 0)
+        view.text = Mock()
+        for draw, rows in ((outfit.menu_panel, 3), (outfit.controls, 5)):
+            if rows == 5:
+                outfit.handle(None, "Fuel")
+            view.canvas.fill("white")
+            draw(view)
+            area = pygame.Rect(frame.PANEL.x, frame.MENU_TOP, frame.PANEL.w,
+                               frame.PANEL.bottom - rows * 44 - frame.MENU_TOP)
+            centre = view.canvas.get_at(area.center)
+            self.assertGreater(centre.r, max(centre.g, centre.b) + 100)
+            for x in (area.left, area.right - 1):
+                self.assertEqual(view.canvas.get_at((x, area.centery)), pygame.Color("black"))
 
     def test_fuel_limit_trades_round_once_to_nearest_ru(self):
         s = self.state
@@ -683,7 +782,7 @@ class BattleTests(Isolated):
 
     def test_manual_eluder_deployment(self):
         s = self.state
-        s.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo"})
+        s.escorts.append({"ship": "Spathi", "crew": 1, "captain": "Fwiffo", "bay": 1})
         s.settings["Escort pilot"] = "Original"
         encounter = combat.Encounter(self.game)
         with patch.object(combat, "pick_ship", return_value=encounter.escorts[1]) as deploy:
@@ -785,8 +884,27 @@ class BattleTests(Isolated):
         self.assertIsNone(encounter.next_round())
         self.assertEqual((s.stage, s.fuel, s.escorts[0]["crew"], s.resource_units), ("", 0, 15, 0))
 
+    def test_battle_preserves_sparse_positions_through_loss_and_picker(self):
+        self.state.escorts.append({"ship": "Spathi", "crew": 1, "bay": 11})
+        encounter = combat.Encounter(self.game)
+        encounter.escorts[0].current_hp = 0
+        game = self.game
+        game.screen = pygame.Surface((1344, 1008))
+        game.view = view = Mock(canvas=game.screen)
+        view.formation.return_value = pygame.Surface(combat.FORMATION.size)
+        encounter.draw_formation(game.screen, combat.FORMATION)
+        self.assertEqual(view.formation.call_args.args[1], ((11, "Spathi"),))
+        game.sounds = None
+        view.local.side_effect = lambda pos: pos
+        pos = list(picker.slot_rects(game.screen.get_rect()))[12].center
+        view.controls.events.side_effect = [[pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)]]
+        with patch.object(picker, "draw_training_cue"), patch.object(pygame.display, "flip"):
+            self.assertIs(encounter.deploy(), encounter.escorts[1])
+        encounter.finish()
+        self.assertEqual(Shipyard(self.reload()).bays, [11])
+
     def test_picker_uses_ship_positions_and_skips_unavailable_escorts(self):
-        self.state.escorts *= 12
+        self.state.escorts = [dict(self.state.escorts[0], bay=i) for i in range(12)]
         encounter = combat.Encounter(self.game)
         encounter.escorts[2].current_hp = 0
         encounter.escaped.add(encounter.escorts[1])

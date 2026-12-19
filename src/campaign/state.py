@@ -46,7 +46,7 @@ class Campaign:
     fuel: int = 1000  # hundredths, as in UQM
     landers: int = 1
     resource_units: int = 0
-    escorts: list[dict] = field(default_factory=lambda: [{"ship": "Earthling", "crew": 18}])
+    escorts: list[dict] = field(default_factory=lambda: [{"ship": "Earthling", "crew": 18, "bay": 0}])
     starbase_visited: bool = False
     flight: Flight = field(default_factory=Flight)
     portal_open: bool = False
@@ -75,6 +75,10 @@ class Campaign:
     travel: Travel = field(default_factory=Travel)
     captain_name: str = CAPTAIN
     flagship_name: str = FLAGSHIP
+
+    @property
+    def escort_formation(self):
+        return tuple((entry["bay"], entry["ship"]) for entry in self.escorts)
 
     @property
     def ilwrath_pending(self):
@@ -298,11 +302,17 @@ def load_game(path: Path) -> Campaign:
         for event in state.events:
             if date.fromisoformat(event["day"]) < day or event["event"] not in EVENTS:
                 raise ValueError
-        for escort in state.escorts:
+        occupied = set()
+        for index, escort in enumerate(state.escorts):
             if (not isinstance(escort, dict) or escort["ship"] not in ESCORT_CAPACITY
                     or type(escort["crew"]) is not int or not 0 <= escort["crew"] <= ESCORT_CAPACITY[escort["ship"]]
                     or not isinstance(escort.get("captain", ""), str)):
                 raise ValueError
+            # Older saves only recorded roster order, with no empty bays.
+            bay = escort.setdefault("bay", index)
+            if type(bay) is not int or bay not in range(12) or bay in occupied:
+                raise ValueError
+            occupied.add(bay)
         return state
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SaveError("This campaign save is damaged or unreadable.") from exc

@@ -335,9 +335,12 @@ also show the shared ship grid and escort placement.
 - **Readability and interaction.** Retain UQM's palette and visual
   hierarchy. Brighten dark blue text and adjust any other hard-to-read
   colours, including selected and unselected states. Keep font sizes
-  consistent within a menu or dialogue. Wrap first where practical. If
-  one entry needs to shrink, shrink the whole group together, including
-  every visible autopilot choice. Keep each speaker's caption scale
+  consistent within a menu or dialogue. Prefer single-line buttons.
+  Keep a control's position, size and hit area fixed when its label
+  changes. Size the group for all its labels, including names, prices
+  and shortcuts that appear as choices cycle. If one entry needs to
+  shrink, shrink the whole group together, including every visible
+  autopilot choice. Keep each speaker's caption scale
   constant across lines and recordings. Separate titles from menu items.
   Give Back a distinct colour throughout Campaign. On buttons with a
   shortcut, left-align the action and right-align the key in a different
@@ -439,12 +442,18 @@ also show the shared ship grid and escort placement.
   In Outfit, start with Fuel, Modules and Exit. Crop the HD menu and
   equipment images to the illustration inside the frame. Omit the baked
   lettering and plaque. Fill the available width or height, preserving
-  aspect ratio with black bands. Put the equipment name and right-aligned
-  price on the purchase button (e.g. `Crew Pod 2,000RU`). Show the refund
-  beneath the item name on the Sell button.
+  aspect ratio with black bands. Centre the red atomic symbol on solid
+  black for both the Fuel entry and the fuel trading menu.
+  For the Ion Bolt Gun, use the restored
+  illustration in both previews. Keep the entire lower housing visible
+  and centre it on solid black. Put the equipment name and right-aligned
+  price on the purchase button (e.g. `Crew Pod 2,000RU`). Keep buy
+  and sell actions the same height. Put Sell, the item name and the
+  refund on one line. For landers, thrusters and turning jets, put
+  spare vertical space above the image so its bottom meets the action.
   In Modules, highlight the selected location in both views where
-  applicable. Up and Down
-  switch groups. Left and Right wrap across slots. During a preview
+  applicable. Up and Down switch groups. Left and Right wrap across
+  slots. During a preview
   use the arrows or wheel to cycle through compatible choices. Offer
   a temporary priced list for multiple choices with five visible rows.
   Keep the selection in view through the full list. Centre the arrow
@@ -457,7 +466,12 @@ also show the shared ship grid and escort placement.
   sell up to ten. Use `Fuel: 20 RU` as the title. Align the four action
   labels Buy 1, Sell 1, Buy 10 and Sell 10 on the left and their arrow
   symbols on the right. A2 returns to Outfit.
-  Open Shipyard on Crew and Back. Crew focuses the flagship schematic.
+  Open Shipyard on Crew & Ships and Back. Crew & Ships focuses the
+  flagship schematic. Each escort keeps its bay across visits, battles
+  and saves. Removing an escort leaves that bay empty. Use the same bay
+  index in the battle picker and the corresponding centre-out position
+  in the flagship grid, Roster and battle HUD. Assign older rosters to
+  consecutive bays in their saved order. Keep deployment order separate.
   Navigate vertically through the flagship and the two rows of bays,
   wrapping and retaining the column. Wrap horizontally within each row.
   A1 on a ship or clicking it edits crew. Highlight the active crew
@@ -1924,3 +1938,48 @@ input, audio, fleet and UI. Reviewed 2× and 4× previews and exercised
 keyboard, wheel and mouse input with dummy SDL at 800×500 and 1536×960.
 Checked fuel rounding, crew price changes, L rebinding, purchase
 cancellation, construction and holding a dismissal key at SCRAP.
+
+### 2026-12-18. Persistent escort bays and stable Outfit controls
+
+Each escort now records its bay so re-entering Crew & Ships, scrapping
+another escort or losing one in battle leaves the other ships in place.
+Old saves lack bay positions and use the previous consecutive layout
+on first load. The battle picker uses the hangar layout. The flagship
+grid, Roster and battle HUD use the same bay numbers with the existing
+centre-out placement. Left and Right in Roster can reach the nearest
+escort across a gap.
+
+Replaced the taller sale button to keep its hit area fixed when an
+item is installed. The preview, list and sale buttons share a font size.
+Sale text has a common narrower width to fit the refund on the same
+line. Landers, thrusters and turning jets use the extra space above
+the illustration so the lower edge meets the button.
+
+**Verification.** 436 source tests passed. Checked legacy saves, gaps,
+recruitment, battle losses, Roster transfers and the picker. Reviewed
+both HD packs at 800×500 and 1536×960 and exercised the workshop
+controls with scripted keyboard, mouse and wheel events.
+
+### 2026-12-18. Ion Bolt Gun illustration
+
+The original HD picture cuts through the base of the gun. Restored
+the missing lower edge with a generated edit of the 4× illustration.
+The purchase and sale views each cache a fitted copy on pure black
+so the whole silhouette stays visible without a band at the edge.
+
+**Verification.** 195 campaign tests passed. Reviewed the purchase
+and sale views with both HD packs. The gun fills about 95% of the
+height in each view and the outer pixels are black on all four sides.
+Also previewed the red plasma cell and atomic symbol in both fuel
+menus at 2× and 4×.
+
+### 2026-12-18. Atomic fuel
+
+Replaced the original fuel picture with the red atom in both Outfit
+and fuel trading. Its black background blends into the panel at either
+height. Saved the [plasma cell](art/plasma-cell.png) as an alternate
+outside the game assets. Its preview used the crop `(0, 60, 1536, 904)`.
+
+**Verification.** 196 campaign tests passed. Both fuel illustrations
+matched the selected preview pixel for pixel with the 2× and 4× HD
+packs. Checked that all four edges of each picture are black.

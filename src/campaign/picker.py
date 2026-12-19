@@ -44,7 +44,8 @@ def draw_picker(view, name, ships, rects, focus):
 def pick_ship(game, flagship, escorts, escaped):
     view = game.view
     ships = [flagship, *escorts]
-    rects = list(slot_rects(view.canvas.get_rect()))
+    slots = list(slot_rects(view.canvas.get_rect()))
+    rects = [slots[0]] + [slots[entry["bay"] + 1] for entry in game.state.escorts]
     view.buttons = choices = {i: rects[i] for i, ship in enumerate(ships)
                               if ship.current_hp > 0 and ship not in escaped}
     focus = 0

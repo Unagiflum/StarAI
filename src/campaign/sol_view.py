@@ -253,7 +253,7 @@ class SolView(CampaignFrame):
             if not state.escorts:
                 return
             for i, escort in enumerate(state.escorts):
-                slot = escort_rect(i).move(STATUS.topleft)
+                slot = escort_rect(escort["bay"]).move(STATUS.topleft)
                 self.buttons[i] = slot
                 if i == game.item:
                     color = GOLD if game.transferring else WHITE

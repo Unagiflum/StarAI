@@ -93,6 +93,16 @@ def menu_size(labels, width=PANEL.w, maximum=39):
     return max(1, maximum * available // widest)
 
 
+def value_size(entries, width=PANEL.w, maximum=39):
+    """Fit both columns together, reserving the same gap and margins as button()."""
+    entries = tuple(entries)
+    for size in range(maximum, 0, -1):
+        if all(font_for(name, size).size(name)[0] + font_for(value, size).size(value)[0] <= width - 24
+               for name, value in entries):
+            return size
+    return 1
+
+
 def outlined(image, radius):
     border = outline_mask(image, radius)
     border.fill("black", special_flags=pygame.BLEND_RGB_MULT)
@@ -100,7 +110,7 @@ def outlined(image, radius):
     return border
 
 
-def label(surface, text, center, size, color, limit, *, center_ink=False, align="center"):
+def label(surface, text, center, size, color, limit, *, center_ink=False, align="center", width_scale=1):
     if not text:
         return
     if text.startswith("↓ "):
@@ -111,7 +121,9 @@ def label(surface, text, center, size, color, limit, *, center_ink=False, align=
         image.blit(caption, (arrow.width, image.height // 2 - caption.get_bounding_rect().centery))
     else:
         image = font_for(text, size).render(text, True, color)
-    if image.width > limit:
+    if width_scale != 1:
+        image = pygame.transform.smoothscale(image, (min(limit, round(image.width * width_scale)), image.height))
+    elif image.width > limit:
         image = pygame.transform.smoothscale_by(image, limit / image.width)
     rect = image.get_rect(center=center)
     if align == "left":
@@ -147,6 +159,7 @@ class CampaignFrame:
         self.status_key = None
         self.escort_icons = {}
         self.outlined_icons = {}
+        self.illustrations = {}
 
     def local(self, point):
         return ((point[0] - self.frame.x) * self.canvas.width // self.frame.w,
@@ -157,8 +170,8 @@ class CampaignFrame:
         self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
         self.controls.buttons.draw(self.screen, False)
 
-    def text(self, text, center, size=34, color=WHITE, limit=980, *, align="center"):
-        label(self.canvas, text, center, size, color, limit, align=align)
+    def text(self, text, center, size=34, color=WHITE, limit=980, *, align="center", width_scale=1):
+        label(self.canvas, text, center, size, color, limit, align=align, width_scale=width_scale)
 
     def edit_text(self, text, center, size, limit, cursor, blink_start, color=WHITE):
         """A selected value keeps its caret at the end until the first edit."""
@@ -180,17 +193,29 @@ class CampaignFrame:
     def stamp(self, key, i, center, size, *, outline=0):
         self.fit_stamp(self.canvas, key, i, center, size, outline=outline)
 
-    def picture(self, key, index, area, crop=None):
+    def picture(self, key, index, area, crop=None, *, bottom=False):
         """Fit an illustration inside its entire viewport, with black letterboxing."""
         image = self.art.image(key, index)
         if crop:
             image = image.subsurface(crop)
         dest = image.get_rect().fit(area)
+        if bottom:
+            dest.bottom = area.bottom
         self.canvas.fill("black", area)
         self.canvas.blit(pygame.transform.smoothscale(image, dest.size), dest)
 
+    def file_picture(self, path, area, crop):
+        """Keep only the panel-sized versions of high-resolution artwork."""
+        dest = pygame.Rect(crop).fit(area)
+        key = path, dest.size, crop
+        if key not in self.illustrations:
+            image = pygame.image.load(path).subsurface(crop)
+            self.illustrations[key] = pygame.transform.smoothscale(image, dest.size)
+        self.canvas.fill("black", area)
+        self.canvas.blit(self.illustrations[key], dest)
+
     def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39,
-               shortcut=None, value=None):
+               shortcut=None, value=None, width_scale=1):
         if rect is None:
             rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
@@ -201,9 +226,11 @@ class CampaignFrame:
         size = min(size, rect.h)
         detail = value or shortcut
         if detail:
-            width = font_for(detail, size).size(detail)[0]
-            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24, align="left")
-            self.text(detail, (rect.right - 9, rect.centery), size, MINT if value else GOLD, width, align="right")
+            width = round(font_for(detail, size).size(detail)[0] * width_scale)
+            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24,
+                      align="left", width_scale=width_scale)
+            self.text(detail, (rect.right - 9, rect.centery), size, MINT if value else GOLD, width,
+                      align="right", width_scale=width_scale)
         elif "\n" in text:
             name, detail = text.split("\n", 1)
             self.text(name, (rect.centerx, rect.centery - 12), size, color, rect.w - 14)
@@ -251,7 +278,7 @@ class CampaignFrame:
         equipment = state.equipment
         key = (state.captain_name, state.flagship_name, state.day, state.crew, state.fuel, state.resource_units,
                state.landers, sum(state.cargo), tuple(equipment.modules), tuple(equipment.drives),
-               tuple(equipment.jets), tuple(ship["ship"] for ship in state.escorts), width)
+               tuple(equipment.jets), state.escort_formation, width)
         if self.status_key != key:
             panel = self.build_status(state)
             self.status = pygame.transform.smoothscale_by(panel, width / STATUS.w)
@@ -305,11 +332,10 @@ class CampaignFrame:
         border = round(3 / scale)
         grid.fill("black", rect.inflate(border, border))
         grid.blit(body, rect)
-        for i, name in enumerate(escorts):
-            if name:
-                center = escort_rect(i).move(-FORMATION.x, -FORMATION.y).center
-                icon = self.escort_icon(name, scale)
-                grid.blit(icon, icon.get_rect(center=center), special_flags=pygame.BLEND_PREMULTIPLIED)
+        for bay, name in escorts:
+            center = escort_rect(bay).move(-FORMATION.x, -FORMATION.y).center
+            icon = self.escort_icon(name, scale)
+            grid.blit(icon, icon.get_rect(center=center), special_flags=pygame.BLEND_PREMULTIPLIED)
         return grid
 
     def build_status(self, state):
@@ -322,7 +348,7 @@ class CampaignFrame:
         panel.fill(DARK_AMBER, FUNDS)
         label(panel, f"{state.resource_units} RU", (FUNDS.right - 4, FUNDS.centery),
               28, GOLD, FUNDS.w - 8, center_ink=True, align="right")
-        grid = self.formation(state.equipment, [e["ship"] for e in state.escorts], self.frame.h / self.canvas.height)
+        grid = self.formation(state.equipment, state.escort_formation, self.frame.h / self.canvas.height)
         panel.blit(grid, FORMATION)
         panel.fill(BLUE, (SHIP_GRID.x, SHIP_GRID.y, SHIP_GRID.w, 68))
         storage_bays(panel, state.equipment.storage, sum(state.cargo))

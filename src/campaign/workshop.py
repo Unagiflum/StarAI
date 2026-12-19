@@ -1,21 +1,26 @@
 """Earth starbase editors. Hit boxes use the native coordinates of each HD pack."""
 
+from functools import cached_property
+
 import pygame
 
+from src import const
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
 from .equipment import FUEL_RESERVE, FUEL_TANK_CAPACITY, MOUNTS, MOUNT_NAMES, PRICES
-from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, MINT, PANEL, STATUS, WHITE, menu_size
+from .frame import CYAN, GOLD, ICE, INK, MENU_TOP, PANEL, STATUS, WHITE, value_size
 from .media import load_png
 from .starmap import FIELD
 from .starbase import FUEL_COST, SHIP_COST, change_crew, change_fuel, crew_cost, trade_module
 from .state import ESCORT_CAPACITY
 
 
-MENU_ICONS = {"Fuel": 21, "Modules": 22, "Exit": 24}
+MENU_ICONS = {"Modules": 22, "Exit": 24}
 # Inner edges of the two HD frames, below the printed plaques.
 MENU_CROPS = {4: (14, 62, 143, 129), 2: (10, 42, 95, 86)}
 PART_CROPS = {4: (14, 61, 145, 133), 2: (10, 41, 95, 87)}
+FUEL_ART = const.source_path("campaign/art/red-atom.png")
+ION_ART = const.source_path("campaign/art/ion-bolt-gun.png")
 BUILDABLE = {"Earthling": "Earthling Cruiser"}
 PARTS = {"Lander": 0, "Thruster": 1, "Turning jet": 2, "Crew pod": 3,
          "Storage bay": 4, "Fuel tank": 5, "Dynamo": 7, "Ion bolt gun": 9}
@@ -136,7 +141,7 @@ class Workshop:
             return
         if command in menu_keys.DIRECTIONS or hit in ("Previous", "Next"):
             step = -1 if command in (LEFT, UP) or hit == "Previous" else 1
-            if self.mode == "list" and hit in ("Previous", "Next"):
+            if self.mode == "list" and len(options) > LIST_ROWS and hit in ("Previous", "Next"):
                 pages = (len(options) + LIST_ROWS - 1) // LIST_ROWS
                 self.focus = ((self.focus // LIST_ROWS + step) % pages) * LIST_ROWS
             else:
@@ -193,15 +198,14 @@ class Workshop:
             view.button(key, label, PANEL.bottom - (5 - i) * 44, shortcut=arrow)
         return 39
 
-    def offer(self, view, key, label, cost):
-        size = menu_size([f"{label} {cost}"])
-        view.button(key, label, PANEL.bottom - 88, True, size=size, value=cost)
+    def offer(self, view, key, label, cost, size, *, width_scale=1):
+        view.button(key, label, PANEL.bottom - 88, True, size=size, value=cost, width_scale=width_scale)
         return size
 
-    def arrows(self, view, top):
+    def arrows(self, view, top, size):
         side = 44
-        view.button("Previous", "←", top, rect=pygame.Rect(PANEL.left, top, side, 44))
-        view.button("Next", "→", top, rect=pygame.Rect(PANEL.right - side, top, side, 44))
+        view.button("Previous", "←", top, rect=pygame.Rect(PANEL.left, top, side, 44), size=size)
+        view.button("Next", "→", top, rect=pygame.Rect(PANEL.right - side, top, side, 44), size=size)
         return side
 
     def hit(self, point, view):
@@ -283,7 +287,10 @@ class Outfit(Workshop):
 
     def menu_picture(self, view, name, rows):
         area = pygame.Rect(PANEL.left, MENU_TOP, PANEL.w, PANEL.bottom - rows * 44 - MENU_TOP)
-        view.picture("graphics.playmenu", MENU_ICONS[name], area, MENU_CROPS[view.art.content.scale])
+        if name == "Fuel":
+            view.file_picture(FUEL_ART, area, (14, 160, 1200, 916))
+        else:
+            view.picture("graphics.playmenu", MENU_ICONS[name], area, MENU_CROPS[view.art.content.scale])
 
     def move(self, command):
         group, i = self.slot
@@ -338,32 +345,48 @@ class Outfit(Workshop):
             self.mode = "slots"
             self.focus = 0
 
+    @cached_property
+    def action_size(self):
+        return value_size((part.title(), f"{PRICES.get(part, PART_COST):,}RU") for part in PARTS)
+
+    @cached_property
+    def sale_width(self):
+        # Use one condensed width for every refund. Keep the same letter
+        # height as the purchase and list rows even at the smallest resolution.
+        size = value_size(((f"Sell {p.title()}", f"+{PRICES.get(p, PART_COST):,}RU") for p in PARTS),
+                          maximum=self.action_size)
+        return size / self.action_size
+
     def equipment_offer(self, view, part, top, *, selling=False):
-        # Keep the full sale name readable, even for the Ion Bolt Gun.
-        height = 58 if selling else 44
-        button = pygame.Rect(PANEL.left, PANEL.bottom - 44 - height, PANEL.w, height)
-        area = pygame.Rect(PANEL.left, top, PANEL.w, button.top - top)
-        view.picture("graphics.modulesmenu", PARTS[part], area, PART_CROPS[view.art.content.scale])
+        area = pygame.Rect(PANEL.left, top, PANEL.w, PANEL.bottom - 88 - top)
+        if part == "Ion bolt gun":
+            # Centre the complete housing with a narrow black margin.
+            view.file_picture(ION_ART, area, (11, 16, 1220, 1220))
+        else:
+            # The drive artwork runs off the bottom edge. Keep it flush with
+            # the action and let the black sky above absorb any extra height.
+            view.picture("graphics.modulesmenu", PARTS[part], area, PART_CROPS[view.art.content.scale],
+                         bottom=part in ("Thruster", "Turning jet", "Lander"))
         cost = f"{PRICES.get(part, PART_COST):,}RU"
         if selling:
-            view.button("Sell", f"Sell {part.title()}\n+{cost}", button.y, True, rect=button, size=32)
-            return 32
-        return self.offer(view, part, part.title(), cost)
+            return self.offer(view, "Sell", f"Sell {part.title()}", "+" + cost, self.action_size,
+                              width_scale=self.sale_width)
+        return self.offer(view, part, part.title(), cost, self.action_size)
 
     def picker(self, view):
         options = self.options()
         top = MENU_TOP
+        listing = self.mode == "list"
+        size = self.action_size
         if len(options) > 1:
-            listing = self.mode == "list"
-            side = 0 if listing and len(options) <= LIST_ROWS else self.arrows(view, top)
+            side = self.arrows(view, top, size)
             label = "Preview" if listing else "List"
             rect = pygame.Rect(PANEL.left + side, top, PANEL.w - 2 * side, 44)
-            view.button(label, label, top, rect=rect, size=menu_size([label + " [L]"], rect.w),
+            view.button(label, label, top, rect=rect, size=size,
                         shortcut="[L]" if self.list_key else None)
             top += 44
-        if self.mode == "list":
+        if listing:
             start = max(0, min(self.focus - LIST_ROWS // 2, len(options) - LIST_ROWS))
-            size = menu_size([f"{p.title()} {PRICES[p]:,}RU" for p in options], width=PANEL.w - 4)
             height = (PANEL.bottom - 44 - top) // LIST_ROWS
             for row, part in enumerate(options[start:start + LIST_ROWS]):
                 rect = pygame.Rect(PANEL.left, top + row * height, PANEL.w, height)
@@ -386,8 +409,8 @@ class Outfit(Workshop):
         if part:
             return self.equipment_offer(view, part, MENU_TOP, selling=True)
         view.text("Empty", (PANEL.centerx, MENU_TOP + 123), 36, ICE)
-        view.button("Select", "Install...", PANEL.bottom - 88, True)
-        return 39
+        view.button("Select", "Install...", PANEL.bottom - 88, True, size=self.action_size)
+        return self.action_size
 
     def stats(self, view):
         # Display units follow DrawFlagshipStats in sis.c.
@@ -464,16 +487,18 @@ class Outfit(Workshop):
 
 class Shipyard(Workshop):
     title = "Shipyard"
-    editor = "Crew"
-    menu = ("Crew", "Back")
+    editor = "Crew & Ships"
+    menu = (editor, "Back")
     slot = (2, 0)  # DMS_MoveCursor treats the flagship as the third row.
 
     def __init__(self, state):
         super().__init__(state)
-        # Campaign saves keep an ordered roster. Allow gaps while in the yard.
-        self.bays = list(range(len(state.escorts)))
         self.door = None
         self.lines = None
+
+    @property
+    def bays(self):
+        return [ship["bay"] for ship in self.state.escorts]
 
     def run(self, game, background):
         # Preserve the indexed PNG for animatePowerLines. Converting to
@@ -507,7 +532,8 @@ class Shipyard(Workshop):
         if row == 2:
             return 0
         bay = row * 6 + col
-        return self.bays.index(bay) + 1 if bay in self.bays else None
+        bays = self.bays
+        return bays.index(bay) + 1 if bay in bays else None
 
     def move(self, command):
         row, col = self.slot
@@ -551,16 +577,16 @@ class Shipyard(Workshop):
                 self.note = "Insufficient RU."
                 return
             self.state.resource_units -= SHIP_COST[action]
-            self.state.escorts.append({"ship": action, "crew": 1})
-            self.bays.append(6 * self.slot[0] + self.slot[1])
-            self.door = self.bays[-1], action, self.now
+            bay = 6 * self.slot[0] + self.slot[1]
+            self.state.escorts.append({"ship": action, "crew": 1, "bay": bay})
+            self.door = bay, action, self.now
             self.mode = "crew"
             self.note = ""
         elif action == "Scrap":
             index = self.index
-            self.door = self.bays[index - 1], self.state.escorts[index - 1]["ship"], self.now
+            ship = self.state.escorts[index - 1]
+            self.door = ship["bay"], ship["ship"], self.now
             change_crew(self.state, index, -1)
-            self.bays.pop(index - 1)
             self.note = ""
             self.mode = "slots"
 
@@ -568,22 +594,24 @@ class Shipyard(Workshop):
         if self.mode == "preview":
             options = self.options()
             name = options[self.focus]
+            size = value_size(("Build", f"{SHIP_COST[ship]:,} RU") for ship in options)
             view.menu_title(BUILDABLE[name])
             top = MENU_TOP
             if len(options) > 1:
-                self.arrows(view, top)
+                self.arrows(view, top, size)
                 top += 44
             area = pygame.Rect(PANEL.left, top, PANEL.w, PANEL.bottom - 88 - top)
             view.picture("ship." + name.lower() + ".icons", 1, area)
-            return self.offer(view, "Build", "Build", f"{SHIP_COST[name]:,} RU")
+            return self.offer(view, "Build", "Build", f"{SHIP_COST[name]:,} RU", size)
         if self.mode == "crew":
             view.menu_title(f"Crew: {crew_cost(self.state, 1)} RU")
             return self.adjustment_buttons(view, "Hire", "Dismiss")
         self.menu_panel(view)
         if self.mode == "scrap":
             name = self.state.escorts[self.index - 1]["ship"]
-            view.button("Buy", "Hire 1", PANEL.bottom - 132, shortcut="↑")
-            return self.offer(view, "Scrap", "Scrap", f"+{SHIP_COST[name]:,} RU")
+            size = value_size(("Scrap", f"+{price:,} RU") for price in SHIP_COST.values())
+            view.button("Buy", "Hire 1", PANEL.bottom - 132, shortcut="↑", size=size)
+            return self.offer(view, "Scrap", "Scrap", f"+{SHIP_COST[name]:,} RU", size)
         view.button("Select", "Build..." if self.index is None else "Edit crew", PANEL.bottom - 88, True)
         return 39
 
@@ -632,13 +660,14 @@ class Shipyard(Workshop):
         else:
             left, right, step, top, gap, width, height = 2, 269, 78, 20, 169, 72, 78
         targets = []
+        occupied = dict(self.state.escort_formation)
         for i in range(12):
             row, col = divmod(i, 6)
             x = (left if col < 3 else right) + step * (col % 3)
             bay = pygame.Rect(x, top + row * gap, width, height)
             targets.append(((row, col), bay))
-            if i in self.bays:
-                name = self.state.escorts[self.bays.index(i)]["ship"]
+            if i in occupied:
+                name = occupied[i]
             elif self.door and self.door[0] == i:
                 name = self.door[1]
             else:
@@ -651,9 +680,8 @@ class Shipyard(Workshop):
             rect = icon.get_rect().fit(area)
             picture.blit(pygame.transform.smoothscale(icon, rect.size), rect)
         self.plate(view, picture, deck, targets)
-        for i, bay in enumerate(self.bays):
-            rect = self.targets[1 + bay][1]
-            ship = self.state.escorts[i]
+        for i, ship in enumerate(self.state.escorts):
+            rect = self.targets[1 + ship["bay"]][1]
             crew, capacity = ship["crew"], ESCORT_CAPACITY[ship["ship"]]
             count = str(crew) if crew == capacity else f"{crew}/{capacity}"
             scrap = self.mode == "scrap" and self.index == i + 1
