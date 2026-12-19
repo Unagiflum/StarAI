@@ -1,9 +1,10 @@
+#include <memory>
 #include "policy.hpp"
 #include "coded.hpp"
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 4;
+    return 5;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -29,6 +30,10 @@ static bool valid(const Job &j) {
            (j.mode || (j.pilot[1].weights && j.pilot[1].rng));
 }
 
+static bool internal(const Job &j) {
+    return j.mode != 1 || (j.kinds[0] == Yehat && j.kinds[1] == Earthling);
+}
+
 struct Fight {
     World w;
     Recorder rec;
@@ -41,20 +46,23 @@ struct Fight {
         w.snapshot();
     }
 
-    void step(int external = -1) {
+    void step(int external = -1, int learner = -1) {
         Job &j = w.job;
         int picks[] = {-1, -1};
         Body before[] = {w.ships[0], w.ships[1]};
         for (int k = 0; k < 2; k++) {
             if (!before[k].active()) continue;
-            if (k && external >= 0) {
+            if (!k && learner >= 0) {
+                picks[k] = actions[learner];
+            } else if (k && external >= 0) {
                 picks[k] = actions[external];
             } else {
                 double raw[682];
                 float row[682];
                 observe(w, k, rec.history[k], raw);
                 if (k && j.mode) {
-                    picks[k] = j.mode == 2 ? Original(raw, j.kinds[1], rng, original).decide() : Coded(raw, memory).decide();
+                    picks[k] = j.mode == 2 ? Original(raw, j.kinds[1], rng, original).decide()
+                                           : Coded(raw, memory).decide();
                 } else {
                     standardize(j.pilot[k], raw, row);
                     int idx =
@@ -89,13 +97,63 @@ struct Fight {
 
 API int generate(Job *job, Control *control) try {
     if (!job || !control || !valid(*job)) return -1;
-    if (job->mode == 1 && (job->kinds[0] != Yehat || job->kinds[1] != Earthling)) return -1;
+    if (!internal(*job)) return -1;
     Fight fight(*job);
     for (int i = 0; i < job->frames; i++) {
         if (!(i % 16) && control->stop) return 1;
         fight.step();
     }
     fight.rec.finish(fight.w);
+    return 0;
+} catch (...) {
+    return -1;
+}
+
+// A worker shares only the reflected trainee's matrices. Its fights may be
+// on different lives. Compact active rows, then restore the original lane
+// before sampling or stepping. No waiting for a lane that cannot act.
+API int generate_group(Job **jobs, int count, const float *packed, Control *control) try {
+    if (!jobs || !packed || !control || count < 1 || count > 3) return -1;
+    std::unique_ptr<Fight> group[3];
+    for (int i = 0; i < count; i++) {
+        Job *j = jobs[i];
+        if (!j || !valid(*j) || !internal(*j) || !j->pilot[0].symmetry ||
+            j->pilot[0].weights != jobs[0]->pilot[0].weights || j->frames != jobs[0]->frames)
+            return -1;
+        group[i] = std::make_unique<Fight>(*j);
+    }
+    const float *first = jobs[0]->pilot[0].weights + 1364, *second = first + 683 * 512,
+                *last = second + 513 * 512;
+    alignas(64) float a[6 * 682], b[6 * 512], output[48], row[3][682];
+    for (int tick = 0; tick < jobs[0]->frames; tick++) {
+        if (!(tick % 16) && control->stop) return 1;
+        int active[3], index[3] = {-1, -1, -1}, rows = 0;
+        for (int i = 0; i < count; i++) {
+            auto &f = *group[i];
+            if (!f.w.ships[0].active()) continue;
+            double raw[682];
+            observe(f.w, 0, f.rec.history[0], raw);
+            standardize(jobs[i]->pilot[0], raw, row[i]);
+            reflect(a + rows * 682, row[i]);
+            active[rows / 2] = i;
+            rows += 2;
+        }
+        if (rows) {
+            sharedHidden(rows, a, packed, first + 682 * 512, b, 682);
+            sharedHidden(rows, b, packed + 682 * 512, second + 512 * 512, a, 512);
+            for (int r = 0; r < rows; r += 2) {
+                int i = active[r / 2];
+                Job &j = *jobs[i];
+                layer(2, a + r * 512, last, output, 512, 24);
+                index[i] = choose(j.pilot[0], output, j.logits ? j.logits + tick * 48 : nullptr);
+                group[i]->rec.save(j, row[i], index[i]);
+            }
+        }
+        for (int i = 0; i < count; i++)
+            group[i]->step(-1, index[i]);
+    }
+    for (int i = 0; i < count; i++)
+        group[i]->rec.finish(group[i]->w);
     return 0;
 } catch (...) {
     return -1;

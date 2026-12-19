@@ -57,6 +57,8 @@ def library(path, blas_path, binary_hash):
     if dll.version() != manifest.ABI or dll.job_size() != ct.sizeof(Job):
         raise ValueError("Unexpected PPO library ABI")
     dll.generate.argtypes = [ct.POINTER(Job), P]
+    dll.generate_group.argtypes = [ct.POINTER(ct.POINTER(Job)), I, P, P]
+    dll.compatible_hidden.argtypes = [P, P, P]
     dll.open_fight.argtypes = [ct.POINTER(Job)]
     dll.open_fight.restype = P
     dll.advance.argtypes = [P, I, ct.POINTER(D)]
@@ -107,6 +109,50 @@ def packed(path):
     if not np.isfinite(data).all():
         return None
     return data, w.enforce_symmetry
+
+
+def _tiles(weights):
+    """Store K by 16 consecutive output columns per tile of each hidden layer."""
+    result = np.empty((682 + 512) * 512, dtype=np.float32)
+    offset = 1364
+    start = 0
+    for n in (682, 512):
+        matrix = weights[offset:offset + n * 512].reshape(32, 16, n)
+        result[start:start + n * 512].reshape(32, n, 16)[:] = matrix.transpose(0, 2, 1)
+        start += n * 512
+        offset += (n + 1) * 512
+    return result
+
+
+@lru_cache(maxsize=1)
+def shared_hidden(dll):
+    """Require the known CPU kernel and its exact accumulation order.
+
+    Only called in the training parent with BLAS already single-threaded.
+    Use a private deterministic example independent of any pilot or fight.
+    """
+    features = np._core._multiarray_umath.__cpu_features__
+    if not all(features.get(f) for f in ("AVX2", "FMA3")):
+        return False
+    try:
+        core = dll.blas.scipy_openblas_get_corename64_
+    except AttributeError:
+        return False
+    core.restype = ct.c_char_p
+    if core() != b"Haswell":
+        return False
+    generator = np.random.Generator(np.random.PCG64(91247))
+    w = generator.standard_normal(1364 + (683 + 513) * 512, dtype=np.float32)
+    x = generator.standard_normal((6, 682), dtype=np.float32)
+    tiles = _tiles(w)
+    return dll.compatible_hidden(w.ctypes.data + 1364 * 4, tiles.ctypes.data, x.ctypes.data) == 1
+
+
+def run_group(dll, owners, tiles, control):
+    """All borrowed arrays and descriptors stay alive through the native call."""
+    count = len(owners)
+    descriptors = (ct.POINTER(Job) * count)(*(ct.pointer(o.desc) for o in owners))
+    return dll.generate_group(descriptors, count, tiles.ctypes.data, control)
 
 
 class Owner:
@@ -268,6 +314,40 @@ class Batch:
                 self.indices.add(index)
                 if external_script(job):
                     self.scripted.add(index)
+
+    def schedule(self, jobs, workers):
+        """Give one worker up to three compatible jobs. Keep enough independent
+        tasks to fill the pool, and leave a short tail for load balancing."""
+        candidates = {}
+        for i, job in enumerate(jobs):
+            if i in self.indices and i not in self.scripted:
+                candidates.setdefault((job.pilot_path, job.frames), []).append(i)
+        groups = {}
+        self.tiles = {}
+        for (path, _), indices in candidates.items():
+            # Small submissions use the single-fight scheduler, as do pilots
+            # using GEMV instead of the reflected two-row GEMM.
+            if len(indices) < max(3, workers * 2) or not self.pilots[path][1] or not shared_hidden(self.dll):
+                continue
+            if path not in self.tiles:
+                self.tiles[path] = _tiles(self.pilots[path][0])
+            # The last worker wave is smaller. A slow final triple would
+            # otherwise hold up the full update.
+            cut = len(indices) - workers
+            for start in range(0, cut, 3):
+                group = tuple(indices[start:min(start + 3, cut)])
+                if len(group) > 1:
+                    groups[group[0]] = group
+                    for i in group[1:]:
+                        groups[i] = ()
+        return [group for i in range(len(jobs)) if (group := groups.get(i, (i,)))]
+
+    def group(self, jobs):
+        owners = [Owner(j, self.pilots) for j in jobs]
+        status = run_group(self.dll, owners, self.tiles[jobs[0].pilot_path], self.ptr)
+        if status:
+            raise RuntimeError(f"Native fight group failed ({status}) for {[j.match for j in jobs]}")
+        return [o.fight() for o in owners]
 
     def fight(self, job):
         owner = Owner(job, self.pilots)

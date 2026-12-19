@@ -333,7 +333,7 @@ class FightPool:
         """``function`` over ``jobs`` in the workers, results in ``jobs``
         order, calling ``each`` with the count done after every result.
 
-        Each worker is given one fight at a time, so none waits queued
+        Each worker has one task (up to three fights), so none waits queued
         where it can't be cancelled, and ``should_abort`` is asked every
         ``POLL_SECONDS``, not only as results come. When it says so, or a
         fight fails, the fights under way are given up (their step is
@@ -350,30 +350,38 @@ class FightPool:
         return self._dispatch(function, jobs, should_abort, each)
 
     def _dispatch(self, function, jobs, should_abort, each, batch=None, threads=None):
-        # One in-flight limit covers both executors. Keep submission order,
-        # count completions immediately and return rows in the plan's order.
+        # A group advances on a single worker and shares only the matrix
+        # reads. Store every result by its original job index.
+        schedule = batch.schedule(jobs, self.workers) if batch is not None else [(i,) for i in range(len(jobs))]
         results: list = [None] * len(jobs)
         running: dict = {}
         started = finished = 0
         self.abandon.clear()
         try:
             while finished < len(jobs):
-                while started < len(jobs) and len(running) < self.workers:
-                    if batch is not None and started in batch.scripted:
+                while started < len(schedule) and len(running) < self.workers:
+                    indices = schedule[started]
+                    index = indices[0]
+                    if len(indices) > 1:
+                        future = threads.submit(batch.group, [jobs[i] for i in indices])
+                    elif batch is not None and index in batch.scripted:
                         from .native import scripted_fight
-                        future = self.executor.submit(scripted_fight, jobs[started])
-                    elif batch is not None and started in batch.indices:
-                        future = threads.submit(batch.fight, jobs[started])
+                        future = self.executor.submit(scripted_fight, jobs[index])
+                    elif batch is not None and index in batch.indices:
+                        future = threads.submit(batch.fight, jobs[index])
                     else:
-                        future = self.executor.submit(function, jobs[started])
-                    running[future] = started
+                        future = self.executor.submit(function, jobs[index])
+                    running[future] = indices
                     started += 1
                 done, _waiting = wait(running, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
                 for future in done:
-                    results[running.pop(future)] = future.result()
-                    finished += 1
-                    if each is not None:
-                        each(finished)
+                    indices = running.pop(future)
+                    values = future.result() if len(indices) > 1 else (future.result(),)
+                    for index, value in zip(indices, values, strict=True):
+                        results[index] = value
+                        finished += 1
+                        if each is not None:
+                            each(finished)
                 if should_abort():
                     raise Paused()
         except BaseException:

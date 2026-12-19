@@ -237,7 +237,9 @@ def compile_dll(directory):
     script = directory / "compile.cmd"
     script.write_text(
         f'@call "{vcvars}"\n@if errorlevel 1 exit /b 1\n'
-        f'cl {flags} "{HERE / "native.cpp"}" "{base / "random/lib/npyrandom.lib"}" '
+        f'cl /nologo /c /std:c++17 /O2 /MD /arch:AVX2 /fp:strict /W3 "{HERE / "packed.cpp"}"\n'
+        '@if errorlevel 1 exit /b 1\n'
+        f'cl {flags} "{HERE / "native.cpp"}" packed.obj "{base / "random/lib/npyrandom.lib"}" '
         f'"{base / "_core/lib/npymath.lib"}" /link /LIBPATH:"{Path(sys.base_prefix) / "libs"}" '
         f'/LTCG /OUT:{manifest.DLL}\n')
     subprocess.run([str(script)], cwd=directory, check=True)

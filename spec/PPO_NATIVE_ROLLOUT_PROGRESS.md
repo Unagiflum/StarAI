@@ -453,3 +453,28 @@ passed all 625 ordered pairs at 240 ticks in cell 0 (150,000 frames,
 raw observation error was 1.12e-16 or less. Applied controls, logits
 and Fight hashes matched exactly. This is one seed per matchup.
 Reproduce with `work.ppo.native_roster_check --all --modes 2 --cells 0 --trace --frames 240 --workers 2`.
+
+
+### Grouped trainee inference
+
+A plain larger SGEMM changed float32 results on this machine. Instead
+the AVX2/FMA kernel reuses each tile of 16 output weights across up to
+three fights (six reflected rows) in a single worker. It preserves the
+two-row Haswell OpenBLAS accumulation order for both hidden layers.
+The policy head and opponent network still call BLAS as before.
+A separate translation unit isolates the CPU requirements. The parent
+checks NumPy CPU features, the active BLAS kernel and byte agreement
+on a deterministic synthetic example before grouping. Other BLAS
+kernels, unmarked pilots, small submissions and leftover jobs retain
+the per-fight path. Groups never cross pilot or frame-count boundaries.
+Cancellation checks, individual RNGs, progress counts and output order
+are preserved. The DLL ABI is now 5.
+
+The release build passed the compatibility check on this machine.
+Compiler output confirmed SIMD fused multiply-adds with shared loads.
+The initial test fixture needed symmetric normalization before enabling
+reflection. All 13 focused native tests then passed, including exact
+trajectory, state, applied control and logit checks with one to three
+lanes, dispatch fallback and cancellation. The two-worker mixed retry
+matched all 2,793 samples, learner statistics, weights and optimizer
+state. These checks give no timing estimate.

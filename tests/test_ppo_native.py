@@ -1,5 +1,6 @@
 """No compiler needed. Only the short parity check needs the optional DLL."""
 from concurrent.futures import ThreadPoolExecutor
+import ctypes as ct
 from dataclasses import fields, replace
 import json
 from pathlib import Path
@@ -47,6 +48,25 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(native.eligible(replace(j, opponent=rollout.Opponent("them", greedy=True))))
         outside = replace(job(opponent="Unknown"), opponent=rollout.Opponent("them"))
         self.assertFalse(native.eligible(outside))
+
+    def test_group_schedule_preserves_all_indices_and_excludes_python(self):
+        jobs = [job(i) for i in range(9)]
+        jobs.insert(2, replace(job(31), match=replace(job().match, challenge_starts=(1, 2))))
+        jobs.insert(4, replace(job(32), frames=200))
+        with mock.patch.object(native, "packed", return_value=(object(), True)):
+            batch = native.Batch(None, jobs)
+        ordinary = [(i,) for i in range(len(jobs))]
+        with mock.patch.object(native, "shared_hidden", return_value=False):
+            self.assertEqual(batch.schedule(jobs, 1), ordinary)
+        with mock.patch.object(native, "shared_hidden", return_value=True), mock.patch.object(native, "_tiles"):
+            plan = batch.schedule(jobs, 1)
+            self.assertIn((0, 1, 3), plan)
+            self.assertIn((2,), plan)
+            self.assertIn((4,), plan)
+            self.assertEqual(sorted(i for group in plan for i in group), list(range(len(jobs))))
+            self.assertEqual(batch.schedule(jobs, 12), ordinary)
+            batch.pilots["me"] = (object(), False)
+            self.assertEqual(batch.schedule(jobs, 1), ordinary)
 
     def test_unsupported_network_and_reuse_within_batch_only(self):
         j = job()
@@ -174,6 +194,41 @@ class DispatchTests(unittest.TestCase):
 
 
 class ParityTests(unittest.TestCase):
+    def test_group_matches_single_decisions_and_cancellation(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "mirror.npz"
+            pilot = random_pilot(width=512)
+            replace(pilot, mean=np.zeros_like(pilot.mean), scale=np.ones_like(pilot.scale),
+                    enforce_symmetry=True).save(path)
+            jobs = [replace(job(seed, name), pilot_path=str(path), opponent=opponent, frames=240)
+                    for seed, name, opponent in (
+                        (719, "Earthling", rollout.BASELINE), (31, "Utwig", rollout.ORIGINAL),
+                        (512, "Chmmr", rollout.Opponent(str(path))))]
+            batch = native.Batch(dll, jobs)
+            with batch.running(1):
+                if not native.shared_hidden(dll):
+                    self.skipTest("Installed CPU or BLAS uses a different reduction order")
+                tiles = native._tiles(batch.pilots[str(path)][0])
+                reference = [native.Owner(j, batch.pilots, trace=True) for j in jobs]
+                for owner in reference:
+                    self.assertEqual(dll.generate(ct.byref(owner.desc), batch.ptr), 0)
+                for count in (1, 2, 3):
+                    actual = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:count]]
+                    self.assertEqual(native.run_group(dll, actual, tiles, batch.ptr), 0)
+                    for a, b in zip(actual, reference[:count], strict=True):
+                        for key in ("raw", "logits", "applied", "trace"):
+                            np.testing.assert_array_equal(getattr(a, key), getattr(b, key), key)
+                        for f in fields(a.fight()):
+                            np.testing.assert_array_equal(getattr(a.fight(), f.name),
+                                                          getattr(b.fight(), f.name), f.name)
+                batch.cancel()
+                self.assertEqual(native.run_group(dll, [native.Owner(jobs[0], batch.pilots)],
+                                                  tiles, batch.ptr), 1)
+
     def test_complete_fight(self):
         dll = identity.rollout_library()
         if dll is None:
