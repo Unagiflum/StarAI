@@ -12,7 +12,7 @@ def arguments():
     commands.add_parser('prepare')
     commands.add_parser('build').add_argument('variant',nargs='?',default='both',
                                                choices=('general','pair','both'))
-    for command in ('edges','grid','replay','check-update','smoke','freeze','window','_arm'):
+    for command in ('check-outputs','edges','grid','replay','check-update','smoke','freeze','window','_arm'):
         p = commands.add_parser(command)
         if command=='_arm':
             p.add_argument('run',type=directory)
@@ -21,8 +21,10 @@ def arguments():
             p.add_argument('variant',choices=('general','pair'))
         if command=='replay':
             p.add_argument('values',type=int,nargs='*')
-        if command in ('smoke','freeze','window','_arm'):
+        if command in ('check-outputs','smoke','freeze','window','_arm'):
             p.add_argument('panel',type=directory)
+        if command=='check-outputs':
+            p.add_argument('saved',type=directory)
         if command=='window':
             p.add_argument('--training-paused',action='store_true',required=True,
                            help='Only after explicit user confirmation for this window')
@@ -62,6 +64,9 @@ def main():
         for name in ('general','pair'):
             if args.variant in (name,'both'):
                 build(run,assets,name=='pair')
+    elif cmd=='check-outputs':
+        from .check import check_outputs
+        check_outputs(run,args.build,args.panel,args.saved)
     elif cmd=='smoke':
         from .delivery import smoke
         smoke(run,args.build,args.panel)

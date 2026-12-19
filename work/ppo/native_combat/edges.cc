@@ -1,5 +1,5 @@
 // Native invariants in small worlds which are rare in the random grid.
-#include "sample.hpp"
+#include "coded.hpp"
 #include <cstdio>
 #define CHECK(test) do { if(!(test)) { std::printf("line %d failed\n",__LINE__); return 1; } } while(0)
 
@@ -62,6 +62,17 @@ int main(){
     observe(w,0,h,row);CHECK(!row[127]);
     for(int k=0;k<22;k++){++w.tick;w.aftermath();}
     observe(w,0,h,row);CHECK(row[127] && !b.active());
+    // Coded Earthling must ignore a revealed hull until it is trackable.
+    // The controller may still request point defence against incoming fire.
+    double x[682]{};
+    x[127]=x[131]=1;x[132]=.5;
+    x[140]=x[144]=1;x[145]=.025;
+    Memory memory;
+    CHECK(!(Coded(x,memory).decide()&16));
+    x[107]=1;
+    CHECK(Coded(x,memory).decide()&16);
+    x[107]=0;x[153]=x[157]=1;x[158]=1;
+    CHECK(Coded(x,memory).decide()&16);
     Recorder empty;
     empty.finish(w);
     CHECK(!j.result[10] && !j.result[12]);

@@ -199,7 +199,9 @@ struct Coded:View {
         avoid();
         mem.evade=dodge();
         if(!enemy.seen){mem.away=mem.far=0;return mask();}
-        special=enemy.r<=400;
+        // A replacement hull is visible 13 ticks before it can be targeted.
+        // Incoming bolts are still independent point-defence targets.
+        special=enemy.r<=400 && x[76+31]>.5;
         for(int k=0;k<8&&x[153+13*k];k++){
             ViewObject o(x+153+13*k);
             special|=o.r<=400&&(o.closing>0||o.r<=200);

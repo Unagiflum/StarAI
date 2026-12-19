@@ -284,6 +284,25 @@ effect. Analysis and ordinary regression tests can continue.
   differed. Check the trackable flag in the prototype and retain the
   timed revision for all performance claims.
 
+### Post-window regression · No further timing
+
+The Coded fix checks enemy trackability when selecting a hull for point
+defence. Incoming projectiles remain independently eligible. The edge
+driver now checks those cases. Untimed release builds in
+`cpp-e51521d1b262` (general `ce9e017a4f5c7c11`, pair
+`39dbe274c1041662`) passed the overlap checks. The edge driver passed
+in `cpp-03d6ae64c58e`. Both builds matched all 300 populated and 36
+empty Python Fight hashes, including the original failing job. Full
+replay and live diagnostics for that case matched the checked world,
+controls, observations, logits and arrays including signed zero.
+See `cpp-7ee5ebd504aa/recheck.json`. This uses the saved reference
+panel and does not independently validate a new seed range.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_combat edges e51521d1b262
+.\.venv\Scripts\python.exe -B -m work.ppo.native_combat check-outputs e51521d1b262 7b3b369a3fbe a327ebac7c01
+```
+
 ## Update after each phase
 
 Record the revision and local edits, files changed, decisions and reasons,

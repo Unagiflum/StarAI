@@ -168,3 +168,38 @@ def grid(root,paths):
         private = root/binary.stem
         private.mkdir()
         workers(private,dll)
+
+
+def check_outputs(run, build, panel, saved):
+    """Untimed regression against immutable Python Fight digests from a window."""
+    import json
+    from .delivery import summary
+    from .panels import verify_inputs, jobs
+    from .fixtures import digest
+    verify_inputs(panel)
+    frozen = json.loads((saved/'frozen.json').read_text())
+    if digest(panel/'panel.json') != frozen['panel_hash']:
+        raise ValueError('Reference and pilot fixtures differ')
+    report = {}
+    for variant in ('general','pair'):
+        dll = library(build/(variant+'.dll'))
+        for label in ('populated','empty'):
+            expected = json.loads((saved/(label+'.json')).read_text())
+            batch = jobs(panel,label,len(expected))
+            if label=='populated':
+                # Decision 1140 exposed a trackability bug in the measured builds.
+                case = batch[118]
+                assert case.match.seed==141792 and not case.opponent.pilot_path
+                details = differential(case,dll)
+                report[variant+'.entry'] = details
+                assert details['live']['controls']['changed']==0
+                assert details['replay']['script']['changed']==0
+            changed = []
+            for i,j in enumerate(batch):
+                got = generate(dll,[j],1)[0]
+                if summary(got)!=expected[i]:
+                    changed.append(i)
+            report[variant+'.'+label] = dict(jobs=len(batch),changed=changed)
+            (run/'recheck.json').write_text(json.dumps(report,indent=2))
+            print(variant,label,len(batch),'changed',changed,flush=True)
+            assert not changed
