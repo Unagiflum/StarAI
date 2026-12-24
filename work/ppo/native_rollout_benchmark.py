@@ -13,6 +13,19 @@ from unittest.mock import patch
 from .native_combat import directory, start
 
 
+ARMS = ("python", "native", "grouped")
+# Each arm visits every position twice across warmup and five measured
+# blocks. The first three measured blocks also balance all positions.
+ORDERS = (
+    ("python", "native", "grouped"),
+    ("native", "python", "grouped"),
+    ("python", "grouped", "native"),
+    ("grouped", "native", "python"),
+    ("native", "grouped", "python"),
+    ("grouped", "python", "native"),
+)
+
+
 def read_checkpoint(name, device):
     from .performance_checkpoint import file_hashes
 
@@ -27,21 +40,32 @@ def read_checkpoint(name, device):
 def summarize(records):
     import numpy as np
 
+    blocks = {}
+    for row in records:
+        if not row["pair"]:
+            continue
+        block = blocks.setdefault(row["pair"], {})
+        if row["arm"] in block:
+            raise ValueError("Repeated arm in a block")
+        block[row["arm"]] = row["times"]
+    if len(blocks) < 2 or any(set(block) != set(ARMS) for block in blocks.values()):
+        raise ValueError("Incomplete paired trials")
+    rng = np.random.default_rng(131700)
+    idx = rng.integers(len(blocks), size=(10000, len(blocks)))
     report = {}
-    for key in ("eligible", "dispatch", "learning", "iteration"):
-        arms = [[r["times"][key] for r in records if r["arm"] == arm and r["pair"]]
-                for arm in ("python", "hybrid")]
-        py, hybrid = np.array(arms)
-        rng = np.random.default_rng(131700)
-        idx = rng.integers(len(py), size=(10000, len(py)))
-        ratios = py[idx].sum(axis=1) / hybrid[idx].sum(axis=1)
-        report[key] = dict(python=float(py.mean()), hybrid=float(hybrid.mean()),
-                           ratio=float(py.sum() / hybrid.sum()), paired=(py / hybrid).tolist(),
-                           interval=np.percentile(ratios, [2.5, 97.5]).tolist())
+    for key in ("dispatch", "learning", "iteration"):
+        times = {arm: np.array([block[arm][key] for block in blocks.values()]) for arm in ARMS}
+        report[key] = {"seconds": {arm: float(t.mean()) for arm, t in times.items()}}
+        for a, b in (("python", "native"), ("python", "grouped"), ("native", "grouped")):
+            x, y = times[a], times[b]
+            ratios = x[idx].sum(axis=1) / y[idx].sum(axis=1)
+            report[key][f"{a}_over_{b}"] = dict(
+                ratio=float(x.sum() / y.sum()), paired=(x / y).tolist(),
+                interval=np.percentile(ratios, [2.5, 97.5]).tolist())
     return report
 
 
-def trial(session, pool, device, accelerator):
+def trial(session, pool, device, dll, arm):
     from .native_combat.fixtures import fight_hash
     from .performance_checkpoint import timed_method, timer
     from .performance_learning import learner_hashes
@@ -49,7 +73,14 @@ def trial(session, pool, device, accelerator):
 
     times = {}
     collected = []
+    schedules = []
     fly = pool.fly
+    schedule = native.Batch.schedule
+
+    def record_schedule(batch, jobs, workers):
+        groups = schedule(batch, jobs, workers)
+        schedules.append((len(batch.indices), len(batch.scripted), groups, set(batch.tiles)))
+        return groups
 
     def capture(fn, jobs, *args, **kwargs):
         if fn is not trainer.rollout or len(jobs) != 300 or collected:
@@ -60,7 +91,10 @@ def trial(session, pool, device, accelerator):
         return fights
 
     with ExitStack() as stack:
-        stack.enter_context(patch.object(pool, "accelerator", accelerator))
+        stack.enter_context(patch.object(pool, "accelerator", None if arm == "python" else dll))
+        stack.enter_context(patch.object(native.Batch, "schedule", record_schedule))
+        if arm == "native":
+            stack.enter_context(patch.object(native, "shared_hidden", lambda dll: False))
         stack.enter_context(patch.object(pool, "fly", capture))
         stack.enter_context(timed_method(session.learner, "update", times, "learning", device))
         with timer(times, "iteration", device):
@@ -69,17 +103,23 @@ def trial(session, pool, device, accelerator):
             raise RuntimeError("A post-warmup iteration is required")
         jobs, fights = collected.pop()
         hashes = list(map(fight_hash, fights))
-        indices = [i for i, job in enumerate(jobs) if native.eligible(job)]
-        subset = [jobs[i] for i in indices]
-        if not subset or len(subset) == len(jobs):
-            raise ValueError("Expected a mixed plan")
-        if accelerator and len(native.Batch(accelerator, subset).indices) != len(indices):
-            raise ValueError("A network unexpectedly fell back to Python")
-        with timer(times, "eligible", device):
-            subset_results = fly(trainer.rollout, subset, lambda: False)
-        if list(map(fight_hash, subset_results)) != [hashes[i] for i in indices]:
-            raise AssertionError("Subset and full-batch outputs differ")
-    return dict(times=times, stats=asdict(stats), coverage=dict(Counter(j.match.opponent for j in subset)),
+    if len(fights) != 300 or len(schedules) != int(arm != "python"):
+        raise ValueError("Unexpected dispatch path")
+    execution = dict(native=0, grouped=0, both=0)
+    if schedules:
+        count, external, groups, tiled = schedules[0]
+        if count != len(jobs) or external or sorted(i for g in groups for i in g) != list(range(count)):
+            raise ValueError("Expected full native coverage")
+        shared = [g for g in groups if len(g) > 1]
+        if bool(shared) != (arm == "grouped"):
+            raise ValueError("Unexpected inference mode")
+        both = sum(len(g) for g in shared
+                   if jobs[g[0]].opponent.pilot_path in tiled
+                   and len({jobs[i].opponent.pilot_path for i in g}) == 1)
+        execution = dict(native=count, grouped=sum(map(len, shared)), both=both,
+                         widths=dict(Counter(map(len, groups))), snapshots=len(tiled))
+    return dict(times=times, stats=asdict(stats), coverage=dict(Counter(j.match.opponent for j in jobs)),
+                execution=execution, samples=sum(map(len, fights)), ends=sum(int(f.ends.sum()) for f in fights),
                 fights=hashes, scores=session.state["opponent_scores"],
                 learner=learner_hashes(session.learner.state_dict()))
 
@@ -104,15 +144,15 @@ def benchmark(root, args):
                                        simulation=identity.loaded().simulation, game=identity.game_fingerprint()))
         control = None
         for pair in range(args.pairs + 1):
-            # Pair zero warms both paths and is excluded from statistics.
-            order = ("hybrid", "python") if pair % 2 == 0 else ("python", "hybrid")
+            # Block zero warms all paths and is excluded from statistics.
+            order = ORDERS[pair % len(ORDERS)]
             for arm in order:
                 path = root / f"{pair}-{arm}"
                 restore(checkpoint, path, files)
                 with training(root, path, args.device) as session:
                     if plan_for(session) != plan:
                         raise ValueError("Restored input plan changed")
-                    row = trial(session, pool, args.device, dll if arm == "hybrid" else None)
+                    row = trial(session, pool, args.device, dll, arm)
                 row.update(pair=pair, arm=arm)
                 records.append(row)
                 append(root / "trials.jsonl", row)
@@ -122,7 +162,7 @@ def benchmark(root, args):
                              if control[key] != row[key]]
                 if different:
                     raise RuntimeError(f"Different results for {different}. Compare trials.jsonl.")
-                print(pair, arm, row["times"], row["coverage"], flush=True)
+                print(pair, arm, row["times"], row["execution"], flush=True)
     result = summarize(records)
     write(root / "summary.json", result)
     print(result)

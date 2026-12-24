@@ -1,13 +1,13 @@
 # Native rollout integration progress
 
-2026-12-19 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
+2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**Phase 6 implemented.** All 25 hulls support ordinary PPO fights
-against neural, Coded and Original opponents. See the
-[current release checks](#current-release-checks) and
-[earlier roster verification](#roster-verification). The
-[mixed CUDA benchmark](#4-mixed-cuda-benchmark) applies to the
-five-hull version. There are no timings for phases 5 and 6.
+**Grouped C++ generated fights 15.34× faster and completed a GPU PPO
+iteration 6.05× faster than optimized Python** on the private populated
+Yehat plan. See the [full coverage CUDA benchmark](#7-full-coverage-cuda-benchmark)
+and [release checks](#current-release-checks). All 25 hulls support
+ordinary PPO fights against neural, Coded and Original opponents.
+The [earlier benchmark](#4-mixed-cuda-benchmark) used the five-hull version.
 
 Work started at `5c62e43e` with the packaged application active.
 Development used source files, private fixtures and isolated test roots.
@@ -191,8 +191,9 @@ The ignored directory `work/measurements/ppo/performance/cpp-3244fc846aeb`
 contains `setup.json`, `trials.jsonl` and `summary.json`. The trial file
 SHA-256 is `bb8b0c7105ed2d85b2c3137795123ccac7702e705caf9380f4e8ddc75b1bd7c9`.
 
-Reproduce only after confirming a fresh pause and verifying the private
-checkpoint and release DLL are available.
+The historical two-way command below used the phase 4 runner and DLL.
+The current runner compares three configurations with full coverage.
+Any rerun requires a fresh confirmed training pause.
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
@@ -631,19 +632,104 @@ requires the private CPU control directory.
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_check plan --checkpoint a327ebac7c01
 ```
 
-### Next measurements
+### Measurement plan after phase 6
 
 Keep one general DLL. The prior specialization gain was below 1% on
 the fully generated workload. The earlier profile made policy inference
 the priority. Grouping reduces repeated matrix reads but adds setup
 cost, memory for the packed networks and potential load imbalance.
-The effect on training speed and the original 5× target remain unknown.
+The test below measures the combined effect on a populated league.
 Copying, evaluation, custom starts, incompatible networks and gameplay
 retain their existing paths. The learner and its update are unchanged.
 
-Only after a fresh confirmed training pause, compare optimized Python,
-single native fights and grouped native fights using the same ordered
-plans. Use both script-heavy starts and populated leagues. Count eligible
-jobs and shared networks and verify the hashes alongside the paired
-generation and iteration results. Keep the benchmarks together and tell
-the user when training can resume.
+## 7. Full coverage CUDA benchmark
+
+**24 December 2026 · trainer `4924e147` · private run `cpp-69cfd4b94afd`**
+
+The user confirmed training was stopped and approved five paired trials.
+The user was notified immediately after the runner exited. No packaged
+application, player pilots or live training data were used.
+
+**Grouped inference saved 43.75 seconds per iteration** on this plan.
+Fight delivery went from 6.41 to 98.39 fights per second. Both native
+configurations exceeded the 5× fight-generation target in all five rounds.
+Grouping added a further 2.92× improvement in generation and 1.68× in
+iteration throughput over running each native fight independently.
+
+| Mean seconds | Python | C++ individual | C++ grouped |
+| --- | ---: | ---: | ---: |
+| Generate and deliver 300 fights | 46.777 | 8.905 | 3.049 |
+| CUDA learner update | 5.560 | 5.590 | 5.523 |
+| Full PPO iteration including save | 52.420 | 14.599 | 8.671 |
+
+| Throughput gain with paired 95% interval | Fight generation | Full iteration |
+| --- | ---: | ---: |
+| Individual C++ over Python | 5.253× (5.153–5.337) | 3.591× (3.540–3.642) |
+| Grouped C++ over Python | 15.341× (14.672–15.947) | 6.045× (5.934–6.155) |
+| Grouped over individual C++ | 2.920× (2.791–3.083) | 1.684× (1.655–1.721) |
+
+### Inputs and controls
+
+The [runner](../work/ppo/native_rollout_benchmark.py) restored private
+CUDA checkpoint `a327ebac7c01` before each iteration and verified its
+plan. It matched the phase 4 input plan and ordered fight hashes.
+Iteration 3 followed critic warmup. The 300 jobs cover 25 opponents,
+four strength cells and seeds 141730–141732 with 1,200 ticks per job.
+There were 150 neural, 116 Coded and 34 Original opponents.
+
+- All configurations used the same 24-worker pool, single-threaded
+  worker BLAS and an RTX 3090 learner with eight CPU threads. Python
+  disabled the pool accelerator. Individual C++ disabled sharing in
+  the benchmark process. Grouped C++ used the normal production scheduler.
+- Both native paths ran all 300 jobs inside the release DLL from phase 6.
+  Individual C++ includes the new native scripts. It differs from the
+  previous packaged version. The grouped path ran 90 triples, three pairs
+  and 24 singles. Of 276 fights sharing trainee inference, seven also
+  shared opponent inference. The scheduler packed two networks.
+- All 18 runs, including three warmups, agreed exactly on the ordered
+  Fight hashes, 343,815 samples, 468 life endings, league scores, update
+  statistics, policy, teacher, critic and both optimizer states.
+  Matching hashes include the observation and reward buffers.
+- Generation includes dispatch, packing, simulation, AI decisions,
+  sample creation, transfer and ordered delivery. Each iteration also
+  includes policy export, selection, scoring, learning and saving.
+  Restoration, hashes, startup, copying and evaluation are excluded.
+  CUDA synchronization bounds each timer. No separate eligible-subset
+  pass is needed when the entire batch qualifies.
+
+### Paired results
+
+Each time cell lists Python / individual / grouped seconds. The order
+column gives the actual sequence. The warmup ran Python, individual,
+then grouped. No measured trials were discarded.
+
+| Round | Order | Generate 300 fights | Full iteration |
+| ---: | --- | ---: | ---: |
+| 1 | Individual, Python, grouped | 47.387 / 8.788 / 3.116 | 52.998 / 14.401 / 8.730 |
+| 2 | Python, grouped, individual | 47.113 / 9.280 / 2.882 | 52.757 / 14.963 / 8.527 |
+| 3 | Grouped, individual, Python | 46.112 / 8.825 / 3.256 | 51.718 / 14.594 / 8.840 |
+| 4 | Individual, grouped, Python | 45.813 / 8.710 / 2.981 | 51.509 / 14.456 / 8.646 |
+| 5 | Grouped, Python, individual | 47.459 / 8.921 / 3.010 | 53.119 / 14.579 / 8.614 |
+
+Ratios divide summed times. The intervals use 10,000 bootstrap samples
+of whole rounds, seed 131700. They describe run variation on this
+one machine and plan. They do not estimate variation across pilots or
+the throughput of an entire training schedule.
+
+**Recommendation.** Keep grouped inference on compatible machines.
+The learner now takes 63.7% of grouped iteration time. Further work
+should include learner costs and measure a script-heavy start, other
+trainees and different opponent pools before projecting across a
+roster. CPU-only training and packaged performance remain unmeasured.
+
+### Reproduction
+
+The private output directory under `work/measurements/ppo/performance`
+contains `setup.json`, `trials.jsonl` and `summary.json`. The trial file
+SHA-256 is `7fe62574b1c6cab9e06d154701f223867df9a47b0c9552e318bf3b86db18bcf2`.
+Use the private checkpoint and a compatible release DLL. Only rerun
+after a fresh confirmed pause and tell the user when training can resume.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
+```
