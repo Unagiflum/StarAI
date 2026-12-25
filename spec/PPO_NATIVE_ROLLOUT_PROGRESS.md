@@ -2,10 +2,11 @@
 
 2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**[CUDA teacher reuse](#10-cuda-teacher-reuse) is now in the learner.**
-The [prototype](#9-gpu-learner-experiments) reduced an early private
-turn from 82.27 to 76.99 seconds with identical results. The production
-implementation adds a check against direct computation on every update.
+**[The production CUDA cache](#paired-production-turns) saved 8.5%
+on two early ten-update turn pairs** with identical final pilots.
+[Keep BF16 experimental](#bf16-training-quality). Gradient-only BF16
+reduced learner time by 19.4% on the frozen workload, but Pkunk dealt
+5.4% less damage in the planned panel and 5.9% less on fresh starts.
 
 **The preceding production optimizations cut a full CUDA turn with a league panel
 from 170.15 to 82.27 seconds (2.07×)** compared with the previous
@@ -1442,3 +1443,222 @@ Offline checks verified all deployment keys and counts, finite results,
 matching greedy and sampled pilot weights and aggregate scores against
 the individual records. Both training seeds used the same ordered test
 starts in each mode.
+
+
+### Paired production turns
+
+Restored the private Yehat checkpoint `a327ebac7c01` separately for
+each ten-update turn. Same RTX 3090, Torch 2.15.0+cu132, eight learner
+threads, 24 workers and ABI 9 release as section 9. Each turn includes
+3,000 fights, 3,480,623 samples, 11 saves, the cold reference, two
+pilot checks and a league panel. Initialization and worker startup
+are outside the timer. The only switch was teacher reuse.
+
+| Pair and order | Direct run | Cache run | Direct (s) | Cache (s) | Speedup |
+| --- | --- | --- | ---: | ---: | ---: |
+| 1, direct first | `4b8301ad6c18` | `cca2f0581f7d` | 85.023 | 77.444 | 1.098× |
+| 2, cache first | `6a73052b6f5b` | `206a02edfc7f` | 84.410 | 77.566 | 1.088× |
+| Mean | | | **84.716** | **77.505** | **1.093×** |
+
+**7.21 seconds saved, 8.51% less elapsed time, 9.30% more throughput.**
+Learning fell from 56.180 to 48.591 seconds (13.51% less). All 20
+same-index learner comparisons favored the cache. Peak CUDA allocation
+was 1,532 MiB for both. Generation averaged 23.306 versus 23.511 seconds.
+Kept the second cache turn's 1.794 seconds of saving time, compared
+with 0.898–0.912 in the other three. With only two whole-turn pairs,
+the observed ratio range is more informative than a precision claim.
+This is a positive-penalty turn. Expect little benefit during warmup
+or after the teacher penalty expires.
+
+The four runs matched on input inventories, plans, all event counts,
+update statistics, final learner and optimizer hashes, opponent scores,
+all 808 evaluation inputs and results, the panel and the published
+pilot bytes. Their `checks.json` and playable pilot SHA-256 digests
+also match the earlier production comparison in section 8.
+
+### Frozen learner comparison
+
+Replayed the 343,815 ordered samples from `ac17e36d3e95` at identical
+initial state and shuffle seeds. All modes except direct use the
+production cache. The synchronized update timer includes allocations
+and excludes state restoration and diagnostics. Exclude one warmup per
+mode, rotate the order and reverse alternate rounds. Report speedup as
+mean cached float32 time divided by the mode mean. The descriptive 95%
+interval uses nearest percentiles over all 46,656 resamples of six
+whole rounds. The two-round repeat below uses the memory fix.
+
+| Mode | Mean s | Median paired ratio | Speedup | 95% interval | Repeat s | Repeat peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cached float32 | 4.631 | 1.000 | 1.000× | — | 4.754 | 1,525 |
+| Direct float32 | 5.344 | 0.867 | 0.867× | 0.864–0.869 | 5.473 | 1,525 |
+| BF16 autocast | 2.274 | 2.052 | 2.037× | 2.007–2.059 | 2.251 | 1,312 |
+| BF16 gradients, both networks | 3.735 | 1.242 | 1.240× | 1.232–1.247 | 3.707 | 1,525 |
+| BF16 gradients, critic only | 4.095 | 1.131 | 1.131× | 1.128–1.134 | 4.136 | 1,525 |
+| Split gradients | 5.992 | 0.770 | 0.773× | 0.767–0.780 | 5.973 | 1,525 |
+
+All six output signatures matched their own fresh-process audits and
+memory repeats. Each repeat began with about 24 MiB allocated. Compared
+with direct, the cache reduced elapsed learner time 13.3% in the main
+screen and 13.1% in the repeat. Against the cache, gradient-only BF16
+saved 19.4% on both networks and 11.6% on the critic alone. The split
+mode cost 29.4% extra, so excluded it from longer training.
+
+**Conditional projections.** Scaling only the 48.591 learner seconds
+of the 77.505 second cached turn by the six-round ratios gives 68.1 s
+(1.14×) for both networks' gradients, 71.9 s (1.08×) for the critic
+alone and 52.8 s (1.47×) for autocast. These are estimates. No BF16
+full turn was timed. A changed policy can change flight length and
+the number of optimizer steps.
+
+### Numerical audit after a full update
+
+The production cache matched every archived float32 statistic and
+state hash. It served 328 full minibatches. Recomputing the teacher
+on all 336 minibatches found zero differences in 66,012,480 log
+probabilities. Each mode completed 336 policy and 336 critic steps.
+Final KL was 0.004071 for both float32 modes and critic-only BF16,
+0.004075 for autocast, 0.004054 for both networks' BF16 gradients
+and 0.004115 for split gradients. All stayed below 0.02.
+
+The gradient-only modes reproduced the first batch's predictions,
+teacher, old log probabilities, advantages and ratios exactly.
+Autocast changed log probabilities by up to 0.08043 and critic values
+by 0.00450 at the start, exceeding the limits in section 9. First
+clipped gradient errors are candidate minus cached float32. Policy
+and critic have 624,664 and 612,865 entries respectively.
+
+| Mode and gradient | Relative L2 | Max absolute | P99 absolute | RMS | Signed mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Autocast policy | 2.272% | 2.01e-4 | 1.60e-5 | 4.14e-6 | +2.86e-8 |
+| Autocast critic | 0.495% | 1.61e-4 | 8.55e-6 | 2.32e-6 | +1.14e-8 |
+| Both networks, policy | 0.154% | 6.54e-6 | 1.09e-6 | 2.80e-7 | −1.01e-9 |
+| Both or critic only, critic | 0.072% | 1.60e-5 | 1.52e-6 | 3.39e-7 | −5.57e-9 |
+| Critic only, policy | 0 | 0 | 0 | 0 | 0 |
+| Split policy | 0.000294% | 1.71e-8 | 1.98e-9 | 5.35e-10 | +7.42e-13 |
+| Split critic | 0.000240% | 4.84e-8 | 5.01e-9 | 1.12e-9 | +2.21e-11 |
+
+Re-evaluated the updated pilots in float32 on the same first 8,192
+observations. Top choices changed on 44 rows for autocast, 32 for both
+networks' BF16 gradients, zero for the critic alone and 52 for split
+gradients. Largest flipped reference log margins were 0.098, 0.236,
+zero and 0.237 respectively. Only changing the critic leaves this
+update's policy identical because its advantages are already fixed.
+Later updates see the changed value estimates. Even the split method's
+very small initial error did not ensure the same trained decisions.
+
+
+### BF16 training quality
+
+**Keep cached float32 in production.** No tested BF16 mode combined a
+clear speed gain with consistent results across ships. The most promising
+speed and accuracy compromise, BF16 gradients on both networks, exceeded
+the 5% loss threshold on Pkunk on both greedy panels. Its improvement
+on Yehat drove the initial fleet average. The critic-only mode also had
+a material VUX loss on the fresh panel. Autocast exceeded the numerical
+limits before optimization. Keep these experiments isolated.
+
+**Training design.** Start each ship from its private D21 paired copy
+with reflection enforced. Use the main pilot seed recipe with bases
+100000 and 101000. Share three float32 critic warmups and identical
+policy flights, then collect each distinct policy's own samples for
+ten updates. Per update, use the first seed, all 25 opponents, all
+four strength cells, the ordinary empty-pool Coded and Original draw,
+100 fights and a 480-frame cap. All modes share the production teacher
+cache. Each completed 80 policy updates and 3,680 policy optimizer
+steps. No KL stop changed. A mid-run restore and repeat for the first
+Yehat stream matched the uninterrupted update statistics and state
+hashes in all four modes.
+
+| Mode | Policy training samples | Mean KL | Highest KL |
+| --- | ---: | ---: | ---: |
+| Cached float32 | 3,399,656 | 0.00633 | 0.00994 |
+| Autocast | 3,404,064 | 0.00633 | 0.00856 |
+| BF16 gradients, both networks | 3,401,203 | 0.00634 | 0.00991 |
+| BF16 gradients, critic only | 3,399,872 | 0.00640 | 0.00862 |
+
+**Planned evaluation.** Each of the 32 resulting pilots flew 400
+greedy and 400 sampled single deployments against Coded at the
+1,200-frame cap. The same starts used seeds 151700–151703. Primary
+outcome is mean greedy harm dealt. Each ship and training stream has
+equal weight. The descriptive 95% intervals are for absolute differences
+in mean harm dealt, from 10,000 hierarchical bootstrap draws of ships
+and paired streams within ship, seed 131700. They describe variation
+in this small set. Repeated flights of one pilot do not provide more
+independent trained pilots.
+
+| Greedy mode | Mean dealt | Relative change | Paired change [95% interval] | Better streams / 8 | Mean net | Early empty loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cached float32 | 0.87472 | — | — | — | −0.01451 | 24.81% |
+| Autocast | 0.89302 | +2.09% | +0.01830 [−0.01475, +0.05941] | 4 | +0.00754 | 25.56% |
+| Both networks | 0.88616 | +1.31% | +0.01144 [−0.03733, +0.08579] | 2 | +0.00529 | 25.78% |
+| Critic only | 0.89027 | +1.78% | +0.01555 [−0.01535, +0.07453] | 3 | +0.01128 | 25.22% |
+
+The sampled panel gave mean harm dealt of 1.00743 for float32,
+1.00498 for autocast (−0.24%), 1.01476 for both networks (+0.73%)
+and 1.00028 for critic only (−0.71%). Sampled net harm was 0.13661,
+0.12425, 0.12846 and 0.12028 respectively. The sampled harm dealt
+intervals all included zero change. None of the initial mean changes
+alone establishes a training improvement.
+
+**Fresh evaluation.** After seeing Pkunk's decline, held the same
+32 trained pilots fixed and tested all four ships on 800 new greedy
+starts per pilot, seeds 152700–152707. No additional training.
+The table gives float32 means and each mode's relative change on
+each panel. Percentages for low-scoring VUX amplify small absolute
+differences. For example, its fresh critic-only mean was 0.11685,
+a decline of 0.01402.
+
+| Ship | Greedy panel | Float32 | Autocast | Both networks | Critic only |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Yehat | Planned | 0.88789 | +6.42% | +13.65% | +8.94% |
+| Yehat | Fresh | 0.94855 | +2.59% | +7.78% | +3.86% |
+| VUX | Planned | 0.12983 | −2.33% | −2.65% | +1.92% |
+| VUX | Fresh | 0.13087 | −9.39% | −7.31% | −10.71% |
+| Pkunk | Planned | 0.80862 | −2.65% | −5.40% | −1.94% |
+| Pkunk | Fresh | 0.80514 | −1.72% | −5.85% | −4.12% |
+| Chmmr | Planned | 1.67255 | +2.43% | −1.70% | −0.24% |
+| Chmmr | Fresh | 1.65383 | +1.80% | −1.44% | −1.58% |
+
+| Fresh greedy mode | Mean dealt | Relative change | Paired change [95% interval] | Mean net | Early empty loss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cached float32 | 0.88460 | — | — | +0.01070 | 25.56% |
+| Autocast | 0.89166 | +0.80% | +0.00707 [−0.02114, +0.04184] | +0.01480 | 25.50% |
+| Both networks | 0.88291 | −0.19% | −0.00169 [−0.04507, +0.05598] | +0.00552 | 25.63% |
+| Critic only | 0.87542 | −1.04% | −0.00918 [−0.03699, +0.04256] | +0.00121 | 25.98% |
+
+Both Pkunk training streams lost greedy harm dealt with BF16 gradients
+on both panels. All three fresh intervals include losses beyond the
+2% overall guide. This study cannot distinguish a lasting effect of
+precision from variation across training runs. It covers two streams,
+four ships and short training fights without neural opponents. A
+future trial would need more independent training seeds, ordinary
+300-fight updates, a populated pool and longer learning to test time
+to matched skill. Additional starts on these same pilots would leave
+the training sample size unchanged.
+
+### Repeating the grouped comparison
+
+Private data are under `work/measurements/ppo/performance/cpp-<id>`.
+Obtain a fresh confirmed pause for a new window. Run from the checkout
+with the GPU interpreter, `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and
+`MKL_NUM_THREADS` set to 1. Substitute new output IDs for replay and
+confirmation. Release the pause immediately after the last run.
+
+```powershell
+.\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_study --training-paused --rounds 6
+.\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_study --training-paused --replay 3e9134ad8432
+foreach ($mode in 'direct','control','control','direct') {
+    .\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_study --training-paused --turn $mode
+}
+.\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_quality --training-paused
+.\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_study --training-paused --rounds 2
+.\.venv\Scripts\python.exe -B -u -m work.ppo.bf16_confirm --training-paused --study ca4756f8d85f
+```
+
+| Private result | SHA-256 |
+| --- | --- |
+| `3e9134ad8432/trials.jsonl` | `b75f70a88faad625befbddea5c59408518009e0f7bfd6778d12007d64cc2d09b` |
+| `6f489e434975/audit.json` | `6baf4da8736ccdf1cba40c8c2d9bb0d3c53e654fec912c9248794d83edecaaad` |
+| `fd3d38fbebb6/trials.jsonl` | `6f1b43594e8e5d27e41cf7dd9785c012b03310a69234df6d5646f6524f715404` |
+| `ca4756f8d85f/summary.json` | `a925a6fc663d36e3a5e3800646bc97db60a974a30dd42edc19c2951c373e6f29` |
+| `8bab512eb8cf/summary.json` | `a3f1389ef074a8004978faf94a2fa09b079b0ecdbc69c91ebec8a97077f0d039` |
