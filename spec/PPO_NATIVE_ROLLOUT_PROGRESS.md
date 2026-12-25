@@ -895,3 +895,33 @@ accelerator disabled 15 passed and six DLL cases skipped.
 The source bundle check accepted the ABI 9 release DLL with SHA-256
 `5ad549f4184f553f0db34db69830c271a217e04aac56714826e36c905bfacaf6`.
 These were untimed correctness checks.
+
+
+### Verification and next measurement
+
+In the GPU Python environment, another 164 targeted PPO tests passed.
+This selection covered training, resumption, league checks, stage 6,
+transfers, both reflection modes and the teacher comparison. Together
+with the 21 native cases, 185 targeted tests passed. The standalone
+DLL is rebuilt. No application packaging, broad suite, gameplay,
+installed pilots or user data were involved.
+
+The turn comparison rejects changes to plan, input inventory, worker
+count, event order and sizes, all reported learner statistics and state
+hashes, opponent scores, evaluation jobs and results, and league panel.
+Tested the comparison on the control itself. Verified paired scheduling
+with synthetic jobs and a fake clock. A second confirmed pause is
+required for the following timing command. Notify the user immediately
+after timing ends. The second command only reads saved data.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_benchmark --checkpoint a327ebac7c01 --training-paused --compare-vector
+.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_check --run CANDIDATE_ID --against 0f5ca512e398
+```
+
+The extra comparison restores the original 300-fight plan after the
+turn and alternates vector grouping off and on. Both arms use the same
+release DLL, reflected inference, scheduler tail, worker pool and jobs.
+Exclude the first warm pair and include all four subsequent pairs.
+Fight hashing, restoration and setup are outside the generation timer.
+The full turn comparison is one before/after observation per version.

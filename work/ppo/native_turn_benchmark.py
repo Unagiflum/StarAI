@@ -118,7 +118,42 @@ def run_turn(root, session, pool, iterations, device):
     return summary
 
 
-def benchmark(root, checkpoint_id):
+def compare_vector(root, pool, session):
+    """Isolate the extra grouping for unreflected opponents on the initial plan."""
+    from .native_combat.fixtures import fight_hash
+    from .native_combat.projection import planned_jobs
+    from .native_combat.window import write
+    from src.training.ppo import native, trainer
+
+    jobs = planned_jobs(session)
+    if not native.shared_vector(pool.accelerator):
+        raise RuntimeError("No compatible matrix-vector kernel")
+    if len(jobs) != 300 or len(native.Batch(pool.accelerator, jobs).indices) != len(jobs):
+        raise ValueError("Incomplete native comparison")
+    reference = None
+    records = []
+    for trial in range(5):
+        # Warm both paths, then use two measured pairs in each order.
+        for enabled in ((False, True) if trial % 2 == 0 else (True, False)):
+            with ExitStack() as stack:
+                if not enabled:
+                    stack.enter_context(patch.object(native, "shared_vector", lambda dll: False))
+                start = perf_counter()
+                fights = pool.fly(trainer.rollout, jobs, lambda: False)
+                seconds = perf_counter() - start
+            hashes = list(map(fight_hash, fights))
+            del fights
+            if reference is None:
+                reference = hashes
+            if hashes != reference:
+                raise AssertionError("Changed fight in paired vector comparison")
+            row = dict(pair=trial, vector=enabled, seconds=seconds)
+            print(row, flush=True)
+            records.append(row)
+    write(root / "vector.json", dict(records=records, fights=reference))
+
+
+def benchmark(root, checkpoint_id, *, vector=False):
     import torch
     from src.training.ppo import identity, learner, trainer, schedule
     from .performance_checkpoint import plan_for, restore, training
@@ -144,14 +179,23 @@ def benchmark(root, checkpoint_id):
         print("Running turn", session.iteration, schedule.DEFAULT_TURN_ITERATIONS, workers, flush=True)
         session.on_update = lambda i: print("Updated", i, flush=True)
         run_turn(root, session, pool, schedule.DEFAULT_TURN_ITERATIONS, device)
+        if vector:
+            initial = root / "vector-control"
+            restore(checkpoint, initial, files)
+            with training(root, initial, device) as control:
+                if plan_for(control) != plan:
+                    raise ValueError("Vector comparison plan changed")
+                compare_vector(root, pool, control)
         identity.require_current()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--compare-vector", action="store_true",
+                        help="Also replay the initial 300 fights with and without vector grouping")
     parser.add_argument("--training-paused", action="store_true", required=True)
     args = parser.parse_args()
     directory = start()
     print("Private output", directory, flush=True)
-    benchmark(directory, args.checkpoint)
+    benchmark(directory, args.checkpoint, vector=args.compare_vector)
