@@ -65,6 +65,7 @@ def library(path, blas_path, binary_hash):
     dll.generate.argtypes = [ct.POINTER(Job), P]
     dll.generate_group.argtypes = [ct.POINTER(ct.POINTER(Job)), I, P, P, P]
     dll.compatible_hidden.argtypes = [P, P, P]
+    dll.compatible_vector.argtypes = [P, P]
     dll.open_fight.argtypes = [ct.POINTER(Job)]
     dll.open_fight.restype = P
     dll.advance.argtypes = [P, I, ct.POINTER(D)]
@@ -178,6 +179,17 @@ def shared_hidden(dll):
     x = generator.standard_normal((6, 682), dtype=np.float32)
     tiles = _tiles(w)
     return dll.compatible_hidden(w.ctypes.data + 1364 * 4, tiles.ctypes.data, x.ctypes.data) == 1
+
+
+@lru_cache(maxsize=1)
+def shared_vector(dll):
+    """Also verify the distinct BLAS accumulation used by older pilots."""
+    if not shared_hidden(dll):
+        return False
+    generator = np.random.Generator(np.random.PCG64(91753))
+    w = generator.standard_normal((683 + 513) * 512, dtype=np.float32)
+    x = generator.standard_normal((3, 682), dtype=np.float32)
+    return dll.compatible_vector(w.ctypes.data, x.ctypes.data) == 1
 
 
 def run_group(dll, owners, tiles, control, opponent_tiles=None):
@@ -358,6 +370,7 @@ class Batch:
     def __init__(self, dll, jobs, job_type=None):
         self.dll = dll
         self.pilots = {}
+        self.tiles = {}
         self.indices = set()
         self.scripted = set()
         for index, job in enumerate(jobs):
@@ -387,9 +400,14 @@ class Batch:
         groups = {}
         self.tiles = {}
 
+        def compatible(path):
+            return shared_hidden(self.dll) if self.pilots[path][1] else shared_vector(self.dll)
+
         def prepare(path):
             if path not in self.tiles:
-                self.tiles[path] = _tiles(self.pilots[path][0])
+                weights, symmetric = self.pilots[path]
+                # Vector groups reuse the original matrix without a second copy.
+                self.tiles[path] = _tiles(weights) if symmetric else weights
 
         def combine(indices):
             start = 0
@@ -403,9 +421,7 @@ class Batch:
                 start += len(group)
 
         for (path, _), indices in candidates.items():
-            # Small submissions use the single-fight scheduler, as do pilots
-            # using GEMV instead of the reflected two-row GEMM.
-            if len(indices) < max(3, workers * 2) or not self.pilots[path][1] or not shared_hidden(self.dll):
+            if len(indices) < max(3, workers * 2) or not compatible(path):
                 continue
             # Keep a final wave of single jobs for load balancing. Prefer
             # matching both policies, even with different sampling modes.
@@ -413,7 +429,7 @@ class Batch:
             repeated = {}
             for i in bulk:
                 opponent = jobs[i].opponent.pilot_path
-                if opponent is not None and self.pilots[opponent][1]:
+                if opponent is not None and compatible(opponent):
                     repeated.setdefault(opponent, []).append(i)
             for opponent, same in repeated.items():
                 if len(same) >= 2:
@@ -433,6 +449,11 @@ class Batch:
         return [o.fight() for o in owners]
 
     def fight(self, job):
+        # The last wave stays independently schedulable, while still
+        # reusing the tile layout already built for the reflected policy.
+        if (not isinstance(job, rollout.CopyJob) and job.pilot_path in self.tiles
+                and self.pilots[job.pilot_path][1] and not external_script(job)):
+            return self.group([job])[0]
         owner = Owner(job, self.pilots)
         if external_script(job):
             return owner.scripted(self.dll, job)

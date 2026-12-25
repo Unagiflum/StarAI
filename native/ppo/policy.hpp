@@ -81,3 +81,21 @@ API int compatible_hidden(const float *weights, const float *packed, const float
     }
     return 1;
 }
+
+// Unreflected opponent groups share the original row-major weights.
+// Check this reduction independently of the reflected SGEMM kernel.
+void sharedVector(int rows, const float *x, const float *w, float *y, int n);
+API int compatible_vector(const float *weights, const float *x) {
+    alignas(64) float reference[3 * 512], actual[3 * 512];
+    if (!weights || !x || !gemv) return 0;
+    for (int n : {682, 512}) {
+        for (int i = 0; i < 3; ++i)
+            layer(1, x + i * n, weights, reference + i * 512, n, 512);
+        for (int rows : {2, 3}) {
+            sharedVector(rows, x, weights, actual, n);
+            if (memcmp(reference, actual, rows * 512 * sizeof(float))) return 0;
+        }
+        weights += (n + 1) * 512;
+    }
+    return 1;
+}

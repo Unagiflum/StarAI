@@ -71,7 +71,11 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(sorted(i for group in plan for i in group), list(range(len(jobs))))
             self.assertEqual(batch.schedule(jobs, 12), ordinary)
             batch.pilots["me"] = (object(), False)
-            self.assertEqual(batch.schedule(jobs, 1), ordinary)
+            with mock.patch.object(native, "shared_vector", return_value=False):
+                self.assertEqual(batch.schedule(jobs, 1), ordinary)
+            with mock.patch.object(native, "shared_vector", return_value=True):
+                self.assertEqual(batch.schedule(jobs, 1), plan)
+                self.assertIs(batch.tiles["me"], batch.pilots["me"][0])
 
     def test_matching_opponent_groups_do_not_change_the_tail_or_pack_singletons(self):
         enemies = ("a", "b", "c", "a", "b", "b", "a", "old", "a", "old", "b")
@@ -80,6 +84,7 @@ class SelectionTests(unittest.TestCase):
         with mock.patch.object(native, "packed", side_effect=lambda p: (p, p != "old")):
             batch = native.Batch(None, jobs)
         with mock.patch.object(native, "shared_hidden", return_value=True), \
+                mock.patch.object(native, "shared_vector", return_value=False), \
                 mock.patch.object(native, "_tiles", side_effect=lambda w: w) as pack:
             self.assertEqual(batch.schedule(jobs, 1),
                              [(0, 3), (1, 4, 5), (2, 7, 9), (6, 8), (10,)])
@@ -298,6 +303,52 @@ class ParityTests(unittest.TestCase):
                     other = native.Owner(replace(jobs[1], opponent=opponent), batch.pilots)
                     self.assertEqual(native.run_group(dll, [reference[0], other], first,
                                                       batch.ptr, second), -1)
+
+    def test_unconfirmed_vector_reductions_use_the_regular_opponent(self):
+        jobs = [replace(job(i), opponent=rollout.Opponent("other")) for i in range(4)]
+        with mock.patch.object(native, "packed", side_effect=lambda p: (p, p == "me")):
+            batch = native.Batch(None, jobs)
+        with mock.patch.object(native, "shared_hidden", return_value=True), \
+                mock.patch.object(native, "shared_vector", return_value=False), \
+                mock.patch.object(native, "_tiles", return_value="packed"):
+            self.assertEqual(batch.schedule(jobs, 1), [(0, 1, 2), (3,)])
+            self.assertEqual(batch.tiles, {"me": "packed"})
+
+    def test_vector_groups_match_blas_for_both_network_modes_and_short_tail(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [str(Path(folder) / f"pilot{i}.npz") for i in range(2)]
+            for i, path in enumerate(paths):
+                pilot = random_pilot(seed=i + 7, width=512)
+                replace(pilot, mean=np.zeros_like(pilot.mean), scale=np.ones_like(pilot.scale),
+                        enforce_symmetry=bool(i)).save(path)
+            for trainee, enemy in ((1, 0), (0, 1), (0, 0)):
+                jobs = [replace(job(i, "Druuge"), pilot_path=paths[trainee],
+                                opponent=rollout.Opponent(paths[enemy], greedy=i % 2 == 0), frames=240)
+                        for i in range(4)]
+                batch = native.Batch(dll, jobs)
+                with batch.running(1):
+                    if not native.shared_vector(dll):
+                        self.skipTest("Installed CPU or BLAS uses a different reduction order")
+                    self.assertEqual(batch.schedule(jobs, 1), [(0, 1, 2), (3,)])
+                    self.assertIs(batch.tiles[paths[0]], batch.pilots[paths[0]][0])
+                    first, second = batch.tiles[paths[trainee]], batch.tiles[paths[enemy]]
+                    reference = [native.Owner(j, batch.pilots, trace=True) for j in jobs]
+                    for o in reference:
+                        self.assertEqual(dll.generate(ct.byref(o.desc), batch.ptr), 0)
+                    for count in (2, 3):
+                        actual = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:count]]
+                        self.assertEqual(native.run_group(dll, actual, first, batch.ptr, second), 0)
+                        for a, b in zip(actual, reference[:count], strict=True):
+                            for key in ("logits", "applied", "trace"):
+                                np.testing.assert_array_equal(getattr(a, key), getattr(b, key), key)
+                    single = batch.fight(jobs[-1])
+                    for f in fields(single):
+                        np.testing.assert_array_equal(getattr(single, f.name),
+                                                      getattr(reference[-1].fight(), f.name), f.name)
 
     def test_deployments_stop_independently_and_match_all_fields(self):
         dll = identity.rollout_library()

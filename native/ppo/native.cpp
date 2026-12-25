@@ -5,7 +5,7 @@
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 8;
+    return 9;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -137,11 +137,12 @@ API int generate(Job *job, Control *control) try {
 // Each side can share a policy across fights. Compact active rows and
 // restore each lane before sampling. Lives, histories and RNGs stay local.
 using FightGroup = std::array<std::unique_ptr<Fight>, 3>;
-template <int Side>
+template <int Side, bool Mirror>
 static void decisions(const FightGroup &group, int count, const float *packed, int *index) {
     const float *first = group[0]->w.job.pilot[Side].weights + 1364, *second = first + 683 * 512,
                 *last = second + 513 * 512;
     alignas(64) float a[6 * 682], b[6 * 512], output[48], row[3][682];
+    constexpr int width = Mirror ? 2 : 1;
     int active[3], rows = 0;
     for (int i = 0; i < count; i++) {
         auto &f = *group[i];
@@ -149,18 +150,29 @@ static void decisions(const FightGroup &group, int count, const float *packed, i
         double raw[682];
         observe(f.w, Side, f.rec.history[Side], raw);
         standardize(f.w.job.pilot[Side], raw, row[i]);
-        reflect(a + rows * 682, row[i]);
-        active[rows / 2] = i;
-        rows += 2;
+        if constexpr (Mirror)
+            reflect(a + rows * 682, row[i]);
+        else
+            std::copy_n(row[i], 682, a + rows * 682);
+        active[rows / width] = i;
+        rows += width;
     }
     if (!rows) return;
-    sharedHidden(rows, a, packed, first + 682 * 512, b, 682);
-    sharedHidden(rows, b, packed + 682 * 512, second + 512 * 512, a, 512);
-    for (int r = 0; r < rows; r += 2) {
-        int i = active[r / 2];
+    if constexpr (Mirror) {
+        sharedHidden(rows, a, packed, first + 682 * 512, b, 682);
+        sharedHidden(rows, b, packed + 682 * 512, second + 512 * 512, a, 512);
+    } else if (rows > 1) {
+        sharedVector(rows, a, first, b, 682);
+        sharedVector(rows, b, second, a, 512);
+    } else {
+        layer(1, a, first, b, 682, 512);
+        layer(1, b, second, a, 512, 512);
+    }
+    for (int r = 0; r < rows; r += width) {
+        int i = active[r / width];
         auto &f = *group[i];
         Job &j = f.w.job;
-        layer(2, a + r * 512, last, output, 512, 24);
+        layer(width, a + r * 512, last, output, 512, 24);
         index[i] =
             choose(j.pilot[Side], output, j.logits ? j.logits + 24 * (2 * f.w.tick + Side) : nullptr);
         if constexpr (!Side) {
@@ -169,26 +181,38 @@ static void decisions(const FightGroup &group, int count, const float *packed, i
     }
 }
 
+static bool matches(const Pilot &pilot, const Pilot &first, const float *matrix) {
+    if (!pilot.weights || pilot.weights != first.weights || pilot.symmetry != first.symmetry) return false;
+    // The vector kernel borrows the original weights, the reflected
+    // kernel requires its own transposed tiles.
+    return pilot.symmetry ? matrix != pilot.weights : matrix == pilot.weights;
+}
+
 API int generate_group(Job **jobs, int count, const float *packed, const float *opponent,
                        Control *control) try {
     if (!jobs || !packed || !control || count < 1 || count > 3) return -1;
     FightGroup group;
     for (int i = 0; i < count; i++) {
         Job *j = jobs[i];
-        if (!j || !valid(*j) || !internal(*j) || j->student || !j->pilot[0].weights ||
-            !j->pilot[0].symmetry || j->pilot[0].weights != jobs[0]->pilot[0].weights ||
-            j->frames != jobs[0]->frames)
+        if (!j || !valid(*j) || !internal(*j) || j->student || j->frames != jobs[0]->frames ||
+            !matches(j->pilot[0], jobs[0]->pilot[0], packed))
             return -1;
-        if (opponent &&
-            (j->mode || !j->pilot[1].symmetry || j->pilot[1].weights != jobs[0]->pilot[1].weights))
-            return -1;
+        if (opponent && (j->mode || !matches(j->pilot[1], jobs[0]->pilot[1], opponent))) return -1;
         group[i] = std::make_unique<Fight>(*j);
     }
     for (int tick = 0; tick < jobs[0]->frames; tick++) {
         if (!(tick % 16) && control->stop) return 1;
         int mine[] = {-1, -1, -1}, theirs[] = {-1, -1, -1};
-        decisions<0>(group, count, packed, mine);
-        if (opponent) decisions<1>(group, count, opponent, theirs);
+        if (jobs[0]->pilot[0].symmetry)
+            decisions<0, true>(group, count, packed, mine);
+        else
+            decisions<0, false>(group, count, packed, mine);
+        if (opponent) {
+            if (jobs[0]->pilot[1].symmetry)
+                decisions<1, true>(group, count, opponent, theirs);
+            else
+                decisions<1, false>(group, count, opponent, theirs);
+        }
         bool remaining = false;
         for (int i = 0; i < count; i++) {
             if (group[i]->done()) continue;

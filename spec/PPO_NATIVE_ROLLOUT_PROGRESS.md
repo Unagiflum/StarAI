@@ -869,3 +869,29 @@ enforced reflection and a nonzero auxiliary symmetry penalty.
 Both installations passed 23 focused learner, reflection and diagnostic
 tests. The zero-penalty test checks the last reported distance and
 optimizer step counts through early stop. No timing.
+
+
+### Grouping unreflected pilots
+
+ABI 9 adds an AVX2 matrix-vector kernel for two or three fights using
+the same unreflected pilot. It reuses the original row-major weights
+and mirrors the local Haswell BLAS partial sums, horizontal reduction
+and two-element remainder. A separate compatibility test compares
+both hidden layer widths against the bound BLAS. It runs only on
+machines that already pass the reflected kernel check. Incompatible
+pilots still use the individual BLAS path. The final wave can use the
+reflected tiles without waiting for another fight.
+
+The original 300-fight plan now groups 76 triples and 24 pairs, with
+24 independent jobs. Of those sharing the trainee, 136 also share
+opponent reads, up from seven. Only two transposed matrices are needed.
+All 300 per-index records matched the frozen Python controls from
+`cpp-66a52c241a1c`, including 343,815 samples and 468 life endings.
+All 808 evaluation rows matched again. The two-worker mixed cancellation
+and retry check matched Python for 3,273 samples and a CPU update.
+All 21 focused native tests passed on both installations, including
+two- and three-fight logits in each network combination. With the
+accelerator disabled 15 passed and six DLL cases skipped.
+The source bundle check accepted the ABI 9 release DLL with SHA-256
+`5ad549f4184f553f0db34db69830c271a217e04aac56714826e36c905bfacaf6`.
+These were untimed correctness checks.
