@@ -821,3 +821,28 @@ checks the job type and callable before admitting a native task.
   reported fields. Replayed the measured turn again with zero differences.
 - Also checked 50 neural panel fights, 52,934 frames, with no differences.
   All 17 tests in `test_ppo_native.py` passed. No further timing.
+
+
+### Native copying
+
+ABI 8 adds the copy recorder, without changing the data format. Raw
+observations round from double to float16 directly. The expert sees
+every decision and labels it before the control guards. Student
+stretches draw from the same seeded stream, carry over replacements
+and use greedy decisions. The copy runs with training openings and
+without Pkunk rebirth. Jobs with a custom arena or unsupported policy
+stay on Python. No changes to the supervised fit.
+
+- The new untimed checker `work.ppo.native_auxiliary_check` exercises
+  isolated fixtures. Verification commands use `python -B -m` with
+  the module name followed by these arguments.
+  - `baseline --all --cells 3` and `panel --cells 0 3` for the
+    deployment cases above.
+  - `expert` covered 50 starts and 55,988 labels.
+  - `student --offset 11` covered 50 starts with a half share and
+    54,803 labels. These students use the same unreflected network
+    mode as interim supervised copies.
+- All 110,791 raw rows and labels matched Python byte for byte across
+  all trainee ships. The 19 native tests also passed, including 80%
+  and 100% student shares and cancellation checks. No timing.
+- Copying is a separate startup cost outside the ten-update benchmark.

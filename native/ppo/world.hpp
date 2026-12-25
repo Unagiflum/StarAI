@@ -2072,7 +2072,7 @@ struct World {
                     b->returning = true;
                     b->offStation = 0;
                 }
-            if (s.kind == Pkunk) {
+            if (s.kind == Pkunk && !job.student) {
                 ++events;
                 if (!job.deployments[i] || deployment[i] > job.frames / 35 + 1)
                     throw std::runtime_error("rebirth stream");

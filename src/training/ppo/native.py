@@ -51,7 +51,7 @@ class Job(ct.Structure):
                 ('mode', I), ('watchOpponent', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
                 ('seeds', P), ('deployments', P*2), ('pilot', Pilot*2),
                 *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
-                ('samples', I), ('bootstrap', I), ('quietCost', D), ('evaluation', ct.POINTER(Evaluation))]
+                ('samples', I), ('bootstrap', I), ('quietCost', D), ('evaluation', ct.POINTER(Evaluation)), ('student', P)]
 
 
 @lru_cache(maxsize=1)
@@ -84,7 +84,15 @@ def library(path, blas_path, binary_hash):
     return dll
 
 
+def pilot_paths(j):
+    if isinstance(j, rollout.CopyJob):
+        return j.student_path, None
+    return j.pilot_path, j.opponent.pilot_path
+
+
 def frame_count(j):
+    if isinstance(j, rollout.CopyJob):
+        return arena.DEFAULT_FRAMES
     if isinstance(j, rollout.EvaluationJob):
         return j.frame_limit if j.frame_limit is not None else deployment.deployment_frames(j.match.ship)
     return j.frames
@@ -92,7 +100,10 @@ def frame_count(j):
 
 def eligible(j):
     """Ordinary fights with both hulls and controllers verified in the native world."""
-    if isinstance(j, rollout.EvaluationJob):
+    if isinstance(j, rollout.CopyJob):
+        if j.match.ship not in CODED or j.match.opponent not in CODED:
+            return False
+    elif isinstance(j, rollout.EvaluationJob):
         if (j.pilot_path is None and j.match.ship not in CODED) or external_script(j):
             return False
     elif not isinstance(j, rollout.RolloutJob) or not j.pilot_path:
@@ -108,7 +119,7 @@ def eligible(j):
 
 
 def external_script(j):
-    return (j.opponent.pilot_path is None and not j.opponent.original
+    return (not isinstance(j, rollout.CopyJob) and j.opponent.pilot_path is None and not j.opponent.original
             and j.match.opponent not in CODED)
 
 
@@ -187,6 +198,8 @@ class Owner:
             raise ValueError("unsupported matchup or length")
         self.desc = desc = Job()
         checking = isinstance(j, rollout.EvaluationJob)
+        copying = isinstance(j, rollout.CopyJob)
+        opponent = rollout.BASELINE if copying else j.opponent
         m = rollout.with_evaluation_delays(j.match) if checking else rollout.with_training_delays(j.match)
         n = frame_count(j)
         desc.kinds[:] = (SHIPS.index(m.ship), SHIPS.index(m.opponent))
@@ -212,7 +225,7 @@ class Owner:
                 self.deployments.append(directions)
                 desc.deployments[side] = directions.ctypes.data
                 continue
-            if name != "Pkunk":
+            if copying or name != "Pkunk":
                 continue
             ship = SHIP_DEFINITIONS[name]
             counts = np.zeros(n // 35 + 2, np.int32)
@@ -240,8 +253,17 @@ class Owner:
             self.evaluation = Evaluation()
             desc.evaluation = ct.pointer(self.evaluation)
         else:
-            allocate("rows", (n + 1, 682), np.float16)
+            allocate("rows", (n if copying else n + 1, 682), np.float16)
             allocate("actions", n, np.int64)
+        if copying:
+            allocate("student", n, np.uint8)
+            if j.student_path is not None:
+                # CopyRecorder draws per stretch of decisions, across replacements.
+                length = rollout.STUDENT_STRETCH_FRAMES
+                rng = np.random.default_rng(rollout.stable_seed("copy", m.seed))
+                draws = rng.random((n + length - 1) // length)
+                self.student[:] = np.repeat(draws < float(j.share), length)[:n]
+        elif not checking:
             for name in ("rewards", "ends"):
                 allocate(name, n, np.float32)
             factors = j.damage_rewards.factors(m.ship, m.opponent)
@@ -252,17 +274,17 @@ class Owner:
                 allocate("loss", n, np.float32)
             desc.quietRate = j.pace.cost_per_frame
             desc.quietLimit = j.pace.limit_frames or 7201
-        desc.mode = 2 if j.opponent.original else int(j.opponent.pilot_path is None)
+        desc.mode = 2 if opponent.original else int(opponent.pilot_path is None)
         desc.watchOpponent = not desc.mode or (m.opponent, m.ship) in arena.REENGAGE_AFTER
         self.hold = []
-        for side, path in enumerate((j.pilot_path, j.opponent.pilot_path)):
+        for side, path in enumerate(pilot_paths(j)):
             if path is None:
                 continue
             weights, symmetric = pilots[path]
             p = desc.pilot[side]
             p.weights = weights.ctypes.data
             p.symmetry = symmetric
-            p.greedy = j.opponent.greedy if side else checking and j.greedy
+            p.greedy = opponent.greedy if side else copying or (checking and j.greedy)
             seed = rollout.stable_seed("pilot", ("opponent", key) if side else key)
             rng = np.random.Generator(np.random.PCG64(seed))
             p.rng = rng.bit_generator.ctypes.bit_generator
@@ -311,6 +333,8 @@ class Owner:
                 longest_without_progress=e.stalled, survived_cap=not e.lost, kills=e.credited,
             )
         n = self.desc.samples
+        if self.desc.student:
+            return (self.rows[:n] if n else self.rows[:0, :0]), self.actions[:n]
         return rollout.Fight(
             self.rows[:n], self.actions[:n], self.rewards[:n], self.ends[:n], self.desc.quietCost,
             self.rows[n] if self.desc.bootstrap else None,
@@ -339,7 +363,7 @@ class Batch:
         for index, job in enumerate(jobs):
             if (job_type is not None and not isinstance(job, job_type)) or not eligible(job):
                 continue
-            for path in (job.pilot_path, job.opponent.pilot_path):
+            for path in pilot_paths(job):
                 if path is None:
                     continue
                 if path not in self.pilots:
@@ -356,7 +380,9 @@ class Batch:
         tasks to fill the pool, and leave a short tail for load balancing."""
         candidates = {}
         for i, job in enumerate(jobs):
-            if i in self.indices and i not in self.scripted and job.pilot_path is not None:
+            if i not in self.indices or i in self.scripted or isinstance(job, rollout.CopyJob):
+                continue
+            if job.pilot_path is not None:
                 candidates.setdefault((job.pilot_path, frame_count(job)), []).append(i)
         groups = {}
         self.tiles = {}

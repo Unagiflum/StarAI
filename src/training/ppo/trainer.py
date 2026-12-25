@@ -341,7 +341,13 @@ class FightPool:
         have stopped, ``Paused`` (or the failure) is raised."""
 
         jobs = list(jobs)
-        job_type = RolloutJob if function is rollout else EvaluationJob if function is evaluate else None
+        job_type = None
+        if function is rollout:
+            job_type = RolloutJob
+        elif function is evaluate:
+            job_type = EvaluationJob
+        elif function is copy_rollout:
+            job_type = CopyJob
         if self.accelerator is not None and job_type is not None:
             from .native import Batch
             batch = Batch(self.accelerator, jobs, job_type)

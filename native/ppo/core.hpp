@@ -265,6 +265,7 @@ struct Job {
     int samples, bootstrap;
     double quietCost;
     Evaluation *evaluation;
+    const uint8_t *student; // Copy jobs only, indexed by decision within the fight.
 };
 
 struct Body {

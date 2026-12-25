@@ -29,7 +29,7 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
         self.assertTrue(native.eligible(job(opponent="Chmmr")))
         self.assertFalse(native.eligible(replace(j, frames=7201)))
-        self.assertFalse(native.eligible(rollout.CopyJob(j.match)))
+        self.assertTrue(native.eligible(rollout.CopyJob(j.match)))
         self.assertTrue(native.eligible(rollout.EvaluationJob(j.match, "me")))
         self.assertTrue(native.eligible(rollout.EvaluationJob(j.match, None)))
         self.assertFalse(native.eligible(rollout.EvaluationJob(j.match, None, frame_limit=7201)))
@@ -37,6 +37,7 @@ class SelectionTests(unittest.TestCase):
                    dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
             self.assertFalse(native.eligible(rollout.EvaluationJob(replace(j.match, **kw), None)))
+            self.assertFalse(native.eligible(rollout.CopyJob(replace(j.match, **kw))))
 
     def test_dispatch_for_every_ship_and_controller(self):
         from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
@@ -212,6 +213,12 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(self.pool.fly(trainer.evaluate, jobs, lambda: False), [-1, 2, -3, 4])
             self.assertEqual(self.pool.fly(trainer.evaluate, self.jobs, lambda: False), [1, 2, 3, 4])
 
+    def test_copy_jobs_keep_custom_matches_in_the_worker_pool(self):
+        jobs = [rollout.CopyJob(j.match) for j in self.jobs]
+        with mock.patch.object(trainer, "copy_rollout", lambda j: j.match.seed), \
+                mock.patch.object(native.Batch, "fight", lambda b, j: -j.match.seed):
+            self.assertEqual(self.pool.fly(trainer.copy_rollout, jobs, lambda: False), [-1, 2, -3, 4])
+
     def test_no_native_dispatch_for_other_callables(self):
         self.assertEqual(self.pool.fly(lambda j: j.match.seed, self.jobs, lambda: False), [1, 2, 3, 4])
         self.dll.control_new.assert_not_called()
@@ -325,6 +332,30 @@ class ParityTests(unittest.TestCase):
                 if native.shared_hidden(dll):
                     self.assertIn((0, 1, 2), batch.schedule(jobs, 1))
                     self.assertEqual(batch.group(jobs[:3]), expected[:3])
+
+    def test_copy_observations_and_expert_labels_are_byte_exact(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder, self.compact_arena():
+            path = str(Path(folder) / "student.npz")
+            random_pilot(width=512).save(path)
+            jobs = [
+                rollout.CopyJob(arena.ArenaMatch("Chmmr", "Yehat", 1)),
+                rollout.CopyJob(arena.ArenaMatch("Pkunk", "Chmmr", 11, ship_condition=arena.WEAK),
+                                path, trainer.COPY_STUDENT_SHARE),
+                rollout.CopyJob(arena.ArenaMatch("Druuge", "Shofixti", 15), path, 1.0),
+            ]
+            batch = native.Batch(dll, jobs)
+            self.assertEqual(len(jobs), len(batch.indices))
+            with batch.running(1):
+                self.assertEqual(batch.schedule(jobs, 1), [(0,), (1,), (2,)])
+                for j in jobs:
+                    for a, b in zip(rollout.copy_rollout(j), batch.fight(j), strict=True):
+                        self.assertEqual(a.shape, b.shape)
+                        self.assertEqual(a.dtype, b.dtype)
+                        self.assertTrue(a.tobytes() == b.tobytes(), j.match)
 
     @contextmanager
     def compact_arena(self):

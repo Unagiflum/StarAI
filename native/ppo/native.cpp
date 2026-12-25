@@ -5,7 +5,7 @@
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 7;
+    return 8;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -29,6 +29,9 @@ static bool valid(const Job &j) {
         j.kinds[0] >= Bolt || j.kinds[1] < 0 || j.kinds[1] >= Bolt || j.mode < 0 || j.mode > 2 ||
         (!j.mode && !(j.pilot[1].weights && j.pilot[1].rng)))
         return false;
+    if (j.student)
+        return !j.evaluation && j.rows && j.actions && j.mode == 1 && nativeCoded[j.kinds[0]] &&
+               (!j.pilot[0].weights || j.pilot[0].greedy);
     if (j.evaluation) return j.pilot[0].weights ? j.pilot[0].rng != nullptr : nativeCoded[j.kinds[0]];
     return j.rows && j.actions && j.ends && j.rewards && j.pilot[0].weights && j.pilot[0].rng;
 }
@@ -65,7 +68,19 @@ struct Fight {
                 double raw[682];
                 float row[682];
                 observe(w, k, rec.history[k], raw);
-                if (k && j.mode == 2) {
+                if (!k && j.student) {
+                    // The expert sees every decision, even on a student stretch.
+                    // Label controls before guard_computer_controls is applied.
+                    int label = coded::Controller(raw, j.kinds[0], memory[0]).decide();
+                    bool fly = j.student[rec.n] && j.pilot[0].weights;
+                    rec.demonstrate(j, raw, label);
+                    picks[0] = label;
+                    if (fly) {
+                        standardize(j.pilot[0], raw, row);
+                        picks[0] =
+                            actions[neural(j.pilot[0], row, j.logits ? j.logits + 48 * w.tick : nullptr)];
+                    }
+                } else if (k && j.mode == 2) {
                     picks[k] = Original(raw, j.kinds[1], rng, original).decide();
                 } else if (!j.pilot[k].weights) {
                     picks[k] = coded::Controller(raw, j.kinds[k], memory[k]).decide();
@@ -160,8 +175,9 @@ API int generate_group(Job **jobs, int count, const float *packed, const float *
     FightGroup group;
     for (int i = 0; i < count; i++) {
         Job *j = jobs[i];
-        if (!j || !valid(*j) || !internal(*j) || !j->pilot[0].weights || !j->pilot[0].symmetry ||
-            j->pilot[0].weights != jobs[0]->pilot[0].weights || j->frames != jobs[0]->frames)
+        if (!j || !valid(*j) || !internal(*j) || j->student || !j->pilot[0].weights ||
+            !j->pilot[0].symmetry || j->pilot[0].weights != jobs[0]->pilot[0].weights ||
+            j->frames != jobs[0]->frames)
             return -1;
         if (opponent &&
             (j->mode || !j->pilot[1].symmetry || j->pilot[1].weights != jobs[0]->pilot[1].weights))
@@ -191,7 +207,7 @@ API int generate_group(Job **jobs, int count, const float *packed, const float *
 // For scripts that still live in Python, yield at opponent decisions only.
 // The caller retains the Job buffers through close_fight.
 API Fight *open_fight(Job *job) try {
-    if (!job || !valid(*job) || job->evaluation || !job->mode) return nullptr;
+    if (!job || !valid(*job) || job->student || job->evaluation || !job->mode) return nullptr;
     return new Fight(*job);
 } catch (...) {
     return nullptr;

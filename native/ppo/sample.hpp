@@ -407,6 +407,19 @@ inline uint16_t half(float x) {
     u32 a = (u & 0x7fffffff) - (112u << 23);
     return uint16_t(sign | ((a + 4095 + ((a >> 13) & 1)) >> 13));
 }
+// Copy observations go directly from the Python floats to binary16.
+// Rounding through float32 first can move a value onto a midpoint.
+inline uint16_t rawHalf(double x) {
+    u64 u;
+    memcpy(&u, &x, sizeof(u));
+    u64 sign = (u >> 48) & 32768, exp = (u >> 52) & 2047;
+    if (exp < 998) return uint16_t(sign);
+    if (exp > 1038) return uint16_t(sign | 0x7c00);
+    u64 fraction = u & ((1ull << 52) - 1);
+    u64 mantissa = exp < 1009 ? fraction | (1ull << 52) : fraction + ((exp - 1008) << 52);
+    int shift = exp < 1009 ? 1051 - int(exp) : 42;
+    return uint16_t(sign | ((mantissa + ((1ull << (shift - 1)) - 1) + ((mantissa >> shift) & 1)) >> shift));
+}
 inline void standardize(const Pilot &p, const double *raw, float *row) {
     for (int i = 0; i < 682; i++)
         row[i] = std::clamp((float(raw[i]) - p.weights[i]) / p.weights[682 + i], -10.f, 10.f);
@@ -431,6 +444,13 @@ struct Recorder {
         if (kind == Utwig && !disarmed[target]) e.kills[target] += .5 * baseValue[kind];
         // A successful Pkunk rebirth pays harm but does not count as a replacement kill.
         if (target && replaced) ++e.credited;
+    }
+    void demonstrate(Job &j, const double *raw, int mask) {
+        auto label = std::find(std::begin(actions), std::end(actions), mask);
+        if (label == std::end(actions)) throw std::runtime_error("unknown teacher action");
+        for (int i = 0; i < 682; ++i)
+            j.rows[n * 682 + i] = rawHalf(raw[i]);
+        j.actions[n++] = label - actions;
     }
     void save(Job &j, const float *row, int index) {
         for (int i = 0; i < 682; i++)
@@ -557,7 +577,7 @@ struct Recorder {
                 s.quiet = 0;
             }
         }
-        if (n && !j.ends[n - 1]) {
+        if (j.ends && n && !j.ends[n - 1]) {
             cost += penalty;
             j.rewards[n - 1] += float(step[1] - step[0] - penalty);
             if (j.weighted) j.weighted[n - 1] += float(j.dealt * step[1] - j.taken * step[0] - penalty);
@@ -569,7 +589,7 @@ struct Recorder {
         auto &j = w.job;
         j.samples = n;
         j.quietCost = cost;
-        if (n && !j.ends[n - 1]) {
+        if (j.ends && n && !j.ends[n - 1]) {
             double raw[682];
             float row[682];
             observe(w, 0, history[0], raw);
