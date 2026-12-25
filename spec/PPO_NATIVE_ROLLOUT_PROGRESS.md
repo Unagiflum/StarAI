@@ -2,7 +2,12 @@
 
 2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**The latest optimizations cut a full CUDA turn with a league panel
+**The [GPU investigation](#9-gpu-learner-experiments) found one
+promising exact optimization.** Reusing frozen teacher scores reduced
+a private early CUDA turn from 82.27 to 76.99 seconds with identical
+results. The experiment remains outside the application.
+
+**The latest production optimizations cut a full CUDA turn with a league panel
 from 170.15 to 82.27 seconds (2.07×)** compared with the previous
 native trainer. The same 3,480,623 samples led to identical learner
 hashes, evaluations, league results and playable pilot. The
@@ -1010,19 +1015,28 @@ Keep the kernel on machines passing both arithmetic checks.
 
 ## 9. GPU learner experiments
 
-The user requested an isolated GPU study on 24 December. Keep production
-unchanged during the screen. The fresh profile uses the same private
-CUDA checkpoint and 343,815 samples as the first update above.
-Require exact state and statistics for CUDA Graphs and the full-size
-teacher cache. Test TF32 and BF16 as numerical experiments under D20.
-Before speed trials, set the following review limits for a direct
-same-input comparison. Use the existing phase 22 teacher limits for
-log probabilities, probabilities and per-action bias. Also check
-the starting policy under those limits and critic value error against
-1e-5 + 1e-5 times absolute reference. Count changed top actions, report
-margins, require finite outputs and investigate changes in stopping.
-Inspect post-update decisions on fresh fights separately. Require
-repeatable hashes within each mode. Keep unverified modes private.
+24 December 2026. Private source experiments against `53d15114` on the
+same ABI 9 release, RTX 3090 and Yehat checkpoint as the last turn.
+The user confirmed a fresh pause and received the all-clear after
+the last GPU run. The application still uses the direct float32 learner.
+
+**Decision.** Advance only the revised CUDA teacher cache to further
+validation. It saved 13.4% on one repeated learner update and 6.4% on a
+whole early turn, with exact replay. CUDA Graphs gave no clear gain.
+Both lower-precision modes exceeded the numerical limits and changed
+pilot decisions. A speed estimate alone cannot settle their effect on
+learning quality.
+
+**Criteria set before timing.** Require exact state and statistics for
+CUDA Graphs and the cache. Treat TF32 and BF16 as numerical experiments
+under [D20](TRAINING_PERFORMANCE_SPEC.md#numerical-agreement). Apply
+the [phase 22 limits](TRAINING_PERFORMANCE_SPEC.md#phase-22-test-the-learner-and-inference-alternatives)
+to both the teacher and the starting policy on identical inputs.
+Require finite values, log probability and critic value errors at most
+`1e-5 + 1e-5 × |reference|`, absolute probability error at most
+`1e-5` and absolute mean probability change per action below `1e-7`.
+Check decision margins, KL stopping, within-mode replay and post-update
+decisions separately.
 
 
 ### Private harness and verification
@@ -1048,5 +1062,222 @@ Eight [new tests](../tests/test_training_gpu_experiments.py) cover
 sample round trips, paired analysis, numerical limits, draw ordering,
 batch shape, the generated graph body with eager CPU steps, warmup,
 early stopping and zero penalty. The live CUDA comparison exercises
-capture and replay separately. No production imports, dependency
-changes, packaging, installed models or user saves were involved.
+capture and replay separately. The application does not import these
+tools. Dependencies, packaging, installed models and user saves are
+unchanged.
+
+
+### Where the GPU update spends time
+
+Restored `cpp-a327ebac7c01` at zero-based iteration 3, the first policy
+update after critic warmup. Used the reflected pilot, 300 fights capped
+at 1,200 frames, 24 workers, eight learner threads, Torch 2.15.0+cu132,
+deterministic operations and cuBLAS workspace `:4096:8`. All 343,815
+float16 observations were trainable. The normal and instrumented
+updates agreed on all reported statistics and five state hashes.
+
+| Synchronized stage | Seconds |
+| --- | ---: |
+| Policy training | 2.295 |
+| Critic training | 1.676 |
+| Frozen teacher | 0.654 |
+| Initial policy and value predictions | 0.187 |
+| Shuffle, index and reflect minibatches | 0.148 |
+| Generalized advantage estimation | 0.121 |
+| Assemble arrays | 0.084 |
+| Explicit host to device and return copies | 0.036 |
+| Epoch KL, normalization, statistics and setup | 0.038 |
+
+These instrumented intervals include synchronization overhead. Use the
+separate trials below for elapsed time. The learner moved 478,006,340
+bytes to the GPU and 1,376,420 back in explicit transfers. There is
+little time to recover there. The policy, critic and teacher together
+account for about 89% of the profile.
+
+### Paired learner updates
+
+Restored the same game identity, checkpoint, frozen samples, optimizer
+state, step and shuffle seeds before each run. Timed the complete
+update with CUDA synchronization at both ends, including allocations
+and graph capture. Excluded restoration, validation and saving.
+Each mode had one excluded warmup. In round 1 the order was BF16,
+TF32, cache, graph, control. In round 3 the control went first, then
+BF16, TF32, cache and graph. Rounds 2 and 4 reversed the preceding
+order. Speedup is the ratio of means. The descriptive 95% interval
+uses nearest percentiles of all 256 resamples of four whole rounds
+with replacement. It measures repeat variation on this one input.
+
+| Mode | Round 1 (s) | 2 | 3 | 4 | Mean (s) | Speedup | Paired interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct float32 | 5.3673 | 5.3606 | 5.2868 | 5.3411 | 5.3390 | 1.000× | — |
+| CUDA Graphs | 5.3252 | 5.4188 | 5.3184 | 5.3655 | 5.3570 | 0.997× | 0.991–1.004× |
+| Full-size teacher cache | 4.5960 | 4.6889 | 4.5689 | 4.6397 | 4.6234 | **1.155×** | 1.147–1.164× |
+| TF32 enabled | 3.5141 | 3.5454 | 3.5225 | 3.5449 | 3.5317 | 1.512× | 1.504–1.522× |
+| BF16 autocast | 2.4376 | 2.4286 | 2.4341 | 2.4286 | 2.4322 | 2.195× | 2.179–2.205× |
+
+- **Graph.** Captured the forward pass, backward pass and clipping of
+  both independent networks on full batches. Left both Adam steps eager.
+  Three full batches initialized the work and eight short batches ran
+  eagerly. Each update made 325 graph replays. This design gained too
+  little to warrant the extra buffer and optimizer handling.
+- **Cache.** The teacher is a fixed copy of the starting pilot. Its
+  penalty is still computed on every active minibatch. The
+  [earlier cache](TRAINING_PERFORMANCE_LEARNER.md#d20-reassessment-of-teacher-reuse)
+  reused results across matrix shapes and produced different policies.
+  This version records first-epoch log probabilities by original row
+  for full batches of 8,192. It computes every short batch directly.
+  For the 7,943 rows in the first short batch it also computes one
+  padded full batch so they can appear in later full batches. This
+  reduces 336 teacher forwards to 50 and costs 31.48 MiB of cache for
+  one update. Peak allocated GPU memory stayed near 1,535 MiB.
+- **Reduced precision.** TF32 enabled Torch's `high` float32 matmul
+  setting. BF16 used autocast inside the network and returned float32
+  before reflection averaging and losses. Optimizer state remained
+  float32. BF16 peaked at 1,322 MiB. Extrapolating the isolated ratios
+  to the previous 54.396 learner seconds out of 82.271 seconds gives
+  1.29× for TF32 and 1.56× for BF16 if everything else stays fixed.
+  Neither full-turn projection was timed. Different actions, fight
+  lengths and stopping decisions could change both.
+
+### Measured turn with the revised teacher cache
+
+Ran ten consecutive updates, numbered 4–13, with ordinary saves and
+the panel. Compared the result to the ABI 9 control from the previous
+pause. This is one full turn per configuration in separate windows.
+Only the learner trials above have repeated paired timings.
+
+| Stage | Control (s) | Cache (s) |
+| --- | ---: | ---: |
+| Generate 3,000 fights | 22.961 | 23.422 |
+| Learn, 10 updates | 54.396 | 48.312 |
+| Save, 11 writes | 0.916 | 0.914 |
+| Cold reference, two pilot checks and panel | 3.657 | 4.005 |
+| Other | 0.341 | 0.343 |
+| **Whole turn** | **82.271** | **76.995** |
+
+All ten learner intervals decreased. The learner saved 6.084 seconds
+and the whole turn saved **5.276 seconds, 6.41% less time or 1.069×
+throughput**. Both runs produced the same plan, ordered event counts,
+3,480,623 samples, ten update statistics, final policy, teacher, critic
+and Adam hashes, opponent scores, 808 evaluation inputs and results,
+panel summary and byte-identical playable pilot.
+
+This gain applies when the teacher penalty is positive. Critic-only
+warmup has no teacher work. With the default half-life the penalty
+becomes zero at iteration index 94. Production already skips all but
+the last teacher call of each active epoch then. The cache provides
+no expected gain in that phase. Early KL stops also reduce reuse.
+Do not project 6.41% across the life of a pilot.
+
+
+### Numerical results and held-out decisions
+
+All five modes reproduced their own update statistics and state hashes
+over warmup, four measured rounds and the fresh-process audit. All ran
+eight epochs of 42 minibatches, with 336 steps per optimizer. Final
+approximate KL was 0.004071 for control, graph and cache, 0.004216
+for TF32 and 0.004075 for BF16. No mode hit the 0.02 stop.
+
+**Exact comparisons.** The cache and graph each matched every bit of
+the gradients entering Adam after clipping on all 672 steps, and the
+complete control statistics and state hashes. In the cache audit every
+one of the 66,012,480 teacher log probabilities matched direct execution
+in the actual minibatch. The fresh-process audit of reduced precision
+found differences at all 672 steps for both modes, including the critic.
+
+**Direct arithmetic.** Compared the first 8,192 shuffled rows at
+identical starting weights. The policy and teacher were identical at
+this point, so each log and probability row below applies to both.
+Outputs were finite float32, with differences summarized in float64
+as candidate minus control. The log and probability comparisons cover
+196,608 action values each. The critic comparison covers 8,192 values.
+
+| Mode and field | Max absolute | P99 absolute | RMS | Signed mean | Over limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TF32 log probability | 3.97e-3 | 1.41e-3 | 3.59e-4 | −3.86e-5 | 131,646 |
+| TF32 probability | 5.34e-4 | 5.91e-5 | 1.26e-5 | +5.98e-12 | 17,598 |
+| TF32 critic | 4.08e-4 | 1.96e-4 | 5.87e-5 | +2.32e-5 | 6,696 |
+| BF16 log probability | 8.04e-2 | 3.21e-2 | 9.96e-3 | −1.28e-3 | 194,481 |
+| BF16 probability | 1.58e-2 | 3.59e-3 | 7.41e-4 | −9.45e-11 | 38,222 |
+| BF16 critic | 4.50e-3 | 2.28e-3 | 6.46e-4 | −2.89e-5 | 8,002 |
+
+The largest absolute mean probability shifts per action were 2.14e-5
+and 3.05e-4. TF32 changed two top choices with a maximum reference
+log probability margin of 0.000245. BF16 changed 46 with a maximum
+margin of 0.0358. Neither passes the predeclared limits.
+
+**After the first update.** Flew the three exported pilots with the
+same native float32 inference, Coded opponent, standard evaluation
+starts, all 25 opponents, four strength cells, seeds 141700 and 141701
+and 1,200-frame cap. Each mode flew 200 greedy and 200 sampled
+deployments. Repeated the 1,200 deployments and checked the exact
+action masks at the first change. Both runs wrote identical records.
+The first tick is zero-based. Median tick and largest reference choice
+margin use only deployments with changed controls. Sampled margins
+include the common Gumbel draw. A changed evaluation means at least
+one recorded field differed, which can include duration.
+
+| Candidate | Changed controls / 200 | Changed evaluation | Median first tick | Max margin | Mean dealt | Mean taken |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Greedy control | — | — | — | — | 0 | 0.89233 |
+| Greedy TF32 | 56 | 37 | 58 | 0.1206 | 0 | 0.90805 |
+| Greedy BF16 | 61 | 40 | 58 | 0.1206 | 0 | 0.89360 |
+| Sampled control | — | — | — | — | 0.02447 | 0.93252 |
+| Sampled TF32 | 151 | 133 | 88 | 0.2710 | 0.02386 | 0.94997 |
+| Sampled BF16 | 149 | 132 | 85 | 0.1851 | 0.02609 | 0.92215 |
+
+The largest sampled TF32 flip was action 0 to 1 against Thraddash
+(SS, 141701, tick 48). BF16's largest was 3 to 1 against Androsynth
+(WW, 141701, tick 145). Several post-update changes were well beyond
+near ties. On sampled deployments the paired mean change in harm dealt
+was −0.00061 for TF32 and +0.00162 for BF16, with descriptive standard
+errors of 0.00076 and 0.00469. Both differences reversed sign between
+seeds. This very early artificial pilot dealt no greedy damage. The
+panels demonstrate changed behavior and give weak evidence about
+playing strength. They cannot establish long-run training quality.
+
+### Reproduction and next steps
+
+Private inputs and detailed outputs remain in ignored
+`work/measurements/ppo/performance/cpp-<id>` directories. The commands
+below used the GPU Python environment. The first three require a fresh
+confirmed pause and generate new IDs. Substitute those IDs downstream.
+Group the GPU audit with the pause, then immediately notify the user.
+The last two commands are an offline comparison and an untimed CPU
+correctness check. No application build is required.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.gpu_investigation --checkpoint a327ebac7c01 --training-paused
+.\.venv\Scripts\python.exe -B -m work.ppo.gpu_investigation --checkpoint a327ebac7c01 --training-paused --source ac17e36d3e95 --rounds 4
+.\.venv\Scripts\python.exe -B -m work.ppo.gpu_investigation --checkpoint a327ebac7c01 --training-paused --cache-turn
+.\.venv\Scripts\python.exe -B -m work.ppo.gpu_audit --source ac17e36d3e95 --trials 91d94dd284bc
+.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_check --run afaddd741858 --against bdd2420b403a
+.\.venv\Scripts\python.exe -B -m work.ppo.gpu_deployments --trials 91d94dd284bc --workers 3
+```
+
+| Run and output | SHA-256 |
+| --- | --- |
+| `ac17e36d3e95/hashes.json` | `c06c3e8518bc5111bc6de8cfee5a38cf426071ca29f7037652a103c3d4ce44a6` |
+| `91d94dd284bc/trials.jsonl` | `ad13d10b14a90d7ce128c4cf6b210e957c39e290774c3e508e843baedd0a0f69` |
+| `7c22df4cf99c/audit.json` | `c4be0574295e96993eae0bd5a3eccf401a85e86a94c028bea94c8f5afaf0d7bd` |
+| `afaddd741858/turn.json` | `19c6e1762981c8dd85a2fa60fc04bd68dd6e770ac5c1222a79f87200480b7112` |
+| `afaddd741858/restore/models/Yehat-01.pth` | `4939225886c3d91023d0390fb078d5719174f6bdb9d1c0945b4d938c0e31f7fe` |
+| `be205f8372d1` and `fdb8a20aefd9`, `deployments.json` | `70e6366472dc895a6a54f1cc7c6cb4db9d8e208b0fc93f4af6f747c11c1ac443` |
+
+After timing, the harness gained an offline paired summary, safer
+handling of temporary arrays and a stricter check of the two applied
+action masks. The measured input was float16, so converting the
+padding to float32 already made a copy. The saved graph and cache
+methods match the final generated methods apart from making that copy
+explicit. The private fight hashes and trial records were rechecked
+offline.
+
+**Next candidate.** Validate the revised cache for CUDA when the
+penalty is positive. Test both reflection modes, different pilots
+and batch tails, larger plans, early stopping, restarts and the
+intended GPU and Torch combinations. Check same-size row shuffles
+against direct teacher calls before enabling reuse on a device.
+Retain the direct path for CPU and unverified configurations.
+Measure several complete paired turns before a production decision.
+Keep TF32 and BF16 private unless a separate training-quality study
+is requested.
