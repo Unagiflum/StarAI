@@ -97,6 +97,37 @@ def stray_weight(iteration: int, half_life: int = STRAY_HALF_LIFE) -> float:
     return STRAY_WEIGHT * 0.5 ** (max(0, after) / half_life)
 
 
+def _batched_advantages(fights, values, final_values, gamma, own_loss, lengths):
+    """Vectorize independent fights. Keep the backward recurrence in time order."""
+    shape = (max(lengths), len(fights))
+    result = np.zeros(shape, np.float32)
+    continues = np.zeros(shape, bool)
+    start = 0
+    for i, (fight, n) in enumerate(zip(fights, lengths, strict=True)):
+        if not n:
+            continue
+        reward = fight.learning_rewards(own_loss)
+        value = values[start:start + n]
+        start += n
+        # The final row of a fight never takes a value from the padding.
+        col = result[:n, i]
+        if fight.ends[-1]:
+            col[-1] = reward[-1] - value[-1]
+        elif final_values is not None and final_values[i] is not None:
+            col[-1] = reward[-1] + gamma * final_values[i] - value[-1]
+        alive = continues[:n - 1, i]
+        np.logical_not(fight.ends[:-1], out=alive)
+        # Preserve terminal subtraction (including signed zero) and round
+        # after each float32 operation, just as in the single-fight path.
+        col[:-1] = reward[:-1]
+        np.add(col[:-1], gamma * value[1:], out=col[:-1], where=alive)
+        col[:-1] -= value[:-1]
+    decay = gamma * LAMBDA
+    for t in range(len(result) - 2, -1, -1):
+        np.add(result[t], decay * result[t + 1], out=result[t], where=continues[t])
+    return np.concatenate([result[:n, i] for i, n in enumerate(lengths)])
+
+
 def advantages(
     fights: Sequence[Fight], values: np.ndarray, final_values: Sequence[float | None] | None = None,
     *, gamma: float = GAMMA, own_loss: float = 1.0,
@@ -111,6 +142,19 @@ def advantages(
     not trained on (``trainable_samples``).
     """
 
+    if len(fights) >= 16 and own_loss == 1.0 and type(gamma) is float and getattr(values, "dtype", None) == np.float32:
+        lengths = list(map(len, fights))
+        # Bound padding for mixed lengths. Keep unusual input dtypes on
+        # the scalar path, where NumPy promotion may use double precision.
+        if (max(lengths) * len(lengths) <= 2 * sum(lengths)
+                and all(f.learning_rewards(own_loss).dtype == np.float32 for f in fights)
+                and (final_values is None or all(v is None or type(v) is float for v in final_values))):
+            return _batched_advantages(fights, values, final_values, gamma, own_loss, lengths)
+
+    return _individual_advantages(fights, values, final_values, gamma=gamma, own_loss=own_loss)
+
+
+def _individual_advantages(fights, values, final_values, *, gamma, own_loss):
     out_all = []
     start = 0
     for index, fight in enumerate(fights):

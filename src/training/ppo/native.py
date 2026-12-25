@@ -7,6 +7,7 @@ import random
 
 import numpy as np
 
+from src.training import windows_qos
 from src.training.baseline import arena, deployment
 from src.training.ppo import rollout
 from . import native_manifest as manifest
@@ -435,14 +436,30 @@ class Batch:
                 if len(same) >= 2:
                     prepare(opponent)
                     combine(same)
+                elif self._tile_single(jobs[same[0]]):
+                    # A mixed group can only tile the trainee. This opponent
+                    # runs faster alone with both reflected matrices tiled.
+                    groups[same[0]] = (same[0],)
             combine([i for i in bulk if i not in groups])
             prepare(path)
         return [group for i in range(len(jobs)) if (group := groups.get(i, (i,)))]
 
+    def _tile_single(self, job):
+        enemy = job.opponent.pilot_path
+        return (isinstance(job, rollout.RolloutJob) and enemy is not None
+                and self.pilots[job.pilot_path][1] and self.pilots[enemy][1])
+
+    def opponent_tiles(self, jobs):
+        enemy = jobs[0].opponent.pilot_path
+        return self.tiles.get(enemy) if all(j.opponent.pilot_path == enemy for j in jobs) else None
+
     def group(self, jobs):
         owners = [Owner(j, self.pilots) for j in jobs]
-        enemy = jobs[0].opponent.pilot_path
-        other = self.tiles.get(enemy) if all(j.opponent.pilot_path == enemy for j in jobs) else None
+        other = self.opponent_tiles(jobs)
+        if other is None and len(jobs) == 1 and self._tile_single(jobs[0]):
+            # Keep this copy for one call only. A large league can
+            # have hundreds of distinct opponents in the same batch.
+            other = _tiles(self.pilots[jobs[0].opponent.pilot_path][0])
         status = run_group(self.dll, owners, self.tiles[jobs[0].pilot_path], self.ptr, other)
         if status:
             raise RuntimeError(f"Native fight group failed ({status}) for {[j.match for j in jobs]}")
@@ -477,7 +494,11 @@ class Batch:
         try:
             if original != 1:
                 blas.scipy_openblas_set_num_threads64_(1)
-            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ppo") as pool:
+            # These threads live only for this batch. A denied QoS request is harmless.
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="ppo",
+                initializer=windows_qos.request_current_thread_high_qos,
+            ) as pool:
                 yield pool
         finally:
             self.dll.control_free(self.ptr)

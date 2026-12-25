@@ -6,7 +6,7 @@
 
 Training continues from where the user's pilot left off; a ship without one
 starts from a copy of its baseline (spec D12: Default pilots play no part in
-training). Fights run in worker processes below normal priority.
+training). Native threads and Python workers run below normal priority.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import time
 from src.training.baseline import arena
 from src.training.ppo import service, trainer
 from src.training.ppo.schedule import DEFAULT_TURN_ITERATIONS
-from src.training.windows_qos import request_current_process_below_normal_priority
+from src.training.windows_qos import request_current_process_below_normal_priority, training_high_qos
 
 
 def _log(text: str) -> None:
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
     if arguments.command == "evaluate":
         # A check needs no training state: any pilot the game can fly can be
         # checked, the Default pilot too.
-        with trainer.open_pool(arguments.workers) as pool:
+        with training_high_qos(), trainer.open_pool(arguments.workers) as pool:
             trainer.check_pilot(
                 arguments.ship, pool, default=arguments.default, final=arguments.final, log=_log
             )
@@ -74,7 +74,7 @@ def main(argv=None) -> int:
         replace_existing=arguments.replace,
     )
     try:
-        with trainer.open_pool(arguments.workers) as pool:
+        with training_high_qos(), trainer.open_pool(arguments.workers) as pool:
             service.report_backend(pool, training.device, _log)
             deadline = None if arguments.minutes is None else time.time() + 60 * arguments.minutes
             training.run(

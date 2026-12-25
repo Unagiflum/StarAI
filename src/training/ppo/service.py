@@ -195,7 +195,8 @@ def log_coverage(pool, log):
     total = sum(counts.values())
     if total:
         log(f"Simulation so far: {counts['native']}/{total} native ({counts['native'] / total:.1%}), "
-            f"{counts['scripted']} C++ with Python decisions, {counts['python']} Python")
+            f"{counts['scripted']} C++ with Python decisions, {counts['python']} Python, "
+            f"{pool.grouped_fights} grouped ({pool.grouped_opponents} on both sides)")
 
 
 def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> None:
@@ -203,7 +204,7 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
     from src.training.ppo import learner, pilot_files, trainer
     from src.training.ppo.league import OpponentPool
     from src.training.ppo.schedule import EXPLOITER, load_schedule, read_progress, save_schedule, schedule_lock
-    from src.training.windows_qos import request_current_process_below_normal_priority
+    from src.training.windows_qos import request_current_process_below_normal_priority, training_high_qos
 
     request_current_process_below_normal_priority()
     repository = PilotRepository(default_dir, user_dir)
@@ -223,7 +224,8 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
     validated_ships = schedule.ships
     device, runtime = learner.configure_training()
     trainer.check_resume(schedule.ships, repository, opponent_pool, runtime)
-    with trainer.open_pool(workers) as pool:
+    # Native fights run in this process, outside the Python workers' QoS setup.
+    with training_high_qos(), trainer.open_pool(workers) as pool:
         report_backend(pool, device, log, messages)
         while not stopping():
             with schedule_lock(schedule_file):

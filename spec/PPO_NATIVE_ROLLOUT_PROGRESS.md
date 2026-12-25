@@ -1,10 +1,11 @@
 # Native rollout integration progress
 
-2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
+2026-12-25 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**[Windows accelerator access](#12-windows-accelerator-access) fixed for source training.**
-The existing GPU package omitted the accelerator. The next AI build can
-pick up the repaired files. Packaged verification remains outstanding.
+**[The new CUDA training comparison](#16-combined-cuda-training-comparison)
+cut a private 300-fight update from 20.26 to 9.14 seconds (2.22×).**
+The current packaged GPU build predates [High QoS](#14-windows-high-qos),
+the reflected opponent scheduling change and batched advantages.
 
 **[The production CUDA cache](#paired-production-turns) saved 8.5%
 on two early ten-update turn pairs** with identical final pilots.
@@ -1727,3 +1728,217 @@ results. A forced fallback trial logged the reason and counted one
 Python fight. All 2,567 source tests passed with the accelerator enabled
 and CUDA hidden. The running distribution was left untouched. Application
 builds, packaged fights and ZIP verification await the packaging run.
+
+## 14. Windows High QoS
+
+25 December 2026. The running GPU build reported 31,800 of 31,800
+completed fights fully native. Simulation time varied even within that
+build. The benchmark requests High QoS and the Python workers do too,
+but native fights run on threads in the trainer, which previously
+requested only below-normal priority.
+
+Scheduled training and command-line training and evaluation now use
+the existing High QoS context for the lifetime of the fight pool.
+It restores Windows management on exit, including pause and failure.
+Each native worker also requests High QoS once at thread startup.
+Requests are best effort. Below-normal priority, affinity, worker counts,
+the game process and training state are unchanged.
+
+Rebuilt the standalone source accelerator. All 37 targeted checks
+passed in each Python environment with CUDA hidden, including native
+parity, denied thread QoS and pause and resume. An isolated Windows
+check of both CLI paths confirmed successful process and thread requests,
+below-normal priority and cleanup with training and evaluation stubbed.
+The running distribution was untouched.
+
+The user then confirmed training had stopped and the application had
+exited. During that pause, `work.ppo.native_qos_benchmark` ran 300
+Yehat fights against all 25 hulls, four strength cells and seeds
+141730–141732. Each fight runs 4,800 frames (200 seconds). The private
+fixture uses 175 distinct reflected network snapshots across the league,
+flat initial scores, and the normal opponent draws. It selected 150
+neural fights (106 distinct opponents), 116 Coded and 34 Original.
+All 300 used native execution. Timing includes policy loading, packing,
+scheduling and ordered collection, excluding startup, fixture creation,
+hashing and learning. The trainer stayed below normal priority with all
+24 logical processors available and one BLAS thread per worker.
+
+Run `cpp-f5054f7f59af` held the earlier scheduler fixed. The control
+left execution speed to Windows. The other side requested High QoS in
+the trainer process and its calling thread. All 24 worker requests
+succeeded on every enabled run. After one warmup per arm the four
+alternating pairs took the following times in seconds.
+
+| Pair | Windows managed | High QoS |
+| --- | ---: | ---: |
+| 1 | 54.21 | 27.23 |
+| 2 | 66.68 | 27.61 |
+| 3 | 66.82 | 28.64 |
+| 4 | 64.54 | 28.20 |
+| Mean | 63.06 | 27.92 |
+
+That is 2.26× throughput, 55.7% less elapsed time. The median paired
+ratio was 2.31× (range 1.99–2.41×, paired 95% interval 2.08–2.38×).
+Process CPU seconds per wall second rose from 6.69 to 19.36, so under
+contention the tradeoff includes more CPU use. Windows management is
+sensitive to system load and foreground activity. A run already using
+the cores effectively can see a much smaller gain.
+
+## 15. Reflected opponents and float32 advantages
+
+The earlier native scheduler put unrelated neural opponents into
+groups sharing the trainee's matrix. Only matching opponents could use
+the second packed matrix. With many different opponents in a rollout,
+the extra matrix reads overwhelmed the benefit of grouping.
+
+On verified CPUs, an otherwise unpaired reflected opponent now flies
+independently against the reflected trainee. The worker packs just
+that opponent's weights for the call (about 2.33 MiB), unless the batch
+already holds them. Repeated opponents still share packed weights.
+The last wave remains independently schedulable. Evaluation, copying,
+non-reflected policies and unsupported CPUs keep their existing paths.
+The training log counts fights in completed groups and how many share
+both policies. Cancelled dispatches contribute nothing.
+
+A 600-frame screen (`cpp-0711fa00342e`, three pairs) averaged 3.78 s
+before and 2.39 s with singleton opponents and all weights prepacked.
+Trying longer jobs first took 2.56 s. Ten workers took 2.21 s in that
+screen, insufficient evidence to change the user's worker count.
+The retained approach keeps the configured concurrency and avoids
+holding 107 tiled copies at once.
+
+### Simulation at 200 seconds per fight
+
+Run `cpp-6fdaa0780dfa` used the same private plan as section 14 with
+High QoS throughout. One excluded warmup pair preceded four alternating
+pairs. The earlier schedule shared the trainee in 276 fights and both
+networks in 69. The new schedule shared the trainee in 208 and both
+in 69. Both kept 32 tiled networks for reuse. The process peak across
+the comparison was 2.71 GiB.
+
+| Pair | Earlier schedule (s) | New schedule (s) |
+| --- | ---: | ---: |
+| 1 | 28.57 | 14.33 |
+| 2 | 28.47 | 14.71 |
+| 3 | 29.36 | 15.39 |
+| 4 | 29.04 | 13.40 |
+| Mean | 28.86 | 14.46 |
+
+Throughput doubled, with 49.9% less elapsed time and process CPU time
+down from 545 to 296 seconds per batch. The median paired ratio was
+1.96× (range 1.91–2.17×, paired 95% interval 1.92–2.10×).
+All 20 runs across both experiments, including warmups, produced the
+same 300 ordered fight hashes covering every field, 1,440,000 frames
+and 1,390,703 samples. The final schedule delivered 20.75 fights,
+99,608 frames and 96,198 samples per second. The two experiments have
+separate controls. Use the direct iteration comparison below for their
+combined effect. Intervals here and below use every possible resample
+of whole measured pairs. The small samples limit extrapolation.
+
+### Learner
+
+Generalized advantage estimation now batches independent fights in
+NumPy. Each backward step keeps the original float32 operation order,
+life boundaries, final bootstrap and sample order. Use the scalar loop
+for small batches, more than twofold padding, nonstandard precision
+or offline loss reweighting. No checkpoint, optimizer or precision
+changes. A randomized byte comparison covers weighted rewards,
+unequal lengths, zero-length fights, life endings and missing bootstraps.
+
+## 16. Combined CUDA training comparison
+
+25 December 2026. Run `cpp-463c7017bd7f` used the RTX 3090,
+Torch 2.15.0+cu132, eight learner threads, 24 logical processors and
+the private reflected Yehat league above. Three 50-second critic
+iterations established a private checkpoint. Each trial restored and
+verified the same checkpoint and plan before timing the next real
+`ShipTraining.iterate` with CUDA synchronization and save. Opponent
+scores from warmup now influence the draws. The control used Windows
+management, the earlier scheduler and the scalar advantage loop.
+The other arm enabled all three changes together. These comparisons
+exclude restoration, process startup, evaluation and league panels.
+
+### Five pairs at 50 seconds per fight
+
+| Pair | Previous (s) | Optimized (s) |
+| --- | ---: | ---: |
+| 1 | 16.87 | 9.01 |
+| 2 | 20.61 | 8.87 |
+| 3 | 20.70 | 8.98 |
+| 4 | 22.32 | 9.26 |
+| 5 | 20.77 | 9.57 |
+| Mean | 20.26 | 9.14 |
+
+The full update took 54.9% less time, **2.22× throughput** (paired
+95% interval 2.04–2.36×, median 2.30×, range 1.87–2.41×).
+The first warmup pair was excluded. All 12 runs agreed on 348,830
+samples, update statistics, teacher, policy, critic, both Adam states,
+opponent scores, next seeds and opponents, and published weights key.
+Peak CUDA allocations reached 1.48 GiB in each arm. The process peak
+was 2.62 GiB. Full iteration throughput rose from 17,221 to 38,171
+samples per second.
+
+| Mean time in seconds | Previous | Optimized |
+| --- | ---: | ---: |
+| Dispatch through ordered delivery | 15.081 | 4.129 |
+| Learner update | 5.026 | 4.903 |
+| Advantage calculation within learner | 0.220 | 0.007 |
+| Save and publication | 0.100 | 0.076 |
+
+Simulation accounts for most of the savings. Advantage calculation
+is much faster in isolation, with a small effect on the full update.
+Time outside these calls includes selecting opponents and updating
+their scores. The advantage row is included in learner time.
+
+### One pair at 200 seconds per fight
+
+Run `cpp-1f17a9adc79d` used the same post-warmup inputs as the 50-second
+test. Only the frame limit differed in the saved plans. Both arms
+produced 1,390,787 samples and passed the same output checks. This was
+the first policy update after restoration, previous settings first,
+with no discarded pair at this length.
+
+| Seconds | Previous | Optimized |
+| --- | ---: | ---: |
+| Full iteration | 88.03 | 33.43 |
+| Dispatch through ordered delivery | 68.14 | 14.42 |
+| Learner update | 19.67 | 18.85 |
+| Advantage calculation within learner | 0.804 | 0.026 |
+| Save and publication | 0.105 | 0.076 |
+
+This pair saved 54.60 seconds (62.0%, 2.63× throughput). The process
+high-water mark reached 5.29 GiB, with 2.91 GiB of peak CUDA allocations.
+The previous settings ran slower here than many iterations in the user's
+application. Do not apply the 2.63× ratio to those logs. Benefits depend
+on Windows scheduling and the proportion of distinct reflected opponents.
+No live checkpoints or packaged files were used for these timings.
+
+The learner now took 56% of the long update. A further 10% reduction
+in learner time would save about 1.9 seconds, roughly 6% more iteration
+throughput with other costs fixed. Prefer exact float32 improvements.
+The earlier BF16 experiments changed behavior, and starting the next
+batch before the update finishes would use stale policy weights.
+
+### Reproduction
+
+During a confirmed pause, use the standalone source accelerator and the
+CUDA Python environment. The first two commands measure dispatch only.
+The last two use CUDA for the complete iteration. Generated checkpoints,
+plans and per-run measurements stay under the ignored private work tree.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_qos_benchmark --training-paused
+.\.venv\Scripts\python.exe -B -m work.ppo.native_batch_benchmark --training-paused --frames 4800 --pairs 4
+.\.venv\Scripts\python.exe -B -m work.ppo.native_iteration_benchmark --training-paused --frames 1200 --pairs 5
+.\.venv\Scripts\python.exe -B -m work.ppo.native_iteration_benchmark --training-paused --frames 4800 --pairs 0
+```
+
+### Verification
+
+The user received the all-clear when measurements ended. The standalone
+ABI 9 accelerator passed the source probe in both Python environments.
+All 51 targeted CPU tests and all 2,572 source tests in the CUDA
+environment passed with CUDA hidden. Coverage includes denied QoS,
+cancelled batches, pause and resume, singleton and grouped opponent
+parity, evaluation, copying, and both advantage paths. No application
+build or packaged smoke test ran. The existing build remains unchanged.

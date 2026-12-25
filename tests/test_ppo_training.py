@@ -259,6 +259,51 @@ class QuietCostTests(unittest.TestCase):
 
 
 class AdvantageTests(unittest.TestCase):
+    def test_batched_advantages_match_individual_fights_byte_for_byte(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from src.training.ppo import learner
+
+        rng = np.random.default_rng(2139)
+        fights, values, finals = [], [], []
+        for n in [0, 1, 2, *range(87, 120)]:
+            rewards = rng.standard_normal(n, dtype=np.float32)
+            ends = (rng.random(n) < 0.12).astype(np.float32)
+            if n:
+                ends[-1] = int(n % 3 == 0)
+            if n > 6:
+                ends[3:5] = 1
+                rewards[4] = -0.0
+            weights = None if n % 2 else rewards * 0.75
+            fights.append(replace(fight(rewards, ends), weighted=weights))
+            value = rng.standard_normal(n, dtype=np.float32)
+            if n > 6:
+                value[4] = 0.
+            values.append(value)
+            finals.append(float(rng.random()) if n % 3 == 1 else None)
+        for gamma in (learner.GAMMA, 0.95):
+            expected = np.concatenate([
+                learner.advantages([f], v, [last], gamma=gamma)
+                for f, v, last in zip(fights, values, finals, strict=True)
+            ])
+            with patch.object(learner, "_individual_advantages", side_effect=AssertionError("unbatched")):
+                actual = learner.advantages(fights, np.concatenate(values), finals, gamma=gamma)
+            self.assertEqual(expected.tobytes(), actual.tobytes())
+
+    def test_advantages_avoid_excess_padding_and_preserve_wider_inputs(self):
+        from unittest.mock import patch
+
+        from src.training.ppo import learner
+
+        short = fight([1.0, 0.5], [0, 1])
+        long = fight([0.25] * 100, [0] * 99 + [1])
+        with patch.object(learner, "_batched_advantages", side_effect=AssertionError("unexpected batching")):
+            for fights, dtype in (([short] * 16 + [long], np.float32), ([short] * 16, np.float64)):
+                values = np.linspace(0., 1., sum(map(len, fights)), dtype=dtype)
+                expected = learner._individual_advantages(fights, values, None, gamma=learner.GAMMA, own_loss=1.)
+                self.assertEqual(learner.advantages(fights, values).tobytes(), expected.tobytes())
+
     def test_a_life_that_ends_is_terminal_and_a_cut_off_fight_bootstraps(self):
         from src.training.ppo.learner import GAMMA, LAMBDA, advantages, trainable_samples
 
@@ -885,13 +930,18 @@ class UserPilotTests(unittest.TestCase):
             mock.patch.object(trainer, "open_pool"),
             mock.patch.object(trainer.ShipTraining, "iterate", iterate),
             mock.patch.object(trainer.ShipTraining, "end_turn") as end_turn,
-            mock.patch("src.training.windows_qos.request_current_process_below_normal_priority"),
+            mock.patch("src.training.windows_qos.request_current_process_below_normal_priority") as lower,
+            mock.patch("src.training.windows_qos.training_high_qos") as qos,
         ):
             run()
+            qos.return_value.__exit__.assert_called_once_with(None, None, None)
             self.assertEqual(read_progress("Yehat", directory).iteration, 3)
             self.assertEqual(load_schedule(path).turn_end("Yehat"), 10)
             stop.clear()
             run()
+        self.assertEqual(lower.call_count, 2)
+        self.assertEqual(qos.return_value.__enter__.call_count, 2)
+        self.assertEqual(qos.return_value.__exit__.call_count, 2)
         self.assertTrue(load_schedule(path).finished)
         self.assertEqual(read_progress("Yehat", directory).iteration, 10)
         self.assertEqual(updates, [(i, i == 153) for i in range(144, 154)])

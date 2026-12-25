@@ -78,7 +78,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(batch.schedule(jobs, 1), plan)
                 self.assertIs(batch.tiles["me"], batch.pilots["me"][0])
 
-    def test_matching_opponent_groups_do_not_change_the_tail_or_pack_singletons(self):
+    def test_unique_reflected_opponents_are_tiled_only_while_flying(self):
         enemies = ("a", "b", "c", "a", "b", "b", "a", "old", "a", "old", "b")
         jobs = [replace(job(i), opponent=rollout.Opponent(p, greedy=i % 2 == 0))
                 for i, p in enumerate(enemies)]
@@ -88,9 +88,17 @@ class SelectionTests(unittest.TestCase):
                 mock.patch.object(native, "shared_vector", return_value=False), \
                 mock.patch.object(native, "_tiles", side_effect=lambda w: w) as pack:
             self.assertEqual(batch.schedule(jobs, 1),
-                             [(0, 3), (1, 4, 5), (2, 7, 9), (6, 8), (10,)])
+                             [(0, 3), (1, 4, 5), (2,), (6, 8), (7, 9), (10,)])
             self.assertEqual(set(batch.tiles), {"a", "b", "me"})
             self.assertEqual(pack.call_count, 3)
+            batch.ptr = None
+            with mock.patch.object(native, "Owner"), mock.patch.object(native, "run_group", return_value=0) as call:
+                batch.fight(jobs[2])
+                self.assertEqual(call.call_args.args[-1], "c")
+                self.assertNotIn("c", batch.tiles)
+                batch.fight(jobs[10])
+                self.assertEqual(call.call_args.args[-1], "b")
+                self.assertEqual(pack.call_count, 4)
 
     def test_unsupported_network_and_reuse_within_batch_only(self):
         j = job()
@@ -297,6 +305,39 @@ class DispatchTests(unittest.TestCase):
         with mock.patch.object(trainer, "rollout", py), mock.patch.object(native.Batch, "fight", cpp):
             return self.pool.fly(py, self.jobs, abort, each)
 
+    def test_native_worker_requests_high_qos_once_even_if_denied(self):
+        requested = []
+
+        def denied():
+            requested.append(threading.get_ident())
+            return False
+
+        with (mock.patch.object(native.windows_qos, "request_current_thread_high_qos", denied),
+              native.Batch(self.dll, []).running(1) as workers):
+            worker = workers.submit(threading.get_ident).result()
+            self.assertNotEqual(worker, threading.get_ident())
+            self.assertEqual(requested, [worker])
+            self.assertEqual(workers.submit(threading.get_ident).result(), worker)
+        self.assertEqual(requested, [worker])
+
+    def test_group_counts_exclude_abandoned_batches_and_single_fights(self):
+        from src.training.ppo import service
+
+        self.jobs = [replace(job(i), opponent=rollout.Opponent("them") if i < 3 else rollout.BASELINE)
+                     for i in range(8)]
+        with (mock.patch.object(native, "packed", return_value=(object(), True)),
+              mock.patch.object(native, "shared_hidden", return_value=True),
+              mock.patch.object(native, "_tiles", return_value=object()),
+              mock.patch.object(native.Batch, "group", side_effect=lambda jobs: [1] * len(jobs))):
+            with self.assertRaises(trainer.Paused):
+                self.fly(lambda j: 0, lambda *_: 1, abort=lambda: True)
+            self.assertEqual((self.pool.grouped_fights, self.pool.grouped_opponents), (0, 0))
+            self.assertEqual(self.fly(lambda j: 0, lambda *_: 1), [1] * 8)
+        lines = []
+        service.log_coverage(self.pool, lines.append)
+        self.assertIn("8/8 native", lines[0])
+        self.assertIn("6 grouped (3 on both sides)", lines[0])
+
     def test_mixed_out_of_order_results_and_progress(self):
         release = threading.Event()
         counts = []
@@ -436,7 +477,7 @@ class ParityTests(unittest.TestCase):
                 reference = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:3]]
                 for owner in reference:
                     self.assertEqual(dll.generate(ct.byref(owner.desc), batch.ptr), 0)
-                for n in (2, 3):
+                for n in (1, 2, 3):
                     actual = [native.Owner(j, batch.pilots, trace=True) for j in jobs[:n]]
                     self.assertEqual(native.run_group(dll, actual, first, batch.ptr, second), 0)
                     for a, b in zip(actual, reference[:n], strict=True):
@@ -446,6 +487,14 @@ class ParityTests(unittest.TestCase):
                     for f in fields(actual):
                         np.testing.assert_array_equal(getattr(actual, f.name),
                                                       getattr(ref.fight(), f.name), f.name)
+                # The independent fight builds its own opponent tiles on demand.
+                del batch.tiles[paths[1]]
+                for j, ref in zip(jobs[:2], reference[:2], strict=True):
+                    actual = batch.fight(j)
+                    for f in fields(actual):
+                        np.testing.assert_array_equal(getattr(actual, f.name),
+                                                      getattr(ref.fight(), f.name), f.name)
+                    self.assertNotIn(paths[1], batch.tiles)
                 # Different snapshots or a script cannot share the second matrix.
                 for opponent in (rollout.BASELINE, rollout.Opponent(paths[0])):
                     other = native.Owner(replace(jobs[1], opponent=opponent), batch.pilots)

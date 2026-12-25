@@ -313,6 +313,8 @@ class FightPool:
     def __init__(self, executor, workers: int, abandon, accelerator=None):
         self.accelerator = accelerator
         self.coverage = {"native": 0, "scripted": 0, "python": 0}
+        self.grouped_fights = 0
+        self.grouped_opponents = 0
         self.on_coverage = None
         self.executor = executor
         self.workers = max(1, int(workers))
@@ -365,6 +367,7 @@ class FightPool:
         results: list = [None] * len(jobs)
         running: dict = {}
         started = finished = 0
+        grouped = both = 0
         self.abandon.clear()
         try:
             while finished < len(jobs):
@@ -372,7 +375,11 @@ class FightPool:
                     indices = schedule[started]
                     index = indices[0]
                     if len(indices) > 1:
-                        future = threads.submit(batch.group, [jobs[i] for i in indices])
+                        group = [jobs[i] for i in indices]
+                        grouped += len(group)
+                        if batch.opponent_tiles(group) is not None:
+                            both += len(group)
+                        future = threads.submit(batch.group, group)
                     elif batch is not None and index in batch.scripted:
                         from .native import scripted_fight
                         future = self.executor.submit(scripted_fight, jobs[index])
@@ -410,6 +417,8 @@ class FightPool:
         self.coverage["native"] += accelerated - scripted
         self.coverage["scripted"] += scripted
         self.coverage["python"] += finished - accelerated
+        self.grouped_fights += grouped
+        self.grouped_opponents += both
         if self.on_coverage and finished:
             self.on_coverage(**self.coverage)
         return results

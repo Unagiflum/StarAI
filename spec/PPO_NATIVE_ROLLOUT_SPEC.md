@@ -92,6 +92,15 @@ applied to one homogeneous private batch. Measure the mixed case separately.
    the accelerator version, fallback reason and actual dispatch counts
    in the training log. Count scripted fights separately.
 
+9. On 2026-12-25 the user requested Windows High QoS for native fights,
+   followed by benchmarking and further speed work. Keep below-normal
+   scheduling priority and the configured CPU budget. Compare Windows
+   management with explicit High QoS on the same private 200-second
+   fights with a populated pool. Count grouped fights separately from
+   native coverage, including how many fights share opponent weights.
+   Check further changes against the same ordered outputs. Preserve
+   float32 learning, optimizer state, checkpoint order, pause and retry.
+
 ## Compatibility and verification
 
 At runtime, retain Python fallback for an absent or incompatible accelerator
