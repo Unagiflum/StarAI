@@ -47,13 +47,20 @@ def averaged_layers(torch, layers, *, policy):
     the observation and action schemas, so checkpoints only need the mode.
     """
     class Average(torch.nn.Sequential):
-        def forward(self, x):
-            rows = x.reshape(-1, x.shape[-1])
+        def pair(self, rows):
             flipped = rows.index_select(1, self.columns) * self.signs
-            a, b = super().forward(torch.cat((rows, flipped))).chunk(2)
+            return torch.cat((rows, flipped))
+
+        def forward_paired(self, paired):
+            """Also accepts pairs prepared once for the three PPO networks."""
+            a, b = super().forward(paired).chunk(2)
             if self.actions is not None:
                 b = b.index_select(1, self.actions)
-            return ((a + b) * 0.5).reshape(*x.shape[:-1], a.shape[-1])
+            return (a + b) * 0.5
+
+        def forward(self, x):
+            values = self.forward_paired(self.pair(x.reshape(-1, x.shape[-1])))
+            return values.reshape(*x.shape[:-1], values.shape[-1])
 
     result = Average(*layers)
     result.register_buffer("columns", torch.as_tensor(COLUMNS), persistent=False)

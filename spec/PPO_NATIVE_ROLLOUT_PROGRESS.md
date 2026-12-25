@@ -846,3 +846,26 @@ stay on Python. No changes to the supervised fit.
   all trainee ships. The 19 native tests also passed, including 80%
   and 100% student shares and cancellation checks. No timing.
 - Copying is a separate startup cost outside the ten-update benchmark.
+
+
+### Learner update
+
+Shared one pair of input orientations across the critic, policy and
+frozen teacher per minibatch. Reused policy ratios and advantage gathers.
+The learner transfers detached KL scalars and the last teacher distance
+once per active epoch. NumPy still reduces Python floats in minibatch
+order. After the penalty reaches zero (main iteration index 94), only
+the last minibatch of each active epoch runs the teacher for the
+reported distance. Earlier updates still recompute it directly on
+every minibatch. No precision, optimizer, sampling or checkpoint changes.
+Adjusted the private teacher experiment for the new loop and diagnostics.
+
+Compared with `13e61894` on CPU and CUDA. For each device, all 18
+small synthetic cases matched every statistic and every policy,
+critic, teacher and optimizer hash. Used 45 and 88 row fights, an empty
+fight, minibatches of 48, three epochs and iterations 0, 3, 4, 93, 94
+and 95, forcing early stop at 4 and 95. Covered ordinary networks,
+enforced reflection and a nonzero auxiliary symmetry penalty.
+Both installations passed 23 focused learner, reflection and diagnostic
+tests. The zero-penalty test checks the last reported distance and
+optimizer step counts through early stop. No timing.

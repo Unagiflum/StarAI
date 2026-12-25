@@ -374,6 +374,34 @@ class LearnerTests(unittest.TestCase):
             self.assertEqual(second.update(fights, learner.WARMUP_ITERATIONS + 1), expected)
             torch.testing.assert_close(first.state_dict(), second.state_dict(), rtol=0, atol=0)
 
+    def test_zero_penalty_preserves_the_final_teacher_distance_through_kl_stop(self):
+        from unittest.mock import patch
+        from src.training.ppo import learner
+
+        model = learner.PPOLearner(random_pilot(), policy=random_pilot(seed=1), device="cpu", seed=17)
+        fights = self.synthetic_fights(count=1, length=19)
+        # Eighteen trainable rows split into 8 + 8 + 2. The first epoch
+        # stops the policy, while the critic continues for all three.
+        i = learner.WARMUP_ITERATIONS + learner.STRAY_HALF_LIVES * learner.STRAY_HALF_LIFE + 1
+        last = []
+        original = model.teacher.logits_from_standardized
+
+        def read_teacher(rows):
+            raw = original(rows)
+            log_teacher = raw.log_softmax(1)
+            log_policy = model.policy.logits_from_standardized(rows).log_softmax(1)
+            last.append((len(rows), (log_teacher.exp() * (log_teacher - log_policy)).sum(1).mean().item()))
+            return raw
+
+        with patch.multiple(learner, MINIBATCH=8, EPOCHS=3, KL_STOP=-1.0), \
+                patch.object(model.teacher, "logits_from_standardized", read_teacher):
+            stats = model.update(fights, i)
+        self.assertEqual(last, [(2, stats.strayed)])
+        self.assertGreater(stats.strayed, 0.0)
+        self.assertEqual(stats.stray_weight, 0.0)
+        self.assertTrue(all(step["step"] == 3 for step in model.policy_optimizer.state.values()))
+        self.assertTrue(all(step["step"] == 9 for step in model.critic_optimizer.state.values()))
+
     def test_the_policy_waits_for_the_critic_then_learns(self):
         from src.training.ppo.learner import PPOLearner, WARMUP_ITERATIONS
 

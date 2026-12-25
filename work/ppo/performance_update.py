@@ -124,20 +124,21 @@ def cached_update(root):
 
     source = textwrap.dedent(inspect.getsource(learner.PPOLearner.update))
     loop = "    for _ in range(EPOCHS):"
-    teacher = """            with torch.no_grad():
-                teacher_log = functional.log_softmax(
-                    self.teacher.logits_from_standardized(standardized), 1
-                )"""
+    teacher = """                with torch.no_grad():
+                    teacher_log = functional.log_softmax(teacher(batch), 1)"""
     if source.count(loop) != 1 or source.count(teacher) != 1:
         raise RuntimeError("Review teacher experiment against the current update")
     source = source.replace(loop, "    cache = None\n    for epoch in range(EPOCHS):")
-    source = source.replace(teacher, """            if epoch == 0:
+    # At zero weight the production learner visits only the final batch.
+    # That leaves the cache incomplete. Keep its diagnostic read direct.
+    source = source.replace(teacher, """                if not stray or epoch == 0:
 """ + textwrap.indent(teacher, "    ") + """
-                if cache is None:
-                    cache = teacher_log.new_empty((count, teacher_log.shape[1]))
-                cache[rows] = teacher_log
-            else:
-                teacher_log = cache[rows]""")
+                    if stray:
+                        if cache is None:
+                            cache = teacher_log.new_empty((count, teacher_log.shape[1]))
+                        cache[rows] = teacher_log
+                else:
+                    teacher_log = cache[rows]""")
     path = root / "cached_update.py"
     path.write_text("from __future__ import annotations\n" + source, encoding="utf-8")
     return runpy.run_path(str(path), init_globals=vars(learner))["update"]
@@ -207,11 +208,13 @@ def trace_update(model, fights, iteration, *, update, trace, errors=None):
             steps.append(dict(rows=checksum(local["rows"]), critic_loss=float(local["critic_loss"].detach()),
                               critic_grad=checksum([p.grad for p in model.critic.parameters()])))
         elif name == "policy":
-            steps[-1].update(teacher=checksum(local["teacher_log"]), distance=float(local["distance"].detach()),
-                             policy_loss=float(local["loss"].detach()),
+            if local["stray"] or local["rows"] is local["batches"][-1]:
+                steps[-1].update(teacher=checksum(local["teacher_log"]),
+                                 distance=float(local["distance"].detach()))
+                if shadow is not None:
+                    shadow.compare(model, local, len(steps))
+            steps[-1].update(policy_loss=float(local["loss"].detach()),
                              policy_grad=checksum([p.grad for p in model.policy.parameters()]))
-            if shadow is not None:
-                shadow.compare(model, local, len(steps))
         elif name == "kl":
             steps[-1]["kl"] = local["approximate_kl"]
 

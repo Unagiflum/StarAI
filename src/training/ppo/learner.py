@@ -396,13 +396,21 @@ class PPOLearner:
         stray = stray_weight(iteration, stray_half_life)
         approximate_kl = strayed = 0.0
         stopped = iteration < WARMUP_ITERATIONS
+        # A reflected policy, critic and frozen copy see exactly the same
+        # rows in the same order. Build both orientations once per batch.
+        paired = self.policy.enforce_symmetry
+        critic = self.critic.forward_paired if paired else self.critic
+        policy = self.policy.layers.forward_paired if paired else self.policy.logits_from_standardized
+        teacher = self.teacher.layers.forward_paired if paired else self.teacher.logits_from_standardized
         policy_updated = False
         for _ in range(EPOCHS):
             order = keep[torch.randperm(len(keep), device=device, generator=generator)]
             kls = []
-            for rows in order.split(MINIBATCH):
+            batches = order.split(MINIBATCH)
+            for rows in batches:
                 standardized = inputs[rows].float()
-                predicted = self.critic(standardized).squeeze(1)
+                batch = self.critic.pair(standardized) if paired else standardized
+                predicted = critic(batch).squeeze(1)
                 critic_loss = functional.mse_loss(predicted, returns[rows])
                 if symmetry:
                     reflected = transform.observations(standardized)
@@ -414,22 +422,21 @@ class PPOLearner:
                 self.critic_optimizer.step()
                 if stopped:
                     continue
-                log_prob_all = functional.log_softmax(
-                    self.policy.logits_from_standardized(standardized), 1
-                )
+                log_prob_all = functional.log_softmax(policy(batch), 1)
                 log_prob = log_prob_all.gather(1, actions[rows, None]).squeeze(1)
-                ratio = (log_prob - old_log_prob[rows]).exp()
-                gain = torch.min(
-                    ratio * normalized[rows],
-                    ratio.clamp(CLIP_LOW, CLIP_HIGH) * normalized[rows],
-                ).mean()
-                with torch.no_grad():
-                    teacher_log = functional.log_softmax(
-                        self.teacher.logits_from_standardized(standardized), 1
-                    )
-                distance = (teacher_log.exp() * (teacher_log - log_prob_all)).sum(1).mean()
+                log_ratio = log_prob - old_log_prob[rows]
+                ratio = log_ratio.exp()
+                weights = normalized[rows]
+                gain = torch.min(ratio * weights, ratio.clamp(CLIP_LOW, CLIP_HIGH) * weights).mean()
+                # Once the penalty is zero, only the last distance of the
+                # last active epoch is reported. Any epoch may trigger KL stop.
+                if stray or rows is batches[-1]:
+                    with torch.no_grad():
+                        teacher_log = functional.log_softmax(teacher(batch), 1)
+                    distance = (teacher_log.exp() * (teacher_log - log_prob_all)).sum(1).mean()
                 policy_entropy = -(log_prob_all.exp() * log_prob_all).sum(1).mean()
-                loss = -gain + stray * distance - ENTROPY_WEIGHT * policy_entropy
+                loss = -gain + stray * distance if stray else -gain
+                loss = loss - ENTROPY_WEIGHT * policy_entropy
                 if symmetry:
                     # Only the real sample supplies a PPO ratio and advantage.
                     other_log = functional.log_softmax(self.policy.logits_from_standardized(reflected), 1)
@@ -439,10 +446,13 @@ class PPOLearner:
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), POLICY_GRADIENT_CLIP)
                 self.policy_optimizer.step()
                 policy_updated = True
-                kls.append((ratio - 1 - (log_prob - old_log_prob[rows])).mean().item())
-                strayed = distance.item()
+                kls.append((ratio.detach() - 1 - log_ratio.detach()).mean())
             if kls:
-                approximate_kl = float(np.mean(kls))
+                # One host read per active epoch. Keep the original NumPy
+                # mean of Python floats, including the short final minibatch.
+                values = torch.stack([*kls, distance.detach()]).tolist()
+                strayed = values.pop()
+                approximate_kl = float(np.mean(values))
                 stopped = stopped or approximate_kl > KL_STOP
         lives = int(sum(float(f.ends.sum()) for f in fights)) + len(fights)
         return UpdateStats(
