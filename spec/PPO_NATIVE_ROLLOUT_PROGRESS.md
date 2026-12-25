@@ -1373,3 +1373,38 @@ the effect on exported decisions after all optimizer steps. The five
 focused tests passed again. Another 50 targeted CPU tests passed for
 advantages, version 4 restoration, saved pilots, league scheduling,
 stage 6 and transfers. Timing is pending a fresh confirmed pause.
+
+
+### Untimed four-pilot arithmetic check
+
+The [short probe](../work/ppo/bf16_probe.py) uses the private D21
+copies for Yehat, VUX, Pkunk and Chmmr. For each, collect 25 fights
+with seed 151830, one per opponent, rotating the four strength cells,
+and a 480-frame cap. Hold these inputs and the initial critic fixed
+between modes. Exercise the first policy step without prior critic
+warmup, then complete two epochs, four optimizer steps per network.
+This is a numerical check only. No timing or performance warmup.
+
+Both fresh processes produced identical reports across 42,114 samples,
+including the full-batch cache, short tails, all six modes and all five
+state hashes per mode. The cache and direct learner agreed exactly.
+For the gradient-only experiments, all starting predictions, advantages
+and ratios matched float32. Autocast's maximum starting absolute log
+probability errors ranged from 0.0795 to 0.104 across these ships.
+
+| Mode | First policy gradient relative L2 | First critic gradient relative L2 | Largest absolute probability change after four steps | Top choices changed / 32,768 |
+| --- | ---: | ---: | ---: | ---: |
+| Autocast | 3.06–5.18% | 0.342–0.856% | 0.0449 | 39 |
+| Both networks' gradients | 0.212–0.234% | 0.0539–0.109% | 0.000441 | 0 |
+| Critic gradients only | 0 | 0.0539–0.109% | 0 | 0 |
+| Split gradients | 0.000505–0.000539% | 0.000192–0.000270% | 0.00000304 | 0 |
+
+The last two columns compare the updated policies evaluated in float32
+on the same first 8,192 rows per ship. Critic-only gradients cannot
+affect the current policy because advantages are fixed before learning
+begins. The next update will see the changed critic. The largest
+autocast flip crossed a reference log margin of 0.179 on Yehat.
+These results cannot establish performance or sustained playing strength.
+
+Both `cpp-9427a93b1c55/probe.json` and `cpp-8f6a99cdf0b8/probe.json`
+have SHA-256 `8f2476889763722124ac6ba2383875dd91c1ff21f3517b832713824901e818a1`.
