@@ -89,5 +89,7 @@ class MathTests(TestCase):
                 elif name == "direct":
                     self.assertEqual(reference, first["signature"])
                 elif name == "critic":
+                    self.assertEqual(first["deployed"]["policy"]["log"]["changed"], 0)
+                    self.assertGreater(first["deployed"]["critic"]["changed"], 0)
                     for key in ("policy", "policy_optimizer"):
                         self.assertEqual(reference["hashes"][key], first["signature"]["hashes"][key])

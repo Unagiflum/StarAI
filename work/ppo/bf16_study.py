@@ -35,10 +35,11 @@ def audit(model, fights, step, arm, baseline):
     """Capture the first training minibatch at identical weights and the real clipped gradients."""
     import torch
     from src.training.ppo import learner
-    from .gpu_audit import errors
+    from .gpu_audit import compare, errors
     from .performance_update import observe_lines
 
     first = {}
+    probe = []
     seen = []
     teacher_errors = []
 
@@ -58,6 +59,7 @@ def audit(model, fights, step, arm, baseline):
         network = getattr(model, name)
         first[name] = torch.cat([p.grad.detach().flatten() for p in network.parameters()]).cpu().numpy()
         if name == "critic":
+            probe.append(data["standardized"].detach())
             first["predicted"] = data["predicted"].detach().cpu().numpy()
             first["advantages"] = data["advantage"].copy()
         else:
@@ -77,7 +79,16 @@ def audit(model, fights, step, arm, baseline):
     if arm in ("critic", "backward", "split"):
         if any(d["changed"] for key, d in diff.items() if key not in ("critic", "policy")):
             raise AssertionError(f"Changed forward pass in {arm}")
-    return dict(signature=signature(model, stats), differences=diff, cache_hits=sum(seen))
+    # At deployment every mode exports float32 weights. Re-evaluate each on
+    # exactly the same first minibatch after all optimizer steps have run.
+    with torch.no_grad():
+        after = {name: getattr(model, name).logits_from_standardized(probe[0]).log_softmax(1)
+                 for name in ("policy", "teacher")}
+        after["critic"] = model.critic(probe[0])
+    if arm == "control":
+        baseline["after"] = after
+    return dict(signature=signature(model, stats), differences=diff, cache_hits=sum(seen),
+                deployed=compare(baseline["after"], after))
 
 
 def screen(root, source, session, rounds, replay):

@@ -1363,3 +1363,13 @@ roots. The [five new tests](../tests/test_bf16_study.py) passed with
 12 related tests on each installation. A small untimed CUDA matrix
 check confirmed identical forward values for the gradient-only modes.
 Request and wait for a new training pause before the grouped runs.
+
+
+### Preflight
+
+The audit also applies each updated network in float32 to the exact
+first minibatch. This separates the initial arithmetic difference from
+the effect on exported decisions after all optimizer steps. The five
+focused tests passed again. Another 50 targeted CPU tests passed for
+advantages, version 4 restoration, saved pilots, league scheduling,
+stage 6 and transfers. Timing is pending a fresh confirmed pause.
