@@ -81,27 +81,10 @@ def variant_source(update, arm):
             raise ValueError(f"Review changed PPO source at {old!r}")
         source = source.replace(old, new)
 
-    loop = "    for _ in range(EPOCHS):"
-    if arm == "cache":
-        # A short minibatch gets its own direct evaluation every epoch. For
-        # use in later full batches, also evaluate its rows at full shape.
-        change(loop, """    cache = None
-    for epoch in range(EPOCHS):""")
-        change("                    teacher_log = functional.log_softmax(teacher(batch), 1)", """                    if epoch == 0 or len(rows) != MINIBATCH or not stray:
-                        teacher_log = functional.log_softmax(teacher(batch), 1)
-                        if epoch == 0 and stray:
-                            if cache is None:
-                                cache = teacher_log.new_empty((count, teacher_log.shape[1]))
-                            if len(rows) == MINIBATCH:
-                                cache[rows] = teacher_log
-                            elif count >= MINIBATCH:
-                                padded = inputs[:MINIBATCH].to(dtype=torch.float32, copy=True)
-                                padded[:len(rows)] = standardized
-                                full = self.critic.pair(padded) if paired else padded
-                                cache[rows] = functional.log_softmax(teacher(full), 1)[:len(rows)]
-                    else:
-                        teacher_log = cache[rows]""")
-    elif arm == "graph":
+    # These comparison modes use direct evaluation as in the original study.
+    change("self._can_cache_teacher(inputs)", "False")
+    loop = "    for epoch in range(EPOCHS):"
+    if arm == "graph":
         first = source.index("            standardized = inputs[rows]")
         end = source.index("            self.policy_optimizer.step()", first)
         body = source[first:end].replace("            self.critic_optimizer.step()\n", "")
@@ -124,13 +107,13 @@ def variant_source(update, arm):
                 continue""")
         change("    lives = int(sum(", """    self.graph_calls = captured.calls
     lives = int(sum(""")
-    else:
+    elif arm not in ("control", "bf16", "tf32"):
         raise ValueError(arm)
     return "from __future__ import annotations\n" + source
 
 
 def make_method(root, learner, arm):
-    if arm in ("control", "bf16", "tf32"):
+    if arm == "cache":
         return learner.PPOLearner.update
     code = variant_source(learner.PPOLearner.update, arm)
     path = root / f"{arm}_update.py"

@@ -345,6 +345,36 @@ class PPOLearner:
             out[index] = float(value)
         return out
 
+    def _can_cache_teacher(self, inputs):
+        torch = self.torch
+        return (inputs.is_cuda and torch.are_deterministic_algorithms_enabled()
+                and torch.get_float32_matmul_precision() == "highest"
+                and not torch.is_autocast_enabled())
+
+    def _teacher_cache(self, inputs, storage, check_rows):
+        """Use full-size batches throughout. Check row reordering before any reuse."""
+        if len(check_rows) < MINIBATCH:
+            return None
+        torch = self.torch
+
+        def scores(x):
+            logits = self.teacher.logits_from_standardized(x.float())
+            return torch.nn.functional.log_softmax(logits, 1)
+
+        with torch.no_grad():
+            # The last window overlaps its predecessor so the matrix shape
+            # stays fixed. A short training batch always gets a direct call.
+            for start in range(0, len(inputs), MINIBATCH):
+                end = min(start + MINIBATCH, len(inputs))
+                storage[end - MINIBATCH:end] = scores(inputs[end - MINIBATCH:end])
+            # Some kernels round differently at different row positions.
+            # Compare the first real shuffle, including both orientations
+            # for marked pilots, before taking any optimizer steps.
+            direct = scores(inputs[check_rows])
+            if torch.equal(direct.view(torch.int32), storage[check_rows].view(torch.int32)):
+                return storage
+        return None
+
     def update(
         self,
         fights: Sequence[Fight],
@@ -371,6 +401,8 @@ class PPOLearner:
         inputs = torch.from_numpy(np.concatenate([f.observations for f in fights])).to(device)
         actions = torch.from_numpy(np.concatenate([f.actions for f in fights])).to(device)
         count = len(inputs)
+        stopped = iteration < WARMUP_ITERATIONS
+        stray = stray_weight(iteration, stray_half_life)
         with torch.no_grad():
             values = torch.cat(
                 [self.critic(chunk.float()).squeeze(1) for chunk in inputs.split(65536)]
@@ -383,6 +415,11 @@ class PPOLearner:
             )
             old_log_prob = old_log.gather(1, actions[:, None]).squeeze(1)
             entropy = float(-(old_log.exp() * old_log).sum(1).mean())
+            # gather has copied the chosen actions. The full probability
+            # buffer can now hold the frozen copy's scores for this update.
+            cache = None
+            if not stopped and stray and EPOCHS > 1 and self._can_cache_teacher(inputs):
+                cache = old_log
             del old_log
             final_values = self._final_values(fights)
         value_array = values.cpu().numpy()
@@ -393,9 +430,7 @@ class PPOLearner:
             (advantage - advantage.mean()) / (advantage.std() + 1e-8)
         ).to(device)
         keep = torch.from_numpy(trainable_samples(fights)).to(device)
-        stray = stray_weight(iteration, stray_half_life)
         approximate_kl = strayed = 0.0
-        stopped = iteration < WARMUP_ITERATIONS
         # A reflected policy, critic and frozen copy see exactly the same
         # rows in the same order. Build both orientations once per batch.
         paired = self.policy.enforce_symmetry
@@ -403,8 +438,10 @@ class PPOLearner:
         policy = self.policy.layers.forward_paired if paired else self.policy.logits_from_standardized
         teacher = self.teacher.layers.forward_paired if paired else self.teacher.logits_from_standardized
         policy_updated = False
-        for _ in range(EPOCHS):
+        for epoch in range(EPOCHS):
             order = keep[torch.randperm(len(keep), device=device, generator=generator)]
+            if epoch == 0 and cache is not None:
+                cache = self._teacher_cache(inputs, cache, order[:MINIBATCH])
             kls = []
             batches = order.split(MINIBATCH)
             for rows in batches:
@@ -432,7 +469,8 @@ class PPOLearner:
                 # last active epoch is reported. Any epoch may trigger KL stop.
                 if stray or rows is batches[-1]:
                     with torch.no_grad():
-                        teacher_log = functional.log_softmax(teacher(batch), 1)
+                        teacher_log = (cache[rows] if cache is not None and len(rows) == MINIBATCH
+                                       else functional.log_softmax(teacher(batch), 1))
                     distance = (teacher_log.exp() * (teacher_log - log_prob_all)).sum(1).mean()
                 policy_entropy = -(log_prob_all.exp() * log_prob_all).sum(1).mean()
                 loss = -gain + stray * distance if stray else -gain

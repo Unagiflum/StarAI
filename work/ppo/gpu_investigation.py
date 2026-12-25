@@ -42,6 +42,7 @@ def profile(root, session, workers):
     from src.training.ppo import trainer, learner
     from .native_combat.projection import planned_jobs
     from .native_combat.window import write
+    from .gpu_variants import make_method
     from .performance_update import profile_update
     from .performance_learning import learner_hashes
 
@@ -56,11 +57,12 @@ def profile(root, session, workers):
     print("Frozen", len(fights), sum(map(len, fights)), flush=True)
     model = session.learner
     initial = deepcopy(model.state_dict())
-    stats = model.update(fights, session.iteration)
+    direct = make_method(root, learner, "control")
+    stats = direct(model, fights, session.iteration)
     expected = learner_hashes(model.state_dict())
     write(root / "control.json", dict(stats=asdict(stats), hashes=expected))
     model.load_state_dict(deepcopy(initial))
-    actual = profile_update(learner.PPOLearner.update, model, fights, session.iteration, root / "profile.json")
+    actual = profile_update(direct, model, fights, session.iteration, root / "profile.json")
     if actual != stats or learner_hashes(model.state_dict()) != expected:
         raise ValueError("Update profiling changed the result")
     print((root / "profile.json").read_text(), flush=True)
@@ -114,14 +116,8 @@ def main():
     root = start()
     print(root.name, flush=True)
     if args.cache_turn:
-        from unittest.mock import patch
-        from src.training.ppo import learner
-        from .gpu_variants import make_method
         from .native_turn_benchmark import benchmark
-
-        method = make_method(root, learner, "cache")
-        with patch.object(learner.PPOLearner, "update", method):
-            benchmark(root, args.checkpoint)
+        benchmark(root, args.checkpoint)
         return
     with setup(root, args.checkpoint) as (current, workers):
         if args.source:

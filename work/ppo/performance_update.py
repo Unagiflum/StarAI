@@ -56,6 +56,7 @@ STAGES = {
     "advantage =": "advantages", "returns =": "normalization_and_keep",
     "order =": "minibatching", "standardized =": "minibatching",
     "predicted =": "critic", "if stopped:": "policy",
+    "cache = self._teacher_cache": "teacher", "kls =": "minibatching",
     "teacher_log =": "teacher", "distance =": "policy",
     "kls.append(": "kl", "lives =": "statistics",
 }
@@ -123,16 +124,20 @@ def cached_update(root):
     from src.training.ppo import learner
 
     source = textwrap.dedent(inspect.getsource(learner.PPOLearner.update))
-    loop = "    for _ in range(EPOCHS):"
+    gate = "self._can_cache_teacher(inputs)"
     teacher = """                with torch.no_grad():
-                    teacher_log = functional.log_softmax(teacher(batch), 1)"""
-    if source.count(loop) != 1 or source.count(teacher) != 1:
+                    teacher_log = (cache[rows] if cache is not None and len(rows) == MINIBATCH
+                                   else functional.log_softmax(teacher(batch), 1))"""
+    if source.count(gate) != 1 or source.count(teacher) != 1:
         raise RuntimeError("Review teacher experiment against the current update")
-    source = source.replace(loop, "    cache = None\n    for epoch in range(EPOCHS):")
+    # Preserve the old cross-shape experiment independently of the guarded
+    # full-batch implementation in production.
+    source = source.replace(gate, "False")
     # At zero weight the production learner visits only the final batch.
     # That leaves the cache incomplete. Keep its diagnostic read direct.
     source = source.replace(teacher, """                if not stray or epoch == 0:
-""" + textwrap.indent(teacher, "    ") + """
+                    with torch.no_grad():
+                        teacher_log = functional.log_softmax(teacher(batch), 1)
                     if stray:
                         if cache is None:
                             cache = teacher_log.new_empty((count, teacher_log.shape[1]))

@@ -2,12 +2,12 @@
 
 2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**The [GPU investigation](#9-gpu-learner-experiments) found one
-promising exact optimization.** Reusing frozen teacher scores reduced
-a private early CUDA turn from 82.27 to 76.99 seconds with identical
-results. The experiment remains outside the application.
+**[CUDA teacher reuse](#10-cuda-teacher-reuse) is now in the learner.**
+The [prototype](#9-gpu-learner-experiments) reduced an early private
+turn from 82.27 to 76.99 seconds with identical results. The production
+implementation adds a check against direct computation on every update.
 
-**The latest production optimizations cut a full CUDA turn with a league panel
+**The preceding production optimizations cut a full CUDA turn with a league panel
 from 170.15 to 82.27 seconds (2.07×)** compared with the previous
 native trainer. The same 3,480,623 samples led to identical learner
 hashes, evaluations, league results and playable pilot. The
@@ -1018,7 +1018,7 @@ Keep the kernel on machines passing both arithmetic checks.
 24 December 2026. Private source experiments against `53d15114` on the
 same ABI 9 release, RTX 3090 and Yehat checkpoint as the last turn.
 The user confirmed a fresh pause and received the all-clear after
-the last GPU run. The application still uses the direct float32 learner.
+the last GPU run. At this point the application used the direct float32 learner.
 
 **Decision.** Advance only the revised CUDA teacher cache to further
 validation. It saved 13.4% on one repeated learner update and 6.4% on a
@@ -1281,3 +1281,40 @@ Retain the direct path for CPU and unverified configurations.
 Measure several complete paired turns before a production decision.
 Keep TF32 and BF16 private unless a separate training-quality study
 is requested.
+
+
+## 10. CUDA teacher reuse
+
+24 December 2026. Implemented the recommended cache in
+[PPOLearner](../src/training/ppo/learner.py). Only deterministic CUDA
+training at the existing highest float32 precision without autocast
+can use it. Keep CPU, critic warmup, zero penalty, single epochs and
+plans without a full trainable minibatch on the direct path.
+
+The current update owns the buffer. Once the chosen action scores
+are gathered and entropy is computed, reuse the old log probability
+storage. Before the first optimizer step compute the frozen teacher
+in full-size windows, overlapping the final window to keep its shape
+fixed. Check the actual first shuffled full minibatch bit for bit
+against a direct call. On disagreement discard the buffer and evaluate
+directly throughout. Recompute short batches at their true size every
+epoch. The prototype's padded pass and first-epoch writes are no longer
+needed. The shuffle check adds one teacher call per eligible update.
+No seeds, state keys, runtime settings, resume checks or training
+objectives changed. Existing private probes retain a direct control.
+
+**Verification.** All 61 targeted tests passed on each installation.
+Covered the legacy and enforced reflection paths, row-dependent and
+shape-dependent teachers, short tails, skipped samples, bootstrap,
+early KL stop, main and exploiter penalty cutoffs, changed inputs,
+restart, native selection and fight parity. Rebuilt the standalone
+ABI 9 accelerator to match the new source identity and verified both
+bundle inputs. No application build or packaging tests.
+
+The [untimed CUDA check](../work/ppo/teacher_validation.py) ran six
+updates on two private pilots, one per reflection mode. Each passed
+the shuffle guard. Every one of 22,020,096 teacher log probabilities
+matched direct evaluation, as did all update statistics and state
+hashes. Covered tails of 0, 1 and 8,191, including restoration between
+updates. Results in `cpp-cde9dc5a96a7/shuffles.json`. Verify a real
+turn and paired timings in the next confirmed measurement window.

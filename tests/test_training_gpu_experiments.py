@@ -105,7 +105,8 @@ class VariantTests(unittest.TestCase):
             out[:, 0] = x[:, 0] + (.125 if len(x) == learner.MINIBATCH else .5)
             return out
 
-        with patch.object(model.teacher, "logits_from_standardized", teacher):
+        with (patch.object(model.teacher, "logits_from_standardized", teacher),
+              patch.object(model, "_can_cache_teacher", return_value=True)):
             result = update(model, [fight(n)], iteration)
         return (result, learner_hashes(model.state_dict())), sizes, getattr(model, "graph_calls", 0)
 
@@ -113,7 +114,8 @@ class VariantTests(unittest.TestCase):
         expected, direct, _ = self.run_update("control", 3)
         actual, cached, _ = self.run_update("cache", 3)
         self.assertEqual(direct, [4, 4, 4, 4, 2] * 3)
-        self.assertEqual(cached, [4, 4, 4, 4, 2, 4, 2, 2])
+        # Five full windows, one validation shuffle and the three direct tails.
+        self.assertEqual(cached, [4] * 6 + [2] * 3)
         self.assertEqual(actual, expected)
         for n in (3, 17):
             with self.subTest(n=n):
