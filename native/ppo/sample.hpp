@@ -172,6 +172,11 @@ struct Slot {
         return o->p.x == b.o->p.x ? o->p.y < b.o->p.y : o->p.x < b.o->p.x;
     }
 };
+// Match projectile_motion.collision_ticks. These rounds expire after
+// moving but before collisions on their final update.
+inline int collisionTicks(const Body &o) {
+    return o.ttl - int(o.kind == Nuke || o.kind == Spit || o.kind == Howitzer || o.kind == Confuse);
+}
 inline void omitted(World &w, double *x, const Body &s, const Slot &z) {
     // Nearest predicted contact among the omitted enemy primary shots.
     const Body &o = *z.o;
@@ -217,7 +222,7 @@ inline void omitted(World &w, double *x, const Body &s, const Slot &z) {
         t = outside / (closing + sqrt(discriminant));
     }
     double delay = (1 + t) / 24;
-    if ((!o.permanent() && t > o.ttl) || (x[677] && delay >= x[677])) return;
+    if ((!o.permanent() && t > collisionTicks(o)) || (x[677] && delay >= x[677])) return;
     double a = rad(worldAngle(z.d) - s.heading * turn);
     x[677] = delay;
     x[678] = sin(a);
@@ -353,7 +358,7 @@ inline int attempt(World &w, const Body &shot, const Body &target) {
     Vec p = shot.p, v = shot.v;
     bool nuke = shot.kind == Nuke, spit = shot.kind == Spit;
     double speed = shot.homing() ? max(v.length(), double(shots[shot.kind - Bolt].speed)) : 0;
-    int life = shot.permanent() ? int(4000 / max(v.length(), 64.)) : shot.ttl - int(nuke || spit);
+    int life = shot.permanent() ? int(4000 / max(v.length(), 64.)) : collisionTicks(shot);
     for (int i = 0; i < life; ++i) {
         Vec start = target.p + target.v * i, end = target.p + target.v * (i + 1);
         if ((shot.homing() && target.trackable()) || nuke || spit) {
@@ -414,6 +419,19 @@ struct Recorder {
     int credit[64]{};
     bool disarmed[2]{};
     int limpetCount[2]{};
+    double peak = 0;
+    int sinceProgress = 0;
+
+    void recordHit(Evaluation &e, int target, int kind, int amount, bool killed, bool replaced) {
+        e.damage[target] += scale_harm[kind] * .5 * amount / normalCrew[kind] / (kind == Chmmr ? 2 : 1);
+        if (!killed) return;
+        double share = kind == Pkunk || kind == Chmmr || kind == Utwig ? .5 : 1.;
+        double paid = .5 * (1 - std::ldexp(1., -limpetCount[target]));
+        e.kills[target] += baseValue[kind] * max(0., share - paid);
+        if (kind == Utwig && !disarmed[target]) e.kills[target] += .5 * baseValue[kind];
+        // A successful Pkunk rebirth pays harm but does not count as a replacement kill.
+        if (target && replaced) ++e.credited;
+    }
     void save(Job &j, const float *row, int index) {
         for (int i = 0; i < 682; i++)
             j.rows[n * 682 + i] = half(row[i]);
@@ -424,6 +442,7 @@ struct Recorder {
     }
     void score(World &w, const Body *before) {
         Job &j = w.job;
+        auto *evaluation = j.evaluation;
         bool active = before[0].active() && before[1].active();
         bool pressed[2]{w.satelliteHit[0], w.satelliteHit[1]};
         double step[2] = {w.satelliteHarm[0], w.satelliteHarm[1]};
@@ -432,7 +451,17 @@ struct Recorder {
         for (int k = 0; k < w.hitCount; k++) {
             auto h = w.hits[k];
             int target = h.victim - 1;
+            if (h.kind == Hit::OrbiterLoss) {
+                evaluation->damage[target] += h.amount / 120.;
+                evaluation->kills[target] += (1. / 6) * h.destroyed;
+                continue;
+            }
             if (h.source == 2 - target) pressed[1 - target] = true;
+            if (h.kind == Hit::LimpetHit) {
+                evaluation->damage[target] +=
+                    std::ldexp(.25 * baseValue[before[target].kind], -limpetCount[target]++);
+                continue;
+            }
             if (h.amount < 0 && !h.source) pressed[target] = true;
             int kind = before[target].kind;
             int amount = h.amount;
@@ -450,7 +479,11 @@ struct Recorder {
                     amount -= credit[i] == before[0].id;
             }
             step[target] += scale_harm[kind] * (kind == Chmmr ? .25 : .5) * amount / normalCrew[kind];
-            if (h.kill && (!target || h.source == 1))
+            bool killed = h.kill && (!target || h.source == 1);
+            if (evaluation)
+                recordHit(*evaluation, target, kind, amount, killed,
+                          before[target].id != w.ships[target].id);
+            if (killed)
                 step[target] +=
                     max(0., scale_harm[kind] * (disarmed[target] || kind == Chmmr ? .5 : 1.) -
                                 baseValue[kind] * .5 * (1 - std::ldexp(1., -limpetCount[target])));
@@ -462,7 +495,8 @@ struct Recorder {
                 disarmed[i] = false;
                 continue;
             }
-            for (int k = before[i].attached; k < s.attached; ++k) {
+            if (evaluation && before[i].returnAt && !s.returnAt) limpetCount[i] = 0;
+            for (int k = before[i].attached; !evaluation && k < s.attached; ++k) {
                 step[i] += std::ldexp(.25 * baseValue[s.kind], -limpetCount[i]++);
                 pressed[1 - i] = true;
             }
@@ -472,6 +506,7 @@ struct Recorder {
                 if (!disarmed[i] && !s.energy && !w.shielded(s) && !s.absorbed) {
                     disarmed[i] = true;
                     step[i] += .5 * scale_harm[s.kind];
+                    if (evaluation) evaluation->damage[i] += .5 * scale_harm[s.kind];
                     pressed[1 - i] = true;
                 }
             }
@@ -488,6 +523,20 @@ struct Recorder {
                         shot->launchedCrew() ? (target.trackable() ? 72 : 0) : attempt(w, *shot, target);
                     if (t) until[i] = max(until[i], w.tick + t);
                 }
+        if (evaluation) {
+            auto &e = *evaluation;
+            e.frames = w.tick;
+            e.lost = w.ships[0].id != before[0].id;
+            // Only a new high in lasting harm advances deployment progress.
+            double dealt = e.damage[1] + e.kills[1];
+            bool advanced = dealt > peak + 1.e-9;
+            if (advanced) peak = dealt;
+            if (active) {
+                ++e.active;
+                sinceProgress = advanced ? 0 : sinceProgress + 1;
+                e.stalled = max(e.stalled, sinceProgress);
+            }
+        }
         double penalty = 0;
         for (int i = 0; i < 2; i++) {
             auto &s = w.ships[i];
@@ -497,6 +546,10 @@ struct Recorder {
                 int value = pressed[i] || w.tick <= until[i] ? 0 : before[i].quiet + 1;
                 if (!i && value > j.quietLimit) penalty = j.quietRate;
                 s.quiet = value;
+                if (!i && evaluation) {
+                    evaluation->pressure += value == 0;
+                    evaluation->longest = max(evaluation->longest, value);
+                }
             }
             if (s.id != before[i].id) {
                 history[i] = {};

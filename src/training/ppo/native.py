@@ -7,7 +7,7 @@ import random
 
 import numpy as np
 
-from src.training.baseline import arena
+from src.training.baseline import arena, deployment
 from src.training.ppo import rollout
 from . import native_manifest as manifest
 
@@ -41,12 +41,17 @@ class Pilot(ct.Structure):
     _fields_ = [('weights', P), ('rng', P), ('symmetry', I), ('greedy', I)]
 
 
+class Evaluation(ct.Structure):
+    _fields_ = [('damage', D*2), ('kills', D*2), ('frames', I), ('active', I),
+                ('pressure', I), ('longest', I), ('stalled', I), ('lost', I), ('credited', I)]
+
+
 class Job(ct.Structure):
     _fields_ = [('frames', I), ('kinds', I*2), ('hp', I*2), ('delay', I*2),
                 ('mode', I), ('watchOpponent', I), ('quietLimit', I), ('quietRate', D), ('dealt', D), ('taken', D),
                 ('seeds', P), ('deployments', P*2), ('pilot', Pilot*2),
                 *[(key, P) for key in 'trace raw logits applied rows actions rewards ends weighted loss'.split()],
-                ('samples', I), ('bootstrap', I), ('quietCost', D)]
+                ('samples', I), ('bootstrap', I), ('quietCost', D), ('evaluation', ct.POINTER(Evaluation))]
 
 
 @lru_cache(maxsize=1)
@@ -79,9 +84,20 @@ def library(path, blas_path, binary_hash):
     return dll
 
 
+def frame_count(j):
+    if isinstance(j, rollout.EvaluationJob):
+        return j.frame_limit if j.frame_limit is not None else deployment.deployment_frames(j.match.ship)
+    return j.frames
+
+
 def eligible(j):
-    """Ordinary training fights with both hulls verified in the native world."""
-    if not isinstance(j, rollout.RolloutJob) or not j.pilot_path or not 1 <= j.frames <= 7200:
+    """Ordinary fights with both hulls and controllers verified in the native world."""
+    if isinstance(j, rollout.EvaluationJob):
+        if (j.pilot_path is None and j.match.ship not in CODED) or external_script(j):
+            return False
+    elif not isinstance(j, rollout.RolloutJob) or not j.pilot_path:
+        return False
+    if not 1 <= frame_count(j) <= 7200:
         return False
     m = j.match
     if (m.variant != arena.DEFAULT_VARIANT or m.entry is not None or m.opponent_entry is not None
@@ -170,9 +186,11 @@ class Owner:
         if not eligible(j):
             raise ValueError("unsupported matchup or length")
         self.desc = desc = Job()
-        m = rollout.with_training_delays(j.match)
+        checking = isinstance(j, rollout.EvaluationJob)
+        m = rollout.with_evaluation_delays(j.match) if checking else rollout.with_training_delays(j.match)
+        n = frame_count(j)
         desc.kinds[:] = (SHIPS.index(m.ship), SHIPS.index(m.opponent))
-        desc.frames = j.frames
+        desc.frames = n
         desc.hp[:] = (arena.spawn_crew(SHIP_DEFINITIONS[m.ship], m.ship_condition),
                       arena.spawn_crew(SHIP_DEFINITIONS[m.opponent], m.opponent_condition))
         desc.delay[:] = (m.ship_perception_delay, m.opponent_perception_delay)
@@ -189,7 +207,7 @@ class Owner:
             if name == "Chmmr":
                 directions = np.asarray([
                     random.Random(f"{key}|{side + 1}|{life}").choice((-1, 1))
-                    for life in range(j.frames // 35 + 2)
+                    for life in range(n // 35 + 2)
                 ], dtype=np.int32)
                 self.deployments.append(directions)
                 desc.deployments[side] = directions.ctypes.data
@@ -197,9 +215,9 @@ class Owner:
             if name != "Pkunk":
                 continue
             ship = SHIP_DEFINITIONS[name]
-            counts = np.zeros(j.frames // 35 + 2, np.int32)
+            counts = np.zeros(n // 35 + 2, np.int32)
             for life in range(len(counts)):
-                for attempt in range(j.frames // 35 + 1):
+                for attempt in range(n // 35 + 1):
                     draw = random.Random(f"{key}|rebirth|{side + 1}|{life}|{attempt}").random()
                     if draw >= ship.initial_rebirth_chance * ship.rebirth_chance_decay**attempt:
                         break
@@ -212,24 +230,28 @@ class Owner:
             setattr(self, name, array)
             setattr(desc, name, array.ctypes.data)
 
-        n = j.frames
         if trace:
             allocate("trace", (n + 1, STRIDE), np.float64)
             allocate("raw", (n + 1, 2, 682), np.float64)
             allocate("applied", (n, 2), np.int32)
             allocate("logits", (n, 2, 24), np.float32)
-        allocate("rows", (n + 1, 682), np.float16)
-        allocate("actions", n, np.int64)
-        for name in ("rewards", "ends"):
-            allocate(name, n, np.float32)
-        factors = j.damage_rewards.factors(m.ship, m.opponent)
-        desc.dealt, desc.taken = factors
-        if factors != (1.0, 1.0):
-            allocate("weighted", n, np.float32)
-        if j.record_taken:
-            allocate("loss", n, np.float32)
-        desc.quietRate = j.pace.cost_per_frame
-        desc.quietLimit = j.pace.limit_frames or 7201
+        if checking:
+            self.match = m
+            self.evaluation = Evaluation()
+            desc.evaluation = ct.pointer(self.evaluation)
+        else:
+            allocate("rows", (n + 1, 682), np.float16)
+            allocate("actions", n, np.int64)
+            for name in ("rewards", "ends"):
+                allocate(name, n, np.float32)
+            factors = j.damage_rewards.factors(m.ship, m.opponent)
+            desc.dealt, desc.taken = factors
+            if factors != (1.0, 1.0):
+                allocate("weighted", n, np.float32)
+            if j.record_taken:
+                allocate("loss", n, np.float32)
+            desc.quietRate = j.pace.cost_per_frame
+            desc.quietLimit = j.pace.limit_frames or 7201
         desc.mode = 2 if j.opponent.original else int(j.opponent.pilot_path is None)
         desc.watchOpponent = not desc.mode or (m.opponent, m.ship) in arena.REENGAGE_AFTER
         self.hold = []
@@ -240,7 +262,7 @@ class Owner:
             p = desc.pilot[side]
             p.weights = weights.ctypes.data
             p.symmetry = symmetric
-            p.greedy = side == 1 and j.opponent.greedy
+            p.greedy = j.opponent.greedy if side else checking and j.greedy
             seed = rollout.stable_seed("pilot", ("opponent", key) if side else key)
             rng = np.random.Generator(np.random.PCG64(seed))
             p.rng = rng.bit_generator.ctypes.bit_generator
@@ -280,6 +302,14 @@ class Owner:
             dll.close_fight(handle)
 
     def fight(self):
+        if self.desc.evaluation:
+            e, m = self.evaluation, self.match
+            return rollout.Evaluation(
+                opponent=m.opponent, seed=m.seed, cell=arena.CELL_CODES[m.ship_condition, m.opponent_condition],
+                dealt=e.damage[1] + e.kills[1], taken=e.damage[0] + e.kills[0], frames=e.frames,
+                longest_gap=e.longest, active_frames=e.active, pressure_frames=e.pressure,
+                longest_without_progress=e.stalled, survived_cap=not e.lost, kills=e.credited,
+            )
         n = self.desc.samples
         return rollout.Fight(
             self.rows[:n], self.actions[:n], self.rewards[:n], self.ends[:n], self.desc.quietCost,
@@ -301,13 +331,13 @@ def scripted_fight(job):
 class Batch:
     """One cancel flag and immutable policy snapshots shared across this batch."""
 
-    def __init__(self, dll, jobs):
+    def __init__(self, dll, jobs, job_type=None):
         self.dll = dll
         self.pilots = {}
         self.indices = set()
         self.scripted = set()
         for index, job in enumerate(jobs):
-            if not eligible(job):
+            if (job_type is not None and not isinstance(job, job_type)) or not eligible(job):
                 continue
             for path in (job.pilot_path, job.opponent.pilot_path):
                 if path is None:
@@ -326,8 +356,8 @@ class Batch:
         tasks to fill the pool, and leave a short tail for load balancing."""
         candidates = {}
         for i, job in enumerate(jobs):
-            if i in self.indices and i not in self.scripted:
-                candidates.setdefault((job.pilot_path, job.frames), []).append(i)
+            if i in self.indices and i not in self.scripted and job.pilot_path is not None:
+                candidates.setdefault((job.pilot_path, frame_count(job)), []).append(i)
         groups = {}
         self.tiles = {}
 

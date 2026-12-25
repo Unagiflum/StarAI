@@ -15,6 +15,9 @@ struct Group {
 struct Hit {
     int victim, source, amount;
     bool kill;
+    // The evaluation ledger interleaves limpets and satellites with crew.
+    enum Kind { CrewChange, LimpetHit, OrbiterLoss } kind = CrewChange;
+    int destroyed = 0;
 };
 
 struct World {
@@ -117,11 +120,16 @@ struct World {
                 return;
             }
     }
+    void evaluationHit(Hit hit) {
+        if (hitCount == capacity) throw std::overflow_error("evaluation events");
+        hits[hitCount++] = hit;
+    }
     void attach(Body &s) {
         if (s.blazing()) return;
         ++events;
         ++s.limpets[s.alt];
         ++s.attached;
+        if (job.evaluation) evaluationHit({s.side, 3 - s.side, 1, false, Hit::LimpetHit});
         auto m = masks[ALPHA_MASK + (s.alt ? Bolt + (s.kind == Mmrnmrhm) : s.kind)];
         // Decorative attachment placement still uses battle RNG in headless play.
         for (int t = 0; t < 50; ++t) {
@@ -242,6 +250,7 @@ struct World {
             double speed = sqrt(rng.uniform()) * s.top(), a = rng.uniform() * (2 * pi);
             s.v = {sin(a) * speed, -cos(a) * speed};
         }
+        if (j.evaluation) return; // Standard opening, without the training speed draw.
         Random quick;
         quick.seed(j.seeds + 625);
         if (quick.uniform() < .2) {
@@ -323,8 +332,11 @@ struct World {
         if (loss <= 0 || b.removed) return;
         b.removed = b.hurt(loss);
         ++events;
-        if (ships[b.side - 1].hp && (b.side == 1 || source == 1))
+        if (ships[b.side - 1].hp && (b.side == 1 || source == 1)) {
             satelliteHarm[b.side - 1] += loss / 120. + (b.removed ? 1. / 6 : 0.);
+            if (job.evaluation)
+                evaluationHit({b.side, source, loss, false, Hit::OrbiterLoss, int(b.removed)});
+        }
         if (source && source != b.side) satelliteHit[source - 1] = true;
     }
     void positionCone(Body &p, Body &s) {
@@ -1441,10 +1453,16 @@ struct World {
         if (!s.hp && s.kind == Chmmr && (s.side == 1 || source == 1)) {
             // Weak starts add only the first orbiter to the world. The
             // Python ship still retains all three for its death ledger.
-            if (job.hp[s.side - 1] < hulls[Chmmr].hp) satelliteHarm[s.side - 1] += .5;
+            int count = job.hp[s.side - 1] < hulls[Chmmr].hp ? 2 : 0;
+            int hp = count * 10;
+            if (count) satelliteHarm[s.side - 1] += .5;
             for (auto b : objects)
-                if (b->kind == Satellite && b->owner == s.id && !b->removed)
+                if (b->kind == Satellite && b->owner == s.id && !b->removed) {
                     satelliteHarm[s.side - 1] += b->hp / 120. + 1. / 6;
+                    ++count;
+                    hp += b->hp;
+                }
+            if (job.evaluation) evaluationHit({s.side, source, hp, false, Hit::OrbiterLoss, count});
         }
         if (!s.hp && s.deployed)
             for (auto b : objects)

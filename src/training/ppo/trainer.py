@@ -341,9 +341,10 @@ class FightPool:
         have stopped, ``Paused`` (or the failure) is raised."""
 
         jobs = list(jobs)
-        if self.accelerator is not None and function is rollout:
+        job_type = RolloutJob if function is rollout else EvaluationJob if function is evaluate else None
+        if self.accelerator is not None and job_type is not None:
             from .native import Batch
-            batch = Batch(self.accelerator, jobs)
+            batch = Batch(self.accelerator, jobs, job_type)
             if batch.indices:
                 with batch.running(min(self.workers, len(batch.indices))) as threads:
                     return self._dispatch(function, jobs, should_abort, each, batch, threads)

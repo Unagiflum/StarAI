@@ -200,70 +200,6 @@ Any rerun requires a fresh confirmed training pause.
 ```
 
 
-## 8. Full-turn optimization
-
-2026-12-24 · Started from `f9dcee32`. The user requested the full-turn
-benchmark first and optimizations after it. Phase 7 of the integration
-spec extends scope to evaluation, copying and the learner.
-
-### Full-turn control
-
-Use the same restored CUDA plan as section 7. The default turn length is
-ten iterations. Start immediately after critic warmup, run through ten
-updates with ordinary saves and the end-of-turn check, and call
-`end_turn(last=True)` to include a league panel. A panel is normally
-periodic or due at the end of a run. This measures a panel-bearing turn.
-Other turns can be shorter. A new copy
-is a separate startup workload. Checkpoint restoration, pool startup
-and saving diagnostic data are outside the turn timer.
-
-The runner saves each stage, case counts, final learner hashes, update
-statistics, opponent scores and the panel. After timing it preserves
-copies of the private evaluation fixtures and the expected fields in
-the same ignored directory. The replay tool checks each field including
-harm, kills, deployment length, pressure, progress and survival.
-
-Verified the private checkpoint inventory and plan against the previous
-benchmark, checked the release DLL, round-tripped three short Python
-checks and tested accounting with a synthetic turn and a fake clock.
-These checks ran without timing. Before running the following command
-obtain a fresh confirmation that training is paused.
-
-```powershell
-.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_benchmark --checkpoint a327ebac7c01 --training-paused
-```
-
-### Measured control, 24 December 2026
-
-Private run `cpp-0f5ca512e398` at `812aec93`, with a confirmed pause.
-Timing finished and the user was notified. One restored Yehat turn
-on the same machine with 24 workers, CUDA and the ABI 6 release DLL.
-Ten consecutive updates (4 through 13) produced 3,480,623 samples.
-
-| Stage | Count | Seconds |
-| --- | ---: | ---: |
-| Training fights | 3,000 | 35.843 |
-| Learner | 10 | 56.433 |
-| Save | 11 | 0.927 |
-| Cold Coded reference | 200 | 11.593 |
-| Pilot checks | 400 | 30.042 |
-| League panel | 208 | 34.969 |
-| Remaining work | | 0.347 |
-| **Total** | | **170.154** |
-
-The 808 evaluation jobs account for 617,888 frames and 45.0% of
-this turn. There were two pilot checks and a cold reference. A turn
-with a cached reference, one check or no panel will save less from
-accelerating evaluation. The learner accounts for 33.2% and training
-fights 21.1%. The isolated iteration benchmark in section 7 remains
-the repeated comparison for that smaller workload.
-
-The private `turn.json` SHA-256 is
-`c951ff8497bf0d31d04adde7e37eca3ac64c82edeea812021ce3c2b73ed6b573`.
-The private `checks.json` SHA-256 is
-`5d213b63eb60a740c2f5c7b8706de463c75f930130ebf5c4be3ade94789851de`.
-
-
 ## Recommendation after phase 4
 
 Keep the optional accelerator. The eligible subset fell short of the
@@ -798,3 +734,90 @@ after a fresh confirmed pause and tell the user when training can resume.
 ```powershell
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
 ```
+
+
+## 8. Full-turn optimization
+
+2026-12-24 · Started from `f9dcee32`. The user requested the full-turn
+benchmark first and optimizations after it. Phase 7 of the integration
+spec extends scope to evaluation, copying and the learner.
+
+### Full-turn control
+
+Use the same restored CUDA plan as section 7. The default turn length is
+ten iterations. Start immediately after critic warmup, run through ten
+updates with ordinary saves and the end-of-turn check, and call
+`end_turn(last=True)` to include a league panel. A panel is normally
+periodic or due at the end of a run. This measures a panel-bearing turn.
+Other turns can be shorter. A new copy
+is a separate startup workload. Checkpoint restoration, pool startup
+and saving diagnostic data are outside the turn timer.
+
+The runner saves each stage, case counts, final learner hashes, update
+statistics, opponent scores and the panel. After timing it preserves
+copies of the private evaluation fixtures and the expected fields in
+the same ignored directory. The replay tool checks each field including
+harm, kills, deployment length, pressure, progress and survival.
+
+Verified the private checkpoint inventory and plan against the previous
+benchmark, checked the release DLL, round-tripped three short Python
+checks and tested accounting with a synthetic turn and a fake clock.
+These checks ran without timing. Before running the following command
+obtain a fresh confirmation that training is paused.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_benchmark --checkpoint a327ebac7c01 --training-paused
+```
+
+### Measured control, 24 December 2026
+
+Private run `cpp-0f5ca512e398` at `812aec93`, with a confirmed pause.
+Timing finished and the user was notified. One restored Yehat turn
+on the same machine with 24 workers, CUDA and the ABI 6 release DLL.
+Ten consecutive updates (4 through 13) produced 3,480,623 samples.
+
+| Stage | Count | Seconds |
+| --- | ---: | ---: |
+| Training fights | 3,000 | 35.843 |
+| Learner | 10 | 56.433 |
+| Save | 11 | 0.927 |
+| Cold Coded reference | 200 | 11.593 |
+| Pilot checks | 400 | 30.042 |
+| League panel | 208 | 34.969 |
+| Remaining work | | 0.347 |
+| **Total** | | **170.154** |
+
+The 808 evaluation jobs account for 617,888 frames and 45.0% of
+this turn. There were two pilot checks and a cold reference. A turn
+with a cached reference, one check or no panel will save less from
+accelerating evaluation. The learner accounts for 33.2% and training
+fights 21.1%. The isolated iteration benchmark in section 7 remains
+the repeated comparison for that smaller workload.
+
+The private `turn.json` SHA-256 is
+`c951ff8497bf0d31d04adde7e37eca3ac64c82edeea812021ce3c2b73ed6b573`.
+The private `checks.json` SHA-256 is
+`5d213b63eb60a740c2f5c7b8706de463c75f930130ebf5c4be3ade94789851de`.
+
+
+### Native evaluation
+
+ABI 7 supports evaluations without allocating PPO rows. It uses standard
+openings, evaluation delays, independent controller memory and greedy
+or sampled decisions. The C++ recorder tracks harm in ledger order,
+pressure, progress, kills, caps and permanent replacement. Finished
+lanes leave grouped inference without consuming another draw. Dispatch
+checks the job type and callable before admitting a native task.
+
+- All 808 rows of the measured turn reproduced every Python field in
+  order, including 617,888 frames. The second check gained
+  0.015382718283704473 mean damage over the first. The paired comparison
+  and selected pilot are unchanged. Replay with
+  `python -B -m work.ppo.native_turn_check --run 0f5ca512e398 --workers 3`.
+- A separate weak-start deployment for every ordered pair exposed two
+  Orz pressure differences. The Python howitzer stops colliding one
+  tick before expiry. Matched that horizon, added an Orz regression
+  and repeated all 625 comparisons. All 312,859 frames agreed on all
+  reported fields. Replayed the measured turn again with zero differences.
+- Also checked 50 neural panel fights, 52,934 frames, with no differences.
+  All 17 tests in `test_ppo_native.py` passed. No further timing.

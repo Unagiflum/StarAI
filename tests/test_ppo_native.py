@@ -1,5 +1,6 @@
 """No compiler needed. Only the short parity check needs the optional DLL."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import ctypes as ct
 from dataclasses import fields, replace
 import json
@@ -22,17 +23,20 @@ def job(seed=1, opponent="Earthling"):
 
 
 class SelectionTests(unittest.TestCase):
-    def test_only_supported_ordinary_rollouts(self):
+    def test_only_supported_ordinary_fights(self):
         j = job()
         self.assertTrue(native.eligible(j))
         self.assertTrue(native.eligible(replace(j, opponent=rollout.ORIGINAL)))
         self.assertTrue(native.eligible(job(opponent="Chmmr")))
         self.assertFalse(native.eligible(replace(j, frames=7201)))
         self.assertFalse(native.eligible(rollout.CopyJob(j.match)))
-        self.assertFalse(native.eligible(rollout.EvaluationJob(j.match, "me")))
+        self.assertTrue(native.eligible(rollout.EvaluationJob(j.match, "me")))
+        self.assertTrue(native.eligible(rollout.EvaluationJob(j.match, None)))
+        self.assertFalse(native.eligible(rollout.EvaluationJob(j.match, None, frame_limit=7201)))
         for kw in (dict(entry=object()), dict(opponent_entry=object()), dict(variant="custom"),
                    dict(challenge_starts=(object(), object())), dict(opponent_successors=("Yehat",))):
             self.assertFalse(native.eligible(replace(j, match=replace(j.match, **kw))))
+            self.assertFalse(native.eligible(rollout.EvaluationJob(replace(j.match, **kw), None)))
 
     def test_dispatch_for_every_ship_and_controller(self):
         from src.training.contracts import SHIP_TYPE_CATALOG_ORDER
@@ -201,6 +205,13 @@ class DispatchTests(unittest.TestCase):
         self.dll.cancel.assert_called_once()
         self.dll.control_free.assert_called_once()
 
+    def test_check_dispatch_is_tied_to_callable_and_job_type(self):
+        jobs = [rollout.EvaluationJob(j.match, None) for j in self.jobs]
+        with mock.patch.object(trainer, "evaluate", lambda j: j.match.seed), \
+                mock.patch.object(native.Batch, "fight", lambda b, j: -j.match.seed):
+            self.assertEqual(self.pool.fly(trainer.evaluate, jobs, lambda: False), [-1, 2, -3, 4])
+            self.assertEqual(self.pool.fly(trainer.evaluate, self.jobs, lambda: False), [1, 2, 3, 4])
+
     def test_no_native_dispatch_for_other_callables(self):
         self.assertEqual(self.pool.fly(lambda j: j.match.seed, self.jobs, lambda: False), [1, 2, 3, 4])
         self.dll.control_new.assert_not_called()
@@ -281,25 +292,61 @@ class ParityTests(unittest.TestCase):
                     self.assertEqual(native.run_group(dll, [reference[0], other], first,
                                                       batch.ptr, second), -1)
 
-    def test_complete_fight(self):
+    def test_deployments_stop_independently_and_match_all_fields(self):
         dll = identity.rollout_library()
         if dll is None:
             self.skipTest("Optional accelerator unavailable")
-        from src.resources import HeadlessAssetManager
         from test_pilot_network import random_pilot
-        # Compact playback switches the process to one sprite per heading.
-        # Leave later rendering tests with their original cache and frame rate.
+        with tempfile.TemporaryDirectory() as folder, self.compact_arena():
+            pilot = random_pilot(width=512)
+            path = str(Path(folder) / "pilot.npz")
+            replace(pilot, mean=np.zeros_like(pilot.mean), scale=np.ones_like(pilot.scale),
+                    enforce_symmetry=True).save(path)
+            jobs = [
+                rollout.EvaluationJob(arena.ArenaMatch("Yehat", "Chmmr", 1000, ship_condition=arena.WEAK), path),
+                rollout.EvaluationJob(arena.ArenaMatch("Yehat", "Utwig", 1001), path, greedy=False),
+                rollout.EvaluationJob(arena.ArenaMatch("Yehat", "Pkunk", 1000), path,
+                                      opponent=rollout.Opponent(path, greedy=True)),
+                rollout.EvaluationJob(arena.ArenaMatch("Yehat", "Vux", 1001), path, opponent=rollout.ORIGINAL),
+                # A howitzer expires before its final predicted collision.
+                rollout.EvaluationJob(arena.ArenaMatch("Orz", "Chenjesu", 132299,
+                                                       ship_condition=arena.WEAK,
+                                                       opponent_condition=arena.WEAK), None),
+                rollout.EvaluationJob(arena.ArenaMatch("Pkunk", "Chmmr", 432, ship_condition=arena.WEAK), None),
+                rollout.EvaluationJob(arena.ArenaMatch("Utwig", "Syreen", 11), None,
+                                      opponent=rollout.Opponent(path), frame_limit=32),
+            ]
+            batch = native.Batch(dll, jobs)
+            self.assertEqual(len(jobs), len(batch.indices))
+            with batch.running(1):
+                expected = [rollout.evaluate(j) for j in jobs]
+                self.assertEqual([batch.fight(j) for j in jobs], expected)
+                self.assertTrue(any(not r.survived_cap for r in expected))
+                if native.shared_hidden(dll):
+                    self.assertIn((0, 1, 2), batch.schedule(jobs, 1))
+                    self.assertEqual(batch.group(jobs[:3]), expected[:3])
+
+    @contextmanager
+    def compact_arena(self):
+        from src.resources import HeadlessAssetManager
         self.addCleanup(const.apply_display_settings, SimpleNamespace(
             video_frame_rate=const.VIDEO_FPS,
             ship_crosshairs=const.SHIP_CROSSHAIRS,
             show_planet_gravity_marker=const.SHOW_PLANET_GRAVITY_MARKER,
         ))
         with (
-            tempfile.TemporaryDirectory() as folder,
             mock.patch.object(arena, "_COMPACT_RESOURCES", HeadlessAssetManager()),
             mock.patch.object(arena, "_RESOURCES", None),
             mock.patch.object(rollout, "_LOADED", {}),
         ):
+            yield
+
+    def test_complete_fight(self):
+        dll = identity.rollout_library()
+        if dll is None:
+            self.skipTest("Optional accelerator unavailable")
+        from test_pilot_network import random_pilot
+        with tempfile.TemporaryDirectory() as folder, self.compact_arena():
             path = Path(folder) / "pilot.npz"
             random_pilot(width=512).save(path)
             jobs = [replace(job(), pilot_path=str(path), record_taken=True)]

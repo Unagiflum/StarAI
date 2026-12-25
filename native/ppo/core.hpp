@@ -242,6 +242,13 @@ struct Pilot {
     void *rng;
     int symmetry, greedy;
 };
+// A check ends at replacement of the first ship. Maintain separate damage
+// and kill totals in ledger order, as Python does before combining them.
+struct Evaluation {
+    double damage[2]{}, kills[2]{};
+    int frames = 0, active = 0, pressure = 0, longest = 0, stalled = 0;
+    int lost = 0, credited = 0;
+};
 struct Job {
     int frames, kinds[2], hp[2], delay[2], mode, watchOpponent, quietLimit;
     double quietRate, dealt, taken;
@@ -257,6 +264,7 @@ struct Job {
     float *rewards, *ends, *weighted, *loss;
     int samples, bootstrap;
     double quietCost;
+    Evaluation *evaluation;
 };
 
 struct Body {

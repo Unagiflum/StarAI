@@ -5,7 +5,7 @@
 
 // The application scheduler owns the shared CPU budget.
 API int version() {
-    return 6;
+    return 7;
 }
 API int job_size() {
     return int(sizeof(Job));
@@ -25,10 +25,12 @@ API void control_free(Control *c) {
 }
 
 static bool valid(const Job &j) {
-    return gemm && gemv && j.frames > 0 && j.frames <= 7200 && j.seeds && j.rows && j.actions && j.ends &&
-           j.rewards && j.kinds[0] >= 0 && j.kinds[0] < Bolt && j.kinds[1] >= 0 && j.kinds[1] < Bolt &&
-           j.mode >= 0 && j.mode <= 2 && j.pilot[0].weights && j.pilot[0].rng &&
-           (j.mode || (j.pilot[1].weights && j.pilot[1].rng));
+    if (!gemm || !gemv || j.frames <= 0 || j.frames > 7200 || !j.seeds || j.kinds[0] < 0 ||
+        j.kinds[0] >= Bolt || j.kinds[1] < 0 || j.kinds[1] >= Bolt || j.mode < 0 || j.mode > 2 ||
+        (!j.mode && !(j.pilot[1].weights && j.pilot[1].rng)))
+        return false;
+    if (j.evaluation) return j.pilot[0].weights ? j.pilot[0].rng != nullptr : nativeCoded[j.kinds[0]];
+    return j.rows && j.actions && j.ends && j.rewards && j.pilot[0].weights && j.pilot[0].rng;
 }
 
 static bool internal(const Job &j) {
@@ -39,13 +41,15 @@ struct Fight {
     World w;
     Recorder rec;
     Random rng;
-    coded::Memory memory;
+    coded::Memory memory[2];
     OriginalMemory original;
 
     explicit Fight(Job &j) : w(j) {
         rng.seed(j.seeds + 1250);
         w.snapshot();
     }
+
+    bool done() const { return w.job.evaluation && w.job.evaluation->lost; }
 
     void step(int external = -1, int learner = -1) {
         Job &j = w.job;
@@ -61,15 +65,16 @@ struct Fight {
                 double raw[682];
                 float row[682];
                 observe(w, k, rec.history[k], raw);
-                if (k && j.mode) {
-                    picks[k] = j.mode == 2 ? Original(raw, j.kinds[1], rng, original).decide()
-                                           : coded::Controller(raw, j.kinds[1], memory).decide();
+                if (k && j.mode == 2) {
+                    picks[k] = Original(raw, j.kinds[1], rng, original).decide();
+                } else if (!j.pilot[k].weights) {
+                    picks[k] = coded::Controller(raw, j.kinds[k], memory[k]).decide();
                 } else {
                     standardize(j.pilot[k], raw, row);
                     int idx =
                         neural(j.pilot[k], row, j.logits ? j.logits + 24 * (w.tick * 2 + k) : nullptr);
                     picks[k] = actions[idx];
-                    if (!k) rec.save(j, row, idx);
+                    if (!k && !j.evaluation) rec.save(j, row, idx);
                 }
             }
             // Guard only the controls. PPO learns from the original policy index.
@@ -88,11 +93,12 @@ struct Fight {
         }
         w.step(picks);
         rec.score(w, before);
-        if (before[1].id != w.ships[1].id) {
-            double tap = memory.tap;
-            memory = {};
-            memory.tap = tap;
-            original = {};
+        for (int k = 0; k < 2; ++k) {
+            if (before[k].id == w.ships[k].id) continue;
+            double tap = memory[k].tap;
+            memory[k] = {};
+            memory[k].tap = tap;
+            if (k) original = {};
         }
         w.snapshot();
     }
@@ -105,6 +111,7 @@ API int generate(Job *job, Control *control) try {
     for (int i = 0; i < job->frames; i++) {
         if (!(i % 16) && control->stop) return 1;
         fight.step();
+        if (fight.done()) break;
     }
     fight.rec.finish(fight.w);
     return 0;
@@ -123,7 +130,7 @@ static void decisions(const FightGroup &group, int count, const float *packed, i
     int active[3], rows = 0;
     for (int i = 0; i < count; i++) {
         auto &f = *group[i];
-        if (!f.w.ships[Side].active()) continue;
+        if (f.done() || !f.w.ships[Side].active()) continue;
         double raw[682];
         observe(f.w, Side, f.rec.history[Side], raw);
         standardize(f.w.job.pilot[Side], raw, row[i]);
@@ -141,7 +148,9 @@ static void decisions(const FightGroup &group, int count, const float *packed, i
         layer(2, a + r * 512, last, output, 512, 24);
         index[i] =
             choose(j.pilot[Side], output, j.logits ? j.logits + 24 * (2 * f.w.tick + Side) : nullptr);
-        if constexpr (!Side) f.rec.save(j, row[i], index[i]);
+        if constexpr (!Side) {
+            if (!j.evaluation) f.rec.save(j, row[i], index[i]);
+        }
     }
 }
 
@@ -151,7 +160,7 @@ API int generate_group(Job **jobs, int count, const float *packed, const float *
     FightGroup group;
     for (int i = 0; i < count; i++) {
         Job *j = jobs[i];
-        if (!j || !valid(*j) || !internal(*j) || !j->pilot[0].symmetry ||
+        if (!j || !valid(*j) || !internal(*j) || !j->pilot[0].weights || !j->pilot[0].symmetry ||
             j->pilot[0].weights != jobs[0]->pilot[0].weights || j->frames != jobs[0]->frames)
             return -1;
         if (opponent &&
@@ -164,8 +173,13 @@ API int generate_group(Job **jobs, int count, const float *packed, const float *
         int mine[] = {-1, -1, -1}, theirs[] = {-1, -1, -1};
         decisions<0>(group, count, packed, mine);
         if (opponent) decisions<1>(group, count, opponent, theirs);
-        for (int i = 0; i < count; i++)
+        bool remaining = false;
+        for (int i = 0; i < count; i++) {
+            if (group[i]->done()) continue;
             group[i]->step(theirs[i], mine[i]);
+            remaining |= !group[i]->done();
+        }
+        if (!remaining) break;
     }
     for (int i = 0; i < count; i++)
         group[i]->rec.finish(group[i]->w);
@@ -177,7 +191,7 @@ API int generate_group(Job **jobs, int count, const float *packed, const float *
 // For scripts that still live in Python, yield at opponent decisions only.
 // The caller retains the Job buffers through close_fight.
 API Fight *open_fight(Job *job) try {
-    if (!job || !valid(*job) || !job->mode) return nullptr;
+    if (!job || !valid(*job) || job->evaluation || !job->mode) return nullptr;
     return new Fight(*job);
 } catch (...) {
     return nullptr;
