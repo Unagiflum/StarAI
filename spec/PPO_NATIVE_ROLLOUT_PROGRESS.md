@@ -1318,3 +1318,48 @@ matched direct evaluation, as did all update statistics and state
 hashes. Covered tails of 0, 1 and 8,191, including restoration between
 updates. Results in `cpp-cde9dc5a96a7/shuffles.json`. Verify a real
 turn and paired timings in the next confirmed measurement window.
+
+
+## 11. BF16 follow-up and production cache checks
+
+The user requested further investigation of BF16. Keep reduced precision
+isolated from production. Use the saved private 300-fight workload to
+compare the new cache against direct computation, network autocast,
+hidden-layer BF16 gradients on both networks, the same on the critic
+alone, and a higher-accuracy three-product variant. The
+[gradient implementation](../work/ppo/bf16_math.py) keeps the forward
+pass, output heads, bias reductions, gradient accumulation outputs,
+optimizer and all storage for the pilot in float32. It rounds operands
+of the hidden layers' backward matrix products to BF16. The split mode
+adds both cross terms with BF16 representations of the rounding
+residuals. Autocast is the earlier numerical experiment with the
+production cache enabled.
+
+**Criteria recorded before the trials.** Require the archived direct
+result and exact production cache result. Repeat each numerical mode
+from the same state, including a fresh-process audit. Keep the section
+9 arithmetic limits for predictions. For gradient-only modes require
+identical first-minibatch predictions, teacher, old log probabilities,
+advantages and ratios. Report absolute gradient errors and check
+relative L2 error below 0.5% for each network's clipped first gradient.
+This is an experimental screening limit. Check all results for
+nonfinite values, investigate changed KL stopping and keep at least
+a 2% learner saving as the initial performance guide.
+
+**Quality screen.** Use the four private D21 supervised copies with
+enforced reflection, two training seed streams and fresh greedy and
+sampled panels. Primary outcome is paired mean harm dealt against
+Coded under greedy play. Use a provisional 2% relative reduction in
+the overall mean as a material loss and look for any hull losing over
+5%. Report a descriptive 95% interval resampling whole ships and
+paired training streams, plus net harm and early empty losses. A short
+screen can reject a candidate or justify longer tests. It cannot clear
+a new default or predict eventual strength. Keep the production
+objective, scoring and version 4 compatibility unchanged.
+
+[Timing and replay](../work/ppo/bf16_study.py) and
+[quality study](../work/ppo/bf16_quality.py) use new private output
+roots. The [five new tests](../tests/test_bf16_study.py) passed with
+12 related tests on each installation. A small untimed CUDA matrix
+check confirmed identical forward values for the gradient-only modes.
+Request and wait for a new training pause before the grouped runs.
