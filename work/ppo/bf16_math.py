@@ -58,7 +58,9 @@ def mode(model, name):
     torch = model.torch
     with ExitStack() as stack:
         if name == "direct":
-            stack.enter_context(patch.object(model, "_can_cache_teacher", return_value=False))
+            # A mock records the entire CUDA input tensor in its call history
+            # until garbage collection, skewing later peak memory readings.
+            stack.enter_context(patch.object(model, "_can_cache_teacher", lambda inputs: False))
         elif name == "autocast":
             stack.enter_context(precision(torch, "bf16"))
         elif name in ("backward", "critic", "split"):

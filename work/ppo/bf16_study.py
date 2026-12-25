@@ -27,7 +27,11 @@ def signature(model, stats):
     state = model.state_dict()
     steps = {}
     for key in ("policy_optimizer", "critic_optimizer"):
-        steps[key], = {int(s["step"]) for s in state[key]["state"].values()}
+        # Adam creates state lazily. Policy warmup has no policy step yet.
+        counts = {int(s["step"]) for s in state[key]["state"].values()}
+        if not counts and key == "policy_optimizer" and not stats.policy_updated:
+            counts = {0}
+        steps[key], = counts
     return dict(hashes=learner_hashes(state), stats=asdict(stats), steps=steps)
 
 
@@ -139,11 +143,12 @@ def screen(root, source, session, rounds, replay):
         for pair, order in orders(list(MODES), rounds):
             for arm in order:
                 restore()
-                row = dict(pair=pair, arm=arm)
+                row = dict(pair=pair, arm=arm, before=torch.cuda.memory_allocated())
                 torch.cuda.reset_peak_memory_stats()
                 with mode(model, arm), timer(row, "seconds", "cuda"):
                     stats = model.update(fights, session.iteration)
                 row["peak"] = torch.cuda.max_memory_allocated()
+                row["after"] = torch.cuda.memory_allocated()
                 verify(arm, signature(model, stats))
                 append(root / "trials.jsonl", row)
                 rows.append(row)

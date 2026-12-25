@@ -2,6 +2,7 @@
 from copy import deepcopy
 from unittest import TestCase, skipIf
 from unittest.mock import patch
+import weakref
 
 import numpy as np
 
@@ -62,6 +63,27 @@ class MathTests(TestCase):
                                  [False, True, arm != "critic", False])
                 raise InterruptedError
             self.assertEqual([layer.forward for layer in layers], original)
+
+    def test_direct_comparison_does_not_retain_the_observation_tensor(self):
+        model = learner.PPOLearner(random_pilot(input_size=9), device="cpu")
+        original = model._can_cache_teacher
+        with bf16_math.mode(model, "direct"):
+            rows = model.torch.zeros(8, 9)
+            reference = weakref.ref(rows)
+            self.assertFalse(model._can_cache_teacher(rows))
+            del rows
+            self.assertIsNone(reference())
+        self.assertEqual(model._can_cache_teacher, original)
+
+    def test_critic_warmup_records_zero_steps_for_uninitialized_policy_adam(self):
+        model = learner.PPOLearner(random_pilot(input_size=9), device="cpu")
+        data = rollout.Fight(np.zeros((9, 9), np.float16), np.zeros(9, np.int64),
+                             np.ones(9, np.float32), np.zeros(9, np.float32))
+        with patch.multiple(learner, EPOCHS=2, MINIBATCH=8):
+            warm = bf16_study.signature(model, model.update([data], 0))
+            active = bf16_study.signature(model, model.update([data], 3))
+        self.assertEqual(warm["steps"], dict(policy_optimizer=0, critic_optimizer=2))
+        self.assertEqual(active["steps"], dict(policy_optimizer=2, critic_optimizer=4))
 
     def test_manual_gradients_replay_and_critic_only_preserves_first_policy_update(self):
         model = learner.PPOLearner(random_pilot(input_size=9), device="cpu")

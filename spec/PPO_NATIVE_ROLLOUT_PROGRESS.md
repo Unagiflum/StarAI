@@ -1408,3 +1408,37 @@ These results cannot establish performance or sustained playing strength.
 
 Both `cpp-9427a93b1c55/probe.json` and `cpp-8f6a99cdf0b8/probe.json`
 have SHA-256 `8f2476889763722124ac6ba2383875dd91c1ff21f3517b832713824901e818a1`.
+
+
+### Grouped run and harness checks
+
+24 December 2026. The user confirmed the grouped run. StarAI and Python
+training processes were absent before timing. All GPU work and fresh
+fight panels ran in the same pause, about 17 minutes. The user was
+notified immediately when training could resume. The source learner
+was `133865d1`, with the private experiments through `ca822513` and
+the following local harness fixes. No production code, dependencies,
+packaging or user data changed in this run.
+
+- The direct-mode mock recorded GPU tensor arguments, keeping about
+  448 MiB per call until garbage collection. The six-round screen
+  showed a peak of 4,213 MiB as a result. Retained those timings and
+  repeated all six modes with a plain function, one warmup each and
+  two more paired rounds. Recorded allocations before and after each
+  update. The separate full-turn comparison used a plain function
+  throughout.
+- The first quality run (`574c2e7b6d10`) stopped during critic warmup.
+  Adam has no policy state until it takes a step. The recorder now
+  reports zero for that case. Restarted the entire study in a new
+  directory before collecting results.
+- Added a [second greedy panel](../work/ppo/bf16_confirm.py) after a
+  Pkunk result crossed the per-ship review threshold. It uses the same
+  saved pilots and eight fresh evaluation seeds. Its results are
+  separate from the planned four-seed panel.
+
+All 29 targeted tests passed in both AI Python environments, including
+new regression tests for observation retention and warmup accounting.
+Offline checks verified all deployment keys and counts, finite results,
+matching greedy and sampled pilot weights and aggregate scores against
+the individual records. Both training seeds used the same ordered test
+starts in each mode.
