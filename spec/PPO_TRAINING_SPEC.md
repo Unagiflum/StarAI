@@ -549,12 +549,14 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     including critic-only batches. Reset the State bar at each transition.
     Learning can now take as long as simulation, so a full fight bar
     should no longer stay on screen during the update.
-  - **Run Iterations** (added 2026-12-09): iterations this run, of the run's
-    length. A ship's, such as 40/120, are of the number the Run Iterations
-    slider sets, counted from the ship's start brought to a whole turn; the
-    exploiters' row shows theirs (below). Ships not in the run leave it
-    empty; the total sums the ships' and the exploiters', so it is all the
-    run's training, as the Time total is all the run's time.
+  - **Run Iterations** (updated 2026-12-25). Count from each ship's actual
+    start so the opening partial turn advances the count and the total
+    alongside Time. The denominator is the ship's target minus its start.
+    For a ship starting at 47 with 10 per turn and 100 on the slider,
+    show 0/103 at 47, 3/103 at 50 and 103/103 at 150. The slider still
+    sets the whole turns after alignment. Endless runs include the opening
+    iterations in the completed count. Ships outside the run leave the
+    column empty. Sum the ships' and exploiters' counts in the total.
   - **Ship Iterations**: done of the ship's target in the run, such as 50/350;
     before a run, what Start would set. A ship with a pilot but not ticked
     shows its iterations alone. Counts have no thousands commas. Align
@@ -631,7 +633,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     keep the dialog viewable with editing locked.
   - Preview the phase positions, iteration counts per ship and the
     exploiter shares of all run iterations and estimated time as the
-    sliders move. Count main iterations as in Run Iterations. For time
+    sliders move. Count main iterations as in Run Iterations, showing a
+    range when opening partial turns give ships different totals. For time
     use the run's elapsed time plus the Remaining estimates, including
     copies. For Endless, show long-run shares using the average interval
     and the same iteration rates, ignoring the initial wait and copies.

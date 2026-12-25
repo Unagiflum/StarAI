@@ -1174,7 +1174,7 @@ class TrainingScreen:
             if self.sounds:
                 self.sounds.play_sound(ui.SUCCESS_SOUND)
             self.dialog = pilot_exploiters.ExploiterDialog(
-                self.screen.get_rect(), self.font, self._plan, self._exploiter_time_share,
+                self.screen.get_rect(), self.font, self._plan, self._run_count, self._exploiter_time_share,
                 None if self.locked else self._apply_exploiter_settings,
             )
         elif target == "schedule":
@@ -1461,10 +1461,7 @@ class TrainingScreen:
         return "Paused", ui.WHITE
 
     def _run_label(self, ship):
-        """A ship's iterations this run, of the run's length (as Run
-        Iterations sets it), counted from its start brought to a whole turn,
-        where the run's first round takes it; None for a ship not in it.
-        An endless run has no length to show."""
+        """A scheduled ship's progress, including its opening partial turn."""
 
         plan = self._plan()
         if ship not in plan.ships:
@@ -1472,12 +1469,14 @@ class TrainingScreen:
         return _count_text(*self._run_count(plan, ship))
 
     def _run_count(self, plan, ship) -> tuple[int, int | None]:
-        progress = self.progress[ship]
-        start = whole_turns(plan.start_of(ship, progress.iteration), plan.turn_iterations)
+        iteration = self.progress[ship].iteration
+        start = plan.start_of(ship, iteration)
         done = max(0, self._trained_iterations(ship) - start)
-        if plan.endless:
+        target = plan.target(ship, iteration)
+        if target is None:
             return done, None
-        return min(plan.run_length, done), plan.run_length
+        length = target - start
+        return min(length, done), length
 
     def _iterations_label(self, ship):
         progress = self.progress[ship]

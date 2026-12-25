@@ -782,22 +782,35 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIsNone(screen.ship_time("Spathi"))
         self.assertEqual(screen.ship_time("Yehat"), 3600.0)
 
-    def test_the_run_column_counts_from_each_ships_start_brought_to_a_whole_turn(self):
+    def test_run_counts_include_the_opening_partial_turn_from_each_ships_actual_start(self):
         from src.training.ppo.schedule import ShipProgress
 
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=100, exploiters=False)
         save_schedule(schedule.start_run({"Yehat": 47, "Vux": 0}))
         screen = train_pilots.TrainingScreen(self.surface)
-        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 48)
-        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 20)
-        # The first round only brings the Yehat to 50: none of its run yet.
-        self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Yehat")), ("0/100", "48/150"))
-        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 73)
-
-        self.assertEqual(screen._run_label("Yehat"), "23/100")
-        self.assertEqual(screen._run_label("Vux"), "20/100")
-        self.assertEqual(screen._totals()["run"], "43/200")
+        self.assertEqual(screen.run_slider.value, 100)
+        for yehat, vux in ((47, 0), (48, 0), (50, 0), (73, 20), (150, 100)):
+            with self.subTest(yehat=yehat, vux=vux):
+                screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", yehat)
+                screen.progress["Vux"] = ShipProgress("Vux", "ppo", vux)
+                self.assertEqual(screen._run_label("Yehat"), f"{yehat - 47}/103")
+                self.assertEqual(screen._iterations_label("Yehat"), f"{yehat}/150")
+                self.assertEqual(screen._run_label("Vux"), f"{vux}/100")
+                self.assertEqual(screen._totals()["run"], f"{yehat - 47 + vux}/203")
         screen.draw()
+
+    def test_run_preview_includes_alignment_in_the_total_and_exploiter_share(self):
+        save_schedule(Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=100))
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 47)
+        # 103 + 100 main iterations and one phase of 14 per ship.
+        self.assertEqual(screen._run_label("Yehat"), "0/103")
+        self.assertEqual(screen._totals()["run"], "0/231")
+        self.click(screen, screen._exploiter_button_rect().center)
+        shares, counts, phases = screen.dialog._preview_lines()
+        self.assertIn("12.1% of iterations", shares)
+        self.assertIn("100–103 main + 14 exploiter", counts)
+        self.assertEqual(phases, "1 phase at 20")
 
     def test_a_turn_under_way_counts_its_ships_time_every_second(self):
         schedule = Schedule(ships=("Yehat",)).start_run({"Yehat": 0}).add_seconds("Yehat", 100)
@@ -940,18 +953,18 @@ class TrainingScreenTests(unittest.TestCase):
         from src.training.ppo.schedule import ShipProgress
 
         schedule = Schedule(ships=("Yehat", "Vux"), turn_iterations=10, run_iterations=200, endless=True)
-        save_schedule(replace(schedule.start_run({"Yehat": 0, "Vux": 0}), round=7, next_index=1, phases=1))
+        save_schedule(replace(schedule.start_run({"Yehat": 7, "Vux": 0}), round=7, next_index=1, phases=1))
         screen = train_pilots.TrainingScreen(self.surface)
-        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 70)
+        screen.progress["Yehat"] = ShipProgress("Yehat", "ppo", 80)
         screen.progress["Vux"] = ShipProgress("Vux", "ppo", 60)
         screen.draw()
         slider = screen.run_slider
         self.assertEqual((slider.value, slider.max_val, slider.floor), (1010, 1010, 80))
-        self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Vux")), ("70", "60"))
+        self.assertEqual((screen._run_label("Yehat"), screen._iterations_label("Vux")), ("73", "60"))
         self.assertEqual(screen._state_label("Yehat")[0], "Paused")
         self.assertEqual(screen._exploiter_labels()[2], "28")
         # The run's count takes in the exploiters'; the ships' own doesn't.
-        self.assertEqual(screen._totals(), {"run": "158", "iterations": "130", "time": "00:00:00", "remaining": "-"})
+        self.assertEqual(screen._totals(), {"run": "161", "iterations": "140", "time": "00:00:00", "remaining": "-"})
 
         # A stop below the top gives it that end (a stop is a few pixels).
         self.click(screen, (slider.value_to_position(120), slider.line_rect.centery))
@@ -959,7 +972,7 @@ class TrainingScreenTests(unittest.TestCase):
         length = saved.run_length
         self.assertFalse(saved.endless)
         self.assertLess(abs(length - 120), 20)
-        self.assertEqual((slider.value, screen._run_label("Yehat")), (length, f"70/{length}"))
+        self.assertEqual((slider.value, screen._run_label("Yehat")), (length, f"73/{length + 3}"))
         self.assertIn(f"Run changed to {length} iterations a ship (was endless).", screen.log_lines)
         # And the top makes it endless again.
         self.drag(screen, slider.get_handle_rect().center, (slider.rect.right, slider.line_rect.centery))
