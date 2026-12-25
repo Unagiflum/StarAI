@@ -2,7 +2,14 @@
 
 2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
-**Grouped C++ generated fights 15.34× faster and completed a GPU PPO
+**The latest optimizations cut a full CUDA turn with a league panel
+from 170.15 to 82.27 seconds (2.07×)** compared with the previous
+native trainer. The same 3,480,623 samples led to identical learner
+hashes, evaluations, league results and playable pilot. The
+[full-turn comparison](#full-turn-results) includes estimates for
+ordinary turns and a paired test of older pilots.
+
+**The previous grouped C++ version generated fights 15.34× faster and completed a GPU PPO
 iteration 6.05× faster than optimized Python** on the private populated
 Yehat plan. See the [full coverage CUDA benchmark](#7-full-coverage-cuda-benchmark)
 and [release checks](#current-release-checks). All 25 hulls support
@@ -910,8 +917,8 @@ The turn comparison rejects changes to plan, input inventory, worker
 count, event order and sizes, all reported learner statistics and state
 hashes, opponent scores, evaluation jobs and results, and league panel.
 Tested the comparison on the control itself. Verified paired scheduling
-with synthetic jobs and a fake clock. A second confirmed pause is
-required for the following timing command. Notify the user immediately
+with synthetic jobs and a fake clock. For future repeats get a fresh
+confirmed pause before the first command and notify the user immediately
 after timing ends. The second command only reads saved data.
 
 ```powershell
@@ -925,3 +932,77 @@ release DLL, reflected inference, scheduler tail, worker pool and jobs.
 Exclude the first warm pair and include all four subsequent pairs.
 Fight hashing, restoration and setup are outside the generation timer.
 The full turn comparison is one before/after observation per version.
+
+
+### Full-turn results
+
+24 December 2026. Private candidate `cpp-bdd2420b403a` at `837a93af`
+versus control `cpp-0f5ca512e398` at `812aec93`. Both measurement
+windows were confirmed separately. The user was notified after each
+window that training could resume. No application packaging performed.
+The same RTX 3090, 24 workers, eight learner threads and private Yehat
+checkpoint were used throughout. Release ABI 9 succeeded ABI 6.
+
+| Stage | Before (s) | After (s) | Speedup |
+| --- | ---: | ---: | ---: |
+| Generate 3,000 training fights | 35.843 | 22.961 | 1.56× |
+| Learn, 10 updates | 56.433 | 54.396 | 1.04× |
+| Save, 11 writes | 0.927 | 0.916 | 1.01× |
+| Cold reference, 200 deployments | 11.593 | 0.319 | 36.31× |
+| Check two pilots, 400 deployments | 30.042 | 0.908 | 33.09× |
+| League panel, 208 deployments | 34.969 | 2.430 | 14.39× |
+| Remaining work | 0.347 | 0.341 | 1.02× |
+| **Total** | **170.154** | **82.271** | **2.07×** |
+
+**51.65% less elapsed time** on this turn. Evaluation and the panel
+together fell from 76.604 to 3.657 seconds (20.95×), accounting for
+83.0% of the saving. Fight generation rose from 83.7 to 130.7 fights/s.
+All ten generation and learning intervals fell compared with their
+same-index controls. The learner now takes 66.1% of the measured turn.
+Peak tensor memory allocated on CUDA rose from 1,446 to 1,532 MiB.
+
+**Estimates for other turns.** Subtracting the cold reference, the
+first pilot recheck and the panel leaves 109.56 versus 79.09 seconds
+(1.39×). Adding one third of the measured panel cost for the default
+30-iteration cadence gives 121.22 versus 79.90 seconds per ten updates
+(1.52×). These estimates retain the same save and setup costs. The
+training fights and learner alone improved 1.19×. This is a single
+before/after turn on one ship with a small synthetic opponent pool.
+Larger pools, more reflected opponents, different fight lengths and
+other ships can change the result. Copy startup, the late zero-penalty
+optimization, CPU-only throughput and packaged performance were outside
+this measurement. The next place to investigate is learner computation
+under the existing exact arithmetic requirements.
+
+**Correctness.** The stored comparison found identical checkpoint
+inventories, initial plans, ordered event counts, 3,480,623 samples,
+all ten update statistics, opponent scores, final policy, critic,
+teacher and both optimizer hashes, all 808 evaluation inputs and
+results and the panel summary. The two published private playable pilot
+files were byte identical. Additional untimed 480-frame-cap checks
+covered 50 neural pilots against Coded (16,413 frames) and 50 against
+Original (17,626 frames), all matching exactly.
+
+| Private candidate file | SHA-256 |
+| --- | --- |
+| `turn.json` | `20a8b9cce462828789d2b516c88b8b7e45691e9e76f65698c7bd473ef18dde12` |
+| `checks.json` | `5d213b63eb60a740c2f5c7b8706de463c75f930130ebf5c4be3ade94789851de` |
+| `restore/models/Yehat-01.pth` | `4939225886c3d91023d0390fb078d5719174f6bdb9d1c0945b4d938c0e31f7fe` |
+| `vector.json` | `b4b1cf9cf93cae899a7a3bb356584cdaf9bb3f4c41e2c070ea7fb93ff4d0fb27` |
+
+### Paired vector comparison
+
+The four measured pairs all favored sharing unreflected weights.
+Mean generation fell from 2.802 to 2.292 seconds per 300 fights
+(1.222×, 18.2% less time). This ratio isolates vector grouping with
+the rest of ABI 9 held constant. All ten runs including warmups matched
+the 300 ordered reference fight hashes from `cpp-66a52c241a1c`.
+Keep the kernel on machines passing both arithmetic checks.
+
+| Pair | First | Off (s) | On (s) | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| Warmup | Off | 2.687 | 2.249 | excluded |
+| 1 | On | 2.584 | 2.380 | 1.086× |
+| 2 | Off | 2.694 | 2.148 | 1.254× |
+| 3 | On | 2.991 | 2.329 | 1.284× |
+| 4 | Off | 2.940 | 2.312 | 1.272× |
