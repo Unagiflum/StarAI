@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import ctypes as ct
 from dataclasses import fields, replace
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -140,6 +141,63 @@ class SelectionTests(unittest.TestCase):
         for name in ("StarAI_CPUAI", "StarAI_Train", "StarAI"):
             text = (root / f"{name}.spec").read_text(encoding="utf-8")
             self.assertEqual("datas += bundle(project_root)" in text, name != "StarAI")
+
+
+class AcceleratorAccessTests(unittest.TestCase):
+    def test_publish_creates_new_files_outside_the_private_build_directory(self):
+        from native.ppo.build import publish
+
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory(dir=folder) as build:
+            output, private = Path(folder), Path(build)
+            names = (native_manifest.DLL, native_manifest.MANIFEST)
+            for name in names:
+                (private / name).write_bytes(name.encode())
+                (output / name).write_bytes(b"old")
+            publish(private)
+            for name in names:
+                self.assertEqual((output / name).read_bytes(), name.encode())
+                # A move or hard link carries the original file's Windows permissions.
+                self.assertFalse((output / name).samefile(private / name))
+
+    def test_inaccessible_native_inputs_leave_a_working_python_trainer(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        m = native_manifest
+        required = root / "required.pyd"
+        optional = {name: root / name for name in (m.DLL, m.MANIFEST, "native/core.hpp")}
+        for path in (required, *optional.values()):
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"fixture")
+        self.enterContext(mock.patch.object(identity, "sys", SimpleNamespace(platform="win32")))
+        self.enterContext(mock.patch.object(identity, "_overrides", return_value={}))
+        self.enterContext(mock.patch.object(identity, "_settings", return_value={"backend": "python"}))
+        self.enterContext(mock.patch.object(identity, "_dependencies", return_value={"required": required}))
+        self.enterContext(mock.patch.object(identity, "_game_files_stamp", return_value=()))
+        self.enterContext(mock.patch.object(m, "files", return_value=optional))
+        bind = self.enterContext(mock.patch.object(identity, "_bind_library"))
+        self.enterContext(mock.patch.dict(os.environ, STARAI_PPO_NATIVE="0"))
+        reference = identity.loaded.__wrapped__()
+        os.environ["STARAI_PPO_NATIVE"] = "1"
+
+        def read(path):
+            if path == denied:
+                raise PermissionError(path)
+            return m.sha256(path)
+
+        with mock.patch.object(identity, "_sha256", side_effect=read):
+            for denied in optional.values():
+                with self.subTest(denied=denied):
+                    game = identity.loaded.__wrapped__()
+                    self.assertEqual(game.fingerprint, reference.fingerprint)
+                    with mock.patch.object(identity, "loaded", return_value=game):
+                        identity.require_current()
+                        self.assertIsNone(identity.rollout_library())
+            denied = required
+            with self.assertRaises(PermissionError):
+                identity.loaded.__wrapped__()
+        # Also cover failure before hashing, when collecting file metadata.
+        optional[m.DLL].unlink()
+        self.assertEqual(identity.loaded.__wrapped__().fingerprint, reference.fingerprint)
+        bind.assert_not_called()
 
 
 class DispatchTests(unittest.TestCase):

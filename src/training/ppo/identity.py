@@ -113,22 +113,28 @@ def _overrides():
     return files
 
 
+def _file_stamps(paths):
+    files = {}
+    for name, path in paths.items():
+        status = path.stat()
+        files[name] = (path, status.st_size, status.st_mtime_ns)
+    return files
+
+
 def _stamp():
     overrides = _overrides()
     dependencies = {**_dependencies(), **overrides}
     frozen = getattr(sys, "frozen", False)
-    if sys.platform == "win32" and not overrides and os.environ.get("STARAI_PPO_NATIVE") != "0":
-        try:
-            dependencies.update(native_manifest.files(const.PROJECT_ROOT, frozen))
-        except OSError:
-            pass
     if frozen:
         dependencies["executable"] = Path(sys.executable)
-    files = {}
-    for name, path in dependencies.items():
-        status = path.stat()
-        files[name] = (path, status.st_size, status.st_mtime_ns)
-    return _game_files_stamp(), files, _settings(), sorted(overrides)
+    files = _file_stamps(dependencies)
+    optional = {}
+    if sys.platform == "win32" and not overrides and os.environ.get("STARAI_PPO_NATIVE") != "0":
+        try:
+            optional = _file_stamps(native_manifest.files(const.PROJECT_ROOT, frozen))
+        except OSError:
+            pass
+    return _game_files_stamp(), files | optional, _settings(), sorted(overrides), frozenset(optional)
 
 
 @dataclass(frozen=True)
@@ -163,14 +169,21 @@ def _accelerator(files, binaries, settings, code, assets):
 def loaded() -> Game:
     # Take the stamp first so an edit during hashing also invalidates the run.
     stamp = _stamp()
-    tree, files, settings, names = stamp
+    tree, files, settings, names, optional = stamp
     extra = [files["executable"][0]] if "executable" in files else []
     code, assets = _tree_digests(Path(const.SOURCE_ROOT), tree, extra)
-    binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k != "executable"}
+    binaries = {k: _sha256(path) for k, (path, *_) in files.items() if k != "executable" and k not in optional}
     overrides = {k: binaries.pop(k) for k in names}
     simulation = dict(settings, dependencies=binaries, overrides=overrides)
-    if _accelerator(files, binaries, settings, code, assets) is not None:
-        simulation["rollout"] = "hybrid"
+    # Windows can allow stat but deny opening a file. Hash the optional set
+    # together so a failed read leaves only the required Python dependencies.
+    try:
+        binaries.update({k: _sha256(files[k][0]) for k in optional})
+    except OSError:
+        pass
+    else:
+        if _accelerator(files, binaries, settings, code, assets) is not None:
+            simulation["rollout"] = "hybrid"
     if any(files[name][0].suffix != ".py" for name in names):
         simulation["backend"] = "native"
     return Game(digest([code, assets, simulation]), assets, simulation, stamp)

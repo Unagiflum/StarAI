@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+from src.persistence import atomic_copy_file
 from src.training.ppo import native_manifest as manifest
 
 HERE = Path(__file__).resolve().parent
@@ -321,6 +322,13 @@ def compile_dll(directory):
     subprocess.run([str(script)], cwd=directory, check=True)
 
 
+def publish(directory):
+    # A Windows rename preserves the private build directory's permissions.
+    # Create each file in the checkout so the trainer and packager can read it.
+    for name in (manifest.DLL, manifest.MANIFEST):
+        atomic_copy_file(directory / name, directory.parent / name)
+
+
 def build(directory):
     os.environ.update(STARAI_DATA_DIR=str(directory / "data"), SDL_VIDEODRIVER="dummy",
                       SDL_AUDIODRIVER="dummy", PYGAME_HIDE_SUPPORT_PROMPT="1",
@@ -344,8 +352,7 @@ def build(directory):
     info = dict(abi=manifest.ABI, code=code, assets=assets, python=game.simulation["abi"],
                 numpy=game.simulation["numpy"], dependencies=manifest.dependencies(hashes))
     (directory / manifest.MANIFEST).write_text(json.dumps(info, indent=2, sort_keys=True), encoding="utf-8")
-    for name in (manifest.DLL, manifest.MANIFEST):
-        (directory / name).replace(directory.parent / name)
+    publish(directory)
     print("Built", directory.parent / manifest.DLL)
 
 

@@ -2,6 +2,10 @@
 
 2026-12-24 · [Implementation specification](PPO_NATIVE_ROLLOUT_SPEC.md)
 
+**[Windows accelerator access](#12-windows-accelerator-access) fixed for source training.**
+The existing GPU package omitted the accelerator. The next AI build can
+pick up the repaired files. Packaged verification remains outstanding.
+
 **[The production CUDA cache](#paired-production-turns) saved 8.5%
 on two early ten-update turn pairs** with identical final pilots.
 [Keep BF16 experimental](#bf16-training-quality). Gradient-only BF16
@@ -1662,3 +1666,27 @@ foreach ($mode in 'direct','control','control','direct') {
 | `fd3d38fbebb6/trials.jsonl` | `6f1b43594e8e5d27e41cf7dd9785c012b03310a69234df6d5646f6524f715404` |
 | `ca4756f8d85f/summary.json` | `a925a6fc663d36e3a5e3800646bc97db60a974a30dd42edc19c2951c373e6f29` |
 | `8bab512eb8cf/summary.json` | `a3f1389ef074a8004978faf94a2fa09b079b0ecdbc69c91ebec8a97077f0d039` |
+
+## 12. Windows accelerator access
+
+On 24 December the GPU package lacked both accelerator files. Starting
+training from source under the player's Windows account then failed with
+`PermissionError` while hashing the DLL. Moving files out of the compiler's
+private temporary directory preserved permissions limited to the owner,
+administrators and SYSTEM. Checks run as the compiler account had passed.
+The bundler omits a pair it cannot read.
+
+The standalone builder now copies each file atomically through the output
+directory, DLL first and manifest last. Both inherit the checkout's normal
+permissions. The trainer can start on Python if collecting metadata or
+hashing any optional input fails. Required library errors still propagate.
+The existing identity checks still guard workers and active batches.
+
+Rebuilt the standalone pair. Under the player's account, the bundle
+selector accepted both files, a fresh trainer and spawned worker agreed on
+the accelerated simulation, and a synthetic Supox fight delivered 96
+samples with Python dispatch blocked. All 27 targeted tests passed,
+including publication, denied reads, worker identity and fight parity.
+The running source trainer subsequently loaded the DLL and CUDA and
+completed an iteration. No benchmark or application build ran. Verify
+the packaged files and actual DLL loading at the next packaging check.
