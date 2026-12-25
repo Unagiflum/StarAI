@@ -199,6 +199,40 @@ Any rerun requires a fresh confirmed training pause.
 .\.venv\Scripts\python.exe -B -m work.ppo.native_rollout_benchmark --checkpoint a327ebac7c01 --device cuda --pairs 5 --training-paused
 ```
 
+
+## 8. Full-turn optimization
+
+2026-12-24 · Started from `f9dcee32`. The user requested the full-turn
+benchmark first and optimizations after it. Phase 7 of the integration
+spec extends scope to evaluation, copying and the learner.
+
+### Full-turn control
+
+Use the same restored CUDA plan as section 7. The default turn length is
+ten iterations. Start immediately after critic warmup, run through ten
+updates with ordinary saves and the end-of-turn check, and call
+`end_turn(last=True)` to include a league panel. A panel is normally
+periodic or due at the end of a run. This measures a panel-bearing turn.
+Other turns can be shorter. A new copy
+is a separate startup workload. Checkpoint restoration, pool startup
+and saving diagnostic data are outside the turn timer.
+
+The runner saves each stage, case counts, final learner hashes, update
+statistics, opponent scores and the panel. After timing it preserves
+copies of the private evaluation fixtures and the expected fields in
+the same ignored directory. The replay tool checks each field including
+harm, kills, deployment length, pressure, progress and survival.
+
+Verified the private checkpoint inventory and plan against the previous
+benchmark, checked the release DLL, round-tripped three short Python
+checks and tested accounting with a synthetic turn and a fake clock.
+These checks ran without timing. Before running the following command
+obtain a fresh confirmation that training is paused.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m work.ppo.native_turn_benchmark --checkpoint a327ebac7c01 --training-paused
+```
+
 ## Recommendation after phase 4
 
 Keep the optional accelerator. The eligible subset fell short of the

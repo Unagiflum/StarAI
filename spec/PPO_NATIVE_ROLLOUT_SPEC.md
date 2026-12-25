@@ -61,6 +61,21 @@ applied to one homogeneous private batch. Measure the mixed case separately.
    Leave evaluation, copying and gameplay unchanged. Work from source
    with private fixtures only. Do not time or profile while training.
 
+7. On 2026-12-24 the user requested a benchmark of a complete turn
+   followed by further optimization. Measure a restored main-pilot
+   turn with normal updates and saves, the end-of-turn check and a
+   league panel. Report cold baseline work separately. This phase
+   extends the previous scope to ordinary PPO evaluation, league
+   panels, copying and learner performance. Prioritize changes using
+   the measured costs. Preserve the existing strengths, opening and
+   perception rules, single-deployment scoring, teacher labels,
+   student stretches, row order, objective, optimizer and resume
+   behavior. Keep unverified or custom jobs on Python. Validate each
+   step against the Python reference, including per-field checks of
+   evaluation results and the impact on pilot selection. Leave live
+   gameplay, the user's data and packaging unchanged. Get a fresh
+   training pause confirmation before each measurement window.
+
 ## Compatibility and verification
 
 A missing compiler or accelerator must leave a working Python trainer.
