@@ -85,7 +85,8 @@ def variant_source(update, arm):
     change("self._can_cache_teacher(inputs)", "False")
     loop = "    for epoch in range(EPOCHS):"
     if arm == "graph":
-        first = source.index("            standardized = inputs[rows]")
+        start_batch = "            standardized = inputs[rows].float()"
+        first = source.index(start_batch)
         end = source.index("            self.policy_optimizer.step()", first)
         body = source[first:end].replace("            self.critic_optimizer.step()\n", "")
         body = body.replace("            if stopped:\n                continue\n", "")
@@ -99,12 +100,13 @@ def variant_source(update, arm):
 """ + body + """        return (ratio.detach() - 1 - log_ratio.detach()).mean(), distance.detach()
 
 """ + loop)
-        change("        for rows in batches:", """        for rows in batches:
-            if not stopped and stray and len(rows) == MINIBATCH and captured.ready():
+        # Keep progress reporting outside the graph on both eager and replayed steps.
+        change(start_batch, """            if not stopped and stray and len(rows) == MINIBATCH and captured.ready():
                 kl, distance = captured.run(compute, rows)
                 kls.append(kl)
                 policy_updated = True
-                continue""")
+                continue
+""" + start_batch)
         change("    lives = int(sum(", """    self.graph_calls = captured.calls
     lives = int(sum(""")
     elif arm not in ("control", "bf16", "tf32"):

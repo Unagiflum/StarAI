@@ -34,35 +34,47 @@ def dependencies(hashes):
             if k == DLL or k.startswith(("numpy.", "pygame.", "native/")) or "openblas" in k.lower()}
 
 
-def compatible(manifest, code, assets, hashes, settings, frozen):
+def incompatibility(manifest, code, assets, hashes, settings, frozen):
+    """Return the first mismatch for both build diagnostics and runtime fallback."""
+    if not isinstance(manifest, dict):
+        return "invalid accelerator manifest"
     expected = manifest.get("dependencies")
     if not isinstance(expected, dict):
-        return False
+        return "missing accelerator dependency hashes"
     if frozen:
         # The bundler checks the Python and C++ sources before freezing.
         expected = {k: v for k, v in expected.items() if not k.startswith("native/")}
-    return (manifest.get("abi") == ABI and manifest.get("assets") == assets
-            and (frozen or manifest.get("code") == code)
-            and manifest.get("python") == settings["abi"]
-            and manifest.get("numpy") == settings["numpy"]
-            and expected == dependencies(hashes))
+    for key, value in (("abi", ABI), ("assets", assets), ("python", settings["abi"]), ("numpy", settings["numpy"])):
+        if manifest.get(key) != value:
+            return f"accelerator {key} mismatch"
+    if not frozen and manifest.get("code") != code:
+        return "Python sources changed since the accelerator was built"
+    actual = dependencies(hashes)
+    for key in sorted(expected.keys() | actual.keys()):
+        if expected.get(key) != actual.get(key) or key not in actual:
+            return f"accelerator dependency mismatch ({key})"
+    return None
+
+
+def compatible(manifest, code, assets, hashes, settings, frozen):
+    return incompatibility(manifest, code, assets, hashes, settings, frozen) is None
 
 
 def bundle(root: Path):
-    """Ship the validated pair as data so the DLL stays byte-for-byte intact."""
+    """AI distributions must ship the verified pair, even on direct spec builds."""
     try:
         inputs = files(root.resolve(), frozen=False)
         if not inputs:
-            return []
+            raise ValueError("missing or inaccessible DLL or manifest")
         manifest = json.loads(inputs[MANIFEST].read_text(encoding="utf-8"))
         code = {p.relative_to(root / "src").as_posix(): sha256(p)
                 for p in (root / "src").rglob("*.py") if "__pycache__" not in p.parts}
         encoded = json.dumps([code, []], sort_keys=True, separators=(",", ":")).encode()
         if manifest["abi"] != ABI or hashlib.sha256(encoded).hexdigest() != manifest["code"]:
-            return []
+            raise ValueError("accelerator ABI or Python sources changed")
         for key, path in inputs.items():
             if key != MANIFEST and sha256(path) != manifest["dependencies"][key]:
-                return []
+                raise ValueError(f"{key} changed")
         return [(str(inputs[key]), DIRECTORY) for key in (DLL, MANIFEST)]
-    except (OSError, KeyError, ValueError, TypeError):
-        return []
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        raise RuntimeError(f"Cannot package the required PPO accelerator: {error}") from error

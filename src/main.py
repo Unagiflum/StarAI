@@ -155,6 +155,10 @@ def package_smoke_test(release=None):
             get_ship_class(ship_name)
         for ability_name in ABILITY_DEFINITIONS:
             get_ability_class(ability_name)
+        if release in ("StarAI_CPUAI", "StarAI_Train"):
+            from src.training.ppo.release_check import check_release
+
+            check_release(release)
     except Exception:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text(traceback.format_exc(), encoding="utf-8")

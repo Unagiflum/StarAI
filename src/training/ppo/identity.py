@@ -121,7 +121,7 @@ def _file_stamps(paths):
     return files
 
 
-def _stamp():
+def _stamp(diagnostics=None):
     overrides = _overrides()
     dependencies = {**_dependencies(), **overrides}
     frozen = getattr(sys, "frozen", False)
@@ -129,11 +129,22 @@ def _stamp():
         dependencies["executable"] = Path(sys.executable)
     files = _file_stamps(dependencies)
     optional = {}
-    if sys.platform == "win32" and not overrides and os.environ.get("STARAI_PPO_NATIVE") != "0":
+    reason = None
+    if os.environ.get("STARAI_PPO_NATIVE") == "0":
+        reason = "disabled by STARAI_PPO_NATIVE=0"
+    elif sys.platform != "win32":
+        reason = "accelerator requires Windows"
+    elif overrides:
+        reason = "simulation modules overridden"
+    else:
         try:
             optional = _file_stamps(native_manifest.files(const.PROJECT_ROOT, frozen))
-        except OSError:
-            pass
+            if not optional:
+                reason = "accelerator DLL or manifest missing or inaccessible"
+        except OSError as error:
+            reason = f"cannot inspect accelerator files ({error})"
+    if reason and diagnostics is not None:
+        diagnostics.append(reason)
     return _game_files_stamp(), files | optional, _settings(), sorted(overrides), frozenset(optional)
 
 
@@ -143,6 +154,7 @@ class Game:
     assets: str
     simulation: dict
     stamp: tuple
+    fallback: str | None = None
 
 
 def _bind_library(files, binaries):
@@ -152,23 +164,27 @@ def _bind_library(files, binaries):
     return library(files[dll][0], blas, binaries[dll])
 
 
-def _accelerator(files, binaries, settings, code, assets):
+def _accelerator(files, binaries, settings, code, assets, diagnostics=None):
     manifest = native_manifest
     if manifest.MANIFEST not in files:
         return None
     try:
         info = json.loads(files[manifest.MANIFEST][0].read_text(encoding="utf-8"))
-        if not manifest.compatible(info, code, assets, binaries, settings, getattr(sys, "frozen", False)):
-            return None
-        return _bind_library(files, binaries)
-    except (ImportError, AttributeError, OSError, TypeError, ValueError):
-        return None
+        reason = manifest.incompatibility(info, code, assets, binaries, settings, getattr(sys, "frozen", False))
+        if reason is None:
+            return _bind_library(files, binaries)
+    except (ImportError, AttributeError, OSError, TypeError, ValueError) as error:
+        reason = f"cannot load accelerator ({error})"
+    if diagnostics is not None:
+        diagnostics.append(reason)
+    return None
 
 
 @cache
 def loaded() -> Game:
     # Take the stamp first so an edit during hashing also invalidates the run.
-    stamp = _stamp()
+    diagnostics = []
+    stamp = _stamp(diagnostics)
     tree, files, settings, names, optional = stamp
     extra = [files["executable"][0]] if "executable" in files else []
     code, assets = _tree_digests(Path(const.SOURCE_ROOT), tree, extra)
@@ -179,14 +195,15 @@ def loaded() -> Game:
     # together so a failed read leaves only the required Python dependencies.
     try:
         binaries.update({k: _sha256(files[k][0]) for k in optional})
-    except OSError:
-        pass
+    except OSError as error:
+        diagnostics.append(f"cannot read accelerator files ({error})")
     else:
-        if _accelerator(files, binaries, settings, code, assets) is not None:
+        if _accelerator(files, binaries, settings, code, assets, diagnostics) is not None:
             simulation["rollout"] = "hybrid"
     if any(files[name][0].suffix != ".py" for name in names):
         simulation["backend"] = "native"
-    return Game(digest([code, assets, simulation]), assets, simulation, stamp)
+    return Game(digest([code, assets, simulation]), assets, simulation, stamp,
+                diagnostics[0] if diagnostics else None)
 
 
 def rollout_library():

@@ -93,7 +93,7 @@ class VariantTests(unittest.TestCase):
         self.enterContext(patch.object(gpu_variants, "CapturedStep", EagerStep))
         self.pilot = random_pilot(input_size=9)
 
-    def run_update(self, arm, iteration, n=19):
+    def run_update(self, arm, iteration, n=19, progress=None):
         model = learner.PPOLearner(self.pilot, device="cpu", seed=31)
         update = gpu_variants.make_method(self.root, learner, arm)
         sizes = []
@@ -107,7 +107,7 @@ class VariantTests(unittest.TestCase):
 
         with (patch.object(model.teacher, "logits_from_standardized", teacher),
               patch.object(model, "_can_cache_teacher", return_value=True)):
-            result = update(model, [fight(n)], iteration)
+            result = update(model, [fight(n)], iteration, progress=progress)
         return (result, learner_hashes(model.state_dict())), sizes, getattr(model, "graph_calls", 0)
 
     def test_reshuffles_use_full_shape_cache_and_always_recompute_short_batches(self):
@@ -122,8 +122,10 @@ class VariantTests(unittest.TestCase):
                 self.assertEqual(self.run_update("cache", 3, n)[0], self.run_update("control", 3, n)[0])
 
     def test_graph_body_matches_after_warmup_and_across_short_batches(self):
-        actual, _, calls = self.run_update("graph", 3)
+        steps = []
+        actual, _, calls = self.run_update("graph", 3, progress=lambda done, total: steps.append((done, total)))
         self.assertEqual(calls, 9)
+        self.assertEqual(steps, [(done, 15) for done in range(16)])
         self.assertEqual(actual, self.run_update("control", 3)[0])
 
     def test_no_teacher_during_warmup_and_only_final_batches_when_penalty_ends(self):

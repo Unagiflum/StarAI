@@ -417,8 +417,8 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   event, and `arena.run_match` gives up its fight within 16 frames (about
   60 ms; `arena.FightAbandoned`). Measured on 24 workers: 0.13 s from the
   pause to the fights given up, 0.6 s for the workers to close, 0.3 s for
-  the training process to end. A pause during learning (about 2 s an
-  iteration) waits for it. The dropped step's time isn't counted in the run's times,
+  the training process to end. A pause during learning waits for the
+  update to finish. The dropped step's time isn't counted in the run's times,
   which are of work kept: each turn counts its time up to its last save, and
   the log says how much was dropped. A pause costs at most the step under way
   (about a minute, two with a check), or a first turn's copy (about ten
@@ -500,6 +500,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   fresh copy of its baseline; Default pilots play no part in training (D12).
   The Yehat prototype is retrained this way, with the new reward (D10),
   rather than continued.
+- **Training backends** (2026-12-24). Show the actual simulation backend
+  and learner device above the table. Distinguish C++ availability from
+  measured use across completed fight batches since Start. Show the
+  native percentage for mixed work and a visible warning when the
+  accelerator is unavailable. Log the version and fallback cause so a
+  performance regression is diagnosable without inspecting processes.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
   Run Iterations, Ship Iterations, Damage | vs. Coded, Net vs. Pool, Pace,
   Time and Remaining. The headings are bright yellow on a dark band.
@@ -537,10 +543,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     result. Use one maximum for both signs and keep displayed zeros
     neutral. Keep the exploiter's confidence rule, the red pace warning
     and plain tooltips.
-  - **State**: waiting, paused, done, or what the ship is doing now, with its
-    steps: copying (round of 4), training (fights of the iteration's 300),
-    checking against the baseline (fights), the panel (fights), or an
-    exploiter (iteration of its configured length).
+  - **State** (2026-12-24). Show waiting, paused, done, or the active phase.
+    Copying counts rounds of four. Simulating, Checking and Panel count
+    fights. Learning counts completed minibatches across all epochs,
+    including critic-only batches. Reset the State bar at each transition.
+    Learning can now take as long as simulation, so a full fight bar
+    should no longer stay on screen during the update.
   - **Run Iterations** (added 2026-12-09): iterations this run, of the run's
     length. A ship's, such as 40/120, are of the number the Run Iterations
     slider sets, counted from the ship's start brought to a whole turn; the
@@ -580,16 +588,29 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     over it lists the opponents the pilot is quiet against longest, and those
     where it goes over the limit in more fights than the baseline.
   - **Time** and **Remaining**: time spent on the ship in this run (its copy,
-    iterations, checks and panels), and an estimate of the time left, from
-    the ship's own time per iteration, or the other ships' average until it
-    has one. Both read HHHH:MM:SS, hours past a day included, right-aligned.
+    iterations, checks and panels), and an estimate of the time left.
+    Both read HHHH:MM:SS, hours past a day included, right-aligned.
     The ship training now counts up every second from the start of its turn,
     copying included, and its time left counts down, but never below what is
-    left after the step under way (an iteration or the copy): an estimate that
-    runs over waits for the next save. Ships not in the run show no time; the
+    left after the phase under way. Ships not in the run show no time. The
     ships of a run show 00:00:00 until their first turn. The run's times are
-    kept in the schedule. Estimates use the pilot's own time and iterations
-    since its last history reset, or since training began.
+    kept in the schedule.
+  - **Phase estimates** (implemented 2026-12-24). To adapt to changes in training speed,
+    use rolling averages for simulation, learning, checking, panels and
+    copying. Count only the phases still due, including partial turns,
+    first and final panels and pending checks. Keep main and exploiter
+    measurements separate. Keep the last 12 durations per role and phase
+    in the schedule. Average samples with the same fight length across
+    ships. Include setup in the first phase and saves in the preceding
+    phase. Until measurements are available, use existing
+    pilot and run averages or the initial defaults. Keep older schedules
+    and checkpoints usable. Pausing still discards unsaved work.
+    Verification covered the learning bar, rolling times, schedule
+    changes and final checks and panels. In an isolated CPU trial with
+    synthetic fights, measured phases summed to each main and exploiter
+    turn's elapsed time. The focused source suite passed 285 tests and
+    skipped six requiring the optional accelerator. CUDA completion was
+    tested with simulated events.
 - The exploiters have a row of their own, always last and on their own
   band, with their own tick box (which replaced a Train Exploiters
   checkbox). The "Exploiter" name is a button, separate from the tick box.
@@ -623,7 +644,9 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   they were shown there until then): each exploiter starts afresh from its
   ship's pilot, so they are the run's alone, with no count since training
   began to add to. While one trains, State names its ship and the
-  iteration under way, such as "Vux 5/14" (or the check under way). Otherwise State reads "Waiting (n)", n the ships' training
+  iteration under way, such as "Vux 5/14 Learning". Show Simulating and
+  Learning with the same progress bar units as main pilots, then Checking.
+  Otherwise State reads "Waiting (n)", n the ships' training
   iterations, all told, before the next exploiter phase begins; "Done" once a
   run has none left; "Paused" in a paused phase. In place of the ships' checks, on a
   darker band across both scores and Pace, with a tooltip of its
@@ -634,8 +657,7 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   it found a weakness (red when worse); and the pilot it gained most
   against, with the gain. Its Time is all the
   exploiters' time in the run, and its Remaining the run's exploiter phases
-  left, at their own time per iteration (the ships' average until they have
-  one).
+  left, including one final check per remaining exploiter.
 - A totals row under them adds up the run's iterations (ships' and
   exploiters'), the ships' iterations all told, the ships' times and the
   exploiters', and the time left.

@@ -893,7 +893,8 @@ class TrainerLeagueTests(TrainerTestCase):
         )
         exploiter.state["iteration"] = 16
         self.assertAlmostEqual(exploiter.iterate(FakeWorkers()).stray_weight, 0.15)
-        self.assertEqual(statuses[0], ("Exploiter", 17, 18))
+        self.assertEqual(statuses[0][0], "Simulating")
+        self.assertEqual(exploiter.iteration, 17)
         self.assertFalse(exploiter.done())
         resumed = self.training(role=league.EXPLOITER, exploiter_settings=settings)
         with mock.patch.object(resumed, "finish_exploiter") as finish:
@@ -936,21 +937,23 @@ class TrainerLeagueTests(TrainerTestCase):
         self.assertEqual(exploiter.saved_at, saved_at)
         self.assertEqual(self.training(role=trainer.ROLE_EXPLOITER).iteration, 1)
 
-    def test_an_exploiters_iteration_reports_its_fights_for_the_screens_bar(self):
-        from src.training.ppo import trainer
+    def test_an_exploiters_iteration_reports_fights_then_critic_batches(self):
+        from src.training.ppo import learner, trainer
 
         self.trained(iteration=40)
         statuses = []
         exploiter = self.training(
             role=trainer.ROLE_EXPLOITER,
-            status=lambda text, done=None, total=None, **extra: statuses.append((text, done, total, extra)),
+            status=lambda text, done, total: statuses.append((text, done, total)),
         )
         exploiter.iterate(FakeWorkers())
 
-        # The text and counts stay the iteration's; the fights go beside them.
         fights = trainer.FIGHTS_PER_ITERATION
-        self.assertEqual(statuses[0], ("Exploiter", 1, trainer.EXPLOITER_ITERATIONS, {"fights": (0, fights)}))
-        self.assertEqual(statuses[-1], ("Exploiter", 1, trainer.EXPLOITER_ITERATIONS, {"fights": (fights, fights)}))
+        self.assertEqual(statuses[0], ("Simulating", 0, fights))
+        switch = statuses.index(("Learning", 0, None))
+        self.assertEqual(statuses[switch - 1], ("Simulating", fights, fights))
+        self.assertEqual(statuses[switch + 1], ("Learning", 0, learner.EPOCHS))
+        self.assertEqual(statuses[-1], ("Learning", learner.EPOCHS, learner.EPOCHS))
 
     def test_an_exploiter_flies_fights_its_main_pilot_never_flew(self):
         from src.training.ppo import trainer
@@ -2073,6 +2076,81 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(exploiter_estimate(schedule, progress).remaining, 2 * 2 * 14 * 60)
         timed = schedule.start_run({}).add_exploiter_seconds(300, 10)
         self.assertEqual(exploiter_estimate(timed, progress).step, 30)
+
+    def test_rolling_times_replace_old_speeds_and_survive_resume(self):
+        from src.training.ppo.schedule import TIMING_WINDOW, ShipProgress, estimates
+
+        plan = Schedule(ships=("Yehat",), turn_iterations=5, run_iterations=10)
+        progress = {"Yehat": ShipProgress("Yehat", "ppo", 100, seconds=24000, last_panel=90)}
+        plan = plan.with_timing("Yehat", "main", "Simulating", 200)
+        for _ in range(TIMING_WINDOW):
+            plan = plan.with_timing("Vux", "main", "Simulating", 15)
+        for phase, seconds in (("Learning", 17), ("Learning", 19), ("Checking", 8), ("Panel", 20)):
+            plan = plan.with_timing("Yehat", "main", phase, seconds)
+        plan = Schedule.from_json(json.loads(json.dumps(plan.to_json())))
+        self.assertEqual(len(plan.timings["main:Simulating"]), TIMING_WINDOW)
+        # Ten iterations, two checks and only the final panel.
+        self.assertEqual(estimates(progress, {"Yehat": 110}, plan)["Yehat"].remaining, 10 * 33 + 2 * 8 + 20)
+        self.assertNotIn("main:Simulating", plan.without("Vux").timings)
+        changed = replace(plan, fight_seconds=100)
+        self.assertEqual(estimates(progress, {"Yehat": 110}, changed)["Yehat"].remaining, 2400)
+
+    def test_copy_alignment_turn_and_overlapping_first_regular_and_final_panels(self):
+        from src.training.ppo.schedule import ActivePhase, ShipProgress, estimates
+
+        plan = Schedule(ships=("Vux",), turn_iterations=10)
+        for phase, duration in (("Copying", 100), ("Simulating", 2), ("Learning", 3), ("Checking", 7), ("Panel", 11)):
+            plan = plan.with_timing("Vux", "main", phase, duration)
+
+        def remaining(item, target, active=None):
+            return estimates({"Vux": item}, {"Vux": target}, plan, active)["Vux"].remaining
+
+        fresh = ShipProgress("Vux")
+        # Copy and its check, checks at 10/20/30/40, panels at 10/30/40.
+        self.assertEqual(remaining(fresh, 40), 100 + 5 * 7 + 40 * 5 + 3 * 11)
+        checking = ActivePhase("Vux", "Checking", 0, 0.0)
+        self.assertEqual(remaining(fresh, 40, checking), 5 * 7 + 40 * 5 + 3 * 11)
+        # The alignment turn ends at 30. Its first panel is also a regular panel.
+        item = ShipProgress("Vux", "ppo", 27)
+        self.assertEqual(remaining(item, 60), 33 * 5 + 4 * 7 + 2 * 11)
+        self.assertEqual(remaining(item, 30), 3 * 5 + 7 + 11)
+        plan = replace(plan.start_run({"Vux": 27}), current="Vux", round=0)
+        # Pausing in a panel keeps the update and check. Resume owes only the panel.
+        saved = replace(item, iteration=30)
+        self.assertEqual(remaining(saved, 30), 11)
+        self.assertEqual(remaining(replace(saved, last_panel=30), 30), 0)
+
+    def test_exploiter_phase_budgets_include_current_and_future_checks(self):
+        from src.training.ppo.schedule import ActivePhase, exploiter_estimate
+
+        plan = Schedule(ships=("Yehat", "Vux"), run_iterations=200).start_run({})
+        plan = replace(plan, phase=True, exploiter_index=1, exploiter_iteration=4)
+        for phase, duration in (("Simulating", 2), ("Learning", 3), ("Checking", 7)):
+            plan = plan.with_timing("Yehat", "exploiter", phase, duration)
+        plan = plan.with_timing("Yehat", "main", "Simulating", 200)
+        # Ten more iterations for the current exploiter, two more exploiters next phase.
+        self.assertEqual(exploiter_estimate(plan, {}).remaining, 38 * 5 + 3 * 7)
+        live = ActivePhase("Vux", "Learning", 5, 0.0)
+        eta = exploiter_estimate(plan, {}, live)
+        self.assertEqual((eta.remaining, eta.step), (37 * 5 - 2 + 3 * 7, 3))
+        last = replace(plan, phases=1, exploiter_iteration=14)
+        self.assertEqual(exploiter_estimate(last, {}).remaining, 7)
+        eta = exploiter_estimate(last, {}, ActivePhase("Vux", "Checking", 14, 0.0))
+        self.assertEqual((eta.remaining, eta.step), (7, 7))
+        self.assertEqual(exploiter_estimate(last.exploiter_done(), {}).remaining, 0)
+        self.assertIsNone(exploiter_estimate(replace(last, endless=True), {}))
+
+    def test_endless_time_share_uses_recent_phases_and_omits_copies(self):
+        from src.training.ppo.schedule import endless_exploiter_share
+
+        plan = Schedule(ships=("Vux",), endless=True, turn_iterations=10)
+        for name, seconds in (("Copying", 1000), ("Simulating", 10), ("Learning", 5), ("Checking", 10), ("Panel", 30)):
+            plan = plan.with_timing("Vux", "main", name, seconds)
+        for name, seconds in (("Simulating", 4), ("Learning", 2), ("Checking", 8)):
+            plan = plan.with_timing("Vux", "exploiter", name, seconds)
+        main = 110 * (10 + 5 + 10 / 10 + 30 / 30)
+        extra = 14 * (4 + 2) + 8
+        self.assertAlmostEqual(endless_exploiter_share(plan, {}), extra / (main + extra))
 
     def test_clock_times_count_hours_past_a_day(self):
         from src.training.ppo.schedule import format_clock

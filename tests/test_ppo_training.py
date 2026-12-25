@@ -366,13 +366,35 @@ class LearnerTests(unittest.TestCase):
             first.update(fights, learner.WARMUP_ITERATIONS)
             saved = deepcopy(first.state_dict())
             before = torch.get_rng_state()
-            expected = first.update(fights, learner.WARMUP_ITERATIONS + 1)
+            expected = first.update(fights, learner.WARMUP_ITERATIONS + 1, progress=lambda done, total: None)
             self.assertTrue(torch.equal(before, torch.get_rng_state()))
             torch.rand(125)
             second = learner.PPOLearner(pilot, device="cpu")
             second.load_state_dict(saved)
             self.assertEqual(second.update(fights, learner.WARMUP_ITERATIONS + 1), expected)
             torch.testing.assert_close(first.state_dict(), second.state_dict(), rtol=0, atol=0)
+
+    def test_cuda_progress_does_not_count_batches_still_queued(self):
+        from unittest.mock import Mock
+        from src.training.ppo import learner
+
+        stream = Mock()
+        events = [Mock() for _ in range(3)]
+        events[0].query.side_effect = [False, True]
+        events[1].query.return_value = False
+        stream.record_event.side_effect = events
+        counts = []
+        progress = learner._cuda_progress(stream, lambda done, total: counts.append(done))
+        progress(0, 3)
+        progress(1, 3)
+        self.assertEqual(counts, [0])
+        progress(2, 3)
+        self.assertEqual(counts, [0, 1])
+        for event in events:
+            event.synchronize.assert_not_called()
+        progress(3, 3)
+        self.assertEqual(counts, [0, 1, 2, 3])
+        events[-1].synchronize.assert_called_once()
 
     def test_zero_penalty_preserves_the_final_teacher_distance_through_kl_stop(self):
         from unittest.mock import patch
@@ -395,7 +417,9 @@ class LearnerTests(unittest.TestCase):
 
         with patch.multiple(learner, MINIBATCH=8, EPOCHS=3, KL_STOP=-1.0), \
                 patch.object(model.teacher, "logits_from_standardized", read_teacher):
-            stats = model.update(fights, i)
+            batches = []
+            stats = model.update(fights, i, progress=lambda done, total: batches.append((done, total)))
+        self.assertEqual(batches, [(i, 9) for i in range(10)])
         self.assertEqual(last, [(2, stats.strayed)])
         self.assertGreater(stats.strayed, 0.0)
         self.assertEqual(stats.stray_weight, 0.0)

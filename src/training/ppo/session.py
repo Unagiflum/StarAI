@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from src.training.ppo.schedule import ActivePhase, Timings
+
 LOG_LINES_KEPT = 200
 # How long stop_and_wait waits for the process between reading its messages.
 JOIN_SECONDS = 0.1
@@ -45,21 +47,23 @@ class TrainingSession:
         # Training stopped by an error the training screen hasn't shown yet.
         self.failed = False
         self._exit_hook = False
+        self.device: str | None = None
+        self.fallback: str | None = None
+        self.coverage = (0, 0, 0)
         self._clear_turn()
 
     def _clear_turn(self) -> None:
         # The turn under way: its row (ship and role), that row's run time
         # before it, and when it began; the training's latest status (ship,
-        # text, done, total), and when the exploiter's iteration last moved on;
-        # the step under way's progress, (done, total): the status's own
-        # count, or an exploiter iteration's fights.
+        # text, done, total), and the timing of the active phase.
         self.current: tuple[str, str] | None = None
         self.trained_iteration: int | None = None
         self.turn_seconds = 0.0
         self.turn_began: float | None = None
         self.status: tuple | None = None
         self.step: tuple[int, int] | None = None
-        self.exploiter_step_at: float | None = None
+        self.phase: ActivePhase | None = None
+        self.timings: Timings | None = None
 
     @property
     def running(self) -> bool:
@@ -74,6 +78,8 @@ class TrainingSession:
 
         self.run_finished = False
         self.failed = False
+        self.device = self.fallback = None
+        self.coverage = (0, 0, 0)
         self.process = TrainingProcess(schedule_file, default_dir, user_dir)
         if not self._exit_hook:
             # Exit hooks run last registered first: this one, registered
@@ -130,6 +136,12 @@ class TrainingSession:
         kind = message.get("kind")
         if kind == "log":
             self.log(message.get("text", ""))
+        elif kind == "backend":
+            self.device = message["device"]
+            self.fallback = message.get("fallback")
+            self.coverage = (0, 0, 0)
+        elif kind == "coverage":
+            self.coverage = (message["native"], message["scripted"], message["python"])
         elif kind == "turn":
             self.current = (message.get("ship"), message.get("role"))
             self.trained_iteration = None
@@ -137,16 +149,19 @@ class TrainingSession:
             self.turn_began = time.time()
             self.status = None
             self.step = None
-            self.exploiter_step_at = self.turn_began
+            self.phase = None
+            self.timings = None
         elif kind == "trained":
             self.trained_iteration = message["iteration"]
         elif kind == "status":
             status = (message.get("ship"), message.get("text"), message.get("done"), message.get("total"))
-            if self.status is None or status[1:3] != self.status[1:3]:
-                if status[1] == "Exploiter":
-                    self.exploiter_step_at = time.time()
+            if message.get("timings") is not None:
+                self.timings = message["timings"]
+            if self.phase is None or self.phase.name != status[1]:
+                self.phase = ActivePhase(status[0], status[1], message.get("iteration", self.trained_iteration or 0),
+                                         message.get("started") or time.time())
             self.status = status
-            self.step = _step(message.get("fights") or status[2:4])
+            self.step = _step(status[2:4])
         elif kind == "finished":
             self.run_finished = True
         elif kind == "stopped":

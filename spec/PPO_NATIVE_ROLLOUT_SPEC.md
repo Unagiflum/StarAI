@@ -76,10 +76,27 @@ applied to one homogeneous private batch. Measure the mixed case separately.
    gameplay, the user's data and packaging unchanged. Get a fresh
    training pause confirmation before each measurement window.
 
+8. On 2026-12-24 the user requested reliable acceleration across frequent
+   source changes and distributed Windows builds. This revises the earlier
+   packaging scope. A stale fingerprint had silently produced an AI
+   release with Python-only fights. Require both AI build commands to
+   validate the accelerator under their own interpreter, rebuild a missing
+   or incompatible pair, then require native parity before packaging, even
+   when the general suite is skipped. Keep the full source fingerprint.
+   Only hardware-specific optimizations that cannot run on the builder
+   may skip their dedicated checks. Verify a real packaged PPO fight
+   against Python and require proof of native execution. Verify the
+   validated files in the finished ZIP before publication, including on
+   archive retry. The plain release stays free of the accelerator.
+   Show simulation coverage and learning device during training. Record
+   the accelerator version, fallback reason and actual dispatch counts
+   in the training log. Count scripted fights separately.
+
 ## Compatibility and verification
 
-A missing compiler or accelerator must leave a working Python trainer.
-Only the two AI distributions may include a compatible prebuilt accelerator.
+At runtime, retain Python fallback for an absent or incompatible accelerator
+and unsupported jobs. Never require a compiler on the player's computer.
+An AI release build must fail if it cannot supply a verified accelerator.
 Keep the plain game free of the trainer. Never load a DLL from a pilot or
 user data directory. Verify the binary, schema, combat data and numerical
 dependencies. A change during a batch invalidates the batch. Preserve

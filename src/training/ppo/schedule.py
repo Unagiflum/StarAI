@@ -83,6 +83,41 @@ DEFAULT_COPY_SECONDS = 600.0
 DEFAULT_ITERATION_SECONDS = 65.0
 MAIN = "main"
 EXPLOITER = "exploiter"
+TIMING_WINDOW = 12
+# Each phase keeps a short fleet-wide history of (ship, fight length, seconds).
+Timings = Mapping[str, tuple[tuple[str, int, float], ...]]
+
+
+@dataclass(frozen=True)
+class ActivePhase:
+    """The iteration count at the start of a phase stays fixed until the
+    next one, even if a checkpoint is published in the meantime."""
+
+    ship: str
+    name: str
+    iteration: int
+    started: float
+
+
+def _read_timings(data) -> Timings:
+    if not isinstance(data, Mapping):
+        return {}
+    result = {}
+    for key, rows in data.items():
+        if not isinstance(rows, (list, tuple)):
+            continue
+        samples = []
+        for row in rows[-TIMING_WINDOW:]:
+            try:
+                ship, length, seconds = row
+                seconds = float(seconds)
+                if ship in SHIP_TYPE_CATALOG_ORDER and 0 < seconds < math.inf:
+                    samples.append((ship, int(length), seconds))
+            except (ValueError, TypeError, OverflowError):
+                continue
+        if samples:
+            result[key] = tuple(samples)
+    return result
 
 
 def fight_seconds(value) -> int:
@@ -217,6 +252,7 @@ class Schedule:
     exploiter_settings: ExploiterSettings = ExploiterSettings()
     damage_rewards: DamageRewards = DamageRewards()
     damage_overrides: Mapping[str, DamageRewards] = field(default_factory=dict)
+    timings: Timings = field(default_factory=dict)
 
     def damage_for(self, ship: str) -> DamageRewards:
         return self.damage_overrides.get(ship, self.damage_rewards)
@@ -329,7 +365,16 @@ class Schedule:
         """The schedule once ``ship``'s pilot is gone: its time in the last
         run goes with it."""
 
-        return replace(self, seconds={name: value for name, value in self.seconds.items() if name != ship})
+        timings = {key: tuple(row for row in rows if row[0] != ship) for key, rows in self.timings.items()}
+        return replace(self, seconds={name: value for name, value in self.seconds.items() if name != ship},
+                       timings={key: rows for key, rows in timings.items() if rows})
+
+    def with_timing(self, ship: str, role: str, phase: str, seconds: float) -> "Schedule":
+        if not 0 < seconds < math.inf:
+            return self
+        key = f"{role}:{phase}"
+        samples = self.timings.get(key, ()) + ((ship, self.fight_seconds, seconds),)
+        return replace(self, timings={**self.timings, key: samples[-TIMING_WINDOW:]})
 
     def start_of(self, ship: str, iteration: int = 0) -> int:
         """Where ``ship`` starts: in the run under way, or at ``iteration``
@@ -590,6 +635,7 @@ class Schedule:
             pace_overrides=overrides("pace_overrides", PaceRule),
             damage_rewards=DamageRewards.from_json(data.get("damage_rewards")),
             damage_overrides=overrides("damage_overrides", DamageRewards),
+            timings=_read_timings(data.get("timings")),
             fight_seconds=fight_seconds(data.get("fight_seconds", defaults.fight_seconds)),
         )
         version = data.get("version", 1)
@@ -693,6 +739,8 @@ class ShipProgress:
     saved_at: float | None = None
     # Add this to the schedule's count for the learner's lifetime iteration.
     history_start: int = 0
+    # Panel cadence survives changing fight length, even when its score is hidden.
+    last_panel: int | None = None
 
     @property
     def copied(self) -> bool:
@@ -760,6 +808,7 @@ def progress_from_metadata(ship: str, metadata, saved_at: float | None = None) -
         # Scored under another harm: blank until the ship's next check.
         latest = {}
     panel = training.get("latest_panel") if isinstance(training.get("latest_panel"), Mapping) else {}
+    last_panel = _optional_iteration(panel.get("iteration"))
     playable = training.get("playable") if isinstance(training.get("playable"), Mapping) else {}
     # Until a new run's first check, the displayed scores still belong to
     # the previous run. Use the recorded limit, not the new slider setting.
@@ -812,6 +861,7 @@ def progress_from_metadata(ship: str, metadata, saved_at: float | None = None) -
         stage=str(progress.get("stage", "ppo")),
         iteration=max(0, int(progress.get("training_iteration", progress.get("completed_batches", 0)) or 0) - offset),
         history_start=offset,
+        last_panel=last_panel - offset if last_panel is not None and last_panel > offset else None,
         net_difference=latest.get("net_difference"),
         net_half_width=latest.get("net_half_width"),
         dealt_difference=gain,
@@ -895,9 +945,7 @@ def _seconds(value) -> float:
 
 @dataclass(frozen=True)
 class Estimate:
-    """Time a ship (or the exploiters) is expected to take, in seconds: in
-    all, and for the step under way (a copy or an iteration), which the
-    screen counts down between saves."""
+    """Seconds to go, including the current phase's budget (step)."""
 
     remaining: float
     step: float
@@ -913,26 +961,93 @@ def _rates(progress: Mapping[str, ShipProgress]) -> tuple[float, float]:
     return rate, copy
 
 
-def estimates(
-    progress: Mapping[str, ShipProgress], targets: Mapping[str, int]
-) -> dict[str, Estimate]:
-    """Each ship's time left until its target in ``targets``.
+def _averages(schedule: Schedule, role: str) -> dict[str, float]:
+    rates = {}
+    for key, rows in schedule.timings.items():
+        if key.startswith(role + ":"):
+            seconds = [duration for _, length, duration in rows if length == schedule.fight_seconds]
+            if seconds:
+                rates[key.split(":", 1)[1]] = sum(seconds) / len(seconds)
+    return rates
 
-    A ship's own time per iteration once it has one, else the average of
-    the ships that have, else ``DEFAULT_ITERATION_SECONDS``; the same for
-    copies. Rough until a ship has flown a few turns.
-    """
+
+@dataclass(frozen=True)
+class _PhaseRates:
+    simulation: float
+    learning: float
+    check: float
+    panel: float
+    copy: float
+
+    def estimate(self, iterations, checks, *, panels=0, copying=False, active=None):
+        # Once learning starts, the current iteration's fights are done.
+        simulations = max(0, iterations - int(active == "Learning"))
+        remaining = (simulations * self.simulation + iterations * self.learning
+                     + checks * self.check + panels * self.panel + (self.copy if copying else 0))
+        step = {"Copying": self.copy, "Simulating": self.simulation, "Learning": self.learning,
+                "Checking": self.check, "Panel": self.panel}.get(active, 0.0)
+        return Estimate(remaining, min(step, remaining))
+
+
+def _phase_rates(samples, per, copy=0.0) -> _PhaseRates:
+    # Split the old aggregate provisionally. A routine cached check has
+    # 200 fights to an iteration's 300. Panel sizes depend on the pool.
+    sim = samples.get("Simulating", per / 2)
+    learn = samples.get("Learning", per / 2)
+    check = samples.get("Checking", sim * 2 / 3)
+    # Older copies include their check in copy_seconds.
+    return _PhaseRates(sim, learn, check, samples.get("Panel", sim),
+                       samples.get("Copying", max(0.0, copy - check)))
+
+
+def _panels_left(schedule, item, done, target, active):
+    """Match ShipTraining.panel_due, including a saved turn still awaiting
+    its panel after a pause. Count overlapping first/regular/last panels once."""
+    turn = schedule.turn_iterations
+    every = panel_interval(turn)
+    last = item.last_panel if item.last_panel is not None else _optional_iteration(item.panel.get("iteration"))
+    pending = (schedule.in_run and schedule.current == item.ship and done == schedule.turn_end(item.ship))
+    at_end = pending or active == "Panel" or (active == "Checking" and done > 0)
+    first = done if at_end else (done // turn + 1) * turn
+    if first > target:
+        return 0
+    regular = target // every - first // every
+    final = int(target > first and target % every != 0)
+    due = (active == "Panel" or last is None or first < last or first // every > last // every
+           or (first == target and first != last))
+    return int(due) + regular + final
+
+
+def estimates(
+    progress: Mapping[str, ShipProgress], targets: Mapping[str, int],
+    schedule: Schedule | None = None, active: ActivePhase | None = None,
+) -> dict[str, Estimate]:
+    """Main time left, with a legacy aggregate until phase measurements arrive."""
 
     rate, copy = _rates(progress)
+    samples = _averages(schedule, MAIN) if schedule else {}
     found = {}
     for ship, target in targets.items():
         item = progress.get(ship) or ShipProgress(ship)
-        left = max(0, int(target) - (item.iteration if item.copied else 0))
+        live = active if active and active.ship == ship else None
+        phase = live.name if live else None
+        done = live.iteration if live else (item.iteration if item.copied else 0)
+        left = max(0, int(target) - done)
         per = item.seconds_per_iteration or rate
-        remaining, step = left * per, (per if left else 0.0)
-        if not item.copied:
-            remaining, step = remaining + copy, copy
-        found[ship] = Estimate(remaining, step)
+        if not schedule or (not samples and not live and schedule.current != ship):
+            if item.copied:
+                found[ship] = Estimate(left * per, per if left else 0.0)
+            else:
+                found[ship] = Estimate(left * per + copy, copy)
+            continue
+        rates = _phase_rates(samples, per, copy)
+        copying = phase == "Copying" if live else not item.copied
+        # Each turn ends in one check. Checking starts after the update
+        # (including the last one), and the baseline copy has its own check.
+        checks = (left + schedule.turn_iterations - 1) // schedule.turn_iterations
+        checks += int(copying or phase == "Checking")
+        panels = _panels_left(schedule, item, done, target, phase)
+        found[ship] = rates.estimate(left, checks, panels=panels, copying=copying, active=phase)
     return found
 
 
@@ -942,24 +1057,56 @@ def _exploiter_rate(schedule: Schedule, progress: Mapping[str, ShipProgress]) ->
     return _rates(progress)[0]
 
 
+def _exploiter_samples(schedule: Schedule, main: Mapping[str, float]) -> dict[str, float]:
+    # A full exploiter check flies both sides, including the baseline.
+    samples = _averages(schedule, EXPLOITER)
+    for key in ("Simulating", "Learning"):
+        if key in main:
+            samples.setdefault(key, main[key])
+    if "Checking" in main:
+        samples.setdefault("Checking", 2 * main["Checking"])
+    return samples
+
+
 def endless_exploiter_share(schedule: Schedule, progress: Mapping[str, ShipProgress]) -> float:
     """Long-run fraction of time spent on exploiters, excluding one-time copies."""
 
     if not schedule.exploiters or not schedule.ships:
         return 0.0
     fallback = _rates(progress)[0]
-    main = sum(progress[ship].seconds_per_iteration or fallback for ship in schedule.ships)
-    main *= schedule.phase_interval
-    extra = len(schedule.ships) * schedule.exploiter_settings.iterations * _exploiter_rate(schedule, progress)
-    return extra / (main + extra)
+    samples = _averages(schedule, MAIN)
+    if samples:
+        rates = _phase_rates(samples, fallback)
+        per = (rates.simulation + rates.learning + rates.check / schedule.turn_iterations
+               + rates.panel / panel_interval(schedule.turn_iterations))
+    else:
+        per = sum(progress[ship].seconds_per_iteration or fallback for ship in schedule.ships) / len(schedule.ships)
+    main = schedule.phase_interval * per
+    extra = _exploiter_samples(schedule, samples)
+    per = _exploiter_rate(schedule, progress)
+    count = schedule.exploiter_settings.iterations
+    cost = _phase_rates(extra, per).estimate(count, 1).remaining if extra else count * per
+    return cost / (main + cost)
 
 
-def exploiter_estimate(schedule: Schedule, progress: Mapping[str, ShipProgress]) -> Estimate | None:
-    """The exploiters' time left: their own time per iteration this run, or
-    the ships' average until they have one; None in an endless run."""
+def exploiter_estimate(schedule: Schedule, progress: Mapping[str, ShipProgress],
+                       active: ActivePhase | None = None) -> Estimate | None:
+    """One check remains for each outstanding exploiter, including one
+    that reached its last iteration but has yet to finish its check."""
 
+    if active:
+        schedule = schedule.exploiter_paused(active.iteration)
     left = schedule.exploiter_iterations_left()
     if left is None:
         return None
+    if not schedule.exploiters:
+        return Estimate(0.0, 0.0)
+    samples = _exploiter_samples(schedule, _averages(schedule, MAIN))
     rate = _exploiter_rate(schedule, progress)
-    return Estimate(left * rate, rate if left else 0.0)
+    if not samples and not active and not (schedule.in_run and schedule.phase):
+        return Estimate(left * rate, rate if left else 0.0)
+    phases = schedule.exploiter_phases() - (schedule.phases if schedule.in_run else 0)
+    checks = phases * len(schedule.ships)
+    if schedule.in_run and schedule.phase:
+        checks -= schedule.exploiter_index
+    return _phase_rates(samples, rate).estimate(left, max(0, checks), active=active.name if active else None)

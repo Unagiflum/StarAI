@@ -17,7 +17,7 @@ import sys
 import time
 
 from src.training.baseline import arena
-from src.training.ppo import trainer
+from src.training.ppo import service, trainer
 from src.training.ppo.schedule import DEFAULT_TURN_ITERATIONS
 from src.training.windows_qos import request_current_process_below_normal_priority
 
@@ -75,6 +75,7 @@ def main(argv=None) -> int:
     )
     try:
         with trainer.open_pool(arguments.workers) as pool:
+            service.report_backend(pool, training.device, _log)
             deadline = None if arguments.minutes is None else time.time() + 60 * arguments.minutes
             training.run(
                 pool,
@@ -83,6 +84,7 @@ def main(argv=None) -> int:
                 # Checked as often as the training screen's default turn.
                 check_every=DEFAULT_TURN_ITERATIONS,
             )
+            service.log_coverage(pool, _log)
     finally:
         training.close()
     return 0

@@ -1,6 +1,8 @@
 """Exercise the ZIP helper with fake writers only. Never produce an archive."""
 
+import hashlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -73,6 +75,52 @@ class DistributionArchiveTests(unittest.TestCase):
         self.writer.assert_called_once()
         self.assertEqual(replace.call_count, 2)
         wait.assert_called_once_with(0.25)
+
+    def test_ai_retry_checks_the_smoke_tested_pair_and_executable(self):
+        directory = self.root / "dist" / "StarAI_Train"
+        native = directory / "_internal" / ".ppo-native"
+        native.mkdir(parents=True)
+        receipt = self.root / "build" / "smoke-data" / "StarAI_Train-native.json"
+        receipt.parent.mkdir(parents=True)
+        paths = (native / "starai_ppo.dll", native / "starai_ppo.json", directory / "StarAI_Train.exe")
+        for path in paths:
+            path.write_bytes(path.name.encode())
+        expected = {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+        receipt.write_text(json.dumps(expected))
+        verified = packaging.verified_files(directory)
+        self.assertEqual(verified, {"StarAI_Train/" + k: v for k, v in expected.items()})
+        for path in paths:
+            with self.subTest(name=path.name):
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "changed after packaged verification"):
+                    packaging.verified_files(directory)
+                path.write_bytes(path.name.encode())
+        self.writer.assert_not_called()
+
+    def test_ai_archive_must_contain_each_verified_file_once_and_unchanged(self):
+        name = "StarAI_CPUAI/_internal/.ppo-native/starai_ppo.dll"
+        expected = {name: hashlib.sha256(b"correct").hexdigest()}
+        for entries in ([], [name, name]):
+            self.archive.namelist.return_value = entries
+            with self.assertRaisesRegex(ValueError, "Missing or duplicate"):
+                packaging.verify_archive(self.root / "pending.zip", expected)
+        self.archive.namelist.return_value = [name]
+        opened = self.archive.open.return_value
+        opened.__enter__.return_value = io.BytesIO(b"wrong")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            packaging.verify_archive(self.root / "pending.zip", expected)
+        opened.__enter__.return_value = io.BytesIO(b"correct")
+        packaging.verify_archive(self.root / "pending.zip", expected)
+
+    def test_archive_verification_precedes_publication(self):
+        with (
+            patch.object(packaging, "verified_files", return_value={"file": "hash"}),
+            patch.object(packaging, "verify_archive", side_effect=ValueError("bad pair")),
+            patch.object(Path, "replace") as publish,
+        ):
+            with self.assertRaisesRegex(ValueError, "bad pair"):
+                packaging.archive_distribution(self.directory)
+            publish.assert_not_called()
 
     def test_incomplete_tree_or_copy_failure_never_publishes(self):
         with patch.object(Path, "replace") as replace:

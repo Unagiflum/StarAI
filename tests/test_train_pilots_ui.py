@@ -530,6 +530,48 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIn("Training paused.", again.log_lines)
         self.assertIsNone(session.cue())
 
+    def test_backend_readout_tracks_actual_coverage_device_and_fallback(self):
+        from src.training.ppo import identity, native_manifest
+
+        screen = train_pilots.TrainingScreen(self.surface)
+        process = screen.session.process = FakeProcess()
+        messages = queue.Queue()
+        lines = []
+        pool = mock.Mock()
+
+        def poll():
+            while not messages.empty():
+                process.messages.append(messages.get())
+            screen._poll()
+
+        with mock.patch.object(identity, "loaded") as loaded:
+            loaded.return_value.simulation = {"dependencies": {native_manifest.DLL: "fixture-hash"}}
+            service.report_backend(pool, "cuda", lines.append, messages)
+            poll()
+            self.assertEqual(screen.session.device, "CUDA")
+            self.assertIn(f"ABI {native_manifest.ABI}", lines[-1])
+            self.assertIn("fixture-hash", lines[-1])
+            self.assertEqual(screen._simulation_label()[0], "C++ ready")
+            pool.on_coverage(native=200, scripted=0, python=0)
+            poll()
+            self.assertEqual(screen._simulation_label(), ("C++ (100% native)", train_pilots.ui.BRIGHT_GREEN))
+            pool.on_coverage(native=282, scripted=6, python=12)
+            poll()
+            self.assertEqual(screen._simulation_label()[0], "Hybrid (94% native)")
+            screen.draw()
+            mouse = (screen.table_left + 1, screen.table_top // 2 - 2)
+            self.assertIn("6 C++ with Python decisions", screen._draw_backends(mouse)[0])
+            pool.accelerator = None
+            loaded.return_value.fallback = "accelerator DLL missing"
+            service.report_backend(pool, "cpu", lines.append, messages)
+            poll()
+            self.assertIn("WARNING", lines[-1])
+            self.assertIn("accelerator DLL missing", lines[-1])
+            self.assertEqual(screen._simulation_label(), ("Python (fallback)", train_pilots.ui.RED))
+            self.assertEqual(screen.session.device, "CPU")
+            self.assertEqual(screen._draw_backends(mouse)[0], "accelerator DLL missing")
+            self.assertEqual(screen.session.coverage, (0, 0, 0))
+
     def test_the_state_shows_the_step_and_its_progress(self):
         # A run of 200 in turns of 10 has exploiter phases after 20 and 130.
         # 2 phases x 2 ships x 14 iterations. The Vux's is the phase's second.
@@ -550,14 +592,14 @@ class TrainingScreenTests(unittest.TestCase):
         # An exploiter trains on the exploiters' row, not its ship's.
         process.messages = [
             {"kind": "turn", "ship": "Vux", "role": "exploiter", "seconds": 0.0},
-            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 14},
+            {"kind": "status", "ship": "Vux", "text": "Simulating", "iteration": 4, "done": 30, "total": 300},
         ]
         screen._poll()
         self.assertEqual(screen._state_label("Vux")[0], "Waiting")
         (name, color), (state, _state_color), iterations = screen._exploiter_labels()
         # State names the ship and the iteration under way; Run Iterations
         # count the Yehat's 14 and the Vux's 4 done, of 56.
-        self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/14", "18/56"))
+        self.assertEqual((name, state, iterations), ("Exploiter", "Vux 5/14 Simulating", "18/56"))
         self.assertEqual(color, train_pilots.ui.WHITE)
         screen.draw()
         # The exploiters' row, training, is outlined; the Yehat's isn't.
@@ -596,7 +638,7 @@ class TrainingScreenTests(unittest.TestCase):
         process = screen.session.process = FakeProcess()
         process.messages = [
             {"kind": "turn", "ship": "Yehat", "role": "main"},
-            {"kind": "status", "ship": "Yehat", "text": "Training", "done": 75, "total": 300},
+            {"kind": "status", "ship": "Yehat", "text": "Simulating", "done": 75, "total": 300},
         ]
         screen._poll()
         self.assertEqual(screen.step_fraction(), 0.25)
@@ -606,6 +648,15 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertNotEqual(self.surface.get_at(bar.topleft)[:3], train_pilots.STEP_BAR_BORDER)
         self.assertTrue(filled(0.2))
         self.assertFalse(filled(0.3))
+        self.assertEqual(screen._state_label("Yehat")[0], "Simulating 75/300")
+        process.messages = [{"kind": "status", "ship": "Yehat", "text": "Learning", "done": 0, "total": None}]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Learning")
+        self.assertIsNone(screen.step_fraction())
+        process.messages = [{"kind": "status", "ship": "Yehat", "text": "Learning", "done": 400, "total": 800}]
+        screen._poll()
+        self.assertEqual(screen._state_label("Yehat")[0], "Learning 400/800")
+        self.assertEqual(screen.step_fraction(), 0.5)
 
         # An exploiter's state counts its iterations; its bar, the fights of
         # the one under way. A new turn starts the bar afresh.
@@ -613,20 +664,68 @@ class TrainingScreenTests(unittest.TestCase):
         screen._poll()
         self.assertIsNone(screen.step_fraction())
         process.messages = [
-            {"kind": "status", "ship": "Vux", "text": "Exploiter", "done": 5, "total": 14, "fights": (240, 320)},
+            {"kind": "status", "ship": "Vux", "text": "Simulating", "iteration": 4, "done": 240, "total": 320},
         ]
         screen._poll()
-        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/14")
+        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/14 Simulating")
         self.assertEqual(screen.step_fraction(), 0.75)
         screen.draw()
         self.assertTrue(filled(0.7))
         self.assertFalse(filled(0.8))
+        process.messages = [
+            {"kind": "status", "ship": "Vux", "text": "Learning", "iteration": 4, "done": 16, "total": 128},
+        ]
+        screen._poll()
+        self.assertEqual(screen._exploiter_labels()[1][0], "Vux 5/14 Learning")
+        self.assertEqual(screen._exploiter_done(), 4)
+        self.assertEqual(screen.step_fraction(), 0.125)
+        screen.draw()
+        self.assertTrue(filled(0.08))
+        self.assertFalse(filled(0.2))
 
         # Training stopped, the bar goes.
         process.alive = False
         process.messages = [{"kind": "stopped", "error": None}]
         screen._poll()
         self.assertIsNone(screen.step_fraction())
+
+    def test_time_remaining_tracks_a_live_turn_through_the_last_panel(self):
+        plan = Schedule(ships=("Vux",), run_iterations=10, exploiters=False).start_run({})
+        plan = replace(plan, round=1, current="Vux")
+        for name, duration in (("Simulating", 10), ("Learning", 20), ("Checking", 5), ("Panel", 9)):
+            plan = plan.with_timing("Vux", "main", name, duration)
+        save_schedule(plan)
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 9, seconds=900)
+        process = screen.session.process = FakeProcess()
+        process.messages = [{"kind": "turn", "ship": "Vux", "role": "main"}]
+        messages = queue.Queue()
+        turn = service._TurnProgress(plan, messages, "Vux", "main", 100)
+        turn.iteration = 9
+
+        def at(now, name, done, remaining):
+            with mock.patch.object(service.time, "time", return_value=now):
+                turn.status(name, done, 100)
+                while not messages.empty():
+                    process.messages.append(messages.get())
+                screen._poll()
+                self.assertEqual(screen._totals()["remaining"], train_pilots.format_clock(remaining))
+
+        at(100, "Simulating", 0, 10 + 20 + 5 + 9)
+        at(106, "Simulating", 75, 4 + 20 + 5 + 9)
+        at(114, "Learning", 0, 20 + 5 + 9)
+        self.assertEqual(screen.session.timings["main:Simulating"][-1][-1], 14)
+        at(126, "Learning", 50, 8 + 5 + 9)
+        turn.trained(10)
+        at(132, "Checking", 0, 5 + 9)
+        self.assertEqual(screen._run_label("Vux"), "10/10")
+        at(135, "Checking", 60, 2 + 9)
+        screen.progress["Vux"] = ShipProgress("Vux", "ppo", 10)
+        at(137, "Panel", 0, 9)
+        at(142, "Panel", 50, 4)
+        committed = turn.commit(plan, 146)
+        self.assertEqual(committed.timings["main:Learning"][-1][-1], 18)
+        self.assertEqual(committed.timings["main:Panel"][-1][-1], 9)
 
     def test_check_shows_the_trained_iteration_before_it_is_saved(self):
         from src.training.ppo.schedule import ShipProgress
@@ -1518,6 +1617,22 @@ class TrainingScreenTests(unittest.TestCase):
             screen._text(format_clock(seconds), "time", screen._row_rect(0))
         self.assertEqual(len({left for _width, left in blits}), 1)
 
+    def test_long_exploiter_phases_fit_small_screens_while_pausing(self):
+        for width, height in ((800, 500), (1024, 640)):
+            with self.subTest(width=width), mock.patch.multiple(const, SCREEN_WIDTH=width, SCREEN_HEIGHT=height):
+                screen = train_pilots.TrainingScreen(pygame.Surface((width, height)))
+                screen.session.process = FakeProcess()
+                screen.session.process.pause()
+                screen.session._read({"kind": "turn", "ship": "Androsynth", "role": "exploiter"})
+                screen.session._read({"kind": "status", "ship": "Androsynth", "text": "Simulating", "iteration": 13})
+                state = screen._exploiter_labels()[1][0]
+                self.assertEqual(state, "Androsynth 14/14 Simulating...")
+                with mock.patch.object(screen, "_blit") as draw:
+                    screen._text(state, "state", screen._exploiter_rect())
+                font, text, x, *_ = draw.call_args.args
+                self.assertLessEqual(x + train_pilots._advance(font, text), screen.right_edges["state"])
+                self.assertLess(screen.right_edges["state"], screen.columns["run"])
+
     def test_iteration_counts_share_padding_spacing_and_font_with_the_totals(self):
         screen = train_pilots.TrainingScreen(self.surface)
         drawn = []
@@ -2330,6 +2445,23 @@ class TrainingScreenTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_pausing_preserves_complete_samples_and_a_changed_run_length(self):
+        plan = Schedule(ships=("Vux",), run_iterations=100).start_run({})
+        turn = service._TurnProgress(plan, None, "Vux", "exploiter", 100.0)
+        turn.status("Simulating", 0, 300)
+        with mock.patch.object(service.time, "time", side_effect=[110.0, 130.0]):
+            turn.status("Learning", 0, None)
+            turn.status("Learning", 10, 20)
+            turn.trained(1)
+            turn.status("Simulating", 0, 300)
+        # The previous save was just before the next simulation started.
+        kept = turn.commit(plan.with_run_length(200), 129.0)
+        self.assertEqual(kept.run_iterations, 200)
+        self.assertEqual(kept.timings, {
+            "exploiter:Simulating": (("Vux", plan.fight_seconds, 10.0),),
+            "exploiter:Learning": (("Vux", plan.fight_seconds, 20.0),),
+        })
+
     def test_exploiter_turn_passes_saved_length_and_penalty_to_trainer(self):
         from src.training.ppo import trainer
 

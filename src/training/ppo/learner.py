@@ -5,9 +5,10 @@ The schedule supplies the exploiter's penalty half-life (spec D5).
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 import os
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import numpy as np
 
@@ -272,6 +273,30 @@ class UpdateStats:
         return self.quiet_cost / max(1, self.fights)
 
 
+def _cuda_progress(stream, report):
+    """Count finished GPU work even when the host queues batches ahead.
+    Enqueue at most 100 markers, and only wait after all work is queued."""
+    pending = deque()
+
+    def progress(done, total):
+        if not done:
+            report(done, total)
+            return
+        if done != total and done % ((total + 99) // 100):
+            return
+        pending.append((done, stream.record_event()))
+        while pending:
+            count, event = pending[0]
+            if done == total:
+                event.synchronize()
+            elif not event.query():
+                break
+            pending.popleft()
+            report(count, total)
+
+    return progress
+
+
 class PPOLearner:
     """The policy, its copy (to stray from), the critic, and their optimizers."""
 
@@ -385,6 +410,7 @@ class PPOLearner:
         own_loss: float = 1.0,
         symmetry: float = 0.0,
         stray_half_life: int = STRAY_HALF_LIFE,
+        progress: Callable[[int, int], None] | None = None,
     ) -> UpdateStats:
         """Update on ``fights``, the fights of ``iteration``. Before
         ``WARMUP_ITERATIONS`` only the critic learns."""
@@ -438,13 +464,22 @@ class PPOLearner:
         policy = self.policy.layers.forward_paired if paired else self.policy.logits_from_standardized
         teacher = self.teacher.layers.forward_paired if paired else self.teacher.logits_from_standardized
         policy_updated = False
+        # All epochs update the critic, even after a policy KL stop. Report
+        # optimizer steps without adding device reads to the minibatch loop.
+        total = EPOCHS * ((len(keep) + MINIBATCH - 1) // MINIBATCH)
+        if progress:
+            if inputs.is_cuda:
+                progress = _cuda_progress(torch.cuda.current_stream(device), progress)
+            progress(0, total)
         for epoch in range(EPOCHS):
             order = keep[torch.randperm(len(keep), device=device, generator=generator)]
             if epoch == 0 and cache is not None:
                 cache = self._teacher_cache(inputs, cache, order[:MINIBATCH])
             kls = []
             batches = order.split(MINIBATCH)
-            for rows in batches:
+            for index, rows in enumerate(batches):
+                if progress and (index or epoch):
+                    progress(epoch * len(batches) + index, total)
                 standardized = inputs[rows].float()
                 batch = self.critic.pair(standardized) if paired else standardized
                 predicted = critic(batch).squeeze(1)
@@ -492,6 +527,8 @@ class PPOLearner:
                 strayed = values.pop()
                 approximate_kl = float(np.mean(values))
                 stopped = stopped or approximate_kl > KL_STOP
+        if progress:
+            progress(total, total)
         lives = int(sum(float(f.ends.sum()) for f in fights)) + len(fights)
         return UpdateStats(
             samples=count,

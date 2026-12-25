@@ -1,4 +1,4 @@
-"""Standalone optional accelerator build. Run with python -B -m native.ppo.build."""
+"""Standalone accelerator build. Run with python -B -m native.ppo.build."""
 from importlib import import_module
 import json
 import os
@@ -302,13 +302,20 @@ def tables(assets, out):
     (out/'tables.inc').write_text('\n'.join(code), encoding='ascii')
 
 
+def find_vcvars():
+    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+        if folder := os.environ.get(variable):
+            root = Path(folder) / "Microsoft Visual Studio"
+            for path in sorted(root.glob("*/*/VC/Auxiliary/Build/vcvars64.bat"), reverse=True):
+                if path.is_file():
+                    return path
+    raise RuntimeError("Install the x64 Visual Studio C++ tools to build the PPO accelerator")
+
+
 def compile_dll(directory):
     import numpy
 
-    vcvars = next(Path("C:/Program Files (x86)/Microsoft Visual Studio").glob(
-        "*/*/VC/Auxiliary/Build/vcvars64.bat"), None)
-    if vcvars is None:
-        raise RuntimeError("Install the x64 Visual Studio C++ tools to build the optional accelerator")
+    vcvars = find_vcvars()
     base = Path(numpy.__file__).parent
     flags = "/nologo /std:c++17 /O2 /GL /MD /EHsc /DNDEBUG /fp:strict /W3 /LD /I."
     script = directory / "compile.cmd"

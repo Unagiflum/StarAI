@@ -6,8 +6,8 @@ an exploiter in an exploiter phase), using every CPU thread for fights and
 the GPU for learning. Setting ``stop`` pauses it: within a tenth of a second
 the fights under way are given up and the rest never start, and the unsaved
 step is dropped (``trainer.Paused``, ``trainer.FightPool``); the worker
-processes close and the process ends. A pause during learning waits for it
-(a few seconds at most). Starting again continues from the last save,
+processes close and the process ends. A pause during learning waits for
+the update to finish. Starting again continues from the last save,
 flying the dropped step again.
 
 Every log line also goes to ``pilot_training.log`` beside the schedule, and
@@ -22,12 +22,14 @@ ship's last.
 Messages to the screen are dictionaries with a ``kind``:
 
 - ``log``: ``text``, a line for the log.
+- ``backend``: learner device and the reason for Python fallback, if any.
+- ``coverage``: completed C++, scripted and Python fights since starting.
 - ``turn``: ``ship``, ``role`` (main or exploiter) and ``seconds``, the
   run's time for that row before this turn: a turn started.
-- ``status``: ``ship``, ``text`` and, where there are steps, ``done`` of
-  ``total``: what the training is doing now.
+- ``status``: phase, completed iterations and progress within the phase.
+  Phase changes also carry the updated rolling times.
 - ``progress``: ``ship``, ``stage``, ``iteration``.
-- ``trained``: ``ship``, ``iteration``: a main pilot's update is made. It
+- ``trained``: ``ship``, ``iteration``: a pilot's update is made. It
   comes before the iteration is saved, which for a turn's last waits for
   its check.
 - ``finished``: every scheduled ship reached its target.
@@ -37,6 +39,7 @@ Messages to the screen are dictionaries with a ``kind``:
 from __future__ import annotations
 
 import multiprocessing
+from dataclasses import replace
 from pathlib import Path
 import time
 import traceback
@@ -94,14 +97,42 @@ def _append_log(path: Path, lines) -> None:
         pass
 
 
-def _status(messages, ship):
-    """A trainer's ``status`` callback: it posts ``status`` messages. An
-    exploiter's iteration gives its ``fights`` too, ``(flown, all)``."""
+class _TurnProgress:
+    """Measure wall time between phase boundaries, including setup and
+    saves. Publish new samples immediately and commit once with the turn."""
 
-    def status(text, done=None, total=None, fights=None):
-        _post(messages, kind="status", ship=ship, text=text, done=done, total=total, fights=fights)
+    def __init__(self, schedule, messages, ship, role, began):
+        self.schedule = schedule
+        self.messages = messages
+        self.ship = ship
+        self.role = role
+        self.started = began
+        self.phase = None
+        self.iteration = 0
 
-    return status
+    def trained(self, iteration):
+        self.iteration = iteration
+        _post(self.messages, kind="trained", ship=self.ship, iteration=iteration)
+
+    def _record(self, end):
+        if self.phase:
+            self.schedule = self.schedule.with_timing(self.ship, self.role, self.phase, end - self.started)
+
+    def status(self, text, done=None, total=None):
+        changed = self.phase != text
+        if changed:
+            if self.phase:
+                now = time.time()
+                self._record(now)
+                self.started = now
+            self.phase = text
+        _post(self.messages, kind="status", ship=self.ship, text=text, done=done, total=total,
+              iteration=self.iteration, started=self.started, timings=self.schedule.timings if changed else None)
+
+    def commit(self, schedule, end):
+        # On pause, end is the last save, before the interrupted phase.
+        self._record(end)
+        return replace(schedule, timings=self.schedule.timings)
 
 
 def run_summary(schedule, iterations) -> str:
@@ -138,6 +169,35 @@ def useful_seconds(began: float, training, whose: str, log) -> float:
     return kept
 
 
+def report_backend(pool, device, log, messages=None):
+    """Use the trainer process's actual device and loading decision."""
+    from src.training.ppo import identity, native_manifest
+
+    game = identity.loaded()
+    reason = None
+    if pool.accelerator is None:
+        reason = game.fallback or "accelerator unavailable"
+        simulation = f"WARNING: Python fallback ({reason}), expected C++ PPO ABI {native_manifest.ABI}"
+    else:
+        version = game.simulation["dependencies"].get(native_manifest.DLL, "")[:12]
+        simulation = f"C++ PPO ABI {native_manifest.ABI}, DLL {version}"
+    log(f"Simulation: {simulation}. Learning: {device.upper()}")
+    _post(messages, kind="backend", device=device.upper(), fallback=reason)
+
+    def coverage(native, scripted, python):
+        _post(messages, kind="coverage", native=native, scripted=scripted, python=python)
+
+    pool.on_coverage = coverage
+
+
+def log_coverage(pool, log):
+    counts = pool.coverage
+    total = sum(counts.values())
+    if total:
+        log(f"Simulation so far: {counts['native']}/{total} native ({counts['native'] / total:.1%}), "
+            f"{counts['scripted']} C++ with Python decisions, {counts['python']} Python")
+
+
 def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> None:
     from src.training.model_registry import PilotRepository
     from src.training.ppo import learner, pilot_files, trainer
@@ -161,9 +221,10 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
             return
         pilot_files.check_training_files(schedule, user_dir)
     validated_ships = schedule.ships
-    _, runtime = learner.configure_training()
+    device, runtime = learner.configure_training()
     trainer.check_resume(schedule.ships, repository, opponent_pool, runtime)
     with trainer.open_pool(workers) as pool:
+        report_backend(pool, device, log, messages)
         while not stopping():
             with schedule_lock(schedule_file):
                 schedule = load_schedule(schedule_file)
@@ -188,6 +249,7 @@ def _run(schedule_file, default_dir, user_dir, messages, stop, workers, log) -> 
                 _exploiter_turn(step.ship, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset)
             else:
                 _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset)
+            log_coverage(pool, log)
 
 
 def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messages, stopping, offset=0) -> None:
@@ -205,6 +267,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
     rewards = schedule.damage_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_MAIN, seconds=schedule.seconds.get(ship, 0.0))
     began = time.time()
+    progress = _TurnProgress(schedule, messages, ship, trainer.ROLE_MAIN, began)
     ended = False
     training = None
     try:
@@ -214,12 +277,13 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
             log=log,
             replace_existing=True,
             pool=opponent_pool,
-            status=_status(messages, ship),
-            on_update=lambda iteration: _post(messages, kind="trained", ship=ship, iteration=iteration - offset),
+            status=progress.status,
+            on_update=lambda iteration: progress.trained(iteration - offset),
             pace=pace,
             damage_rewards=rewards,
             fight_frames=schedule.fight_frames,
         )
+        progress.iteration = training.iteration - offset
         log(
             f"{ship}'s turn: {training.stage}, iteration {training.iteration - offset} to {step.end}"
             f" ({schedule.fight_seconds} s fights, {pace.describe()}, {rewards.describe()})"
@@ -243,6 +307,7 @@ def _ship_turn(step, schedule_file, repository, opponent_pool, pool, log, messag
         seconds = time.time() - began if ended else useful_seconds(began, training, f"{ship}'s", log)
 
         def counted(schedule):
+            schedule = progress.commit(schedule, began + seconds)
             schedule = schedule.add_seconds(ship, seconds)
             return schedule.turn_done() if ended else schedule
 
@@ -260,12 +325,14 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
     rewards = schedule.damage_for(ship)
     _post(messages, kind="turn", ship=ship, role=trainer.ROLE_EXPLOITER, seconds=schedule.exploiter_seconds)
     began = time.time()
+    progress = _TurnProgress(schedule, messages, ship, trainer.ROLE_EXPLOITER, began)
     try:
         training = trainer.ShipTraining(
             ship, repository=repository, log=log, pool=opponent_pool, role=trainer.ROLE_EXPLOITER,
             exploiter_run=(offset + schedule.starts[ship], schedule.phases),
             exploiter_settings=schedule.exploiter_settings,
-            status=_status(messages, ship), pace=pace, damage_rewards=rewards, fight_frames=schedule.fight_frames,
+            status=progress.status, on_update=progress.trained, pace=pace, damage_rewards=rewards,
+            fight_frames=schedule.fight_frames,
         )
     except trainer.MissingCopyError as error:
         # The ship has no copy to start from: its exploiter is skipped.
@@ -273,6 +340,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
         update_schedule(lambda schedule: schedule.exploiter_done(), schedule_file)
         return
     first = training.iteration
+    progress.iteration = first
     target = schedule.exploiter_settings.iterations
     finished = False
     try:
@@ -294,6 +362,7 @@ def _exploiter_turn(ship, schedule_file, repository, opponent_pool, pool, log, m
         reached = training.iteration
 
         def counted(schedule):
+            schedule = progress.commit(schedule, began + seconds)
             schedule = schedule.add_exploiter_seconds(seconds, reached - first)
             return schedule.exploiter_done() if finished else schedule.exploiter_paused(reached)
 

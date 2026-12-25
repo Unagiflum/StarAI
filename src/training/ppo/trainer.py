@@ -312,6 +312,8 @@ class FightPool:
 
     def __init__(self, executor, workers: int, abandon, accelerator=None):
         self.accelerator = accelerator
+        self.coverage = {"native": 0, "scripted": 0, "python": 0}
+        self.on_coverage = None
         self.executor = executor
         self.workers = max(1, int(workers))
         # Set while the workers are to give up their fights
@@ -401,6 +403,15 @@ class FightPool:
             self.abandon.clear()
             raise
         identity.require_current()
+        # Only count completed dispatches. A native group contributes each
+        # fight once. Scripted workers use C++ physics with Python decisions.
+        accelerated = len(batch.indices) if batch is not None else 0
+        scripted = len(batch.scripted) if batch is not None else 0
+        self.coverage["native"] += accelerated - scripted
+        self.coverage["scripted"] += scripted
+        self.coverage["python"] += finished - accelerated
+        if self.on_coverage and finished:
+            self.on_coverage(**self.coverage)
         return results
 
 
@@ -1024,6 +1035,7 @@ class ShipTraining:
         self.device, self.runtime = ppo_learner.configure_training(device)
         self.log = log
         self.status = status or (lambda text, done=None, total=None, **_: None)
+        self._report_batches = status is not None
         self.on_update = on_update
         self.pool = pool
         self.role = role
@@ -1480,28 +1492,6 @@ class ShipTraining:
             matches, self.pool, self.state["opponent_scores"], rng, only=only
         )
 
-    def _fly_exploiter_iteration(self, pool, jobs, iteration: int) -> list:
-        """An exploiter iteration's fights, its status giving the iteration
-        within the phase and, as ``fights``, how many are flown."""
-
-        total = len(jobs)
-        reported = 0.0
-
-        def report(done):
-            self.status("Exploiter", iteration + 1, self.exploiter_settings.iterations, fights=(done, total))
-
-        def each(count):
-            nonlocal reported
-            now = time.time()
-            if now - reported >= STATUS_EVERY_SECONDS:
-                reported = now
-                report(count)
-
-        report(0)
-        fights = collect(pool, rollout, jobs, self.checks.should_abort, each)
-        report(len(fights))
-        return fights
-
     def iterate(self, pool, *, check: bool = False) -> ppo_learner.UpdateStats:
         """Fly one iteration's fights and update the pilot on them; with
         ``check`` (a main pilot's turn ends here), check it against the
@@ -1519,20 +1509,27 @@ class ShipTraining:
             RolloutJob(match, pilot_path, opponent, self.pace, self.fight_frames, damage_rewards=self.damage_rewards)
             for match, (opponent, _name) in zip(matches, opponents)
         ]
-        if self.role == ROLE_EXPLOITER:
-            # An exploiter's turn reports its iterations, not its fights,
-            # but for the training screen's bar the step's fights besides.
-            # A pause still cuts the fights short, as a main pilot's.
-            fights = self._fly_exploiter_iteration(pool, jobs, iteration)
-        else:
-            fights = self._fly(pool, rollout, jobs, "Training")
+        fights = self._fly(pool, rollout, jobs, "Simulating")
         flown = time.time() - began
+        # Switch as soon as the fights finish. The learner determines the
+        # number of trainable rows during preparation.
+        self.status("Learning", 0, None)
+        reported = 0.0
+
+        def progress(done, total):
+            nonlocal reported
+            now = time.monotonic()
+            if done == 0 or done == total or now - reported >= STATUS_EVERY_SECONDS:
+                reported = now
+                self.status("Learning", done, total)
+
         ppo_league.update_scores(
             self.state["opponent_scores"], [name for _opponent, name in opponents], fights
         )
         half_life = (self.exploiter_settings.half_life if self.role == ROLE_EXPLOITER
                      else ppo_learner.STRAY_HALF_LIFE)
-        stats = self.learner.update(fights, iteration, stray_half_life=half_life)
+        stats = self.learner.update(fights, iteration, stray_half_life=half_life,
+                                    progress=progress if self._report_batches else None)
         self.state["iteration"] = iteration + 1
         if self.on_update is not None:
             self.on_update(self.iteration)

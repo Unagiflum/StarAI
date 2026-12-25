@@ -120,7 +120,9 @@ class SelectionTests(unittest.TestCase):
             load.assert_not_called()
             path.write_text(json.dumps(info))
             load.side_effect = OSError("missing import")
-            self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets"))
+            diagnostics = []
+            self.assertIsNone(identity._accelerator(files, hashes, settings, "code", "assets", diagnostics))
+            self.assertIn("missing import", diagnostics[0])
             load.assert_called_once()
 
     def test_source_and_frozen_manifest_require_identical_assets_and_libraries(self):
@@ -142,8 +144,85 @@ class SelectionTests(unittest.TestCase):
             text = (root / f"{name}.spec").read_text(encoding="utf-8")
             self.assertEqual("datas += bundle(project_root)" in text, name != "StarAI")
 
+    def test_ai_bundling_rejects_missing_stale_or_changed_files(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        m = native_manifest
+        (root / "native/ppo").mkdir(parents=True)
+        (root / "src").mkdir()
+        with self.assertRaisesRegex(RuntimeError, "missing or inaccessible"):
+            m.bundle(root)
+        folder = root / m.DIRECTORY
+        folder.mkdir()
+        dll = folder / m.DLL
+        dll.write_bytes(b"binary fixture")
+        info = dict(abi=m.ABI, code=identity.digest([{}, []]), dependencies={m.DLL: m.sha256(dll)})
+        (folder / m.MANIFEST).write_text(json.dumps(info))
+        self.assertEqual(len(m.bundle(root)), 2)
+        dll.write_bytes(b"changed")
+        with self.assertRaisesRegex(RuntimeError, "starai_ppo.dll changed"):
+            m.bundle(root)
+        (root / "src/new_menu.py").write_text("# menu update")
+        with self.assertRaisesRegex(RuntimeError, "Python sources changed"):
+            m.bundle(root)
+
+
+class NativeReleaseTests(unittest.TestCase):
+    def test_parity_verification_rejects_missing_checks_failures_and_unexpected_skips(self):
+        from native.ppo import release
+
+        suite = [mock.Mock() for _ in range(len(release.REQUIRED | release.GROUPED))]
+        for test, name in zip(suite, sorted(release.REQUIRED | release.GROUPED), strict=True):
+            test.id.return_value = name
+        by_name = {test.id(): test for test in suite}
+        with mock.patch.object(release.unittest, "TextTestRunner") as runner:
+            result = runner.return_value.run.return_value
+            result.testsRun = len(suite)
+            result.expectedFailures = []
+            result.skipped = [(by_name["test_complete_fight"], "Optional accelerator unavailable")]
+            with self.assertRaisesRegex(RuntimeError, "skipped"):
+                release.require_parity(suite)
+            result.skipped = [(by_name["test_group_matches_single_decisions_and_cancellation"],
+                               "Installed CPU or BLAS uses a different reduction order")]
+            release.require_parity(suite)
+            with self.assertRaisesRegex(RuntimeError, "Missing"):
+                release.require_parity([])
+            result.wasSuccessful.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                release.require_parity(suite)
+
+    def test_release_fight_requires_native_dispatch_and_byte_exact_results(self):
+        from src.training.ppo import release_check
+
+        pool = mock.Mock()
+        reference = rollout.Fight(np.zeros((1, 2), np.float16), np.zeros(1, np.int64),
+                                  np.zeros(1, np.float32), np.zeros(1, np.float32))
+        pool.map.return_value = pool.fly.return_value = [reference]
+        pool.coverage = dict(native=0, python=1, scripted=0)
+        with self.assertRaisesRegex(RuntimeError, "did not run in C"):
+            release_check.check_fight(pool, job())
+        pool.coverage = dict(native=1, python=0, scripted=0)
+        release_check.check_fight(pool, job())
+        pool.fly.return_value = [replace(reference, observations=-reference.observations)]
+        with self.assertRaisesRegex(RuntimeError, "observations"):
+            release_check.check_fight(pool, job())
+
 
 class AcceleratorAccessTests(unittest.TestCase):
+    def test_build_finds_x64_tools_in_either_program_files_directory(self):
+        from native.ppo.build import find_vcvars
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folders = {"ProgramFiles(x86)": str(root / "x86"), "ProgramFiles": str(root / "x64")}
+        with mock.patch.dict(os.environ, folders):
+            with self.assertRaisesRegex(RuntimeError, "Visual Studio"):
+                find_vcvars()
+            for folder in folders.values():
+                script = Path(folder) / "Microsoft Visual Studio/2022/BuildTools/VC/Auxiliary/Build/vcvars64.bat"
+                script.parent.mkdir(parents=True)
+                script.touch()
+                self.assertEqual(find_vcvars(), script)
+                script.unlink()
+
     def test_publish_creates_new_files_outside_the_private_build_directory(self):
         from native.ppo.build import publish
 
@@ -232,7 +311,9 @@ class DispatchTests(unittest.TestCase):
                 release.set()
             counts.append(count)
 
+        self.pool.on_coverage = mock.Mock()
         self.assertEqual(self.fly(lambda j: j.match.seed, cpp, each=progress), [-1, 2, -3, 4])
+        self.pool.on_coverage.assert_called_once_with(native=2, scripted=0, python=2)
         self.assertEqual(counts, [1, 2, 3, 4])
         self.assertEqual(self.dll.blas.scipy_openblas_set_num_threads64_.call_args_list,
                          [mock.call(1), mock.call(8)])
@@ -255,6 +336,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(sorted(started), [1, 2])
         self.assertEqual(sorted(stopped), [1, 2])
         self.assertFalse(self.pool.abandon.is_set())
+        self.assertEqual(sum(self.pool.coverage.values()), 0)
         self.assertEqual(self.fly(lambda j: 0, lambda b, j: 1), [1, 0, 1, 0])
 
     def test_native_failure_propagates_without_python_retry(self):
@@ -266,6 +348,7 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "native failure"):
             self.fly(lambda j: seen.append(j.match.seed), failing)
         self.assertNotIn(1, seen)
+        self.assertEqual(sum(self.pool.coverage.values()), 0)
         self.dll.cancel.assert_called_once()
         self.dll.control_free.assert_called_once()
 
@@ -284,7 +367,14 @@ class DispatchTests(unittest.TestCase):
 
     def test_no_native_dispatch_for_other_callables(self):
         self.assertEqual(self.pool.fly(lambda j: j.match.seed, self.jobs, lambda: False), [1, 2, 3, 4])
+        self.assertEqual(self.pool.coverage, {"native": 0, "scripted": 0, "python": 4})
         self.dll.control_new.assert_not_called()
+
+    def test_scripted_physics_is_counted_separately_from_fully_native_fights(self):
+        with mock.patch.object(native, "external_script", return_value=True), \
+                mock.patch.object(native, "scripted_fight", lambda j: 7):
+            self.assertEqual(self.fly(lambda j: 0, lambda b, j: 1), [7, 0, 7, 0])
+        self.assertEqual(self.pool.coverage, {"native": 0, "scripted": 2, "python": 2})
 
 
 class ParityTests(unittest.TestCase):

@@ -37,21 +37,27 @@ All three distributions use the Python gameplay simulation selected in
 [phase 23](spec/TRAINING_PERFORMANCE_INTEGRATION.md). The optimized
 observation reads and suppression of cosmetic effects
 in headless fights are part of the Python code. They have no runtime
-toggle. Neither building nor playing requires Cython, a compiler or
-`requirements-native.txt`. Those requirements serve only the private
+toggle. Playing and the plain game build require no C++ compiler. None
+of the builds require Cython or `requirements-native.txt`. Those requirements serve only the private
 experiments in `work/ppo`. Keep their outputs outside `src`. The build
 stops if a Windows extension there shadows a Python module.
 
-The AI trainers can also use the optional [native rollout backend](spec/PPO_NATIVE_ROLLOUT_SPEC.md).
-To prepare it from the checkout with the Visual Studio x64 C++ tools installed,
-run `.\.venv\Scripts\python.exe -B -m native.ppo.build` before starting the
-trainer or packaging. This builds only the accelerator in the ignored
-`.ppo-native` directory. Rebuild after changing sources, assets or NumPy.
-The two AI specs include the prebuilt DLL and its manifest when available.
-The plain game excludes them. The trainer checks the game, assets, binary
-and numerical libraries at startup. Unavailable or incompatible builds
-leave training on Python. Set `STARAI_PPO_NATIVE=0` before launching to
-force Python. Restart after changing the accelerator or this setting.
+Both AI releases require the [C++ fight accelerator](spec/PPO_NATIVE_ROLLOUT_SPEC.md).
+Install the Visual Studio x64 C++ build tools on the build machine. Each
+AI build checks the DLL and manifest in `.ppo-native` under the selected
+interpreter and rebuilds them when missing or incompatible. The checks
+cover all Python sources under `src`, native sources, game assets, the
+binary interface and numerical libraries. The plain game excludes the pair.
+For source training alone, prepare the pair manually using
+`.\.venv\Scripts\python.exe -B -m native.ppo.build` after source changes.
+
+Distributed trainers use the bundled files without compiling. If the
+accelerator is unavailable, training continues on Python with a warning
+and the reason in the log. Set `STARAI_PPO_NATIVE=0` before launching to
+force Python at runtime. Restart after changing the accelerator or this
+setting. Train AI shows the learner device and simulation coverage across
+completed fight batches since Start. Hybrid counts fully native fights
+in its percentage and reports C++ physics with Python decisions separately.
 
 For a new source training run, open PowerShell in the repository root.
 This example gives one Yehat run its own data directory and restores the
@@ -74,8 +80,7 @@ interpreter before starting. To continue, use the same data directory,
 device, Torch build and thread settings. Editing the source or rebuilding
 does not require a new run. Fight workers use NumPy on CPU in both installations. To disable
 a private accelerator in the performance runner, omit its build argument
-and use `--backend python`. Normal source and packaged runs already use
-that path. See the [rollback instructions](spec/TRAINING_PERFORMANCE_INTEGRATION.md#setup-and-rollback)
+and use `--backend python`. See the [rollback instructions](spec/TRAINING_PERFORMANCE_INTEGRATION.md#setup-and-rollback)
 for testing the earlier implementation.
 
 ## Build the Windows distributions
@@ -95,7 +100,11 @@ using the User-Trained pilots in the active data directory. Check
 Each command runs the source tests, cleans PyInstaller intermediates,
 builds the application and runs a headless packaged smoke test before
 creating its archive. The script warns and continues on a source test
-failure. Check the results before distribution. Use `-SkipTests` only
+failure in the general suite. AI builds separately require the C++ parity
+suite to pass, even with `-SkipTests`. Only tests of grouping kernels
+unsupported by the builder's CPU or BLAS may skip. An unavailable or
+incompatible accelerator after rebuilding stops the build. Check the
+results before distribution. Use `-SkipTests` only
 after testing the same revision and interpreter.
 
 ```powershell
@@ -104,7 +113,11 @@ after testing the same revision and interpreter.
 
 The smoke test checks the requested flavor. The plain build must exclude
 Torch and NumPy. Each AI build must load the expected CPU or CUDA Torch
-wheel and every bundled Default pilot.
+wheel and every bundled Default pilot. Each AI executable runs a private
+training fight through the Python worker and C++ dispatcher. The test
+requires confirmed native execution and matching results for every field.
+Before publishing an AI ZIP, the archive writer reads back the executable,
+DLL and manifest and checks them against the hashes from that smoke test.
 
 ### Campaign assets
 
@@ -135,8 +148,10 @@ use the following command.
 
 The same switch works with `.\buildcpu.cmd` and `.\buildgpu.cmd`. It
 archives the existing folder exactly as it stands, skipping tests, pilot
-selection, PyInstaller and the smoke test. Use a normal build to pick
-up source or pilot changes.
+selection, PyInstaller and the smoke test. AI archive retries still require
+the matching verification record in `build\smoke-data\<BuildName>-native.json`.
+Use a normal build if the record is missing, the verified files changed,
+or you need to pick up source or pilot changes.
 
 The ZIP writer shares input files with other readers and retries blocked
 opens or replacements for up to about 16 seconds. It replaces the final

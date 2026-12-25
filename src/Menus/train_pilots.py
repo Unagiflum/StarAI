@@ -135,7 +135,7 @@ SORTABLE = ("ship", "dealt", "difference", "panel", "pace", "time", "remaining")
 # headings and ship names besides); the font is the largest that fits them
 # and the rows. Numeric columns shrink as a unit on overflow.
 WIDEST_ENTRIES = {
-    "state": ("Checking 9999/9999...",),
+    "state": ("Checking 9999/9999...", "Simulating 300/300..."),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
     "dealt": ("99.99 | -99.99",),
@@ -349,7 +349,7 @@ def _advance(font, text) -> int:
 def counted_down(estimate: Estimate, since: float) -> float:
     """``estimate`` less the ``since`` seconds the step under way has run,
     but never below what is left after that step: an estimate that runs
-    over waits for the next save."""
+    over waits for the next phase."""
 
     return max(0.0, estimate.remaining - estimate.step, estimate.remaining - max(0.0, since))
 
@@ -608,6 +608,12 @@ class TrainingScreen:
         self.table_size = size
         self.table_font = ui.monospace_font(size, bold=True)
         advance = _advance(self.table_font, "0")
+        # Keep the exploiter's ship, iteration and phase together. On small
+        # screens even the smallest fitting font needs a little more room.
+        longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
+        small = ui.monospace_font(SMALLEST_TABLE_FONT, bold=True)
+        minimum = _advance(small, f"{longest} 30/30 Simulating...")
+        chars["state"] = max(chars["state"], math.ceil(minimum / advance))
         self.history_width = 2 * advance
         gap = (right - left - sum(chars.values()) * advance) / (len(names) - 1)
         self.columns, self.right_edges = {}, {}
@@ -706,10 +712,6 @@ class TrainingScreen:
     @property
     def status(self):
         return self.session.status
-
-    @property
-    def exploiter_step_at(self):
-        return self.session.exploiter_step_at
 
     @property
     def log_lines(self) -> list[str]:
@@ -932,7 +934,7 @@ class TrainingScreen:
                 if schedule.in_run:
                     self._log("Cannot clear history during a running or paused schedule.")
                     return
-                original_times = schedule.seconds
+                original = schedule
                 for ship in ships:
                     if not self._can_clear_history(ship):
                         continue
@@ -944,7 +946,7 @@ class TrainingScreen:
                         continue
                     cleared.append(ship)
                     schedule = schedule.without(ship)
-                if schedule.seconds != original_times:
+                if schedule != original:
                     save_schedule(schedule)
                     self.schedule = schedule
         except (OSError, ValueError) as error:
@@ -1309,7 +1311,7 @@ class TrainingScreen:
         if not self.running or self.current is None or self.turn_began is None:
             return None
         current_ship, current_role = self.current
-        if current_role != role or (role == MAIN and current_ship != ship):
+        if current_role != role or (ship is not None and current_ship != ship):
             return None
         return time.time() - self.turn_began
 
@@ -1340,38 +1342,42 @@ class TrainingScreen:
             if self.status and self.status[1] == "Checking":
                 # The final check follows the last saved iteration.
                 return self.schedule.exploiter_settings.iterations
-            if self.status and self.status[1] == "Exploiter" and self.status[2]:
-                return max(0, int(self.status[2]) - 1)
+            if self.session.trained_iteration is not None:
+                return self.session.trained_iteration
+            if self.session.phase:
+                return self.session.phase.iteration
             return self.schedule.exploiter_iteration
         if self.schedule.in_run and self.schedule.phase:
             return self.schedule.exploiter_iteration
         return None
 
+    def _timed_plan(self, plan):
+        # A turn's samples are committed to the schedule only when it ends.
+        if self.running and self.session.timings is not None:
+            return replace(plan, timings=self.session.timings)
+        return plan
+
     def ship_remaining(self, ship, estimate) -> float:
-        since = self._live(MAIN, ship)
-        if since is None:
+        if self._live(MAIN, ship) is None or self.session.phase is None:
             return estimate.remaining
-        saved_at = self.progress[ship].saved_at or 0.0
-        return counted_down(estimate, time.time() - max(self.turn_began, saved_at))
+        return counted_down(estimate, time.time() - self.session.phase.started)
 
     def exploiter_remaining(self, plan) -> float:
         """The exploiters' time left; none to show in an endless run."""
 
-        done = self._exploiter_done()
-        if done is not None and plan.in_run:
-            plan = plan.exploiter_paused(done)
-        estimate = exploiter_estimate(plan, self.progress)
+        active = self.session.phase if self._live(EXPLOITER) is not None else None
+        estimate = exploiter_estimate(self._timed_plan(plan), self.progress, active)
         if estimate is None:
             return 0.0
-        if self._live(EXPLOITER) is None:
+        if active is None:
             return estimate.remaining
-        return counted_down(estimate, time.time() - (self.exploiter_step_at or self.turn_began))
+        return counted_down(estimate, time.time() - active.started)
 
     def _exploiter_time_share(self, plan) -> float:
         """Share of the whole run, including time already spent in an active run."""
 
         if plan.endless:
-            return endless_exploiter_share(plan, self.progress)
+            return endless_exploiter_share(self._timed_plan(plan), self.progress)
         found = self._estimates(plan)
         main = sum(self.ship_remaining(ship, estimate) for ship, estimate in found.items())
         extra = self.exploiter_remaining(plan)
@@ -1441,7 +1447,7 @@ class TrainingScreen:
                 if total:
                     label = f"{label} {int(done or 0)}/{int(total)}"
             elif progress.stage == "ppo":
-                label = "Training"
+                label = "Simulating"
             else:
                 label = "Copying"
             return label + ("..." if self.pausing else ""), ui.WHITE
@@ -1495,11 +1501,14 @@ class TrainingScreen:
         color = ui.WHITE if running or plan.exploiters else INACTIVE_COLOR
         if running:
             state = self.current[0]
-            if self.status and self.status[1] and self.status[3]:
-                steps = f"{int(self.status[2] or 0)}/{int(self.status[3])}"
-                state = f"{state} {steps}" if self.status[1] == "Exploiter" else f"{self.status[1]} {steps}"
-            elif self.status and self.status[1] and self.status[1] != "Exploiter":
-                state = self.status[1]
+            phase = self.session.phase
+            if phase and phase.name in ("Simulating", "Learning"):
+                state = f"{state} {phase.iteration + 1}/{plan.exploiter_settings.iterations} {phase.name}"
+            elif phase:
+                state = phase.name
+                if self.session.step:
+                    done, total = self.session.step
+                    state += f" {done}/{total}"
             state += "..." if self.pausing else ""
         elif not plan.exploiters:
             state = "-"
@@ -1583,7 +1592,8 @@ class TrainingScreen:
         if plan.endless:
             return {}
         return estimates(
-            self.progress, {ship: plan.target(ship, self.progress[ship].iteration) for ship in plan.ships}
+            self.progress, {ship: plan.target(ship, self.progress[ship].iteration) for ship in plan.ships},
+            self._timed_plan(plan), self.session.phase if self._live(MAIN) is not None else None,
         )
 
     # ----- drawing --------------------------------------------------------
@@ -1828,6 +1838,37 @@ class TrainingScreen:
         for key, entries in columns.items():
             self._fit_numbers(key, entries)
 
+    def _simulation_label(self):
+        native, scripted, python = self.session.coverage
+        total = native + scripted + python
+        if self.session.fallback:
+            return "Python (fallback)", ui.RED
+        if not total:
+            return "C++ ready", ui.WHITE
+        if native == total:
+            return "C++ (100% native)", ui.BRIGHT_GREEN
+        if python == total:
+            return "Python (0% native)", HEADING_COLOR
+        return f"Hybrid ({100 * native // total}% native)", HEADING_COLOR
+
+    def _draw_backends(self, mouse):
+        if not self.running or not self.session.device:
+            return None
+        label, color = self._simulation_label()
+        line = self.font.get_linesize()
+        top = self.table_top // 2 - line
+        simulation = self.font.render(f"Simulation   {label}", True, color)
+        learner = self.font.render(f"Learning     {self.session.device}", True, ui.WHITE)
+        rect = self.screen.blit(simulation, (self.table_left, top))
+        self.screen.blit(learner, (self.table_left, top + line))
+        if rect.collidepoint(mouse):
+            native, scripted, python = self.session.coverage
+            detail = self.session.fallback or (
+                f"{native} C++ fights, {scripted} C++ with Python decisions, {python} Python"
+            )
+            return detail, rect, 480
+        return None
+
     def draw(self):
         if self.background:
             self.screen.blit(self.background, (0, 0))
@@ -1855,7 +1896,7 @@ class TrainingScreen:
             draw_box(self.screen, self._check_all_rect(), all_checked, True)
         else:
             self._draw_clock(mouse)
-        tooltip = None
+        tooltip = self._draw_backends(mouse)
         self.history_buttons.clear()
         turns = {ship: turn for turn, ship in enumerate(plan.ships, 1)}
         for index, ship in enumerate(self.order):
@@ -2051,9 +2092,7 @@ class TrainingScreen:
         return text, slider.rect, 420
 
     def step_fraction(self) -> float | None:
-        """How far the step under way is, 0 to 1: an iteration's or a
-        check's fights, an exploiter iteration's included, or a copy's
-        rounds; None when nothing is training or it hasn't said."""
+        """Active fights, minibatches or copy rounds, for either role."""
 
         step = self.session.step if self.running else None
         if step is None:

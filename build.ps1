@@ -33,6 +33,7 @@ function Write-DistributionArchive {
     }
 }
 
+$PreviousNative = $env:STARAI_PPO_NATIVE
 Push-Location $ProjectRoot
 try {
     if ($ArchiveOnly) {
@@ -48,7 +49,7 @@ try {
     if ($Shadow) {
         throw "An extension shadows a Python source module. Move it out of src before building: $($Shadow.FullName)"
     }
-    Write-Host "Building $BuildName with the Python simulation using $Python"
+    Write-Host "Building $BuildName using $Python"
 
     & $Python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('PyInstaller') else 1)"
     if ($LASTEXITCODE -ne 0) {
@@ -72,6 +73,21 @@ try {
         $TorchBuild = & $Python -c "import torch; print('CUDA' if torch.version.cuda else 'CPU')"
         if ($LASTEXITCODE -ne 0 -or $TorchBuild -ne $ExpectedTorch) {
             throw "$BuildName requires a $ExpectedTorch PyTorch wheel. Check the installation at $Python."
+        }
+        # Runtime fallback is allowed on players' machines. Every AI release
+        # must prove the native path works, even with -SkipTests.
+        $env:STARAI_PPO_NATIVE = "1"
+        & $Python -B -m native.ppo.release --probe
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Rebuilding the required C++ PPO accelerator for $BuildName"
+            & $Python -B -m native.ppo.build
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not build the required C++ PPO accelerator for $BuildName."
+            }
+        }
+        & $Python -B -m native.ppo.release
+        if ($LASTEXITCODE -ne 0) {
+            throw "C++ PPO compatibility or parity check failed for $BuildName."
         }
         & $Python -m src.training.release_pilots
         if ($LASTEXITCODE -ne 0) {
@@ -106,14 +122,18 @@ try {
             }
             throw "Packaged application smoke test failed."
         }
+        if ($BuildName -ne "StarAI") {
+            Write-Host "Packaged C++ training fight matched the Python reference."
+        }
     } finally {
         $env:SDL_VIDEODRIVER = $PreviousVideoDriver
         $env:SDL_AUDIODRIVER = $PreviousAudioDriver
         $env:STARAI_DATA_DIR = $PreviousDataDirectory
     }
 
-    Write-Host "Build complete: $Executable"
     Write-DistributionArchive
+    Write-Host "Build complete: $Executable"
 } finally {
+    $env:STARAI_PPO_NATIVE = $PreviousNative
     Pop-Location
 }

@@ -29,6 +29,23 @@ def _requirements(filename):
 
 
 class CpuAIBuildConfigurationTests(unittest.TestCase):
+    def test_ai_releases_require_native_checks_even_with_skip_tests(self):
+        script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
+        probe = script.index("& $Python -B -m native.ppo.release --probe")
+        compile_dll = script.index("& $Python -B -m native.ppo.build")
+        parity = script.index("& $Python -B -m native.ppo.release\n", probe)
+        select = script.index("-m src.training.release_pilots")
+        self.assertLess(script.index('if ($BuildName -ne "StarAI")'), probe)
+        self.assertLess(script.index("if (-not $SkipTests)"), probe)
+        self.assertIn("if ($LASTEXITCODE -ne 0)", script[probe:compile_dll])
+        for start, end in ((compile_dll, parity), (parity, select)):
+            self.assertIn("if ($LASTEXITCODE -ne 0)", script[start:end])
+            self.assertIn("throw", script[start:end])
+        self.assertIn("$env:STARAI_PPO_NATIVE = $PreviousNative", script)
+        main = (PROJECT_ROOT / "src/main.py").read_text(encoding="utf-8")
+        self.assertIn('if release in ("StarAI_CPUAI", "StarAI_Train"):', main)
+        self.assertIn("check_release(release)", main)
+
     def test_windows_smoke_checks_the_selected_flavor_before_archiving(self):
         script = (PROJECT_ROOT / "build.ps1").read_text(encoding="utf-8")
         check = script.index('-ArgumentList "--smoke-test", "--release=$BuildName"')

@@ -1690,3 +1690,40 @@ including publication, denied reads, worker identity and fight parity.
 The running source trainer subsequently loaded the DLL and CUDA and
 completed an iteration. No benchmark or application build ran. Verify
 the packaged files and actual DLL loading at the next packaging check.
+
+## 13. Required C++ acceleration in AI releases
+
+The next GPU build also lacked the DLL and manifest. The earlier training
+screen and timing edits had changed the Python source digest, and the
+bundler silently omitted the outdated pair. The running build was doing
+its simulation in Python. The full source check remains in place.
+
+Both AI commands now probe under the selected interpreter, rebuild the
+standalone pair when needed and require native parity even with
+`-SkipTests`. The compiler search covers both Windows Program Files
+directories. Bundling fails if the pair is missing or stale. The plain
+release remains separate. The AI smoke test compares a deterministic
+96-frame fight in a Python worker and the C++ dispatcher, checks native
+execution and records hashes of the executable, DLL and manifest.
+Publication and archive retries check those files against that record
+in the distribution directory and in the completed ZIP.
+
+The training screen shows the learner device and distinguishes C++
+readiness from the share of completed fights run fully in C++. The log
+includes the ABI, DLL identifier or fallback reason and separate counts
+for fully native fights, C++ physics with Python decisions and Python
+fights. Missing or incompatible accelerators still allow Python training
+without a compiler on the player's machine.
+
+The full suite exposed a dependency on the old minibatch loop in the
+private CUDA Graphs comparison. The comparison now inserts replay after
+the progress callback. Its CPU test checks all 15 steps including nine
+replays, with the same final learner state as the control.
+
+The probe rejected the stale pair. After a standalone rebuild, both
+CPU and CUDA Python environments passed all seven parity checks. A
+source-level trial confirmed one native fight with identical Python
+results. A forced fallback trial logged the reason and counted one
+Python fight. All 2,567 source tests passed with the accelerator enabled
+and CUDA hidden. The running distribution was left untouched. Application
+builds, packaged fights and ZIP verification await the packaging run.
