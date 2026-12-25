@@ -1006,3 +1006,47 @@ Keep the kernel on machines passing both arithmetic checks.
 | 2 | Off | 2.694 | 2.148 | 1.254× |
 | 3 | On | 2.991 | 2.329 | 1.284× |
 | 4 | Off | 2.940 | 2.312 | 1.272× |
+
+
+## 9. GPU learner experiments
+
+The user requested an isolated GPU study on 24 December. Keep production
+unchanged during the screen. The fresh profile uses the same private
+CUDA checkpoint and 343,815 samples as the first update above.
+Require exact state and statistics for CUDA Graphs and the full-size
+teacher cache. Test TF32 and BF16 as numerical experiments under D20.
+Before speed trials, set the following review limits for a direct
+same-input comparison. Use the existing phase 22 teacher limits for
+log probabilities, probabilities and per-action bias. Also check
+the starting policy under those limits and critic value error against
+1e-5 + 1e-5 times absolute reference. Count changed top actions, report
+margins, require finite outputs and investigate changes in stopping.
+Inspect post-update decisions on fresh fights separately. Require
+repeatable hashes within each mode. Keep unverified modes private.
+
+
+### Private harness and verification
+
+The [driver](../work/ppo/gpu_investigation.py) reuses the private
+checkpoint and full-turn tools. It freezes numeric training arrays with
+per-fight hashes and checks a synchronized profile against the normal
+update. [Variants](../work/ppo/gpu_variants.py) run in the experiment
+process only. The graph and teacher methods are generated from the
+installed source under the private output root. This lets the comparison
+use the production shuffles, losses and stop rule. Review the source
+anchors again if the learner changes.
+
+The [numerical audit](../work/ppo/gpu_audit.py) replays each mode in a
+fresh process, checking the direct network outputs and clipped gradients
+at every Adam step. It also recomputes all cached teacher rows at the
+actual minibatch shape and position. The [deployment check](../work/ppo/gpu_deployments.py)
+flies the saved private policies against Coded and reconstructs the
+first different controls using the same Gumbel draws on active frames.
+
+All 31 targeted CPU tests passed under both AI Python installations.
+Eight [new tests](../tests/test_training_gpu_experiments.py) cover
+sample round trips, paired analysis, numerical limits, draw ordering,
+batch shape, the generated graph body with eager CPU steps, warmup,
+early stopping and zero penalty. The live CUDA comparison exercises
+capture and replay separately. No production imports, dependency
+changes, packaging, installed models or user saves were involved.
