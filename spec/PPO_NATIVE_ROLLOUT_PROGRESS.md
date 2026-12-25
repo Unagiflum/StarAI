@@ -233,6 +233,37 @@ obtain a fresh confirmation that training is paused.
 .\.venv\Scripts\python.exe -B -m work.ppo.native_turn_benchmark --checkpoint a327ebac7c01 --training-paused
 ```
 
+### Measured control, 24 December 2026
+
+Private run `cpp-0f5ca512e398` at `812aec93`, with a confirmed pause.
+Timing finished and the user was notified. One restored Yehat turn
+on the same machine with 24 workers, CUDA and the ABI 6 release DLL.
+Ten consecutive updates (4 through 13) produced 3,480,623 samples.
+
+| Stage | Count | Seconds |
+| --- | ---: | ---: |
+| Training fights | 3,000 | 35.843 |
+| Learner | 10 | 56.433 |
+| Save | 11 | 0.927 |
+| Cold Coded reference | 200 | 11.593 |
+| Pilot checks | 400 | 30.042 |
+| League panel | 208 | 34.969 |
+| Remaining work | | 0.347 |
+| **Total** | | **170.154** |
+
+The 808 evaluation jobs account for 617,888 frames and 45.0% of
+this turn. There were two pilot checks and a cold reference. A turn
+with a cached reference, one check or no panel will save less from
+accelerating evaluation. The learner accounts for 33.2% and training
+fights 21.1%. The isolated iteration benchmark in section 7 remains
+the repeated comparison for that smaller workload.
+
+The private `turn.json` SHA-256 is
+`c951ff8497bf0d31d04adde7e37eca3ac64c82edeea812021ce3c2b73ed6b573`.
+The private `checks.json` SHA-256 is
+`5d213b63eb60a740c2f5c7b8706de463c75f930130ebf5c4be3ade94789851de`.
+
+
 ## Recommendation after phase 4
 
 Keep the optional accelerator. The eligible subset fell short of the
