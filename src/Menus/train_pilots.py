@@ -83,6 +83,7 @@ TITLE = "Train AI Pilots"
 PROGRESS_REFRESH_SECONDS = 5.0
 HEADING_COLOR = (255, 255, 0)
 HEADER_BAND = (0, 0, 0, 170)
+COLUMN_SEPARATOR = (57, 69, 91)
 SORT_BUTTON_COLORS = ((35, 43, 65), (61, 76, 110))
 SORT_BORDER = (96, 112, 145)
 SCHEDULE_BORDER = (166, 158, 86)
@@ -134,8 +135,9 @@ SORTABLE = ("ship", "dealt", "difference", "panel", "pace", "time", "remaining")
 # change. These are the widest entries each column makes room for (the
 # headings and ship names besides); the font is the largest that fits them
 # and the rows. Numeric columns shrink as a unit on overflow.
+EXPLOITER_SUFFIX = " 30/30 Simulating"
 WIDEST_ENTRIES = {
-    "state": ("Checking 9999/9999...", "Simulating 300/300..."),
+    "state": ("Checking 9999/9999", "Simulating 300/300", "And." + EXPLOITER_SUFFIX),
     "run": ("99999/99999",),
     "iterations": ("99999/99999",),
     "dealt": ("99.99 | -99.99",),
@@ -573,7 +575,6 @@ class TrainingScreen:
         longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
         entries = {column: [text] for column, text in HEADERS}
         entries["ship"] += [_ship_label(longest), _ship_label("Exploiter"), "Total"]
-        entries["state"].append(f"{longest}...")
         for column, texts in WIDEST_ENTRIES.items():
             entries[column] += [text.format(ship=longest) for text in texts]
         chars = {column: max(len(text) for text in texts) for column, texts in entries.items()}
@@ -608,12 +609,12 @@ class TrainingScreen:
         self.table_size = size
         self.table_font = ui.monospace_font(size, bold=True)
         advance = _advance(self.table_font, "0")
-        # Keep the exploiter's ship, iteration and phase together. On small
-        # screens even the smallest fitting font needs a little more room.
-        longest = max(SHIP_TYPE_CATALOG_ORDER, key=len)
-        small = ui.monospace_font(SMALLEST_TABLE_FONT, bold=True)
-        minimum = _advance(small, f"{longest} 30/30 Simulating...")
-        chars["state"] = max(chars["state"], math.ceil(minimum / advance))
+        # Spend spare space on the full exploiter name before widening gaps.
+        # Preserve the table font and minimum gaps on narrower screens.
+        full = max(map(len, SHIP_TYPE_CATALOG_ORDER)) + len(EXPLOITER_SUFFIX)
+        spare = max(0, math.floor((right - left) / advance - needed))
+        chars["state"] = min(full, chars["state"] + spare)
+        self.state_characters = chars["state"]
         self.history_width = 2 * advance
         gap = (right - left - sum(chars.values()) * advance) / (len(names) - 1)
         self.columns, self.right_edges = {}, {}
@@ -622,6 +623,10 @@ class TrainingScreen:
             self.columns[column] = int(round(x))
             self.right_edges[column] = int(round(x + chars[column] * advance))
             x += chars[column] * advance + gap
+        self.column_boundaries = {
+            column: (self.right_edges[column] + self.columns[following]) // 2
+            for column, following in zip(names, names[1:])
+        }
         self.number_layout = {}
 
     def _row_rect(self, index):
@@ -1450,7 +1455,7 @@ class TrainingScreen:
                 label = "Simulating"
             else:
                 label = "Copying"
-            return label + ("..." if self.pausing else ""), ui.WHITE
+            return label, ui.WHITE
         if not self._in_plan(ship):
             return "-", INACTIVE_COLOR
         target = self.schedule.target(ship)
@@ -1502,13 +1507,16 @@ class TrainingScreen:
             state = self.current[0]
             phase = self.session.phase
             if phase and phase.name in ("Simulating", "Learning"):
-                state = f"{state} {phase.iteration + 1}/{plan.exploiter_settings.iterations} {phase.name}"
+                suffix = f" {phase.iteration + 1}/{plan.exploiter_settings.iterations} {phase.name}"
+                # Keep at least three identifying letters and a period before
+                # falling back to the usual text fitting for oversized counts.
+                room = max(4, self.state_characters - len(suffix))
+                state = fit_text(state, room, len, ellipsis=".") + suffix
             elif phase:
                 state = phase.name
                 if self.session.step:
                     done, total = self.session.step
                     state += f" {done}/{total}"
-            state += "..." if self.pausing else ""
         elif not plan.exploiters:
             state = "-"
         elif self.schedule.in_run and self.schedule.phase:
@@ -1792,6 +1800,18 @@ class TrainingScreen:
         shade.fill(color)
         self.screen.blit(shade, row.topleft)
 
+    def _draw_column_separators(self):
+        """Leave the shared exploiter result uninterrupted."""
+
+        stats = self._exploiter_stats_rect()
+        bottom = self._totals_rect().bottom - 1
+        for x in self.column_boundaries.values():
+            if stats.left < x < stats.right:
+                pygame.draw.line(self.screen, COLUMN_SEPARATOR, (x, self.table_top), (x, stats.top - 1))
+                pygame.draw.line(self.screen, COLUMN_SEPARATOR, (x, stats.bottom), (x, bottom))
+            else:
+                pygame.draw.line(self.screen, COLUMN_SEPARATOR, (x, self.table_top), (x, bottom))
+
     def _table_data(self, plan):
         """Use the same readings and precision for sorting and drawing."""
 
@@ -1856,10 +1876,19 @@ class TrainingScreen:
         label, color = self._simulation_label()
         line = self.font.get_linesize()
         top = self.table_top // 2 - line
-        simulation = self.font.render(f"Simulation   {label}", True, color)
-        learner = self.font.render(f"Learning     {self.session.device}", True, ui.WHITE)
-        rect = self.screen.blit(simulation, (self.table_left, top))
-        self.screen.blit(learner, (self.table_left, top + line))
+        colon_right = self.table_left + self.font.size("Simulation:")[0]
+        value_left = colon_right + self.font.size(" ")[0]
+
+        def draw_line(title, value, value_color, y):
+            heading = self.font.render(title, True, ui.WHITE)
+            text = self.font.render(value, True, value_color)
+            left = self.screen.blit(heading, (colon_right - heading.get_width(), y))
+            right = self.screen.blit(text, (value_left, y))
+            return left.union(right)
+
+        rect = draw_line("Simulation:", label, color, top)
+        device = self.session.device
+        draw_line("Learning:", device, ui.BRIGHT_GREEN if device == "CUDA" else ui.WHITE, top + line)
         if rect.collidepoint(mouse):
             native, scripted, python = self.session.coverage
             detail = self.session.fallback or (
@@ -1897,6 +1926,7 @@ class TrainingScreen:
             self._draw_clock(mouse)
         tooltip = self._draw_backends(mouse)
         self.history_buttons.clear()
+        active_row = None
         turns = {ship: turn for turn, ship in enumerate(plan.ships, 1)}
         for index, ship in enumerate(self.order):
             row = self._row_rect(index)
@@ -1960,7 +1990,7 @@ class TrainingScreen:
                     if details:
                         tooltip = (details, self._cell_rect(index, "pace"), 560)
             if self._live(MAIN, ship) is not None:
-                self._outline(row)
+                active_row = row
             if self.locked and self._check_rect(index).inflate(8, 4).collidepoint(mouse):
                 tooltip = (LOCKED_TOOLTIP, self._check_rect(index), 420)
         if self.history_buttons:
@@ -1974,6 +2004,11 @@ class TrainingScreen:
         self._text("Total", "ship", totals_row, HEADING_COLOR)
         for column, text in totals.items():
             self._text(text, column, totals_row, HEADING_COLOR)
+        self._draw_column_separators()
+        if self._live(EXPLOITER) is not None:
+            active_row = self._exploiter_rect()
+        if active_row is not None:
+            self._outline(active_row)
         self._draw_status(mouse)
         for slider in self._sliders():
             slider.draw(self.screen, self.font, mouse)
@@ -2046,8 +2081,6 @@ class TrainingScreen:
         if plan.exploiters and plan.ships:
             left = self.exploiter_remaining(plan)
             self._text(format_clock(left) if left > 0 else "-", "remaining", row, color)
-        if self._live(EXPLOITER) is not None:
-            self._outline(row)
         if self.locked and self._exploiter_check_rect().inflate(8, 4).collidepoint(mouse):
             return LOCKED_TOOLTIP, self._exploiter_check_rect(), 420
         if stats.collidepoint(mouse):
@@ -2061,8 +2094,8 @@ class TrainingScreen:
         """The exploiter's check spans both ship results and Pace."""
 
         row = self._exploiter_rect()
-        left = (self.right_edges["iterations"] + self.columns["dealt"]) // 2
-        right = (self.right_edges["pace"] + self.columns["time"]) // 2
+        left = self.column_boundaries["iterations"]
+        right = self.column_boundaries["pace"]
         return pygame.Rect(left, row.y, right - left, row.height)
 
     def _sliders(self):

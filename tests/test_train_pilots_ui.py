@@ -520,7 +520,7 @@ class TrainingScreenTests(unittest.TestCase):
         self.assertIn("21:00 Yehat's turn: copy, iteration 0", again.log_lines)
         again._start_or_pause()
         self.assertTrue(process.stop_requested)
-        self.assertEqual(again._state_label("Yehat")[0], "Copying...")
+        self.assertEqual(again._state_label("Yehat")[0], "Copying")
 
         process.messages = [{"kind": "stopped", "error": None}]
         process.alive = False
@@ -551,16 +551,19 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual(screen.session.device, "CUDA")
             self.assertIn(f"ABI {native_manifest.ABI}", lines[-1])
             self.assertIn("fixture-hash", lines[-1])
-            self.assertEqual(screen._simulation_label()[0], "C++ ready")
+            self.assertEqual(screen._simulation_label(), ("C++ ready", train_pilots.ui.WHITE))
             pool.on_coverage(native=200, scripted=0, python=0)
             poll()
             self.assertEqual(screen._simulation_label(), ("C++ (100% native)", train_pilots.ui.BRIGHT_GREEN))
             pool.on_coverage(native=282, scripted=6, python=12)
             poll()
-            self.assertEqual(screen._simulation_label()[0], "Hybrid (94% native)")
+            self.assertEqual(screen._simulation_label(), ("Hybrid (94% native)", train_pilots.HEADING_COLOR))
             screen.draw()
             mouse = (screen.table_left + 1, screen.table_top // 2 - 2)
             self.assertIn("6 C++ with Python decisions", screen._draw_backends(mouse)[0])
+            pool.on_coverage(native=0, scripted=0, python=10)
+            poll()
+            self.assertEqual(screen._simulation_label(), ("Python (0% native)", train_pilots.HEADING_COLOR))
             pool.accelerator = None
             loaded.return_value.fallback = "accelerator DLL missing"
             service.report_backend(pool, "cpu", lines.append, messages)
@@ -571,6 +574,29 @@ class TrainingScreenTests(unittest.TestCase):
             self.assertEqual(screen.session.device, "CPU")
             self.assertEqual(screen._draw_backends(mouse)[0], "accelerator DLL missing")
             self.assertEqual(screen.session.coverage, (0, 0, 0))
+
+    def test_backend_labels_align_colons_and_color_only_the_values(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.session.process = FakeProcess()
+        screen.session.coverage = (10, 0, 0)
+        white, green = train_pilots.ui.WHITE, train_pilots.ui.BRIGHT_GREEN
+        for device, color in (("CUDA", green), ("CPU", white)):
+            with self.subTest(device=device):
+                screen.session.device = device
+                font = mock.Mock(wraps=screen.font)
+                target = mock.Mock(wraps=self.surface)
+                with mock.patch.object(screen, "font", font), mock.patch.object(screen, "screen", target):
+                    screen._draw_backends((-1, -1))
+                self.assertEqual([call.args for call in font.render.call_args_list], [
+                    ("Simulation:", True, white), ("C++ (100% native)", True, green),
+                    ("Learning:", True, white), (device, True, color),
+                ])
+                blits = [call.args for call in target.blit.call_args_list]
+                simulation, value, learning, learner = [surface.get_rect(topleft=pos) for surface, pos in blits]
+                self.assertEqual(simulation.right, learning.right)
+                self.assertEqual(value.left, learner.left)
+                self.assertGreater(value.left, simulation.right)
+                self.assertIn("10 C++ fights", screen._draw_backends(value.center)[0])
 
     def test_the_state_shows_the_step_and_its_progress(self):
         # A run of 200 in turns of 10 has exploiter phases after 20 and 130.
@@ -607,6 +633,8 @@ class TrainingScreenTests(unittest.TestCase):
         yehat_row = screen._row_rect(screen.order.index("Yehat"))
         self.assertEqual(self.surface.get_at(exploiter_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
         self.assertNotEqual(self.surface.get_at(yehat_row.midtop)[:3], train_pilots.ACTIVE_BORDER)
+        for x in screen.column_boundaries.values():
+            self.assertEqual(self.surface.get_at((x, exploiter_row.top))[:3], train_pilots.ACTIVE_BORDER)
         process.messages = [{"kind": "status", "ship": "Vux", "text": "Checking", "done": 2, "total": 8}]
         screen._poll()
         self.assertEqual(screen._exploiter_counts(schedule), (28, 56))
@@ -1630,21 +1658,57 @@ class TrainingScreenTests(unittest.TestCase):
             screen._text(format_clock(seconds), "time", screen._row_rect(0))
         self.assertEqual(len({left for _width, left in blits}), 1)
 
-    def test_long_exploiter_phases_fit_small_screens_while_pausing(self):
-        for width, height in ((800, 500), (1024, 640)):
+    def test_column_separators_run_from_headings_through_totals_except_inside_exploiter_results(self):
+        names = [column for column, _ in train_pilots.HEADERS]
+        for width, height in ((800, 500), (1280, 800), (1536, 960)):
+            with self.subTest(width=width), mock.patch.multiple(const, SCREEN_WIDTH=width, SCREEN_HEIGHT=height):
+                surface = pygame.Surface((width, height))
+                screen = train_pilots.TrainingScreen(surface)
+                with mock.patch("pygame.mouse.get_pos", return_value=(-1, -1)):
+                    screen.draw()
+                top = screen._row_rect(-1).top
+                bottom = screen._totals_rect().bottom
+                exploiter = screen._exploiter_rect()
+                for left, right in zip(names, names[1:]):
+                    x = (screen.right_edges[left] + screen.columns[right]) // 2
+                    for y in range(top, bottom):
+                        shared = left in ("dealt", "panel") and exploiter.top <= y < exploiter.bottom
+                        self.assertEqual(surface.get_at((x, y))[:3] == train_pilots.COLUMN_SEPARATOR, not shared, (left, y))
+                    for point in ((x, top - 1), (x, bottom), (x - 1, top), (x + 1, top)):
+                        self.assertNotEqual(surface.get_at(point)[:3], train_pilots.COLUMN_SEPARATOR)
+
+    def test_exploiter_state_keeps_the_table_font_and_does_not_change_while_pausing(self):
+        for width, height in ((800, 500), (1024, 640), (1280, 800), (1536, 960), (1920, 1200)):
             with self.subTest(width=width), mock.patch.multiple(const, SCREEN_WIDTH=width, SCREEN_HEIGHT=height):
                 screen = train_pilots.TrainingScreen(pygame.Surface((width, height)))
                 screen.session.process = FakeProcess()
-                screen.session.process.pause()
+                screen.schedule = replace(screen.schedule, exploiter_settings=ExploiterSettings(iterations=30))
                 screen.session._read({"kind": "turn", "ship": "Androsynth", "role": "exploiter"})
-                screen.session._read({"kind": "status", "ship": "Androsynth", "text": "Simulating", "iteration": 13})
+                screen.session._read({"kind": "status", "ship": "Androsynth", "text": "Simulating", "iteration": 28})
                 state = screen._exploiter_labels()[1][0]
-                self.assertEqual(state, "Androsynth 14/14 Simulating...")
+                name = "Androsy." if width == 1280 else "Androsynth"
+                self.assertEqual(state, f"{name} 29/30 Simulating")
+                screen.session.process.pause()
+                self.assertEqual(screen._exploiter_labels()[1][0], state)
                 with mock.patch.object(screen, "_blit") as draw:
                     screen._text(state, "state", screen._exploiter_rect())
                 font, text, x, *_ = draw.call_args.args
+                self.assertIs(font, screen.table_font)
                 self.assertLessEqual(x + train_pilots._advance(font, text), screen.right_edges["state"])
                 self.assertLess(screen.right_edges["state"], screen.columns["run"])
+                if width == 1536:
+                    self.assertEqual(screen.right_edges["state"] - x, 27 * train_pilots._advance(font, "0"))
+                    self.assertEqual(screen.columns["run"] - screen.right_edges["state"], 18)
+
+    def test_exploiter_state_abbreviates_only_the_ship_for_larger_counts(self):
+        screen = train_pilots.TrainingScreen(self.surface)
+        screen.session.process = FakeProcess()
+        screen.schedule = replace(screen.schedule, exploiter_settings=ExploiterSettings(iterations=120))
+        screen.session._read({"kind": "turn", "ship": "Androsynth", "role": "exploiter"})
+        screen.session._read({"kind": "status", "ship": "Androsynth", "text": "Simulating", "iteration": 100})
+        self.assertEqual(screen._exploiter_labels()[1][0], "Androsy. 101/120 Simulating")
+        screen.session._read({"kind": "status", "ship": "Androsynth", "text": "Learning", "iteration": 100})
+        self.assertEqual(screen._exploiter_labels()[1][0], "Androsynth 101/120 Learning")
 
     def test_iteration_counts_share_padding_spacing_and_font_with_the_totals(self):
         screen = train_pilots.TrainingScreen(self.surface)
@@ -1873,6 +1937,9 @@ class TrainingScreenTests(unittest.TestCase):
             rect = screen._row_rect(screen.order.index(ship))
             edge = self.surface.get_at((rect.centerx, rect.bottom - 1))
             self.assertEqual(tuple(edge[:3]) == train_pilots.ACTIVE_BORDER, outlined, ship)
+            for x in screen.column_boundaries.values():
+                edge = self.surface.get_at((x, rect.bottom - 1))
+                self.assertEqual(edge[:3] == train_pilots.ACTIVE_BORDER, outlined, ship)
         shaded = train_pilots.score_color
         self.assertEqual(
             (yehat["dealt"][1], yehat["panel"][1], yehat["pace"][1]),

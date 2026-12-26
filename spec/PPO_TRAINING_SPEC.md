@@ -500,12 +500,17 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   fresh copy of its baseline; Default pilots play no part in training (D12).
   The Yehat prototype is retrained this way, with the new reward (D10),
   rather than continued.
-- **Training backends** (2026-12-24). Show the actual simulation backend
+- **Training backends** (updated 2026-12-25). Show the actual simulation backend
   and learner device above the table. Distinguish C++ availability from
   measured use across completed fight batches since Start. Show the
   native percentage for mixed work and a visible warning when the
   accelerator is unavailable. Log the version and fallback cause so a
   performance regression is diagnosable without inspecting processes.
+  Right-align the white "Simulation:" and "Learning:" labels so the
+  colons line up and start both values at the same position. Use bright
+  green for fully native C++ and CUDA, white for C++ ready and CPU,
+  yellow for mixed or entirely Python fights with C++ available, and
+  red for Python fallback. Keep the whole simulation line hoverable.
 - The table spans the screen (decided 2026-12-05). Its columns: Ship, State,
   Run Iterations, Ship Iterations, Damage | vs. Coded, Net vs. Pool, Pace,
   Time and Remaining. The headings are bright yellow on a dark band.
@@ -543,12 +548,15 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
     result. Use one maximum for both signs and keep displayed zeros
     neutral. Keep the exploiter's confidence rule, the red pace warning
     and plain tooltips.
-  - **State** (2026-12-24). Show waiting, paused, done, or the active phase.
+  - **State** (updated 2026-12-25). Show waiting, paused, done, or the active phase.
     Copying counts rounds of four. Simulating, Checking and Panel count
     fights. Learning counts completed minibatches across all epochs,
     including critic-only batches. Reset the State bar at each transition.
     Learning can now take as long as simulation, so a full fight bar
     should no longer stay on screen during the update.
+    While a pause is pending, leave the active phase and counts in their
+    usual format for both main and exploiter rows. The disabled "Pausing..."
+    button signals the request without changing the text width in State.
   - **Run Iterations** (updated 2026-12-25). Count from each ship's actual
     start so the opening partial turn advances the count and the total
     alongside Time. The denominator is the ship's target minus its start.
@@ -747,6 +755,12 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
 - The rows' bands touch, with no gaps, and text is centred on them by its
   capitals: the font's line leaves room below for descenders, so centring
   the line put the letters high.
+- **Column separators (implemented 2026-12-25).** To help follow values
+  down the table, centre a 1 px muted blue-grey line (RGB 57, 69, 91)
+  in each gap between columns from the headings through Total. Keep the
+  checkbox, turn number and ship name together. Leave the combined
+  Exploiter results across both scores and Pace undivided. Draw the
+  active row's yellow border over the separators.
 - The table, headings included, is in the bundled bold monospaced font
   (DejaVu Sans Mono Bold), so numbers keep their places as they change: the
   game's proportional font kerns digit pairs, and a right-aligned clock
@@ -754,8 +768,13 @@ together. A run can be paused to free the CPU, and resumes where it stopped.
   than the screen's other text and whose columns fit each column's widest
   expected entry (such as "99.9s (99.9)"), the exploiters' check getting the
   three columns it spans. Give both score buttons equal widths and centre
-  their headings. The room to spare goes
-  between the columns. Right-aligned text is placed by its glyphs' advances,
+  their headings. From 2026-12-25, use spare width first to fit the full
+  exploiter ship name in State, then spread the rest between columns.
+  At 1536 × 960, allow 27 characters ("Androsynth 29/30 Simulating")
+  with 18 px gaps. To keep the table font on narrower layouts or with
+  longer counts, shorten only the ship name, ending it with a period.
+  Keep at least three identifying letters before reducing the text size.
+  Right-aligned text is placed by its glyphs' advances,
   using the same font size and alignment of decimal places across each
   numeric column. On overflow, tighten count spacing first, then shrink
   the affected column's entries together to preserve alignment.
