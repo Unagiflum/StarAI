@@ -230,7 +230,7 @@ class CheckpointTests(unittest.TestCase):
             for training in (True, False):
                 items = dict(main.main_menu_items(training))
                 self.assertIs(items["Campaign"], campaign.run)
-                self.assertIs(items["Melee"], main.pick_fleet.run)
+                self.assertIs(items["Super Melee"], main.pick_fleet.run)
             menu.run()
         self.assertIn("No HD", menu.choose.call_args_list[1].args[2][0])
         self.assertIn("No saved", menu.choose.call_args_list[2].args[2][0])
@@ -253,14 +253,14 @@ class CheckpointTests(unittest.TestCase):
             patch.object(campaign.ui, "load_background", return_value=None),
             patch.object(campaign.ui, "uqm_font") as font,
             patch.object(campaign, "campaign_label"),
-            patch.object(campaign, "menu_size", return_value=21),
             patch.object(campaign.menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS),
             patch.object(campaign, "draw_training_cue"),
             patch.object(pygame.display, "flip"),
             patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
             patch.object(pygame.event, "get", side_effect=[
                 [key(pygame.K_DOWN), key(pygame.K_RIGHT)], [click(2), click(2)], [key(pygame.K_ESCAPE)],
-                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)], [click(0)],
+                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)],
+                [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(250, 380))],
             ]),
         ):
             font.return_value.render.return_value = pygame.Surface((20, 10))
@@ -269,6 +269,50 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(settings["Flagship pilot"], "Original")
             self.assertEqual(settings["Enemy pilot"], "Coded")
             self.assertEqual(menu.load().ticks, 0)
+
+    def test_full_load_preserves_columns_row_and_back_when_showing_actions(self):
+        game = state.new_game(defaults())
+        state.save_game(game, slot=1, description="Sol")
+        game.advance(state.DAY_TICKS)
+        state.save_game(game, slot=5, description="Before Pluto")
+        state.save_game(game)
+        frames = []
+
+        def events():
+            slot = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(400, 224), button=1)
+            back = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(0, 0), button=3)
+            select = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
+            load = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(250, 380), button=1)
+            for batch in ([slot, slot], [slot, back], [select], [load]):
+                frames.append({c.args[1]: c.args[2] for c in label.call_args_list})
+                label.reset_mock()
+                yield batch
+
+        with (
+            patch.object(campaign.ui, "load_background", return_value=None),
+            patch.object(campaign.ui, "uqm_font") as font,
+            patch.object(campaign, "campaign_label") as label,
+            patch.object(campaign.menu_keys, "load_bindings", return_value=const.DEFAULT_KEYS),
+            patch.object(campaign, "draw_training_cue"),
+            patch.object(pygame.display, "flip"),
+            patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
+            patch.object(pygame.event, "get", side_effect=events()),
+        ):
+            font.return_value.render.return_value = pygame.Surface((20, 10))
+            menu = campaign.CampaignMenu(pygame.Surface((800, 500)), None, None)
+            self.assertEqual(menu.load(), game)
+        listing, actions, restored, reopened = frames
+        self.assertEqual((listing, actions), (restored, reopened))
+        for a, b in (("1", "5"), ("Sol", "Before Pluto"), ("Feb 17 2155", "Feb 18 2155")):
+            self.assertEqual(listing[a][0], listing[b][0])
+            self.assertNotIn(a, actions)
+            self.assertEqual(listing[b], actions[b])
+        self.assertLess(listing["1"][0], listing["Sol"][0])
+        self.assertLess(listing["Sol"][0], listing["Feb 17 2155"][0])
+        self.assertEqual(actions["Back"], listing["Back"])
+        self.assertEqual(actions["Load"][1], listing["More saves"][1])
+        self.assertEqual(actions["Load"][1], actions["Delete"][1])
+        self.assertLess(actions["Load"][0], actions["Delete"][0])
 
 
 class CommanderTests(unittest.TestCase):

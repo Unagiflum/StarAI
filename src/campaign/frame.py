@@ -114,7 +114,7 @@ def outlined(image, radius):
     return border
 
 
-def label(surface, text, center, size, color, limit, *, center_ink=False, align="center", width_scale=1):
+def label(surface, text, center, size, color, limit, *, center_ink=False, align="center"):
     if not text:
         return
     if text.startswith("↓ "):
@@ -125,9 +125,7 @@ def label(surface, text, center, size, color, limit, *, center_ink=False, align=
         image.blit(caption, (arrow.width, image.height // 2 - caption.get_bounding_rect().centery))
     else:
         image = font_for(text, size).render(text, True, color)
-    if width_scale != 1:
-        image = pygame.transform.smoothscale(image, (min(limit, round(image.width * width_scale)), image.height))
-    elif image.width > limit:
+    if image.width > limit:
         image = pygame.transform.smoothscale_by(image, limit / image.width)
     rect = image.get_rect(center=center)
     if align == "left":
@@ -196,8 +194,8 @@ class CampaignFrame:
         self.screen.blit(pygame.transform.smoothscale(self.canvas, self.frame.size), self.frame)
         self.controls.buttons.draw(self.screen, False)
 
-    def text(self, text, center, size=34, color=WHITE, limit=980, *, align="center", width_scale=1):
-        label(self.canvas, text, center, size, color, limit, align=align, width_scale=width_scale)
+    def text(self, text, center, size=34, color=WHITE, limit=980, *, align="center"):
+        label(self.canvas, text, center, size, color, limit, align=align)
 
     def edit_text(self, text, center, size, limit, cursor, blink_start, color=WHITE):
         """A selected value keeps its caret at the end until the first edit."""
@@ -241,7 +239,7 @@ class CampaignFrame:
         self.canvas.blit(self.illustrations[key], dest)
 
     def button(self, key, text, y, selected=False, rect=None, *, destination=False, size=39,
-               shortcut=None, value=None, width_scale=1):
+               shortcut=None, value=None):
         if rect is None:
             rect = pygame.Rect(PANEL.x, y, PANEL.w, 44)
         self.buttons[key] = rect
@@ -256,11 +254,9 @@ class CampaignFrame:
         size = min(size, rect.h)
         detail = value or shortcut
         if detail:
-            width = round(font_for(detail, size).size(detail)[0] * width_scale)
-            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24,
-                      align="left", width_scale=width_scale)
-            self.text(detail, (rect.right - 9, rect.centery), size, MINT if value else GOLD, width,
-                      align="right", width_scale=width_scale)
+            width = font_for(detail, size).size(detail)[0]
+            self.text(text, (rect.x + 9, rect.centery), size, color, rect.w - width - 24, align="left")
+            self.text(detail, (rect.right - 9, rect.centery), size, MINT if value else GOLD, width, align="right")
         elif "\n" in text:
             name, detail = text.split("\n", 1)
             self.text(name, (rect.centerx, rect.centery - 12), size, color, rect.w - 14)

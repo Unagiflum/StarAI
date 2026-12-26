@@ -59,7 +59,7 @@ def pick_ship(game, flagship, escorts, escaped):
         draw_training_cue(game.screen)
         pygame.display.flip()
         clock.tick(30)
-        for event in view.controls.events(game.sounds):
+        for event in view.controls.events(game.sounds, wheel_select=True):
             if event.type == pygame.QUIT:
                 quit_game(game.screen, game.sounds)
             select = False

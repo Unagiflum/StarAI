@@ -133,6 +133,51 @@ class MenuFocusTests(unittest.TestCase):
             click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=save, button=1)
             self.assertEqual(self.focus.handle(click), (SELECT, "save"))
 
+    def test_wheel_click_uses_the_displayed_focus_once_unless_moved_or_cancelled(self):
+        self.addCleanup(pygame.mouse.set_visible, True)
+        screen = pygame.display.get_surface()
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        cancel = self.focus.rects["cancel"].center
+        save = self.focus.rects["save"].center
+
+        def click():
+            return self.focus.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=cancel, button=1))
+
+        def scroll():
+            self.focus.handle(wheel, wheel=True)
+            self.focus.focus = "save"
+            self.assertFalse(pygame.mouse.get_visible())
+
+        with mock.patch.object(pygame.mouse, "set_pos") as warp:
+            with mock.patch.object(pygame.mouse, "get_pressed", return_value=(1, 0, 0)):
+                scroll()
+            self.assertIsNone(click())  # The new control has not been drawn yet.
+            self.focus.draw(screen)
+            self.focus.handle(pygame.event.Event(pygame.MOUSEMOTION, rel=(2, 0)))
+            self.assertEqual(click(), (SELECT, "save"))
+            warp.assert_called_once_with(save)
+            self.assertTrue(pygame.mouse.get_visible())
+            self.assertIsNone(click())
+            self.assertEqual(self.focus.focus, "cancel")
+            for event in (pygame.event.Event(pygame.MOUSEMOTION, rel=(4, 0)),
+                          pygame.event.Event(pygame.WINDOWFOCUSLOST)):
+                scroll()
+                self.focus.draw(screen)
+                self.focus.handle(event)
+                self.assertTrue(pygame.mouse.get_visible())
+                self.assertIsNone(click())
+                self.assertEqual(self.focus.focus, "cancel")
+            scroll()
+            self.focus.draw(screen)
+            self.focus.handle(_key(P1[RIGHT]))
+            self.assertIsNone(click())  # Keyboard focus keeps its reveal-only click.
+            self.assertEqual(click(), (SELECT, "cancel"))
+            scroll()
+            right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=cancel, button=3)
+            self.assertEqual(self.focus.handle(right), (BACK, "save"))
+            self.focus.draw(screen)
+            self.assertIsNone(click())
+
     def test_reveal_without_a_target_or_during_a_drag_keeps_the_native_position(self):
         self.addCleanup(pygame.mouse.set_visible, True)
         pointer = self.focus.pointer

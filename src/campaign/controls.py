@@ -56,13 +56,16 @@ class CampaignControls:
         elif self.buttons:
             return self.buttons.handle_event(event)
 
-    def events(self, sounds):
+    def events(self, sounds, *, wheel_select=False):
+        if not wheel_select:
+            self.pointer.wheel_focus = False
         for event in pygame.event.get():
-            if event.type == pygame.MOUSEWHEEL and event.y:
+            wheel = event.type == pygame.MOUSEWHEEL and event.y != 0
+            if wheel and not wheel_select:
                 menu_pointer.show_for_gameplay(self.screen)
             keyboard = event.type == pygame.KEYDOWN and (
                 event.key in self.hide_keys or event.key in (pygame.K_F1, pygame.K_F10))
-            if self.pointer.consume(event, keyboard=keyboard):
+            if self.pointer.consume(event, keyboard=keyboard, wheel=wheel and wheel_select):
                 continue
             key = self.shortcut(event)
             if key in (pygame.K_F1, pygame.K_F10):

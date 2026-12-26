@@ -795,7 +795,9 @@ class Adventure:
             elapsed = clock.tick()
             layout = self.input_layout()
             transfer_visible = self.transferring
-            for event in self.view.controls.events(self.sounds):
+            browsing = not (self.report or self.sortie or self.scan_started is not None or self.page == "Star Map"
+                            or self.transferring or self.page and not self.has_inventory_items())
+            for event in self.view.controls.events(self.sounds, wheel_select=browsing):
                 if (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                         and layout != self.input_layout()):
                     continue

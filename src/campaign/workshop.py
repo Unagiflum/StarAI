@@ -278,8 +278,8 @@ class Workshop:
             view.text(self.note, bar.center, 35, GOLD, bar.w - 12)
         view.present()
 
-    def offer(self, view, key, label, cost, size, *, width_scale=1):
-        view.button(key, label, OFFER_TOP, True, size=size, value=cost, width_scale=width_scale)
+    def offer(self, view, key, label, cost, size):
+        view.button(key, label, OFFER_TOP, True, size=size, value=cost)
         return size
 
     def arrows(self, view, top, size):
@@ -313,7 +313,8 @@ class Workshop:
             now = game.view.controls.ticks()
             controls_current = True
             diagram_current = True
-            for event in game.view.controls.events(game.sounds):
+            browsing = self.mode in ("menu", "slots", "preview", "list")
+            for event in game.view.controls.events(game.sounds, wheel_select=browsing):
                 hit = command = None
                 if event.type == pygame.QUIT:
                     quit_game(game.screen, game.sounds)
@@ -475,15 +476,8 @@ class Outfit(Workshop):
 
     @cached_property
     def action_size(self):
-        return value_size((part.title(), f"{PRICES.get(part, PART_COST):,}RU") for part in PARTS)
-
-    @cached_property
-    def sale_width(self):
-        # Use one condensed width for every refund. Keep the same letter
-        # height as the purchase and list rows even at the smallest resolution.
-        size = value_size(((f"Sell {p.title()}", f"+{PRICES.get(p, PART_COST):,}RU") for p in PARTS),
-                          maximum=self.action_size)
-        return size / self.action_size
+        # Every refund includes the purchase label and price plus "Sell" and "+".
+        return value_size((f"Sell {part.title()}", f"+{PRICES.get(part, PART_COST):,}RU") for part in PARTS)
 
     def equipment_offer(self, view, part, *, selling=False):
         # Reserve the selector row after installation so the artwork stays put.
@@ -499,8 +493,7 @@ class Outfit(Workshop):
                          bottom=part in ("Thruster", "Turning jet", "Lander"))
         cost = f"{PRICES.get(part, PART_COST):,}RU"
         if selling:
-            return self.offer(view, "Sell", f"Sell {part.title()}", "+" + cost, self.action_size,
-                              width_scale=self.sale_width)
+            return self.offer(view, "Sell", f"Sell {part.title()}", "+" + cost, self.action_size)
         return self.offer(view, part, part.title(), cost, self.action_size)
 
     def picker(self, view):

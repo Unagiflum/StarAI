@@ -67,12 +67,13 @@ raise SystemExit(main.package_smoke_test("StarAI"))
         labels = [label for label, _ in main.main_menu_items(training_available=False)]
 
         self.assertNotIn("Train AI", labels)
-        self.assertEqual(labels[:2], ["Melee", "Campaign"])
+        self.assertEqual(labels[:2], ["Campaign", "Super Melee"])
 
     def test_train_ai_is_shown_when_training_is_available(self):
         labels = [label for label, _ in main.main_menu_items(training_available=True)]
 
         self.assertIn("Train AI", labels)
+        self.assertEqual(labels[:3], ["Campaign", "Super Melee", "Train AI"])
 
 
 class StartupPilotTests(unittest.TestCase):

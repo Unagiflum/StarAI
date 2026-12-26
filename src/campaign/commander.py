@@ -447,7 +447,7 @@ class Transmission:
 
     def input(self, now, showing, choices):
         delta = 0
-        for event in self.view.controls.events(self.sounds):
+        for event in self.view.controls.events(self.sounds, wheel_select=not showing):
             if event.type == pygame.QUIT:
                 quit_game(self.screen, self.sounds)
             if event.type == pygame.WINDOWFOCUSLOST or (

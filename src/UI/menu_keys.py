@@ -300,16 +300,17 @@ class MenuFocus:
         # until its next step).
         self._held = None
 
-    def handle(self, event, sounds=None):
+    def handle(self, event, sounds=None, *, wheel=False):
         """Move the focus for a direction, sounding a move unless the edge
         keeps it, and return what else ``event`` asks of the menu:
         ``(SELECT, name)``, ``(BACK, name)``, ``(STEP, name, delta)`` with
         delta 1 or -1, or None."""
 
-        self.pointer.anchor = self.rects[self.focus].center
+        if not self.pointer.wheel_focus:
+            self.pointer.anchor = self.rects[self.focus].center
         command = menu_command(event, self.key_map)
         keyboard = command is not None or event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-        consumed = not self.fixed_pointer and self.pointer.consume(event, keyboard=keyboard)
+        consumed = not self.fixed_pointer and self.pointer.consume(event, keyboard=keyboard, wheel=wheel)
         if not consumed or pygame.mouse.get_visible():
             self.input_mode = last_input(event, self.input_mode)
         if consumed:
@@ -376,6 +377,7 @@ class MenuFocus:
         self.key_map = menu_key_map(bindings)
 
     def draw(self, surface, border_radius=5):
+        self.pointer.anchor = self.rects[self.focus].center
         draw_menu_focus(surface, self.rects, self.focus, border_radius)
 
 

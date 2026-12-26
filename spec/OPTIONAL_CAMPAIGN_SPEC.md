@@ -50,7 +50,7 @@ user to request them before implementing them.
   encounter consequences. Use StarAI's simulator for combat in every mode.
   Prefer a progressive native port. The internal division between translated
   code and reused campaign logic remains open.
-- Keep Melee, ordinary fleet training and existing saves usable without
+- Keep Super Melee, ordinary fleet training and existing saves usable without
   campaign content. Load HD resources on demand. Keep campaign data separate
   from saved battle fleets, pilot files and training schedules.
 - The [PPO training spec](PPO_TRAINING_SPEC.md), [coded pilot spec](CODED_PILOTS_SPEC.md),
@@ -92,7 +92,8 @@ saved campaign. The implementation order and verification criteria follow.
    loose files where the supplied mappings require them. Avoid copying or
    extracting the entire installation. Test lookup and precedence with small
    fixtures so the source suite works without the local installation.
-3. **Add Campaign to the main menu.** Offer New Game, Load Game, Settings
+3. **Add Campaign to the main menu.** Put Campaign first with initial
+   focus and Super Melee next. Offer New Game, Load Game, Settings
    and Back with keyboard and mouse controls. Explain missing content or
    unavailable saves and keep the existing menus usable.
 4. **Play the HD introduction on New Game.** Start with the UQM title,
@@ -415,10 +416,17 @@ also show the shared ship grid and escort placement.
   explicit save or replacement and keep older timestamped saves loadable.
   Use a black field for the description so it stands apart from the
   Save and Back buttons. Highlight the suggested text on entry.
+  Align slot numbers, descriptions and campaign dates in three columns
+  on the full screen. In the corner, left-align numbers and descriptions
+  on the first line and dates under descriptions. Keep the number blank
+  on older saves and retain the timestamp.
   Both Load Game menus allow loading and deleting individual saves.
   Reserve fixed rows for More saves and Back across all pages.
-  Confirm deletion and replacing an active session with No selected.
-  Leave the session intact if loading fails.
+  Activating a save keeps only its row in place. Replace More saves
+  with Load and Delete side by side above Back. Focus Load. Activating
+  Load commits immediately in both menus, including during a campaign.
+  Leave the session intact if loading fails. Confirm deletion with No
+  selected. Back from the actions restores the page and focused save.
   Back restores the calling menu and selection. Exit Campaign uses the
   F10 confirmation.
   In the in-game Settings menu, place Escort, Flagship, Enemy and
@@ -470,7 +478,10 @@ also show the shared ship grid and escort placement.
   scale before and after installation. Reserve the List and arrow row
   on installed modules with multiple choices. Use the full picture area
   for single-choice parts. Put Sell, the item name and the
-  refund on one line. For landers, thrusters and turning jets, put
+  refund on one line. Use the largest common font size that fits all
+  purchase and refund labels and prices throughout the equipment menu,
+  including the list, preview controls and Back. Keep normal letter
+  proportions. For landers, thrusters and turning jets, put
   spare vertical space above the image so its bottom meets the action.
   In Modules, highlight the selected location in both views where
   applicable. Up and Down switch groups. Left and Right wrap across
@@ -653,13 +664,17 @@ its window controls as described in `BATTLE_AND_TRAINING_REVIEW_SPEC.md`.
 
 Keyboard navigation hides the pointer. Deliberate movement reveals it
 at the selected control, or its last location without a selection.
-While hidden, a left click only reveals the pointer. Once revealed by
-movement, the next click works normally. Never move the pointer during
+While hidden by keyboard use, a left click only reveals the pointer.
+Once revealed by movement, the next click works normally. Never move it during
 a drag or outside the active window. Keep slider drags, text editing
 and direct gameplay controls distinct from menu selection.
 
 Wheel up and down cycle the previous and next choices without activating
-them. Keep the pointer visible. In flight the wheel pauses and cycles
+them. Hide the pointer when the wheel selects an item. After the new
+focus is displayed, the next stationary left click activates it like A1.
+Deliberate motion restores pointing. Clear this behavior on a menu change,
+keyboard navigation or loss of window focus. Keep paging, zooming and
+unit adjustments separate. In flight the wheel pauses and cycles
 navigation. Support menus, scan commands, inventory, workshop slots and
 previews, dialogue replies and available deployment ships. Scroll pages
 in History and multi-page Load Game lists. Preserve text editing, active
@@ -2194,3 +2209,25 @@ tests passed. Scripted SDL checks at 800×500 with 2× artwork and
 Fuel and installing all eight equipment types. Checked fuel buttons,
 gauge focus, queued input, Roster transfers, pending SCRAP and recovery
 at both sizes.
+
+### 2026-12-25. Campaign menus, save actions and wheel selection
+
+Campaign takes initial focus above Super Melee. Both load menus keep
+the chosen save in its original row and put Load and Delete above the
+stationary Back button. The explicit Load action now replaces the
+additional in-game confirmation to reduce repeated clicks. Loading
+still validates the save before replacing the session. Deletion still
+defaults to No. Numbered saves and older timestamped saves use aligned
+fields without changing the files.
+
+Outfit sizes the equipment controls for the widest refund so installation
+keeps the lettering consistent. Wheel navigation hides the pointer so a
+stationary click can activate the displayed selection even when the old
+pointer location was over another control. Keyboard use retains the
+reveal-only click. Paging, zoom and unit adjustments keep their own input.
+
+**Verification.** 561 source tests passed. Checked both load layouts,
+save columns and equipment lettering using dummy SDL and the installed
+2× and 4× packs at 800×500 and 1536×960. Checked 390 workshop hit targets
+across those sizes and exercised wheel selection, purchase, sale, direct
+loading and Back with temporary profiles.

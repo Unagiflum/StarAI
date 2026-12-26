@@ -1167,33 +1167,73 @@ class FlightMenuTests(Isolated):
         self.assertTrue(all(frame.PANEL.contains(r) for r in pages[0]))
         self.assertTrue(all(a.bottom <= b.top for a, b in zip(pages[0], pages[0][1:])))
 
-    def test_game_load_cancel_failure_and_confirm(self):
+    def test_game_load_back_commit_and_failure(self):
         g = self.session
         other = fresh()
         other.advance(state.DAY_TICKS)
         path = state.save_game(other, slot=1)
         def keys(*codes):
             return [pygame.event.Event(pygame.KEYDOWN, key=k) for k in codes]
-        enter, down, up, esc = pygame.K_RETURN, pygame.K_DOWN, pygame.K_UP, pygame.K_ESCAPE
-        choose_load = [keys(down, enter), keys(enter), keys(enter)]
-        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(enter), keys(esc), keys(esc)]):
+        enter, down, esc = pygame.K_RETURN, pygame.K_DOWN, pygame.K_ESCAPE
+        choose_load = [keys(down, enter), keys(enter)]
+        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(esc), keys(esc), keys(esc)]):
             panel.game_menu(g)
         self.assertEqual(g.state.ticks, 0)
         self.assertNotEqual(g.state.day, other.day)
-        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(up, enter)]):
+        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(enter)]):
             with self.assertRaises(panel.LoadCampaign) as loaded:
                 panel.game_menu(g)
         self.assertEqual(loaded.exception.state, other)
         path.write_text("broken")
-        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(up, enter), keys(esc)]):
+        with patch.object(pygame.event, "get", side_effect=choose_load + [keys(enter), keys(esc)]):
             panel.game_menu(g)
         self.assertEqual(g.state, fresh())
         self.assertIn("damaged", " ".join(c.args[0] for c in g.view.text.call_args_list))
 
+    def test_corner_save_and_load_alignment_and_direct_mouse_load(self):
+        g, v = self.session, self.session.view
+        for slot in range(1, 6):
+            state.save_game(self.game, slot=slot, description=f"Day {slot}")
+            self.game.advance(state.DAY_TICKS)
+        frames = []
+
+        def events():
+            for target in (None, 4, 0):
+                text = {c.args[0]: c.args[1] for c in v.text.call_args_list if c.kwargs.get("align") == "left"}
+                frames.append((text, list(v.buttons.values()), v.controls.pointer.anchor))
+                v.text.reset_mock()
+                if target is None:
+                    yield [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]
+                else:
+                    click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=v.buttons[target].center, button=1)
+                    yield [click, click] if target == 4 else [click]
+
+        with patch.object(pygame.event, "get", side_effect=events()):
+            panel.save_menu(g, v.canvas.copy())
+            with self.assertRaises(panel.LoadCampaign) as loaded:
+                panel.load_menu(g, v.canvas.copy())
+        self.assertEqual(loaded.exception.state, state.load_game(state.slot_path(5)))
+        (saved, _, _), (listed, rows, _), (shown, actions, anchor) = frames
+        for labels in (saved, listed):
+            self.assertEqual(labels["1"][0], labels["5"][0])
+            self.assertEqual(labels["Day 1"][0], labels["Day 5"][0])
+            self.assertEqual(labels["5"][1], labels["Day 5"][1])
+            self.assertLess(labels["5"][0], labels["Day 5"][0])
+            self.assertEqual(labels["Day 5"][0], labels["Feb 21 2155"][0])
+            self.assertLess(labels["Day 5"][1], labels["Feb 21 2155"][1])
+        self.assertEqual(shown, {key: listed[key] for key in ("5", "Day 5", "Feb 21 2155")})
+        load, delete, back = actions
+        self.assertEqual(anchor, load.center)
+        self.assertEqual(back, rows[-1])
+        self.assertEqual(load.top, delete.top)
+        self.assertLessEqual(load.right, delete.left)
+        self.assertLessEqual(rows[4].bottom, load.top)
+        self.assertLessEqual(load.bottom, back.top)
+
     def test_delete_last_slot_from_game_keeps_current_session(self):
         g = self.session
         path = state.save_game(self.game, slot=1)
-        keys = (pygame.K_DOWN, pygame.K_RETURN, pygame.K_RETURN, pygame.K_DOWN, pygame.K_RETURN,
+        keys = (pygame.K_DOWN, pygame.K_RETURN, pygame.K_RETURN, pygame.K_RIGHT, pygame.K_RETURN,
                 pygame.K_UP, pygame.K_RETURN, pygame.K_ESCAPE)
         events = [[pygame.event.Event(pygame.KEYDOWN, key=k)] for k in keys]
         with patch.object(pygame.event, "get", side_effect=events):

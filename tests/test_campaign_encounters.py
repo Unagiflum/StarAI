@@ -774,6 +774,56 @@ class SolEncounterTests(Isolated):
         editor.scroll(-1)
         self.assertEqual((editor.mode, editor.focus, s.resource_units), ("list", 0, 5000))
 
+    def test_wheel_then_stationary_click_previews_list_item_and_buys_displayed_choice(self):
+        self.state.resource_units = 5000
+        outfit = Outfit(self.state)
+        outfit.click((2, 0))
+        outfit.handle("list")
+        screen = pygame.Surface((800, 500))
+        view = frame.CampaignFrame(Mock(scale=2), screen)
+        view.present = view.flagship_status = view.picture = Mock()
+        view.text = Mock()
+        game = SimpleNamespace(view=view, screen=screen, keys={}, sounds=None)
+        outfit.diagram = lambda *_: outfit.targets.append(((2, 0), pygame.Rect(40, 40, 40, 40)))
+        visible = True
+
+        def show(value):
+            nonlocal visible
+            visible = value
+
+        def events():
+            wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+            # The old coordinates are on Exit, outside the game panel.
+            point = view.controls.buttons.rects[pygame.K_F10].center
+
+            def click():
+                return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=1)
+
+            yield [wheel, click()]
+            self.assertFalse(visible)
+            self.assertEqual((outfit.mode, outfit.focus), ("list", 1))
+            yield [click()]
+            self.assertEqual((outfit.mode, outfit.focus, self.state.resource_units), ("preview", 1, 5000))
+            yield [wheel]
+            self.assertFalse(visible)
+            yield [click()]
+            self.assertEqual((outfit.mode, outfit.installed(), self.state.resource_units), ("slots", "Fuel tank", 4500))
+            self.assertIsNone(view.controls.buttons.pressed)
+            yield [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=3)] * 2
+
+        with (patch.object(pygame.display, "get_surface", return_value=screen),
+              patch.object(pygame.mouse, "get_focused", return_value=True),
+              patch.object(pygame.key, "get_focused", return_value=True),
+              patch.object(pygame.mouse, "get_pressed", return_value=(0, 0, 0)),
+              patch.object(pygame.mouse, "get_visible", side_effect=lambda: visible),
+              patch.object(pygame.mouse, "set_visible", side_effect=show),
+              patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
+              patch.object(pygame.mouse, "set_pos"),
+              patch.object(pygame.event, "get", side_effect=events()),
+              patch.object(pygame.display, "flip"), patch.object(pygame.time, "Clock"),
+              patch("src.campaign.workshop.label"), patch("src.campaign.workshop.draw_training_cue")):
+            outfit.run(game, None)
+
     def test_focusing_a_list_row_then_confirming_never_purchases_it(self):
         s = self.state
         s.resource_units = 10000
@@ -852,6 +902,13 @@ class SolEncounterTests(Isolated):
         self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "Fuel tank", 0))
 
     def test_equipment_art_and_price_stay_in_place_when_installed(self):
+        # The longest refund constrains even the first purchase preview.
+        def measure(text, size):
+            width = size * len(text) // 2
+            return Mock(size=Mock(return_value=(width, size)))
+
+        frame.font_for.side_effect = measure
+        expected_size = frame.value_size([("Sell Ion Bolt Gun", "+2,000RU")])
         outfit = Outfit(self.state)
         view = Mock()
         view.art.content.scale = 4
@@ -870,10 +927,16 @@ class SolEncounterTests(Isolated):
                 self.assertNotIn("\n", action.args[1])
                 self.assertNotIn("rect", action.kwargs)
                 self.assertEqual(action.kwargs["value"].startswith("+"), selling)
+                self.assertNotIn("width_scale", action.kwargs)
+                self.assertEqual(size, expected_size)
                 self.assertTrue(all(c.kwargs["size"] == size for c in view.button.call_args_list))
                 shapes.add((action.args[2], size))
             self.assertEqual(pictures[0], pictures[1])
         self.assertEqual(shapes, {(frame.PANEL.bottom - 88, size)})
+        view.reset_mock()
+        outfit.mode = "list"
+        self.assertEqual(outfit.controls(view), size)
+        self.assertTrue(all(c.kwargs["size"] == size for c in view.button.call_args_list))
         outfit.focus = 0
         for group, index in ((0, self.state.equipment.drives[0]), (1, self.state.equipment.jets[0]), (3, 0)):
             outfit.slot = group, index

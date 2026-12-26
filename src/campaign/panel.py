@@ -1,12 +1,14 @@
 """Keyboard and pointer choices for Game and starbase services."""
 
 from textwrap import wrap
+from typing import NamedTuple
 
 import pygame
 
 from src.UI import menu_keys
 from src.UI.training_cue import draw_training_cue, quit_game
-from .frame import GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE, menu_size, value_size
+from .frame import (CYAN, GOLD, ICE, INK, MENU_TOP, MINT, MOTION, PANEL, STATUS, WHITE,
+                    button_face, menu_size, value_size)
 from .naming import edit_name
 from .starmap import FIELD
 from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoints, delete_game, load_game,
@@ -15,6 +17,33 @@ from .state import (DESCRIPTION_LIMIT, OPTIONS, SAVE_SLOTS, SaveError, checkpoin
 
 SETTING_LABELS = {"Escort pilot": "Escort", "Flagship pilot": "Flagship",
                   "Enemy pilot": "Enemy", "Ship selection": "Selection"}
+
+
+class SaveRow(NamedTuple):
+    number: str
+    description: str
+    date: str = ""
+    timestamp: str = ""
+
+    def draw_corner(self, view, rect, focused=False):
+        color = WHITE if focused else CYAN
+        x, y = rect.left + 9, rect.centery - (24 if self.timestamp else 12)
+        view.text(self.number, (x, y), 32, color, 22, align="left")
+        x += 28
+        width = rect.right - x - 9
+        view.text(self.description, (x, y), 32, color, width, align="left")
+        view.text(self.date, (x, y + 24), 32, MINT, width, align="left")
+        if self.timestamp:
+            view.text(self.timestamp, (x, y + 48), 26, ICE, width, align="left")
+
+
+def save_action_rect(row, action, gap):
+    """Share the More saves row without covering the fifth save or moving Back."""
+    rect = row.copy()
+    rect.width = (row.width - gap) // 2
+    if action == "Delete":
+        rect.right = row.right
+    return rect
 
 
 def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None, plates=False, scroll=False):
@@ -29,7 +58,9 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         top = 441 - step * len(labels) // 2
         rects = [pygame.Rect(662, top + i * step, 636, step - 5) for i in range(len(labels))]
         background = pygame.transform.smoothscale(view.sky, view.canvas.size)
-    size = menu_size(labels, min(rect.w for rect in rects), 49 if plates else 39)
+    grid = len({rect.y for rect in rects}) < len(rects)
+    paging = scroll and "More saves" in labels
+    size = menu_size((s for s in labels if isinstance(s, str)), min(rect.w for rect in rects), 49 if plates else 39)
     if adjust:
         # Reserve room for the widest choice so changing pilots never resizes the rows.
         size = value_size((SETTING_LABELS[name], value) for name in OPTIONS for value in OPTIONS[name])
@@ -45,7 +76,10 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         for i, line in enumerate(details):
             view.text(line, (330, 550 + i * 42), 29, MINT if i == 0 else WHITE, 595)
         for i, (rect, label) in enumerate(zip(rects, labels)):
-            if plates:
+            if isinstance(label, SaveRow):
+                view.button(i, "", 0, i == focus, rect)
+                label.draw_corner(view, rect, i == focus)
+            elif plates:
                 view.plate_button(i, label, rect, i == focus, size)
             elif adjust and label in OPTIONS:
                 view.button(i, SETTING_LABELS[label], 0, i == focus, rect, size=size,
@@ -56,13 +90,13 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
         draw_training_cue(screen)
         pygame.display.flip()
         clock.tick(30)
-        for event in view.controls.events(game.sounds):
+        for event in view.controls.events(game.sounds, wheel_select=not paging):
             if event.type == pygame.QUIT:
                 quit_game(screen, game.sounds)
             if menu_keys.back_click(event):
                 return None
             if event.type == pygame.MOUSEWHEEL and event.y:
-                if scroll and "More saves" in labels:
+                if paging:
                     return -1, -event.y
                 focus = (focus - event.y) % len(labels)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -82,7 +116,10 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
                     adjust(focus, 1 if command == menu_keys.RIGHT else -1)
                     continue
                 if command in menu_keys.DIRECTIONS:
-                    focus = (focus + (1 if command in (menu_keys.DOWN, menu_keys.RIGHT) else -1)) % len(labels)
+                    if grid:
+                        focus = menu_keys.next_focus(view.buttons, focus, command)
+                    else:
+                        focus = (focus + (1 if command in (menu_keys.DOWN, menu_keys.RIGHT) else -1)) % len(labels)
 
 
 def edit_save(game, frozen, number, previous):
@@ -163,7 +200,7 @@ def edit_save(game, frozen, number, previous):
 def save_menu(game, frozen):
     view = game.view
     slots = [save_summary(slot_path(i)) if slot_path(i).exists() else None for i in SAVE_SLOTS]
-    labels = [f"{i}   {summary[1]}\n{summary[0]}" if summary else f"{i}   Empty"
+    labels = [SaveRow(str(i), summary[1], summary[0]) if summary else SaveRow(str(i), "Empty")
               for i, summary in zip(SAVE_SLOTS, slots)]
     labels.append("Back")
     rects = [pygame.Rect(PANEL.x, MENU_TOP + i * 58, PANEL.w, 58) for i in range(len(slots))]
@@ -194,8 +231,8 @@ class LoadCampaign(Exception):
         self.state = state
 
 
-def browse_saves(prompt, *, in_game=False):
-    """Use the same save actions and confirmations in both menu layouts."""
+def browse_saves(prompt):
+    """Keep the selected entry in place until Load, confirmed Delete or Back."""
     numbers = {slot_path(i): i for i in SAVE_SLOTS}
     page = focus = 0
     while True:
@@ -211,14 +248,13 @@ def browse_saves(prompt, *, in_game=False):
         labels = []
         for path in visible:
             day, name = save_summary(path)
-            if path in numbers:
-                labels.append(f"{numbers[path]}   {name}\n{day}")
-            else:
-                labels.append(f"{name}   {day}\n{path.stem.rsplit('-', 1)[0]}")
+            timestamp = "" if path in numbers else path.stem.rsplit("-", 1)[0]
+            labels.append(SaveRow(str(numbers.get(path, "")), name, day, timestamp))
         if len(pages) > 1:
             labels.append("More saves")
         labels.append("Back")
-        selected, direction = prompt("Load Game", labels, (f"Page {page + 1} of {len(pages)}",),
+        details = (f"Page {page + 1} of {len(pages)}",)
+        selected, direction = prompt("Load Game", labels, details,
                                      first=min(focus, len(visible) - 1), scroll=True)
         if selected is None or selected == len(labels) - 1:
             return None
@@ -228,16 +264,12 @@ def browse_saves(prompt, *, in_game=False):
             continue
         focus = selected
         path = visible[selected]
-        details = tuple(labels[selected].splitlines())
-        action, _ = prompt("Load Game", ["Load", "Delete", "Back"], details)
+        row = labels[selected]
+        action, _ = prompt("Load Game", ["Load", "Delete", "Back"], details, selected_save=(selected, row))
         if action == 0:
-            if in_game:
-                confirm, _ = prompt("Load game?", ["Yes", "No"],
-                                    (*details, "Unsaved progress", "will be lost."), first=1)
-                if confirm != 0:
-                    continue
             return load_game(path)
         if action == 1:
+            details = (f"{row.number}   {row.description}".strip(), row.date, row.timestamp)
             confirm, _ = prompt("Delete save?", ["Yes", "No"], details, first=1)
             if confirm != 0:
                 continue
@@ -249,30 +281,45 @@ def browse_saves(prompt, *, in_game=False):
 def load_menu(game, frozen):
     view = game.view
 
-    def prompt(title, labels, details, *, first=0, scroll=False):
-        top = MENU_TOP
+    def row_rect(index, row):
+        height = 50 if row.number else 80
+        return pygame.Rect(PANEL.x, MENU_TOP + index * height, PANEL.w, height)
+
+    def prompt(title, labels, details, *, first=0, scroll=False, selected_save=None):
         rects = []
-        for label in labels:
-            height = 50 if "\n" in label else 42
-            if scroll and label in ("More saves", "Back"):
-                top = PANEL.bottom - (84 if label == "More saves" else 42)
-            rects.append(pygame.Rect(PANEL.x, top, PANEL.w, height))
-            top += height
+        actions = pygame.Rect(PANEL.x, PANEL.bottom - 84, PANEL.w, 42)
+        for i, label in enumerate(labels):
+            if isinstance(label, SaveRow):
+                rects.append(row_rect(i, label))
+            elif label == "Back":
+                rects.append(actions.move(0, 42))
+            elif label == "More saves":
+                rects.append(actions)
+            elif selected_save:
+                # Separate the two rows so Right from Load cannot pick Back.
+                rects.append(save_action_rect(actions.inflate(0, -2), label, 4))
+            else:
+                rects.append(pygame.Rect(PANEL.x, MENU_TOP + i * 42, PANEL.w, 42))
 
         def background():
             view.canvas.blit(frozen, (0, 0))
             view.canvas.fill(INK, PANEL)
             view.menu_title(title)
-            if not scroll:
+            if selected_save:
+                index, row = selected_save
+                rect = row_rect(index, row)
+                button_face(view.canvas, rect, False, False)
+                row.draw_corner(view, rect)
+            elif not scroll:
                 for i, line in enumerate(details):
-                    view.text(line, (PANEL.centerx, top + 36 + i * 38), 32, MINT, PANEL.w - 12)
+                    view.text(line, (PANEL.centerx, rects[-1].bottom + 36 + i * 38), 32, MINT, PANEL.w - 12)
 
         index = choose(game, "", labels, first=first, layout=(rects, background), scroll=scroll)
         if isinstance(index, tuple):
             return index
         return index, 1
 
-    state = browse_saves(prompt, in_game=True)
+    state = browse_saves(prompt)
     if state is not None:
         raise LoadCampaign(state)
 
