@@ -581,6 +581,107 @@ class FlightMenuTests(Isolated):
         self.click(name)
         return self.click(name)
 
+    def test_same_pixel_pauses_then_commits_without_moving_navigation_rows(self):
+        g, v = self.session, self.session.view
+        for size in ((800, 500), (1536, 960)):
+            frame.CampaignFrame.__init__(v, Mock(), pygame.Surface(size))
+            for system in ("Sol", "Jupiter", hyperspace.SPACE, "departing"):
+                g.state = s = fresh()
+                g.flight_focus = g.menu = None
+                if system == "Jupiter":
+                    s.flight.arrive(system)
+                if system in ("departing", hyperspace.SPACE):
+                    s.travel.course = [1806, 1507]
+                    if system == hyperspace.SPACE:
+                        s.location = system
+                else:
+                    s.flight.target = s.flight.selected
+                v.draw(g)
+                initial = v.buttons.copy()
+                self.assertNotIn("resume", initial)
+                brake = initial["brake"]
+                point = (v.frame.x + round(brake.centerx * v.frame.w / v.canvas.width),
+                         v.frame.y + round(brake.centery * v.frame.h / v.canvas.height))
+                click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=1)
+                g.handle(click)
+                self.assertEqual(g.flight_focus, "brake")
+                v.draw(g)
+                self.assertEqual(v.buttons["resume"].bottom, brake.top)
+                for name, rect in initial.items():
+                    self.assertEqual(v.buttons[name], rect)
+                g.handle(click)
+                self.assertIsNone(g.flight_focus)
+                self.assertIsNone(s.flight.target)
+                self.assertIsNone(s.travel.course)
+
+    def test_two_clicks_opening_chart_in_one_frame_cannot_set_invalid_focus(self):
+        g = self.session
+        g.keys.pop(pygame.K_TAB, None)  # Only unassigned Tab cycles map controls.
+        g.open_menu()
+        g.view.draw(g)
+        point = g.view.buttons["Star Map"].center
+        clicks = [pygame.event.Event(kind, button=1, pos=point)
+                  for kind in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP)] * 2
+        with (patch.object(pygame.event, "get", side_effect=[
+                clicks + [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP),
+                          pygame.event.Event(pygame.KEYUP, key=pygame.K_UP)],
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB)], CampaignExit]),
+              patch.object(g, "chart_input", wraps=g.chart_input) as chart_input,
+              self.assertRaises(CampaignExit)):
+            g.scene()
+        self.assertEqual(chart_input.call_count, 2)
+        self.assertEqual(g.chart.action, "zoom out")
+        self.assertFalse(g.held)
+        g.view.buttons = {"radar Sirius": frame.PANEL}
+        g.handle(clicks[0])
+        self.assertEqual(g.chart.action, "zoom out")
+        self.press(pygame.K_DOWN)
+        self.assertEqual(g.chart.action, "zoom in")
+
+    def test_empty_inventory_keeps_back_selected_with_mouse_and_keys(self):
+        g = self.session
+        self.game.escorts.clear()
+        for page in ("Devices", "Roster"):
+            g.open_inventory(page)
+            self.press(pygame.K_DOWN)
+            g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=1))
+            g.view.draw(g)
+            self.assertEqual(g.inventory_button, "back")
+            self.assertEqual(g.view.controls.pointer.anchor, g.view.buttons["back"].center)
+            self.press(pygame.K_RETURN)
+            self.assertIsNone(g.page)
+            g.open_inventory(page)
+            self.click("back")
+            self.assertIsNone(g.page)
+
+    def test_wheel_browses_flight_cargo_sparse_roster_and_scans_without_activating(self):
+        g, s = self.session, self.game
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        g.handle(wheel)
+        self.assertIsNotNone(g.flight_focus)
+        self.assertIsNone(s.flight.target)
+        self.press(pygame.K_ESCAPE)
+        s.cargo[1] = 12
+        g.open_inventory("Cargo")
+        g.handle(wheel)
+        self.assertEqual((g.item, s.cargo[1]), (1, 12))
+        s.escorts = [dict(s.escorts[0], bay=bay, crew=8) for bay in (11, 5, 0)]
+        g.open_inventory("Roster")
+        g.handle(wheel)
+        self.assertEqual((g.item, g.transferring), (2, False))
+        self.press(pygame.K_RETURN)
+        g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=3))
+        self.assertEqual((s.crew, s.escorts[2]["crew"]), (47, 11))
+        g.handle(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+        g.handle(wheel)
+        self.assertEqual((s.crew, s.escorts[2]["crew"]), (47, 11))
+        self.press(pygame.K_ESCAPE)
+        self.press(pygame.K_ESCAPE)
+        s.flight.arrive("Mercury")
+        g.handle(wheel)
+        self.assertEqual(g.actions()[g.focus], "Minerals")
+        self.assertIsNone(g.scan_started)
+
     def test_navigation_and_commands_only_act_on_the_focused_control(self):
         g = self.session
         self.click("Mercury")
@@ -595,6 +696,8 @@ class FlightMenuTests(Isolated):
         self.click("Cargo")
         self.assertEqual((g.menu, g.page), ("Cargo", None))
         g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
+        self.assertEqual((g.menu, g.page), ("Roster", None))
+        g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=1))
         self.press(pygame.K_RETURN)
         self.assertEqual(g.page, "Cargo")
 
@@ -696,7 +799,7 @@ class FlightMenuTests(Isolated):
         self.press(pygame.K_UP)
         self.assertEqual((s.crew, s.escorts[3]["crew"]), (49, 2))
         g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
-        self.assertEqual((s.crew, s.escorts[3]["crew"]), (49, 2))
+        self.assertEqual((s.crew, s.escorts[3]["crew"]), (50, 1))
         self.press(pygame.K_DOWN)
         self.assertEqual((s.crew, s.escorts[3]["crew"]), (50, 1))
         self.press(pygame.K_ESCAPE)
@@ -705,7 +808,8 @@ class FlightMenuTests(Isolated):
         self.assertFalse(g.transferring)
         self.click(0)
         g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=2))
-        self.assertEqual((s.crew, s.escorts[0]["crew"]), (50, 17))
+        self.assertEqual((s.crew, s.escorts[0]["crew"]), (49, 18))
+        g.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
         self.focus_and_activate("add")
         self.assertEqual((s.crew, s.escorts[0]["crew"]), (49, 18))
         self.press(pygame.K_s)
@@ -939,8 +1043,7 @@ class FlightMenuTests(Isolated):
                     self.assertTrue(frame.PANEL.collidepoint(readings[label]))
                     self.assertGreater(readings[label][1], view.buttons["menu"].bottom)
                 if focus is None:
-                    self.assertGreater(readings["↓ for Autopilot"][1],
-                                       readings["Fuel required   0.8"][1] + 20)
+                    self.assertLess(readings["↓ for Autopilot"][1], view.buttons["brake"].top)
 
     def test_larger_numbered_grids_leave_room_for_the_heading_and_controls(self):
         view = self.session.view
@@ -1025,6 +1128,26 @@ class FlightMenuTests(Isolated):
         self.assertEqual(view.buttons["Star Map"].top, frame.MENU_TOP)
         self.assertEqual(view.buttons["Navigate"].bottom, view.buttons["Game"].top)
         self.assertLess(view.buttons["Game"].bottom, frame.PANEL.bottom)
+
+    def test_load_wheel_changes_pages_without_moving_more_saves_or_back(self):
+        g = self.session
+        for slot in range(1, 6):
+            state.save_game(g.state, slot=slot)
+        state.save_game(g.state)
+        pages = []
+
+        def events():
+            for event in (pygame.event.Event(pygame.MOUSEWHEEL, y=-1),
+                          pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(0, 0))):
+                pages.append(list(g.view.buttons.values()))
+                yield [event]
+
+        with patch.object(pygame.event, "get", side_effect=events()):
+            panel.load_menu(g, g.view.canvas.copy())
+        self.assertEqual([len(page) for page in pages], [7, 3])
+        self.assertEqual(pages[0][-2:], pages[1][-2:])
+        self.assertTrue(all(frame.PANEL.contains(r) for r in pages[0]))
+        self.assertTrue(all(a.bottom <= b.top for a, b in zip(pages[0], pages[0][1:])))
 
     def test_game_load_cancel_failure_and_confirm(self):
         g = self.session
@@ -1208,12 +1331,13 @@ class SurveyTests(Isolated):
                     pygame.K_DOWN, pygame.K_DOWN, pygame.K_DOWN, pygame.K_DOWN):
             press(key)
             visited.append(game.flight_focus)
-            game.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
-            self.assertEqual(game.flight_focus, visited[-1])
             game.tick()
         self.assertCountEqual(visited, expected)
+        for option in expected:
+            game.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=-1))
+            self.assertEqual(game.flight_focus, option)
         game.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=1))
-        self.assertEqual(game.flight_focus, "menu")
+        self.assertEqual(game.flight_focus, "leave")
         press(pygame.K_b)
         self.assertIsNone(game.flight_focus)
         self.assertIsNone(game.menu)

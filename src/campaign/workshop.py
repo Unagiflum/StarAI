@@ -30,6 +30,9 @@ UP, DOWN, LEFT, RIGHT = menu_keys.DIRECTIONS
 LIST_ROWS = 5
 ADJUSTMENTS = (("Buy", UP, 1, "↑"), ("Sell", DOWN, -1, "↓"),
                ("Buy bar", RIGHT, 10, "→"), ("Sell bar", LEFT, -10, "←"))
+ADJUSTMENT_KEYS = tuple(key for key, *_ in ADJUSTMENTS)
+OFFER_TOP = PANEL.bottom - 88
+SALE_TOP = OFFER_TOP - 44
 FUEL_GAUGE = pygame.Rect(STATUS.x + 12, STATUS.y + 127, STATUS.w - 24, 38)
 # Keep the full click target, but stop the bevel above the first row of escorts.
 FUEL_FACE = pygame.Rect(FUEL_GAUGE.topleft, (FUEL_GAUGE.w, 29))
@@ -45,6 +48,7 @@ class Workshop:
         self.focus = 0
         self.note = ""
         self.button_focus = None
+        self.wheel_adjust = False
         self.list_start = 0
         self.targets = []
         self.now = 0
@@ -66,6 +70,7 @@ class Workshop:
 
     def click(self, hit):
         """A diagram slot and its priced action share one selection."""
+        self.wheel_adjust = self.mode in ("fuel", "crew") and hit in ADJUSTMENT_KEYS
         if isinstance(hit, tuple):
             if self.button_focus is not None and self.slot == hit and self.mode in ("slots", "preview", "list"):
                 self.button_focus = None
@@ -105,7 +110,35 @@ class Workshop:
         result = self.activate(command, hit)
         if mode != self.mode:
             self.button_focus = None
+            self.wheel_adjust = False
         return result
+
+    def scroll(self, steps):
+        if self.mode in ("fuel", "crew"):
+            if not self.wheel_adjust:
+                # Scrolling onto a button alone must never start a transaction.
+                buttons = (*ADJUSTMENT_KEYS, "Back")
+                current = self.button_focus if self.button_focus in buttons else "Back"
+                self.button_focus = buttons[(buttons.index(current) + steps) % len(buttons)]
+                return
+            for _ in range(abs(steps)):
+                self.handle(None, "Buy" if steps < 0 else "Sell")
+                if self.mode == "scrap" or self.note:
+                    break
+            return
+        if self.mode == "scrap":
+            # Only an explicit confirmation can sell the hull.
+            if steps < 0:
+                self.handle(UP)
+            return
+        self.button_focus = None
+        self.note = ""
+        if self.mode == "slots":
+            slots = self.slot_order
+            self.slot = slots[(slots.index(self.slot) + steps) % len(slots)]
+        else:
+            choices = self.menu if self.mode == "menu" else self.options()
+            self.focus = (self.focus + steps) % len(choices)
 
     def activate(self, command, hit):
         if command == menu_keys.BACK or hit == "Back":
@@ -155,6 +188,7 @@ class Workshop:
                 command = {"page up": RIGHT, "page down": LEFT}.get(command, command)
             for key, direction, amount, _ in ADJUSTMENTS:
                 if hit == key or command == direction:
+                    self.wheel_adjust = True
                     if self.mode == "fuel":
                         self.note = change_fuel(self.state, amount)
                     else:
@@ -256,13 +290,16 @@ class Workshop:
         view.present()
 
     def adjustment_buttons(self, view, add, remove):
+        # Keep the Build/Edit crew row clear even after the editor opens.
+        rows = 6 if self.mode == "crew" else 5
         for i, (key, _, amount, arrow) in enumerate(ADJUSTMENTS):
             label = f"{add if amount > 0 else remove} {abs(amount)}"
-            view.button(key, label, PANEL.bottom - (5 - i) * 44, shortcut=arrow)
+            view.button(key, label, PANEL.bottom - (rows - i) * 44, shortcut=arrow)
         return 39
 
     def offer(self, view, key, label, cost, size, *, width_scale=1):
-        view.button(key, label, PANEL.bottom - 88, True, size=size, value=cost, width_scale=width_scale)
+        top = SALE_TOP if key == "Sell" else OFFER_TOP
+        view.button(key, label, top, True, size=size, value=cost, width_scale=width_scale)
         return size
 
     def arrows(self, view, top, size):
@@ -302,6 +339,8 @@ class Workshop:
                 elif event.type == pygame.WINDOWFOCUSLOST or (
                         event.type == pygame.KEYUP and held and event.key == held[0]):
                     held = None
+                    if event.type == pygame.WINDOWFOCUSLOST:
+                        self.wheel_adjust = False
                     continue
                 elif menu_keys.back_click(event):
                     command = menu_keys.BACK
@@ -314,6 +353,13 @@ class Workshop:
                             continue
                     elif not controls_current and hit not in ("Back", "Fuel gauge"):
                         continue
+                elif event.type == pygame.MOUSEWHEEL and event.y:
+                    held = None
+                    before = self._control_state()
+                    self.scroll(-event.y)
+                    if before != self._control_state():
+                        controls_current = diagram_current = False
+                    continue
                 elif event.type == pygame.KEYDOWN:
                     if getattr(event, "repeat", False):
                         continue
@@ -363,6 +409,7 @@ class Outfit(Workshop):
     editor = "Modules"
     menu = ("Fuel", "Modules", "Back")
     slot = (2, 0)
+    slot_order = tuple((group, i) for group, count in enumerate(SLOTS) for i in range(count))
 
     def menu_panel(self, view):
         view.menu_title("Outfit")
@@ -445,7 +492,8 @@ class Outfit(Workshop):
         return size / self.action_size
 
     def equipment_offer(self, view, part, top, *, selling=False):
-        area = pygame.Rect(PANEL.left, top, PANEL.w, PANEL.bottom - 88 - top)
+        bottom = SALE_TOP if selling else OFFER_TOP
+        area = pygame.Rect(PANEL.left, top, PANEL.w, bottom - top)
         if part == "Ion bolt gun":
             # Centre the complete housing with a narrow black margin.
             view.file_picture(ION_ART, area, (11, 16, 1220, 1220))
@@ -498,7 +546,7 @@ class Outfit(Workshop):
         if part:
             return self.equipment_offer(view, part, MENU_TOP, selling=True)
         view.text("Empty", (PANEL.centerx, MENU_TOP + 123), 36, ICE)
-        view.button("Select", "Install...", PANEL.bottom - 88, True, size=self.action_size)
+        view.button("Select", "Install...", OFFER_TOP, True, size=self.action_size)
         return self.action_size
 
     def stats(self, view):
@@ -579,6 +627,10 @@ class Shipyard(Workshop):
     editor = "Crew & Ships"
     menu = (editor, "Back")
     slot = (2, 0)  # DMS_MoveCursor treats the flagship as the third row.
+
+    @property
+    def slot_order(self):
+        return ((2, self.slot[1]), *(divmod(i, 6) for i in range(12)))
 
     def __init__(self, state):
         super().__init__(state)
@@ -692,7 +744,7 @@ class Shipyard(Workshop):
             if len(options) > 1:
                 self.arrows(view, top, size)
                 top += 44
-            area = pygame.Rect(PANEL.left, top, PANEL.w, PANEL.bottom - 88 - top)
+            area = pygame.Rect(PANEL.left, top, PANEL.w, OFFER_TOP - top)
             view.picture("ship." + name.lower() + ".icons", 1, area)
             return self.offer(view, "Build", "Build", f"{SHIP_COST[name]:,} RU", size)
         if self.mode == "crew":
@@ -703,10 +755,10 @@ class Shipyard(Workshop):
             name = self.state.escorts[self.index - 1]["ship"]
             size = value_size(("Scrap", f"+{price:,} RU") for price in SHIP_COST.values())
             # A second click on Dismiss 10 must never sell the ship.
-            view.button("Scrap", "Scrap", PANEL.bottom - 6 * 44, True, size=size, value=f"+{SHIP_COST[name]:,} RU")
-            view.button("Buy", "Hire 1", PANEL.bottom - 5 * 44, shortcut="↑", size=size)
+            view.button("Scrap", "Scrap", PANEL.bottom - 7 * 44, True, size=size, value=f"+{SHIP_COST[name]:,} RU")
+            view.button("Buy", "Hire 1", PANEL.bottom - 6 * 44, shortcut="↑", size=size)
             return size
-        view.button("Select", "Build..." if self.index is None else "Edit crew", PANEL.bottom - 88, True)
+        view.button("Select", "Build..." if self.index is None else "Edit crew", OFFER_TOP, True)
         return 39
 
     def diagram(self, view, background):

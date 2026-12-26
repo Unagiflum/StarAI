@@ -609,6 +609,7 @@ class SolEncounterTests(Isolated):
             view.buttons.clear()
             yard.controls(view)
             positions = list(view.buttons.values())
+            self.assertTrue(all(rect.bottom <= frame.PANEL.bottom - 88 for rect in positions))
             point = view.buttons[action].center
             yard.handle(None, yard.hit(point, view))
             self.assertEqual(yard.mode, "scrap")
@@ -667,7 +668,7 @@ class SolEncounterTests(Isolated):
                 self.assertEqual(s.equipment.modules[14:], ["Dynamo", "Ion bolt gun"])
                 self.assertEqual(s.resource_units, 0)
 
-    def test_trade_buttons_share_focus_with_a1_and_ignore_the_wheel(self):
+    def test_trade_buttons_share_focus_with_a1_and_enable_unit_wheel_trades(self):
         s = self.state
         s.resource_units = 1000
         outfit = Outfit(s)
@@ -683,7 +684,66 @@ class SolEncounterTests(Isolated):
         wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
         right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(0, 0))
         self.run_outfit_events(outfit, [[wheel], [right], [wheel], [right]])
-        self.assertEqual((outfit.focus, s.fuel, s.resource_units), (0, 1900, 820))
+        self.assertEqual((outfit.focus, s.fuel, s.resource_units), (1, 1800, 840))
+
+    def test_wheel_needs_deliberate_activation_and_stops_after_focus_loss(self):
+        s = self.state
+        s.resource_units = 1000
+        outfit = Outfit(s)
+        outfit.click("Fuel")
+        outfit.scroll(3)
+        self.assertEqual((outfit.button_focus, s.fuel), ("Buy bar", 1000))
+        outfit.handle("select")
+        outfit.scroll(-2)
+        self.assertEqual((s.fuel, s.resource_units), (2200, 760))
+        lost = pygame.event.Event(pygame.WINDOWFOCUSLOST)
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(0, 0))
+        self.run_outfit_events(outfit, [[lost, wheel, wheel], [right], [right]])
+        self.assertEqual((s.fuel, s.resource_units), (2200, 760))
+
+    def test_wheel_can_reach_pending_scrap_but_never_sell_the_hull(self):
+        s = self.state
+        s.escorts[0]["crew"] = 3
+        yard = Shipyard(s)
+        yard.click((0, 0))
+        yard.click((0, 0))
+        yard.click("Sell bar")
+        yard.scroll(1)
+        self.assertEqual((s.escorts[0]["crew"], s.resource_units), (2, 3))
+        yard.scroll(10)
+        yard.scroll(20)
+        # The final dismissal and refund are pending while the bay reads SCRAP.
+        self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("scrap", 1, 6))
+        yard.scroll(-1)
+        self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("crew", 1, 6))
+        yard.click("Sell")
+        yard.scroll(2)
+        yard.handle("back")
+        self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("slots", 1, 6))
+        yard.handle("select")
+        yard.click("Sell")
+        yard.scroll(1)
+        yard.handle("select")
+        self.assertEqual((s.escorts, s.resource_units), ([], 1106))
+
+    def test_wheel_cycles_every_slot_and_preview_without_trading(self):
+        s = self.state
+        s.resource_units = 5000
+        for editor, count in ((Shipyard(s), 13), (Outfit(s), 45)):
+            editor.handle(None, editor.editor)
+            seen = set()
+            for _ in range(count):
+                editor.scroll(1)
+                seen.add(editor.slot)
+            self.assertEqual(len(seen), count)
+            self.assertEqual(editor.mode, "slots")
+        editor.click((2, 14))
+        editor.scroll(1)
+        self.assertEqual(editor.focus, 1)
+        editor.handle("list")
+        editor.scroll(-1)
+        self.assertEqual((editor.mode, editor.focus, s.resource_units), ("list", 0, 5000))
 
     def test_focusing_a_list_row_then_confirming_never_purchases_it(self):
         s = self.state
@@ -729,7 +789,8 @@ class SolEncounterTests(Isolated):
                 outfit.handle("left")  # Select the gun on an empty mount.
             view.canvas.fill("red")
             outfit.controls(view)
-            area = pygame.Rect(frame.PANEL.x, top, frame.PANEL.w, frame.PANEL.bottom - 88 - top)
+            bottom = view.buttons["Ion bolt gun" if index == 14 else "Sell"].top
+            area = pygame.Rect(frame.PANEL.x, top, frame.PANEL.w, bottom - top)
             picture = view.canvas.subsurface(area)
             mask = pygame.mask.from_threshold(picture, "black", (6, 6, 6, 255))
             mask.invert()
@@ -760,7 +821,7 @@ class SolEncounterTests(Isolated):
         outfit.handle(None, "Fuel tank")
         self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "Fuel tank", 0))
 
-    def test_equipment_actions_keep_one_line_size_and_position(self):
+    def test_equipment_actions_keep_one_line_size_and_separate_buy_and_sell_positions(self):
         outfit = Outfit(self.state)
         view = Mock()
         view.art.content.scale = 4
@@ -779,7 +840,7 @@ class SolEncounterTests(Isolated):
                 self.assertEqual(action.kwargs["value"].startswith("+"), selling)
                 self.assertTrue(all(c.kwargs["size"] == size for c in view.button.call_args_list))
                 shapes.add((action.args[2], size))
-        self.assertEqual(len(shapes), 1)
+        self.assertEqual(shapes, {(frame.PANEL.bottom - 88, size), (frame.PANEL.bottom - 132, size)})
 
     def test_module_list_pages_and_keyboard_choice_only_preview(self):
         outfit = Outfit(self.state)
@@ -1193,10 +1254,13 @@ class BattleTests(Isolated):
             self.assertIs(encounter.deploy(), encounter.escorts[8])
             self.assertNotIn(2, view.buttons)
             self.assertNotIn(3, view.buttons)
+            view.controls.events.return_value = [pygame.event.Event(pygame.MOUSEWHEEL, y=-2),
+                                                 pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB)]
+            self.assertIs(encounter.deploy(), encounter.escorts[3])
             view.controls.events.return_value = [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
                                                                      pos=view.buttons[12].center)]
             self.assertIs(encounter.deploy(), encounter.escorts[11])
-        self.assertEqual(view.text.call_count, 9)
+        self.assertEqual(view.text.call_count, 12)
 
     def test_either_set_of_bindings_controls_human_ship_without_steering_enemy(self):
         encounter = combat.Encounter(self.game)

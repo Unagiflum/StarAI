@@ -158,17 +158,18 @@ class SolView(CampaignFrame):
                 color = tuple(round(channel * level) for channel in MINT)
             self.text(status, MOTION.move(STATUS.topleft).center, 36, color, MOTION.w - 6)
             options = game.navigation_options
-            size = menu_size(("Resume autopilot",)) if "resume" in options else 39
+            size = menu_size(("Resume autopilot",))
             if local:
                 y, size = self.flight(game, size)
-                if game.flight_focus is None:
-                    self.text("↓ for Autopilot", (PANEL.centerx, PANEL.bottom - 20), 35, WHITE, PANEL.w)
             else:
                 self.galaxy.space(game)
                 y = MENU_TOP
             if "resume" in options:
                 self.command_button("resume", "Resume autopilot", y, game.flight_focus == "resume", row, size=size)
-                y += row
+            elif local and game.flight_focus is None:
+                self.text("↓ for Autopilot", (PANEL.centerx, y + row // 2), 35, WHITE, PANEL.w)
+            # Pausing must leave Brake, Leave and Back under the same pixels.
+            y += row
             self.command_button("brake", "Brake" if local else "Stop", y, game.flight_focus == "brake", row, size=size)
             y += row
             if "leave" in options:
@@ -211,7 +212,7 @@ class SolView(CampaignFrame):
         # Keep five rows and three commands in the panel even when paused.
         height = 40 if rows == 5 else 42
         if departing:
-            # Reserve two readings and either the flight hint or Resume.
+            # Reserve two readings and the fixed Resume row.
             height = min(height, (120 if flight.system not in BY_NAME else 160) // rows)
         size = menu_size(flight.destinations, width, min(height, maximum))
         self.canvas.fill("black", (PANEL.x, MENU_TOP, PANEL.w, rows * height))

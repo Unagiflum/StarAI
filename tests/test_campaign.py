@@ -260,7 +260,7 @@ class CheckpointTests(unittest.TestCase):
             patch.object(pygame.mouse, "get_pos", return_value=(0, 0)),
             patch.object(pygame.event, "get", side_effect=[
                 [key(pygame.K_DOWN), key(pygame.K_RIGHT)], [click(2), click(2)], [key(pygame.K_ESCAPE)],
-                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [key(pygame.K_PAGEDOWN)], [click(0)], [click(0)],
+                [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)], [click(0)], [click(0)],
             ]),
         ):
             font.return_value.render.return_value = pygame.Surface((20, 10))
@@ -442,11 +442,12 @@ class CommanderTests(unittest.TestCase):
                          ["ONE", "THREE", "ONE", "TWO", "THREE", "ONE", "THREE"])
         self.assertFalse(tx.group)
 
-    def test_hover_and_wheel_do_not_select_or_commit_a_reply(self):
+    def test_wheel_cycles_replies_without_committing_and_hover_does_not_move_focus(self):
         point = (400, 400)
         left = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=point)
         tx = self.transmission([
-            [pygame.event.Event(pygame.MOUSEMOTION, pos=point), pygame.event.Event(pygame.MOUSEWHEEL, y=1)],
+            [pygame.event.Event(pygame.MOUSEMOTION, pos=point)],
+            [pygame.event.Event(pygame.MOUSEWHEEL, y=1)], [pygame.event.Event(pygame.MOUSEWHEEL, y=-1)],
             [left], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
         ])
         tx.selection = 0
@@ -456,7 +457,27 @@ class CommanderTests(unittest.TestCase):
         self.assertEqual(tx.selection, 0)
         self.assertEqual(tx.input(1, False, choices), 0)
         self.assertEqual(tx.selection, 1)
-        self.assertEqual(tx.input(2, False, choices), "second")
+        self.assertEqual(tx.input(2, False, choices), 0)
+        self.assertEqual(tx.selection, 0)
+        self.assertEqual(tx.input(3, False, choices), 0)
+        self.assertEqual(tx.selection, 1)
+        self.assertEqual(tx.input(4, False, choices), "second")
+
+    def test_history_wheel_keeps_controls_stationary_and_stops_at_last_page(self):
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        tx = self.transmission([[wheel], [wheel], [wheel], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]])
+        tx.group = ["LONG"]
+        tx.label = Mock(return_value=pygame.Surface((20, 480), pygame.SRCALPHA))
+        pages = []
+        tx.view.begin.side_effect = lambda *_: tx.view.buttons.clear()
+        tx.present = lambda: pages.append(tx.view.buttons.copy())
+        tx.summary()
+        self.assertEqual(len(pages), 4)
+        self.assertEqual(pages[0]["next"], pages[1]["next"])
+        self.assertEqual(pages[1]["prev"], pages[2]["prev"])
+        self.assertNotIn("next", pages[2])
+        self.assertEqual(pages[2], pages[3])
+        self.assertTrue(all(page["back"] == pages[0]["back"] for page in pages))
 
     def test_history_requires_a_click_at_replies(self):
         back = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)

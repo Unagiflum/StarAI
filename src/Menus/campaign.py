@@ -10,8 +10,8 @@ from src.campaign.frame import BACK, BACK_HOVER, BURGUNDY, label as campaign_lab
 from src.campaign.intro import play_intro
 from src.campaign.naming import name_crew
 from src.campaign.panel import LoadCampaign, browse_saves
-from src.campaign.state import OPTIONS, SaveError, new_game
-from src.UI import menu_keys, ui, ui_button
+from src.campaign.state import OPTIONS, SAVE_SLOTS, SaveError, new_game
+from src.UI import menu_keys, menu_pointer, ui, ui_button
 from src.UI.match_dialog import exit_menu
 from src.UI.training_cue import draw_training_cue
 
@@ -32,9 +32,10 @@ class CampaignMenu:
     def choose(self, title, labels, details=(), *, first=0, steppers=(), scroll=False):
         width, height = self.screen.get_size()
         margin = width // 8 if scroll else width // 4
+        footer = {"More saves": len(SAVE_SLOTS), "Back": len(SAVE_SLOTS) + 1} if scroll else {}
         buttons = [
             ui_button.Button(
-                margin, int(height * (0.34 + i * 0.078)),
+                margin, int(height * (0.34 + footer.get(label, i) * 0.078)),
                 width - 2 * margin, int(height * 0.061), "" if scroll else label, None,
                 BACK if label == "Back" else BURGUNDY if label == "Delete" else ui.MAIN_BUTTON_COLOR,
                 BACK_HOVER if label == "Back" else (138, 35, 61) if label == "Delete" else ui.MAIN_BUTTON_COLOR_HI,
@@ -77,6 +78,11 @@ class CampaignMenu:
                 if exit_menu(event, self.screen, self.sounds):
                     break
                 command = focus.handle(event, self.sounds)
+                if event.type == pygame.MOUSEWHEEL and event.y:
+                    menu_pointer.show_for_gameplay(self.screen)
+                    if scroll and "More saves" in labels:
+                        return -1, -event.y
+                    focus.focus = (focus.focus - event.y) % len(labels)
                 if scroll and event.type == pygame.KEYDOWN:
                     if event.key in (pygame.K_PAGEUP, pygame.K_KP9):
                         return -1, -1

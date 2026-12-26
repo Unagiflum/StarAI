@@ -15,7 +15,7 @@ from .stars import BY_POINT, COLORS, STARS
 
 
 WARN = (255, 128, 104)
-RADAR = pygame.Rect(PANEL.x, MENU_TOP + 88, PANEL.w, 188)
+RADAR = pygame.Rect(PANEL.x, MENU_TOP + 3 * 44, PANEL.w, 144)
 
 
 class GalaxyView:
@@ -212,9 +212,7 @@ class GalaxyView:
         canvas.set_clip(None)
         if menu:
             return
-        radar = RADAR.copy()
-        radar.top = MENU_TOP + len(game.navigation_options) * 44
-        radar.height = RADAR.bottom - radar.top
+        radar = RADAR
         canvas.fill((0, 42, 24), radar)
         canvas.set_clip(radar)
         for i in range(1, 5):

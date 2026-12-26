@@ -48,7 +48,8 @@ def pick_ship(game, flagship, escorts, escaped):
     slots = list(slot_rects(view.canvas.get_rect()))
     rects = [slots[0]] + [slots[entry["bay"] + 1] for entry in game.state.escorts]
     choices = {i: rects[i] for i, ship in enumerate(ships) if ship.current_hp > 0 and ship not in escaped}
-    focus = 0
+    order = sorted(choices, key=lambda i: game.state.escorts[i - 1]["bay"] if i else -1)
+    focus = order[0]
     clock = pygame.time.Clock()
     while True:
         view.reset_buttons()
@@ -68,6 +69,8 @@ def pick_ship(game, flagship, escorts, escaped):
                 if hit is not None:
                     select = focus == hit
                     focus = hit
+            elif event.type == pygame.MOUSEWHEEL and event.y:
+                focus = order[(order.index(focus) - event.y) % len(order)]
             elif event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
                 command = game.keys.get(event.key, (None, None))[1]
                 if command in menu_keys.DIRECTIONS:

@@ -98,6 +98,20 @@ class CampaignControlsTests(unittest.TestCase):
             device.pause.assert_called_once()
             device.unpause.assert_called_once()
 
+    def test_wheel_reveals_the_pointer_in_place_and_reaches_the_scene(self):
+        self.controls.pointer.anchor = (400, 250)
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        with (
+            patch.object(pygame.display, "get_surface", return_value=self.screen),
+            patch.object(pygame.mouse, "get_visible", return_value=False),
+            patch.object(pygame.mouse, "set_visible") as visible,
+            patch.object(pygame.mouse, "set_pos") as warp,
+            patch.object(pygame.event, "get", return_value=[wheel]),
+        ):
+            self.assertEqual(list(self.controls.events(None)), [wheel])
+        visible.assert_called_once_with(True)
+        warp.assert_not_called()
+
     def test_hidden_click_cannot_trigger_a_margin_shortcut_or_reach_the_scene(self):
         self.controls.pointer.anchor = (400, 250)
         right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.exit.center, button=3)

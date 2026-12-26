@@ -232,6 +232,8 @@ class Adventure:
             elif key is not None:
                 chart.search_key(event)
             return
+        if action not in chart.actions:
+            return
         if action and action != chart.action:
             chart.action = action
             self.held.clear()
@@ -293,13 +295,25 @@ class Adventure:
         self.repeat_transfer = None
         self.page = name
         self.item = 0
-        self.inventory_button = None
+        self.inventory_button = None if self.has_inventory_items() else "back"
         self.transferring = False
 
-    def inventory_input(self, action, command, *, repeating=False):
+    def has_inventory_items(self):
+        if self.page == "Devices":
+            return self.state.moonbase_on_ship
+        if self.page == "Roster":
+            return bool(self.state.escorts)
+        return True
+
+    def inventory_input(self, action, command, *, repeating=False, wheel_steps=0):
         state = self.state
         select = command == menu_keys.SELECT
-        if command in menu_keys.DIRECTIONS:
+        if wheel_steps:
+            if not self.has_inventory_items() or self.transferring and self.inventory_button == "back":
+                return
+            if not self.transferring:
+                self.inventory_button = None
+        elif command in menu_keys.DIRECTIONS and self.has_inventory_items():
             self.inventory_button = None
         if select and self.inventory_button:
             action = self.inventory_button
@@ -322,7 +336,7 @@ class Adventure:
         if action == "device" and self.inventory_button:
             self.inventory_button = None
             return
-        step = {menu_keys.UP: -1, menu_keys.DOWN: 1}.get(command, 0)
+        step = wheel_steps or {menu_keys.UP: -1, menu_keys.DOWN: 1}.get(command, 0)
         if self.page == "Cargo":
             if not isinstance(action, int) and not select:
                 if command in (menu_keys.LEFT, menu_keys.RIGHT):
@@ -338,6 +352,10 @@ class Adventure:
                 self.transferring = not self.transferring
                 return
             if not self.transferring:
+                if wheel_steps:
+                    order = sorted(range(len(state.escorts)), key=lambda i: state.escorts[i]["bay"])
+                    self.item = order[(order.index(self.item) + wheel_steps) % len(order)]
+                    return
                 slots = {i: escort_rect(ship["bay"]) for i, ship in enumerate(state.escorts)}
                 here = slots[self.item]
                 if step:
@@ -456,6 +474,21 @@ class Adventure:
         self.sortie = None
         self.held.clear()
 
+    def scroll(self, steps):
+        """Positive steps move forward in the current menu. Never confirm a choice."""
+        if self.page:
+            self.repeat_transfer = None
+            self.inventory_input(None, None, wheel_steps=steps)
+        elif self.menu:
+            self.menu_input(None, steps, False, False)
+        elif self.state.stage:
+            if steps % 2:
+                self.encounter_focus = "game" if self.encounter_focus == "continue" else "continue"
+        elif self.state.flight.orbit:
+            self.focus = (self.focus + steps) % len(self.actions())
+        else:
+            self.focus_navigation(steps)
+
     def handle(self, event):
         if event.type == pygame.QUIT:
             quit_game(self.screen, self.sounds)
@@ -467,6 +500,8 @@ class Adventure:
                 self.held.discard(event.key)
             else:
                 self.held.clear()
+                if self.transferring:
+                    self.inventory_button = "back"
                 if self.sortie:
                     self.sortie.fire_pressed = False
                 if self.chart:
@@ -481,7 +516,7 @@ class Adventure:
         in_menu = self.page or self.menu or self.flight_focus is not None or f.orbit or self.state.stage
         back_click = in_menu and not self.sortie and menu_keys.back_click(event)
         key = event.key if event.type == pygame.KEYDOWN else None
-        wheel = event.y if self.page == "Star Map" and event.type == pygame.MOUSEWHEEL else 0
+        wheel = event.y if event.type == pygame.MOUSEWHEEL else 0
         if not click and not back_click and key is None and not wheel:
             return
         command = menu_keys.BACK if back_click else self.keys.get(key, (None, None))[1]
@@ -523,6 +558,8 @@ class Adventure:
             return "game"
         if self.page == "Star Map":
             return self.chart_input(event, key, command, action, select, back, wheel)
+        if wheel:
+            return self.scroll(-wheel)
         cargo_key = key == pygame.K_c and command is None
         if self.page:
             if cargo_key and self.page == "Cargo":
@@ -730,6 +767,11 @@ class Adventure:
                 elif progress >= length:
                     break
 
+    def input_layout(self):
+        """Only reuse click targets while the same controls are on screen."""
+        return (self.menu is not None, self.page, self.chart is not None and self.chart.search is not None,
+                self.choosing, self.transferring, self.report is not None, self.scan_started is not None)
+
     def scene(self):
         clock = PresentationClock(const.FPS, const.VIDEO_FPS_MULTIPLIER)
         orbit, location = self.state.flight.orbit, self.state.location
@@ -751,7 +793,11 @@ class Adventure:
             draw_training_cue(self.screen)
             pygame.display.flip()
             elapsed = clock.tick()
+            layout = self.input_layout()
             for event in self.view.controls.events(self.sounds):
+                if (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                        and layout != self.input_layout()):
+                    continue
                 result = self.handle(event)
                 if event.type == pygame.WINDOWFOCUSLOST:
                     # The pause dialog consumes its own time and input.

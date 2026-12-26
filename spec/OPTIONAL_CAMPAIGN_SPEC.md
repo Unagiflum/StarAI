@@ -382,6 +382,9 @@ also show the shared ship grid and escort placement.
   end the course line at its edge. Draw course lines over planets,
   moons and stars. When selection pauses a local or
   interstellar course, offer Resume autopilot in systems and HyperSpace.
+  Always reserve its row so pausing never moves Brake, Stop, Leave,
+  Back or the radar. Use the existing local flight hint in this space
+  while flying. Skip unavailable controls in hit testing and navigation.
   Preserve the current course and motion until a choice is made.
   For interstellar routes choose the fastest system exit by flight time,
   accounting for turning, acceleration, drift and changes in zoom.
@@ -413,6 +416,7 @@ also show the shared ship grid and escort placement.
   Use a black field for the description so it stands apart from the
   Save and Back buttons. Highlight the suggested text on entry.
   Both Load Game menus allow loading and deleting individual saves.
+  Reserve fixed rows for More saves and Back across all pages.
   Confirm deletion and replacing an active session with No selected.
   Leave the session intact if loading fails.
   Back restores the calling menu and selection. Exit Campaign uses the
@@ -462,7 +466,8 @@ also show the shared ship grid and escort placement.
   Keep the entire lower housing visible and centre it on solid black.
   Put the equipment name and right-aligned price on the purchase
   button (e.g. `Crew Pod 2,000RU`). Keep buy
-  and sell actions the same height. Put Sell, the item name and the
+  and sell actions the same height on separate rows so a second click
+  on a purchase cannot reverse it. Put Sell, the item name and the
   refund on one line. For landers, thrusters and turning jets, put
   spare vertical space above the image so its bottom meets the action.
   In Modules, highlight the selected location in both views where
@@ -500,7 +505,10 @@ also show the shared ship grid and escort placement.
   At zero escort crew, show red SCRAP in the bay without a warning
   sentence. Only A1 or the priced scrap action completes the sale.
   Keep the scrap action clear of the crew buttons so repeated
-  dismissals cannot confirm it.
+  dismissals cannot confirm it. Keep crew buttons clear of Build and Edit crew.
+  The wheel may reach zero and show SCRAP. Stop there even with multiple
+  notches or continued downward scrolling. Scrolling up restores the
+  pending crew member. Never refund the hull until explicit confirmation.
   Back or hiring restores the last crew member. Never scrap the flagship.
   Selecting an empty bay previews the available ships and their prices.
   Cycle choices with directions or clickable arrows when
@@ -553,8 +561,10 @@ also show the shared ship grid and escort placement.
 - **Cargo, Devices and Roster.** Leave the space or planetary view in
   place. Show Cargo and Devices in the upper-right status area. In
   Cargo, A1 or clicking the focused row jettisons the entire selected
-  mineral category with sound. In Roster, navigate and highlight escorts
-  on the ship grid. Select an escort to transfer crew. Up or **To escort**
+  mineral category with sound. Focus Back when Devices or Roster is
+  empty and retain that focus during navigation. In Roster, navigate
+  and highlight escorts on the ship grid. Select an escort to transfer
+  crew. Up or **To escort**
   adds one from the flagship. Down or **To flagship** returns one.
   Keep the recipient visible during transfers. Held Up and Down
   repeat transfers at Shipyard's rate. Respect both capacities and
@@ -612,6 +622,8 @@ also show the shared ship grid and escort placement.
   Label the buttons Previous ←, Next → and Skip [spc].
   At responses, open the transcript only by activating History. Preserve
   reply selection and replay, including after skipping speech.
+  History keeps Previous, Next and Back in fixed rows even on the first
+  and last pages. Scrolling stops at the ends without leaving History.
   Seeking and replay must never select a reply, reopen a committed
   choice or repeat quest effects.
   Require a reply at every choice. Esc cannot abandon a conversation.
@@ -642,8 +654,26 @@ movement, the next click works normally. Never move the pointer during
 a drag or outside the active window. Keep slider drags, text editing
 and direct gameplay controls distinct from menu selection.
 
-Reserve the wheel for Star Map zoom. Left-click plots a tentative
-destination and left-drag pans a zoomed chart without plotting.
+Wheel up and down cycle the previous and next choices without activating
+them. Keep the pointer visible. In flight the wheel pauses and cycles
+navigation. Support menus, scan commands, inventory, workshop slots and
+previews, dialogue replies and available deployment ships. Scroll pages
+in History and multi-page Load Game lists. Preserve text editing, active
+scans, speech, surface movement and combat.
+
+In Fuel and crew editors, wheel navigation alone never enables trades.
+Clicking an adjustment button or activating an adjustment with the keyboard
+enables one unit per notch, even on a ten-unit control. Scroll up to buy
+or hire and down to sell or dismiss. In active Roster transfers, scroll
+up to send one crew member to the escort and down to return one, keeping
+at least one aboard. Preserve all price and capacity checks. Changing
+selection, leaving the editor or losing window focus cancels wheel
+adjustments. Hover alone never enables them.
+
+Ignore clicks against a previous screen's controls until the new layout
+is drawn. Continue processing releases. Only chart actions may receive
+Star Map focus. On the Star Map the wheel only zooms. Left-click plots
+a tentative destination and left-drag pans a zoomed chart without plotting.
 Right-click backs out. Opening search or losing focus cancels a drag.
 While editing a search, right-click closes the search. Preserve direct
 flight, lander and combat input and mandatory dialogue and ship choices.
@@ -2123,3 +2153,18 @@ clicks, immediate activation after movement and Back while hidden.
 Compared 406 purchase and refund sequences with A1 across all 45
 equipment slots and checked all 12 escort bays and the flagship at
 both resolutions. These checks used the dummy video driver.
+
+### 2026-12-25. Campaign wheel controls and stationary buttons
+
+Restored wheel navigation to reduce repeated clicks while keeping
+confirmation explicit. Fuel and crew controls support deliberate
+single-unit adjustments. Shipyard stops at the pending SCRAP decision.
+Empty inventory pages select Back. Reserved navigation, radar, history
+and save positions and separated opposite workshop actions. The Star
+Map rejects stale menu clicks that could break subsequent key navigation.
+
+**Verification.** 227 campaign tests and 132 related menu and input
+tests passed. Scripted checks with dummy SDL and the installed 2×
+and 4× artwork at 800×500 and 1536×960 covered navigation, radar,
+fuel, equipment trades and crew adjustments through SCRAP, recovery
+and explicit sale.

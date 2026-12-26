@@ -386,19 +386,24 @@ class Transmission:
                 focus = "next" if page + 1 < len(pages) else "back"
             if page:
                 v.command_button("prev", "Previous", top, focus == "prev")
-                top += 44
             if page + 1 < len(pages):
-                v.command_button("next", "Next", top, focus == "next")
-                top += 44
-            v.command_button("back", "Back", top, focus == "back")
-            v.text(f"{page + 1} / {len(pages)}", (PANEL.centerx, top + 74), 39, GOLD)
+                v.command_button("next", "Next", top + 44, focus == "next")
+            v.command_button("back", "Back", top + 88, focus == "back")
+            v.text(f"{page + 1} / {len(pages)}", (PANEL.centerx, top + 162), 39, GOLD)
             self.present()
+            displayed = page
             for event in self.view.controls.events(self.sounds):
                 if event.type == pygame.QUIT:
                     quit_game(self.screen, self.sounds)
+                if event.type == pygame.MOUSEWHEEL and event.y:
+                    page = max(0, min(len(pages) - 1, page - event.y))
+                    focus = None
+                    continue
                 key = event.key if event.type == pygame.KEYDOWN else None
                 command = self.keys.get(key, (None, None))[1]
                 click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                if click and page != displayed:
+                    continue
                 action = self.hit(event) if click else None
                 if action and action != focus:
                     focus = action
@@ -412,7 +417,8 @@ class Transmission:
                     page = max(0, page - 1)
                     focus = "prev" if page else None
                 elif (command in (menu_keys.DOWN, menu_keys.RIGHT)
-                      or key in (pygame.K_PAGEDOWN, pygame.K_KP3) or click or action == "next"):
+                      or key in (pygame.K_PAGEDOWN, pygame.K_KP3) or action == "next"
+                      or click and FIELD.collidepoint(v.local(event.pos))):
                     page += 1
                     focus = None
                     if page == len(pages):
@@ -475,9 +481,10 @@ class Transmission:
             if command == menu_keys.LEFT:
                 self.playback = None
                 return "replay"
-            if command in (menu_keys.UP, menu_keys.DOWN):
+            wheel = event.y if event.type == pygame.MOUSEWHEEL else 0
+            if wheel or command in (menu_keys.UP, menu_keys.DOWN):
                 self.playback = None
-                step = 1 if command == menu_keys.DOWN else -1
+                step = -wheel if wheel else 1 if command == menu_keys.DOWN else -1
                 self.selection = (self.selection + step) % len(choices)
             elif command == menu_keys.SELECT or action is not None:
                 selected = self.playback or choices[self.selection]

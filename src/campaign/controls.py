@@ -58,6 +58,8 @@ class CampaignControls:
 
     def events(self, sounds):
         for event in pygame.event.get():
+            if event.type == pygame.MOUSEWHEEL and event.y:
+                menu_pointer.show_for_gameplay(self.screen)
             keyboard = event.type == pygame.KEYDOWN and (
                 event.key in self.hide_keys or event.key in (pygame.K_F1, pygame.K_F10))
             if self.pointer.consume(event, keyboard=keyboard):

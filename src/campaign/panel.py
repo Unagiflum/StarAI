@@ -17,7 +17,7 @@ SETTING_LABELS = {"Escort pilot": "Escort", "Flagship pilot": "Flagship",
                   "Enemy pilot": "Enemy", "Ship selection": "Selection"}
 
 
-def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None, plates=False):
+def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None, plates=False, scroll=False):
     view = game.view
     screen = game.screen
     clock = pygame.time.Clock()
@@ -61,6 +61,10 @@ def choose(game, title, labels, details=(), *, first=0, layout=None, adjust=None
                 quit_game(screen, game.sounds)
             if menu_keys.back_click(event):
                 return None
+            if event.type == pygame.MOUSEWHEEL and event.y:
+                if scroll and "More saves" in labels:
+                    return -1, -event.y
+                focus = (focus - event.y) % len(labels)
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 for i, rect in enumerate(rects):
                     if rect.collidepoint(view.local(event.pos)):
@@ -250,6 +254,8 @@ def load_menu(game, frozen):
         rects = []
         for label in labels:
             height = 50 if "\n" in label else 42
+            if scroll and label in ("More saves", "Back"):
+                top = PANEL.bottom - (84 if label == "More saves" else 42)
             rects.append(pygame.Rect(PANEL.x, top, PANEL.w, height))
             top += height
 
@@ -261,7 +267,9 @@ def load_menu(game, frozen):
                 for i, line in enumerate(details):
                     view.text(line, (PANEL.centerx, top + 36 + i * 38), 32, MINT, PANEL.w - 12)
 
-        index = choose(game, "", labels, first=first, layout=(rects, background))
+        index = choose(game, "", labels, first=first, layout=(rects, background), scroll=scroll)
+        if isinstance(index, tuple):
+            return index
         return index, 1
 
     state = browse_saves(prompt, in_game=True)
