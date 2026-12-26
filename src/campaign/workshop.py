@@ -30,9 +30,9 @@ UP, DOWN, LEFT, RIGHT = menu_keys.DIRECTIONS
 LIST_ROWS = 5
 ADJUSTMENTS = (("Buy", UP, 1, "↑"), ("Sell", DOWN, -1, "↓"),
                ("Buy bar", RIGHT, 10, "→"), ("Sell bar", LEFT, -10, "←"))
-ADJUSTMENT_KEYS = tuple(key for key, *_ in ADJUSTMENTS)
+FUEL_ACTIONS = tuple((key, f"{'Buy' if amount > 0 else 'Sell'} {abs(amount)}", arrow)
+                     for key, _, amount, arrow in ADJUSTMENTS)
 OFFER_TOP = PANEL.bottom - 88
-SALE_TOP = OFFER_TOP - 44
 FUEL_GAUGE = pygame.Rect(STATUS.x + 12, STATUS.y + 127, STATUS.w - 24, 38)
 # Keep the full click target, but stop the bevel above the first row of escorts.
 FUEL_FACE = pygame.Rect(FUEL_GAUGE.topleft, (FUEL_GAUGE.w, 29))
@@ -48,7 +48,6 @@ class Workshop:
         self.focus = 0
         self.note = ""
         self.button_focus = None
-        self.wheel_adjust = False
         self.list_start = 0
         self.targets = []
         self.now = 0
@@ -70,7 +69,6 @@ class Workshop:
 
     def click(self, hit):
         """A diagram slot and its priced action share one selection."""
-        self.wheel_adjust = self.mode in ("fuel", "crew") and hit in ADJUSTMENT_KEYS
         if isinstance(hit, tuple):
             if self.button_focus is not None and self.slot == hit and self.mode in ("slots", "preview", "list"):
                 self.button_focus = None
@@ -92,8 +90,7 @@ class Workshop:
                 return
         elif (hit in ("Back", "Fuel gauge", "List", "Preview", "Previous", "Next")
               or self.mode in ("fuel", "crew", "scrap") and hit != "Scrap"):
-            default_back = self.mode in ("fuel", "crew") and self.button_focus is None and hit == "Back"
-            if not default_back and self.button_focus != hit:
+            if self.button_focus != hit:
                 self.button_focus = hit
                 return
         elif self.button_focus is not None:
@@ -110,17 +107,10 @@ class Workshop:
         result = self.activate(command, hit)
         if mode != self.mode:
             self.button_focus = None
-            self.wheel_adjust = False
         return result
 
     def scroll(self, steps):
         if self.mode in ("fuel", "crew"):
-            if not self.wheel_adjust:
-                # Scrolling onto a button alone must never start a transaction.
-                buttons = (*ADJUSTMENT_KEYS, "Back")
-                current = self.button_focus if self.button_focus in buttons else "Back"
-                self.button_focus = buttons[(buttons.index(current) + steps) % len(buttons)]
-                return
             for _ in range(abs(steps)):
                 self.handle(None, "Buy" if steps < 0 else "Sell")
                 if self.mode == "scrap" or self.note:
@@ -188,7 +178,6 @@ class Workshop:
                 command = {"page up": RIGHT, "page down": LEFT}.get(command, command)
             for key, direction, amount, _ in ADJUSTMENTS:
                 if hit == key or command == direction:
-                    self.wheel_adjust = True
                     if self.mode == "fuel":
                         self.note = change_fuel(self.state, amount)
                     else:
@@ -261,7 +250,7 @@ class Workshop:
                 if self.mode == "crew":
                     gauge = CREW_GAUGE if self.index == 0 else pygame.Rect(rect.x, rect.bottom - 38, rect.w, 38)
                     if self.button_focus is None:
-                        pygame.draw.rect(view.canvas, highlight, gauge, 3)
+                        view.outline(gauge, True)
             elif rect.collidepoint(view.mouse):
                 pygame.draw.rect(view.canvas, WHITE, rect, 2)
         if "Fuel" in self.menu:
@@ -280,7 +269,7 @@ class Workshop:
                 view.button(name, name, PANEL.bottom - (len(self.menu) - i) * 44, i == self.focus)
         else:
             size = self.controls(view)
-            view.button("Back", "Back", PANEL.bottom - 44, self.mode in ("fuel", "crew"), size=size)
+            view.button("Back", "Back", PANEL.bottom - 44, size=size)
         if self.mode == "slots" and self.button_focus is None:
             view.focus_at(dict(self.targets)[self.slot].center)
         if self.note:
@@ -289,17 +278,8 @@ class Workshop:
             view.text(self.note, bar.center, 35, GOLD, bar.w - 12)
         view.present()
 
-    def adjustment_buttons(self, view, add, remove):
-        # Keep the Build/Edit crew row clear even after the editor opens.
-        rows = 6 if self.mode == "crew" else 5
-        for i, (key, _, amount, arrow) in enumerate(ADJUSTMENTS):
-            label = f"{add if amount > 0 else remove} {abs(amount)}"
-            view.button(key, label, PANEL.bottom - (rows - i) * 44, shortcut=arrow)
-        return 39
-
     def offer(self, view, key, label, cost, size, *, width_scale=1):
-        top = SALE_TOP if key == "Sell" else OFFER_TOP
-        view.button(key, label, top, True, size=size, value=cost, width_scale=width_scale)
+        view.button(key, label, OFFER_TOP, True, size=size, value=cost, width_scale=width_scale)
         return size
 
     def arrows(self, view, top, size):
@@ -324,6 +304,7 @@ class Workshop:
         clock = pygame.time.Clock()
         self.list_key = pygame.K_l not in game.keys
         held = None
+        focused = True
         while True:
             self.draw(game, background)
             draw_training_cue(game.screen)
@@ -336,11 +317,16 @@ class Workshop:
                 hit = command = None
                 if event.type == pygame.QUIT:
                     quit_game(game.screen, game.sounds)
-                elif event.type == pygame.WINDOWFOCUSLOST or (
-                        event.type == pygame.KEYUP and held and event.key == held[0]):
+                elif event.type == pygame.WINDOWFOCUSLOST:
                     held = None
-                    if event.type == pygame.WINDOWFOCUSLOST:
-                        self.wheel_adjust = False
+                    # Pause also emits a release event after returning to the game.
+                    focused = pygame.display.get_init() and pygame.key.get_focused()
+                    continue
+                elif event.type == pygame.WINDOWFOCUSGAINED:
+                    focused = True
+                    continue
+                elif event.type == pygame.KEYUP and held and event.key == held[0]:
+                    held = None
                     continue
                 elif menu_keys.back_click(event):
                     command = menu_keys.BACK
@@ -354,6 +340,9 @@ class Workshop:
                     elif not controls_current and hit not in ("Back", "Fuel gauge"):
                         continue
                 elif event.type == pygame.MOUSEWHEEL and event.y:
+                    # Never spend or dismiss on momentum from the opening event batch.
+                    if not focused or (not controls_current and self.mode in ("fuel", "crew", "scrap")):
+                        continue
                     held = None
                     before = self._control_state()
                     self.scroll(-event.y)
@@ -413,15 +402,20 @@ class Outfit(Workshop):
 
     def menu_panel(self, view):
         view.menu_title("Outfit")
-        self.menu_picture(view, self.menu[self.focus], 3)
+        self.menu_picture(view, self.menu[self.focus])
 
-    def menu_picture(self, view, name, rows):
-        area = pygame.Rect(PANEL.left, MENU_TOP, PANEL.w, PANEL.bottom - rows * 44 - MENU_TOP)
+    def menu_picture(self, view, name):
+        # Both the entry menu and the fuel editor reserve three button rows.
+        area = pygame.Rect(PANEL.left, MENU_TOP, PANEL.w, PANEL.bottom - len(self.menu) * 44 - MENU_TOP)
         if name == "Fuel":
             view.file_picture(FUEL_ART, area, (145, 180, 960, 860))
         elif name == "Modules":
             view.canvas.fill("black", area)
             view.picture("graphics.playmenu", 22, area.inflate(0, -10), MODULES_CROPS[view.art.content.scale])
+
+    @cached_property
+    def fuel_button_size(self):
+        return value_size(((text, arrow) for _, text, arrow in FUEL_ACTIONS), width=PANEL.w // 2)
 
     def move(self, command):
         group, i = self.slot
@@ -491,9 +485,10 @@ class Outfit(Workshop):
                           maximum=self.action_size)
         return size / self.action_size
 
-    def equipment_offer(self, view, part, top, *, selling=False):
-        bottom = SALE_TOP if selling else OFFER_TOP
-        area = pygame.Rect(PANEL.left, top, PANEL.w, bottom - top)
+    def equipment_offer(self, view, part, *, selling=False):
+        # Reserve the selector row after installation so the artwork stays put.
+        top = MENU_TOP + (44 if len(self.options()) > 1 else 0)
+        area = pygame.Rect(PANEL.left, top, PANEL.w, OFFER_TOP - top)
         if part == "Ion bolt gun":
             # Centre the complete housing with a narrow black margin.
             view.file_picture(ION_ART, area, (11, 16, 1220, 1220))
@@ -530,13 +525,18 @@ class Outfit(Workshop):
                 view.button(part, part.title(), rect.y, self.focus == start + row, rect=rect,
                             size=size, value=f"{PRICES[part]:,}RU")
             return size
-        return self.equipment_offer(view, options[self.focus], top)
+        return self.equipment_offer(view, options[self.focus])
 
     def controls(self, view):
         if self.mode == "fuel":
             view.menu_title(f"Fuel: {FUEL_COST} RU")
-            self.menu_picture(view, "Fuel", 5)
-            return self.adjustment_buttons(view, "Buy", "Sell")
+            self.menu_picture(view, "Fuel")
+            width = PANEL.w // 2
+            for i, (key, text, arrow) in enumerate(FUEL_ACTIONS):
+                row, col = divmod(i, 2)
+                rect = pygame.Rect(PANEL.left + col * width, PANEL.bottom - (3 - row) * 44, width, 44)
+                view.button(key, text, rect.y, rect=rect, shortcut=arrow, size=self.fuel_button_size)
+            return 39
         group, i = self.slot
         title = MOUNT_NAMES.get(i) if group == 2 else None
         view.menu_title(title or f"{GROUPS[group]} {i+1}")
@@ -544,7 +544,7 @@ class Outfit(Workshop):
             return self.picker(view)
         part = self.installed()
         if part:
-            return self.equipment_offer(view, part, MENU_TOP, selling=True)
+            return self.equipment_offer(view, part, selling=True)
         view.text("Empty", (PANEL.centerx, MENU_TOP + 123), 36, ICE)
         view.button("Select", "Install...", OFFER_TOP, True, size=self.action_size)
         return self.action_size
@@ -748,8 +748,13 @@ class Shipyard(Workshop):
             view.picture("ship." + name.lower() + ".icons", 1, area)
             return self.offer(view, "Build", "Build", f"{SHIP_COST[name]:,} RU", size)
         if self.mode == "crew":
-            view.menu_title(f"Crew: {crew_cost(self.state, 1)} RU")
-            return self.adjustment_buttons(view, "Hire", "Dismiss")
+            self.menu_panel(view)
+            # The former Build / Edit crew target stays non-interactive.
+            view.text(f"Crew: {crew_cost(self.state, 1)} RU", (PANEL.centerx, OFFER_TOP + 22), 39, GOLD, PANEL.w - 16)
+            for i, (key, _, amount, arrow) in enumerate(ADJUSTMENTS):
+                text = f"{'Hire' if amount > 0 else 'Dismiss'} {abs(amount)}"
+                view.button(key, text, PANEL.bottom - (6 - i) * 44, shortcut=arrow)
+            return 39
         self.menu_panel(view)
         if self.mode == "scrap":
             name = self.state.escorts[self.index - 1]["ship"]

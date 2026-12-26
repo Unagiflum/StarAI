@@ -458,16 +458,18 @@ also show the shared ship grid and escort placement.
   plaque. Fill the available width or height, preserving aspect ratio
   with black bands. Keep the full green Modules outline visible with
   a little black space between its lower edge and the buttons.
-  Centre the red atomic symbol on solid black for both the Fuel entry
-  and the fuel trading menu. Space the three continuous orbits 120°
-  apart. Leave a visible gap around the smaller red nucleus so none
-  of the lines crosses it.
+  Centre the red atomic symbol on solid black at the same size and
+  position on the Fuel entry and trading menu. Space the three continuous
+  orbits 120° apart. Leave a visible gap around the smaller red nucleus
+  so none of the lines crosses it.
   For the Ion Bolt Gun, use the restored illustration in both previews.
   Keep the entire lower housing visible and centre it on solid black.
   Put the equipment name and right-aligned price on the purchase
-  button (e.g. `Crew Pod 2,000RU`). Keep buy
-  and sell actions the same height on separate rows so a second click
-  on a purchase cannot reverse it. Put Sell, the item name and the
+  button (e.g. `Crew Pod 2,000RU`). Keep Buy and Sell on the same row
+  directly above Back. Keep the illustration at the same position and
+  scale before and after installation. Reserve the List and arrow row
+  on installed modules with multiple choices. Use the full picture area
+  for single-choice parts. Put Sell, the item name and the
   refund on one line. For landers, thrusters and turning jets, put
   spare vertical space above the image so its bottom meets the action.
   In Modules, highlight the selected location in both views where
@@ -485,9 +487,9 @@ also show the shared ship grid and escort placement.
   activating the focused reading highlights the button while trading.
   Show the fuel level in the installed tanks. Up and Down change one
   unit. Right and Page Up buy up to ten units. Left and Page Down
-  sell up to ten. Use `Fuel: 20 RU` as the title. Align the four action
-  labels Buy 1, Sell 1, Buy 10 and Sell 10 on the left and their arrow
-  symbols on the right. A2 returns to Outfit.
+  sell up to ten. Use `Fuel: 20 RU` as the title. Put Buy 1 and Sell 1
+  above Buy 10 and Sell 10 in two columns above Back. Align each label
+  on the left and its arrow on the right. A2 returns to Outfit.
   Open Shipyard on Crew & Ships and Back. Crew & Ships focuses the
   flagship schematic. Each escort keeps its bay across visits, battles
   and saves. Removing an escort leaves that bay empty. Use the same bay
@@ -499,7 +501,9 @@ also show the shared ship grid and escort placement.
   A1 or clicking the focused ship edits crew. Highlight the active crew
   reading on the status panel or in the bay. Keep names, ship images
   and duplicate counts out of the corner except for build previews.
-  In the editor show the hire rate and matching buttons. Up and Down
+  In the editor show the current hire rate between Dismiss 10 and Back
+  in the former Build or Edit crew row. Keep this row non-interactive
+  so a repeated click cannot dismiss crew. Up and Down
   hire and dismiss one. Right and Left change up to ten,
   respecting berths, funds and each individual crew price.
   At zero escort crew, show red SCRAP in the bay without a warning
@@ -661,14 +665,17 @@ previews, dialogue replies and available deployment ships. Scroll pages
 in History and multi-page Load Game lists. Preserve text editing, active
 scans, speech, surface movement and combat.
 
-In Fuel and crew editors, wheel navigation alone never enables trades.
-Clicking an adjustment button or activating an adjustment with the keyboard
-enables one unit per notch, even on a ten-unit control. Scroll up to buy
-or hire and down to sell or dismiss. In active Roster transfers, scroll
-up to send one crew member to the escort and down to return one, keeping
-at least one aboard. Preserve all price and capacity checks. Changing
-selection, leaving the editor or losing window focus cancels wheel
-adjustments. Hover alone never enables them.
+Opening Fuel or crew editing by mouse or keyboard highlights only the
+active gauge and anchors the hidden pointer there. Highlight Back only
+when selected. Enable one unit per wheel notch as soon as the editor
+appears, including after building an escort. Ignore wheel events left
+in the batch that opened an editor or entered a Roster transfer.
+Scroll up to buy or hire and down to sell or dismiss, even on a ten-unit
+control. In active Roster transfers, scroll up to send one crew member
+to the escort and down to return one, keeping at least one aboard.
+Preserve all price and capacity checks. Never trade
+while the window is unfocused or outside an active editor or transfer.
+Hover alone never enables adjustments.
 
 Ignore clicks against a previous screen's controls until the new layout
 is drawn. Continue processing releases. Only chart actions may receive
@@ -2168,3 +2175,22 @@ tests passed. Scripted checks with dummy SDL and the installed 2×
 and 4× artwork at 800×500 and 1536×960 covered navigation, radar,
 fuel, equipment trades and crew adjustments through SCRAP, recovery
 and explicit sale.
+
+### 2026-12-25. Workshop artwork and immediate wheel adjustments
+
+Restored the shared Buy and Sell position and reserved the selector
+space to keep module artwork stationary and close the gap above Back.
+Two rows of fuel trades keep the atomic symbol at its original size.
+The Shipyard hire rate fills the space reserved to prevent accidental
+dismissals. Both editors start with focus on the active gauge.
+Fuel and crew editors now accept the wheel on entry, just like the
+arrow keys. Discarding wheel input in the opening batch prevents menu
+scrolling from trading fuel or changing crew before the workshop or
+Roster transfer controls appear.
+
+**Verification.** 231 campaign tests and 132 related menu and input
+tests passed. Scripted SDL checks at 800×500 with 2× artwork and
+1536×960 with 4× artwork found identical picture pixels on entering
+Fuel and installing all eight equipment types. Checked fuel buttons,
+gauge focus, queued input, Roster transfers, pending SCRAP and recovery
+at both sizes.

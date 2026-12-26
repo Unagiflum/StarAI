@@ -15,7 +15,7 @@ from src.campaign import combat, commander, encounters, frame, lander, picker, s
 from src.campaign.adventure import Adventure
 from src.campaign.flagship import Flagship
 from src.campaign.sol_view import SolView
-from src.campaign.workshop import Outfit, Shipyard
+from src.campaign.workshop import CREW_GAUGE, FUEL_FACE, Outfit, Shipyard, Workshop
 from src.Objects.Ships.catalog import SHIP_DEFINITIONS
 from src.persistence import atomic_write_json, read_json
 from src.resources import HeadlessAssetManager
@@ -635,7 +635,7 @@ class SolEncounterTests(Isolated):
         with (patch.object(outfit, "draw", side_effect=lambda *_: modes.append(outfit.mode)),
               patch("src.campaign.workshop.draw_training_cue"), patch.object(pygame.display, "flip"),
               patch.object(pygame.time, "Clock")):
-            outfit.run(game, None)
+            Workshop.run(outfit, game, None)
         return modes
 
     def test_quick_lander_clicks_and_right_click_back_through_workshop(self):
@@ -686,21 +686,52 @@ class SolEncounterTests(Isolated):
         self.run_outfit_events(outfit, [[wheel], [right], [wheel], [right]])
         self.assertEqual((outfit.focus, s.fuel, s.resource_units), (1, 1800, 840))
 
-    def test_wheel_needs_deliberate_activation_and_stops_after_focus_loss(self):
+    def test_wheel_adjusts_fuel_on_entry_and_stops_while_unfocused(self):
         s = self.state
         s.resource_units = 1000
         outfit = Outfit(s)
         outfit.click("Fuel")
         outfit.scroll(3)
-        self.assertEqual((outfit.button_focus, s.fuel), ("Buy bar", 1000))
+        self.assertEqual((outfit.button_focus, s.fuel, s.resource_units), (None, 700, 1060))
+        outfit.handle("back")
         outfit.handle("select")
         outfit.scroll(-2)
-        self.assertEqual((s.fuel, s.resource_units), (2200, 760))
+        self.assertEqual((s.fuel, s.resource_units), (900, 1020))
         lost = pygame.event.Event(pygame.WINDOWFOCUSLOST)
+        gained = pygame.event.Event(pygame.WINDOWFOCUSGAINED)
         wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
         right = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3, pos=(0, 0))
-        self.run_outfit_events(outfit, [[lost, wheel, wheel], [right], [right]])
-        self.assertEqual((s.fuel, s.resource_units), (2200, 760))
+        with patch.object(pygame.key, "get_focused", return_value=False):
+            self.run_outfit_events(outfit, [[lost, wheel], [wheel], [gained, wheel], [right], [right]])
+        self.assertEqual((s.fuel, s.resource_units), (800, 1040))
+
+    def test_wheel_waits_for_new_editor_to_draw_then_works_without_a_direction_click(self):
+        s = self.state
+        s.resource_units = 2500
+        button = pygame.Rect(10, 10, 30, 30)
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=button.center, button=1)
+        back = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=button.center, button=3)
+        up = pygame.event.Event(pygame.MOUSEWHEEL, y=1)
+        down = pygame.event.Event(pygame.MOUSEWHEEL, y=-1)
+        self.run_outfit_events(Outfit(s), [[click, up, up], [up], [back, back]], {"Fuel": button})
+        self.assertEqual((s.fuel, s.resource_units), (1100, 2480))
+        yard = Shipyard(s)
+        yard.click((0, 0))
+        self.run_outfit_events(yard, [[click, down], [down], [back, back, back]], {"Select": button})
+        self.assertEqual((s.escorts[0]["crew"], s.resource_units), (17, 2483))
+        yard.click((0, 1))
+        modes = self.run_outfit_events(yard, [[click, down], [up], [back, back, back]], {"Build": button})
+        self.assertEqual(modes, ["preview", "crew", "crew"])
+        self.assertEqual((s.escorts[1]["crew"], s.resource_units), (2, 1380))
+
+    def test_wheel_works_on_flagship_after_keyboard_selection(self):
+        yard = Shipyard(self.state)
+        yard.handle("select")
+        yard.handle("select")
+        yard.scroll(2)
+        self.assertEqual((yard.mode, self.state.crew, self.state.resource_units), ("crew", 48, 6))
+        yard.scroll(-3)
+        self.assertEqual((self.state.crew, self.state.resource_units), (50, 0))
 
     def test_wheel_can_reach_pending_scrap_but_never_sell_the_hull(self):
         s = self.state
@@ -708,7 +739,6 @@ class SolEncounterTests(Isolated):
         yard = Shipyard(s)
         yard.click((0, 0))
         yard.click((0, 0))
-        yard.click("Sell bar")
         yard.scroll(1)
         self.assertEqual((s.escorts[0]["crew"], s.resource_units), (2, 3))
         yard.scroll(10)
@@ -717,7 +747,6 @@ class SolEncounterTests(Isolated):
         self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("scrap", 1, 6))
         yard.scroll(-1)
         self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("crew", 1, 6))
-        yard.click("Sell")
         yard.scroll(2)
         yard.handle("back")
         self.assertEqual((yard.mode, s.escorts[0]["crew"], s.resource_units), ("slots", 1, 6))
@@ -782,7 +811,8 @@ class SolEncounterTests(Isolated):
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
         view.mouse = (0, 0)
         view.text = Mock()
-        for index, top in ((14, frame.MENU_TOP + 44), (15, frame.MENU_TOP)):
+        top = frame.MENU_TOP + 44
+        for index in (14, 15):
             outfit = Outfit(self.state)
             outfit.handle(None, (2, index))
             if index == 14:
@@ -821,7 +851,7 @@ class SolEncounterTests(Isolated):
         outfit.handle(None, "Fuel tank")
         self.assertEqual((outfit.mode, outfit.installed(), s.resource_units), ("slots", "Fuel tank", 0))
 
-    def test_equipment_actions_keep_one_line_size_and_separate_buy_and_sell_positions(self):
+    def test_equipment_art_and_price_stay_in_place_when_installed(self):
         outfit = Outfit(self.state)
         view = Mock()
         view.art.content.scale = 4
@@ -829,18 +859,29 @@ class SolEncounterTests(Isolated):
         shapes = set()
         for i, part in enumerate(outfit.options()):
             outfit.focus = i
+            pictures = []
             for selling in (False, True):
                 view.reset_mock()
                 self.state.equipment.modules[14] = part if selling else ""
                 outfit.mode = "slots" if selling else "preview"
                 size = outfit.controls(view)
+                pictures.append((view.picture.call_args, view.file_picture.call_args))
                 action = view.button.call_args
                 self.assertNotIn("\n", action.args[1])
                 self.assertNotIn("rect", action.kwargs)
                 self.assertEqual(action.kwargs["value"].startswith("+"), selling)
                 self.assertTrue(all(c.kwargs["size"] == size for c in view.button.call_args_list))
                 shapes.add((action.args[2], size))
-        self.assertEqual(shapes, {(frame.PANEL.bottom - 88, size), (frame.PANEL.bottom - 132, size)})
+            self.assertEqual(pictures[0], pictures[1])
+        self.assertEqual(shapes, {(frame.PANEL.bottom - 88, size)})
+        outfit.focus = 0
+        for group, index in ((0, self.state.equipment.drives[0]), (1, self.state.equipment.jets[0]), (3, 0)):
+            outfit.slot = group, index
+            for mode in ("preview", "slots"):
+                outfit.mode = mode
+                outfit.controls(view)
+                self.assertEqual(view.picture.call_args.args[2].top, frame.MENU_TOP)
+                self.assertEqual(view.button.call_args.args[2], frame.PANEL.bottom - 88)
 
     def test_module_list_pages_and_keyboard_choice_only_preview(self):
         outfit = Outfit(self.state)
@@ -885,8 +926,8 @@ class SolEncounterTests(Isolated):
         yard.controls(view)
         view.picture.assert_not_called()
         view.stamp.assert_not_called()
-        view.text.assert_not_called()
-        view.menu_title.assert_called_once_with("Crew: 3 RU")
+        view.menu_title.assert_called_once_with("Shipyard")
+        self.assertEqual(view.text.call_args.args[:2], ("Crew: 3 RU", (frame.PANEL.centerx, frame.PANEL.bottom - 66)))
         self.assertEqual([(c.args[1], c.kwargs["shortcut"]) for c in view.button.call_args_list],
                          [("Hire 1", "↑"), ("Dismiss 1", "↓"), ("Hire 10", "→"), ("Dismiss 10", "←")])
         yard.handle("down")
@@ -950,18 +991,20 @@ class SolEncounterTests(Isolated):
                 self.assertTrue(any(view.canvas.get_at((x, y)).g > 128 for y in range(bottom - 12, bottom)))
                 self.assertEqual(view.canvas.get_at((x, bottom - 1)), pygame.Color("black"))
 
-    def test_atomic_fuel_has_a_red_centre_and_black_margins_in_both_menus(self):
+    def test_atomic_fuel_keeps_the_same_red_centre_and_black_margins_in_both_menus(self):
         outfit = Outfit(self.state)
         view = frame.CampaignFrame(Mock(), pygame.Surface((800, 500)))
         view.mouse = (0, 0)
         view.text = Mock()
-        for draw, rows in ((outfit.menu_panel, 3), (outfit.controls, 5)):
-            if rows == 5:
+        pictures = []
+        for draw in (outfit.menu_panel, outfit.controls):
+            if draw == outfit.controls:
                 outfit.handle(None, "Fuel")
             view.canvas.fill("white")
             draw(view)
             area = pygame.Rect(frame.PANEL.x, frame.MENU_TOP, frame.PANEL.w,
-                               frame.PANEL.bottom - rows * 44 - frame.MENU_TOP)
+                               frame.PANEL.bottom - 3 * 44 - frame.MENU_TOP)
+            pictures.append(pygame.image.tobytes(view.canvas.subsurface(area), "RGB"))
             centre = view.canvas.get_at(area.center)
             self.assertGreater(centre.r, max(centre.g, centre.b) + 100)
             # The nucleus must stay separate from the connected orbit lines.
@@ -972,6 +1015,49 @@ class SolEncounterTests(Isolated):
             self.assertLess(nucleus.width, rings.width // 3)
             for x in (area.left, area.right - 1):
                 self.assertEqual(view.canvas.get_at((x, area.centery)), pygame.Color("black"))
+        self.assertEqual(pictures[0], pictures[1])
+        cells = [view.buttons[key] for key in ("Buy", "Sell", "Buy bar", "Sell bar")]
+        self.assertEqual(cells[0].top, area.bottom)
+        self.assertEqual(cells[-1].bottom, frame.PANEL.bottom - 44)
+        for i, cell in enumerate(cells):
+            self.assertEqual(cell.collidelist(cells[:i]), -1)
+            self.assertEqual(cell.width, frame.PANEL.w // 2)
+            self.assertTrue(frame.PANEL.contains(cell))
+
+    def test_editor_focus_starts_on_the_gauge_and_moves_to_back_only_when_selected(self):
+        view = frame.CampaignFrame(Mock(), pygame.Surface((1344, 1008)))
+        view.flagship_status = view.present = view.file_picture = Mock()
+        view.text = Mock()
+        view.controls.ticks = Mock(return_value=0)
+        game = SimpleNamespace(view=view)
+        bay = pygame.Rect(50, 420, 150, 168)
+        bay_gauge = pygame.Rect(bay.left, bay.bottom - 38, bay.width, 38)
+        for editor, slot, gauge in ((Outfit(self.state), None, FUEL_FACE),
+                                    (Shipyard(self.state), (2, 0), CREW_GAUGE),
+                                    (Shipyard(self.state), (0, 0), bay_gauge)):
+            view.text.reset_mock()
+            editor.diagram = Mock()
+            if slot:
+                editor.diagram.side_effect = lambda *_: editor.targets.append((slot, bay))
+                editor.click(slot)
+            editor.handle("select")
+            with patch("src.campaign.workshop.label"), patch.object(pygame.mouse, "get_pos", return_value=(0, 0)):
+                editor.draw(game, None)
+                back = view.buttons["Back"]
+                self.assertEqual(view.controls.pointer.anchor, gauge.center)
+                self.assertEqual(view.canvas.get_at(gauge.midtop)[:3], view.highlight)
+                self.assertNotEqual(view.canvas.get_at(back.midtop)[:3], view.highlight)
+                if slot:
+                    price = frame.PANEL.centerx, back.top - 22
+                    self.assertIsNone(editor.hit(price, view))
+                    self.assertIn(("Crew: 3 RU", price), [call.args[:2] for call in view.text.call_args_list])
+                editor.click("Back")
+                editor.draw(game, None)
+                self.assertEqual(view.controls.pointer.anchor, back.center)
+                self.assertEqual(view.canvas.get_at(back.midtop)[:3], view.highlight)
+                self.assertNotEqual(view.canvas.get_at(gauge.midtop)[:3], view.highlight)
+                editor.click("Back")
+                self.assertEqual(editor.mode, "slots" if slot else "menu")
 
     def test_outfit_fuel_button_keeps_its_target_and_shows_live_fuel(self):
         self.state.fuel = 5932

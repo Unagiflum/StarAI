@@ -794,11 +794,16 @@ class Adventure:
             pygame.display.flip()
             elapsed = clock.tick()
             layout = self.input_layout()
+            transfer_visible = self.transferring
             for event in self.view.controls.events(self.sounds):
                 if (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                         and layout != self.input_layout()):
                     continue
+                if event.type == pygame.MOUSEWHEEL and self.transferring and not transfer_visible:
+                    continue
                 result = self.handle(event)
+                # Re-entering transfers in the same batch also needs a redraw.
+                transfer_visible = transfer_visible and self.transferring
                 if event.type == pygame.WINDOWFOCUSLOST:
                     # The pause dialog consumes its own time and input.
                     clock.reset()

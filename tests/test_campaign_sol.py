@@ -638,6 +638,24 @@ class FlightMenuTests(Isolated):
         self.press(pygame.K_DOWN)
         self.assertEqual(g.chart.action, "zoom in")
 
+    def test_roster_waits_for_transfer_controls_to_draw_before_accepting_wheel(self):
+        g, s = self.session, self.game
+        g.view.art.image = Mock(return_value=pygame.Surface((25, 25)))
+        g.open_inventory("Roster")
+        g.view.draw(g)
+        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=g.view.buttons[0].center)
+        select = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
+        wheel = pygame.event.Event(pygame.MOUSEWHEEL, y=1)
+        for activate in (click, select):
+            g.open_inventory("Roster")
+            s.crew, s.escorts[0]["crew"] = 40, 6
+            with (patch.object(pygame.event, "get", side_effect=[
+                    [activate, wheel, wheel], [wheel], [select, select, wheel], CampaignExit]),
+                  self.assertRaises(CampaignExit)):
+                g.scene()
+            self.assertTrue(g.transferring)
+            self.assertEqual((s.crew, s.escorts[0]["crew"]), (39, 7))
+
     def test_empty_inventory_keeps_back_selected_with_mouse_and_keys(self):
         g = self.session
         self.game.escorts.clear()
